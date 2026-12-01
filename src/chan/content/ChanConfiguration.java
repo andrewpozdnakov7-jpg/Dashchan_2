@@ -129,6 +129,7 @@ public class ChanConfiguration implements Chan.Linked {
 		@Public public boolean allowDeletingPerPost;
 		@Public public boolean allowReporting;
 		@Public public boolean allowVotes;
+		public String threadBoardName;
 
 		@Public
 		public Board() {}
@@ -156,6 +157,7 @@ public class ChanConfiguration implements Chan.Linked {
 		@Public public Input input = Input.ALL;
 		@Public public Validity validity = Validity.LONG_LIFETIME;
 		@Public public int ttl;
+		public String websiteFormPreferenceCookie;
 
 		@Public
 		public Captcha() {}
@@ -167,6 +169,9 @@ public class ChanConfiguration implements Chan.Linked {
 		@Public public boolean allowTripcode = false;
 		@Public public boolean allowEmail = false;
 		@Public public boolean allowSubject = false;
+		public boolean allowNewsFields;
+		public final List<String> newsCategories = new ArrayList<>();
+		public String userIconDefaultLabel;
 
 		@Public public boolean optionSage = false;
 		@Public public boolean optionSpoiler = false;
@@ -214,6 +219,7 @@ public class ChanConfiguration implements Chan.Linked {
 		@Public public boolean allowDislike;
 		@Public public boolean allowVoteChange;
 		@Public public boolean singleScore;
+		public boolean ratedPostsOnly;
 		@Public public boolean authorizationRequired;
 		@Public public boolean authorized = true;
 
@@ -639,7 +645,11 @@ public class ChanConfiguration implements Chan.Linked {
 	}
 
 	public final Collection<String> getSupportedCaptchaTypes() {
-		return supportedCaptchaTypes;
+		return filterCaptchaTypes(supportedCaptchaTypes);
+	}
+
+	protected Collection<String> filterCaptchaTypes(Collection<String> types) {
+		return types;
 	}
 
 	public final String getCaptchaType() {

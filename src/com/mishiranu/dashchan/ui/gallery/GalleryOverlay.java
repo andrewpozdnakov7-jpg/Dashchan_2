@@ -1060,15 +1060,31 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 
 	@Override
 	public void onPredictiveBackStarted(boolean fromLeft) {
+		boolean recording = VideoDiagnostics.isExtendedRecording();
+		String owner = recording ? predictivePhotoOwner() : null;
 		String result = startPredictiveBackPreview(fromLeft);
-		if (VideoDiagnostics.isExtendedRecording()) VideoDiagnostics.recordUi("predictive_gallery preview_start result="
-				+ result + " grid=" + galleryWindow + " index=" + (pagerUnit != null ? pagerUnit.getCurrentIndex() : -1));
+		if (recording) VideoDiagnostics.recordUi("predictive_gallery preview_start result=" + result
+				+ " grid=" + galleryWindow + " index=" + (pagerUnit != null ? pagerUnit.getCurrentIndex() : -1)
+				+ " photo_owner=" + owner);
+	}
+	private String predictivePhotoOwner() {
+		com.mishiranu.dashchan.widget.PhotoView photo = pagerUnit != null ? pagerUnit.getMotionMediaPhotoView() : null;
+		Object owner = photo != null ? photo.getTag(R.id.gallery_motion_owner) : null;
+		if (owner == null) return "none";
+		if (owner instanceof GalleryMotionController.Reveal) return "reveal";
+		if (owner instanceof GalleryMotionController.Scene) return "gallery_transition";
+		if (owner instanceof PredictivePhotoPresentation) return "predictive";
+		return "other";
 	}
 	private String startPredictiveBackPreview(boolean fromLeft) {
 		if (listUnit != null) listUnit.cancelPendingGridOpen();
 		if (photoBack != null && photoBack.isCommitting()) return "skip_media_committing";
 		if (predictiveBackMotion.isCommitting()) return "skip_window_committing";
 		resetPredictiveBackView(false);
+		if (!galleryMode && pagerUnit != null && InterfaceMotion.isPredictiveBackEnabled()
+				&& pagerUnit.finishPendingPageSelection() && VideoDiagnostics.isExtendedRecording()) {
+			VideoDiagnostics.recordUi("predictive_gallery page_settled_before_preview index=" + pagerUnit.getCurrentIndex());
+		}
 		galleryBackGestureStarted = true;
 		galleryBackGestureAborted = false;
 		backGestureLocalAction = getDialog() != null && getDialog().hasLocalBackAction();
@@ -1134,6 +1150,7 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 			android.graphics.Bitmap expectedGrid = grid;
 			boolean expectedWindow = galleryWindow;
 			boolean expectedFullscreen = videoFullscreen;
+			boolean reveal = GalleryMotionController.getActiveReveal(photo) != null;
 			GalleryMotionController.OpeningFrame openingFrame = opening ? galleryMotion.takeOpening(photo, item) : null;
 			if (opening && openingFrame == null) return "skip_opening_owner_changed";
 			backGesturePhoto = photo;
@@ -1157,7 +1174,8 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 			photoBack = new com.mishiranu.dashchan.widget.PredictiveTransition(rootView, presentation,
 					openingFrame != null ? openingFrame.fraction : 0f);
 			presentation.setFinishSession(photoBack::finish);
-			return openingFrame != null ? "started_opening_handoff" : target != null ? "started_media_thumbnail"
+			return openingFrame != null ? "started_opening_handoff" : reveal ? "started_media_reveal_handoff"
+					: target != null ? "started_media_thumbnail"
 					: grid != null ? "started_media_fade_through_grid" : "started_media_fade_through_no_snapshot";
 		}
 		View decor = dialog.getWindow().getDecorView();
@@ -1187,6 +1205,9 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 
 	@Override
 	public void onPredictiveBackCancelled() {
+		if (VideoDiagnostics.isExtendedRecording()) {
+			VideoDiagnostics.recordUi("predictive_gallery gesture_end outcome=cancelled tracking=" + isBackPreviewTracking());
+		}
 		backGestureLocalOwner = null;
 		galleryBackGestureStarted = false;
 		galleryBackGestureAborted = false;
@@ -1197,6 +1218,21 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 
 	@Override
 	public boolean onPredictiveBackCommitted() {
+		boolean recording = VideoDiagnostics.isExtendedRecording();
+		boolean tracking = recording && isBackPreviewTracking();
+		boolean handled = commitPredictiveBack();
+		if (recording) {
+			VideoDiagnostics.recordUi("predictive_gallery gesture_end outcome=invoked tracking=" + tracking
+					+ " handled=" + handled);
+		}
+		return handled;
+	}
+
+	private boolean isBackPreviewTracking() {
+		return photoBack != null && photoBack.isTracking() || predictiveBackMotion.isTracking();
+	}
+
+	private boolean commitPredictiveBack() {
 		if (photoBack != null && photoBack.isCommitting()) return true;
 		if (photoBack != null && photoBack.isBusy() && !photoBack.isTracking()) { photoBack.finish(); photoBack = null; }
 		if (predictiveBackMotion.isBusy() && !predictiveBackMotion.isTracking() && !predictiveBackMotion.isCommitting()) predictiveBackMotion.finish();
@@ -1211,6 +1247,9 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 				videoFullscreen != backGestureFullscreen || hiddenForPictureInPicture ||
 				showcaseDestroy != backGestureShowcase || photoSwipeClosePending != backGesturePhotoClosePending ||
 				(getDialog() != null && getDialog().hasLocalBackAction()) != backGestureLocalAction)) {
+			if (VideoDiagnostics.isExtendedRecording()) {
+				VideoDiagnostics.recordUi("predictive_gallery preview_commit result=route_changed_before_invocation");
+			}
 			galleryBackGestureStarted = false; resetPredictiveBackView(false); return true;
 		}
 		galleryBackGestureStarted = false;
@@ -1224,7 +1263,13 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 			View video = backGestureVideo;
 			return photoBack.commit(() -> {
 				if (!isCurrentPhotoBackRoute(expected, item, index, expectedWindow, expectedFullscreen)
-						|| !pagerUnit.isPredictiveMediaCurrent(photo, item, video)) return;
+						|| !pagerUnit.isPredictiveMediaCurrent(photo, item, video)) {
+					if (VideoDiagnostics.isExtendedRecording())
+						VideoDiagnostics.recordUi("predictive_gallery preview_commit result=route_changed");
+					return;
+				}
+				if (VideoDiagnostics.isExtendedRecording()) VideoDiagnostics.recordUi(
+						"predictive_gallery preview_commit result=" + (grid ? "return_to_grid" : "dismiss_media"));
 				if (grid) {
 					pagerUnit.publishVideoThumbnail();
 					pagerUnit.onBackToGallery(); switchMode(true, false); invalidateListPosition();

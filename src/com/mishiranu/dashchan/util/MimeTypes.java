@@ -55,6 +55,11 @@ public class MimeTypes {
 		pairs.add(new Pair<>("svg", "image/svg+xml"));
 		pairs.add(new Pair<>("svgz", "image/svg+xml"));
 		pairs.add(new Pair<>("webp", "image/webp"));
+		pairs.add(new Pair<>("heic", "image/heic"));
+		pairs.add(new Pair<>("heif", "image/heif"));
+		pairs.add(new Pair<>("avif", "image/avif"));
+		pairs.add(new Pair<>("tiff", "image/tiff"));
+		pairs.add(new Pair<>("tif", "image/tiff"));
 		pairs.add(new Pair<>("ico", "image/x-icon"));
 		pairs.add(new Pair<>("bmp", "image/x-ms-bmp"));
 		pairs.add(new Pair<>("css", "text/css"));

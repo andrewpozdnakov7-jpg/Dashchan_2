@@ -12,6 +12,7 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Outline;
 import android.graphics.Rect;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.Layout;
@@ -26,6 +27,8 @@ import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.ArrayAdapter;
+import android.widget.AutoCompleteTextView;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -44,6 +47,7 @@ import androidx.lifecycle.ViewModelProvider;
 import chan.content.Chan;
 import chan.content.ChanConfiguration;
 import chan.content.ChanMarkup;
+import chan.content.model.NewsPostFields;
 import chan.text.CommentEditor;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
@@ -67,11 +71,13 @@ import com.mishiranu.dashchan.ui.posting.text.NameEditWatcher;
 import com.mishiranu.dashchan.ui.posting.text.QuoteEditWatcher;
 import com.mishiranu.dashchan.util.AndroidUtils;
 import com.mishiranu.dashchan.util.GraphicsUtils;
+import com.mishiranu.dashchan.util.NavigationUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.widget.DropdownView;
 import com.mishiranu.dashchan.widget.ExpandedLayout;
+import com.mishiranu.dashchan.widget.MotionDialogBuilder;
 import com.mishiranu.dashchan.widget.ProgressDialog;
 import com.mishiranu.dashchan.widget.PostingScrollView;
 import com.mishiranu.dashchan.widget.ThemeEngine;
@@ -168,6 +174,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	private boolean restoreIme;
 	private boolean discardRestoredCaptchaInput;
 	private Bundle pendingCaptchaDialog;
+	private String websiteFormPreferenceCookie;
 	private final PostingDraftController draftController = new PostingDraftController();
 	private final PostingSendCoordinator sendCoordinator = new PostingSendCoordinator(draftController);
 
@@ -186,6 +193,9 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	private EditText passwordView;
 	private boolean deletionPasswordSupported;
 	private EditText subjectView;
+	private EditText newsLinkView, newsFullTextView;
+	private AutoCompleteTextView newsCategoryView;
+	private CheckBox newsHiddenView;
 	private DropdownView iconView;
 	private ViewGroup personalDataBlock;
 	private ViewGroup textFormatView;
@@ -223,6 +233,8 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		}
 
 		String captchaType = chan.configuration.getCaptchaType();
+		ChanConfiguration.Captcha captcha = chan.configuration.safe().obtainCaptcha(captchaType);
+		websiteFormPreferenceCookie = captcha.websiteFormPreferenceCookie;
 		captchaController.configure(getChanName(), getBoardName(), getThreadNumber(), captchaType);
 		if (allowPosting) {
 			commentEditor = chan.markup.safe().obtainCommentEditor(getBoardName());
@@ -249,6 +261,10 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		emailView = view.findViewById(R.id.email);
 		passwordView = view.findViewById(R.id.password);
 		subjectView = view.findViewById(R.id.subject);
+		newsLinkView = view.findViewById(R.id.posting_news_link);
+		newsFullTextView = view.findViewById(R.id.posting_news_full_text);
+		newsCategoryView = view.findViewById(R.id.posting_news_category);
+		newsHiddenView = view.findViewById(R.id.posting_news_hidden);
 		iconView = view.findViewById(R.id.icon);
 		personalDataBlock = view.findViewById(R.id.personal_data_block);
 		LinearLayout attachmentContainer = view.findViewById(R.id.attachment_container);
@@ -339,6 +355,9 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			postingAppearance = new PostingFormAppearance(view);
 			postingAppearance.setupEditor(commentParent, commentView, textFormatView);
 			postingAppearance.decorateFields(nameView, emailView, passwordView, subjectView);
+			if (postingConfiguration.allowNewsFields) {
+				postingAppearance.decorateFields(newsLinkView, newsFullTextView, newsCategoryView);
+			}
 		} else {
 			if (landscape) {
 				boolean rtl = textFormatView.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
@@ -373,7 +392,6 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		captchaInputView.setSaveEnabled(false);
 		captchaInputParentView.setPadding(0, longFooter ? (int) (8f * density) : 0, 0, (int) (8f * density));
 		ViewUtils.setNewMarginRelative(captchaInputView, null, null, (int) (4f * density), null);
-		ChanConfiguration.Captcha captcha = chan.configuration.safe().obtainCaptcha(captchaType);
 		captchaForm = new CaptchaForm(this, true, !longFooter,
 				footerContainer, captchaInputParentView, captchaInputView, captcha);
 		captchaController.attachView(createCaptchaHost());
@@ -408,7 +426,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		// setSingleLine breaks capitalization.
 		sendButton.setAllCaps(true);
 		captchaInputParentView.addView(sendButton, 0, LinearLayout.LayoutParams.WRAP_CONTENT);
-		sendButton.setText(R.string.send);
+		sendButton.setText(websiteFormPreferenceCookie != null ? R.string.aoba_open_post_form : R.string.send);
 		sendButton.setOnClickListener(v -> onPrimaryAction());
 		if (longFooter) {
 			((LinearLayout.LayoutParams) sendButton.getLayoutParams()).weight = 2f;
@@ -445,6 +463,10 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			emailView.setText(postDraft.email);
 			passwordView.setText(postDraft.password);
 			subjectView.setText(postDraft.subject);
+			newsLinkView.setText(postDraft.newsFields.link());
+			newsFullTextView.setText(postDraft.newsFields.fullText());
+			newsCategoryView.setText(postDraft.newsFields.category(), false);
+			newsHiddenView.setChecked(postDraft.newsFields.hidden());
 			sageCheckBox.setChecked(postDraft.optionSage);
 			spoilerCheckBox.setChecked(postDraft.optionSpoiler);
 			originalPosterCheckBox.setChecked(postDraft.optionOriginalPoster);
@@ -553,7 +575,10 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		commentView.setText(builder);
 		commentView.setSelection(commentCarriage);
 		commentView.requestFocus();
-		if (!captchaRestoreSuccess) {
+		if (websiteFormPreferenceCookie != null) {
+			captchaForm.showCaptcha(ReadCaptchaTask.CaptchaState.SKIP, null, null, false, false);
+			footerContainer.findViewById(R.id.captcha_block_parent).setVisibility(View.GONE);
+		} else if (!captchaRestoreSuccess) {
 			captchaController.refreshCaptcha(this, false, true, false);
 		}
 		bindControllers();
@@ -563,6 +588,9 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		if (postingAppearance != null) {
 			postingAppearance.decorateFields(captchaInputView);
 			postingAppearance.finishSetup(sendButton, sageCheckBox, spoilerCheckBox, originalPosterCheckBox);
+			if (websiteFormPreferenceCookie != null) {
+				postingAppearance.setPrimaryActionLabel(R.string.aoba_open_post_form);
+			}
 			postingAppearance.setAttachmentAction(this::onAttachmentAction);
 			updateAttachmentUiState();
 			postingAppearance.setPrimaryChanged(this::updateSendButtonState);
@@ -641,11 +669,16 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		passwordView = null;
 		deletionPasswordSupported = false;
 		subjectView = null;
+		newsLinkView = null;
+		newsFullTextView = null;
+		newsCategoryView = null;
+		newsHiddenView = null;
 		iconView = null;
 		personalDataBlock = null;
 		textFormatView = null;
 		commentEditWatcher = null;
 		captchaForm = null;
+		websiteFormPreferenceCookie = null;
 		sendButton = null;
 	}
 
@@ -675,7 +708,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		String userIcon = getUserIcon();
 		return draftController.obtainPostDraft(getChanName(), getBoardName(), getThreadNumber(), name, email, password,
 				subject, comment, commentCarriage, attachmentDrafts,
-				optionSage, optionSpoiler, optionOriginalPoster, userIcon);
+				optionSage, optionSpoiler, optionOriginalPoster, userIcon, collectNewsFields());
 	}
 
 	private DraftsStorage.CaptchaDraft captureCaptchaDraft() {
@@ -824,6 +857,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 
 	@Override
 	public void onRefreshCaptcha(boolean forceRefresh) {
+		if (websiteFormPreferenceCookie != null) return;
 		captchaController.refreshCaptcha(this, forceRefresh, false, true);
 	}
 
@@ -848,12 +882,12 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	private void updatePostingConfiguration(boolean views, boolean attachmentOptions, boolean attachmentCount) {
 		ChanConfiguration.Posting posting = postingConfiguration;
 		if (views) {
+			String lastUserIcon = getUserIcon();
 			userIconItems = posting.userIcons.size() > 0 ? posting.userIcons : null;
 			if (userIconItems != null) {
-				String lastUserIcon = getUserIcon();
 				int lastUserIconIndex = -1;
 				ArrayList<String> items = new ArrayList<>();
-				items.add(getString(R.string.no_icon));
+				items.add(posting.userIconDefaultLabel != null ? posting.userIconDefaultLabel : getString(R.string.no_icon));
 				for (int i = 0; i < userIconItems.size(); i++) {
 					Pair<String, String> iconItem = userIconItems.get(i);
 					items.add(iconItem.second);
@@ -876,6 +910,11 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			}
 			deletionPasswordSupported = needPassword;
 			applyPostingFieldVisibility();
+			if (posting.allowNewsFields) {
+				newsCategoryView.setThreshold(1);
+				newsCategoryView.setAdapter(new ArrayAdapter<>(requireContext(),
+						android.R.layout.simple_dropdown_item_1line, posting.newsCategories));
+			}
 			sageCheckBox.setVisibility(posting.optionSage ? View.VISIBLE : View.GONE);
 			spoilerCheckBox.setVisibility(posting.optionSpoiler ? View.VISIBLE : View.GONE);
 			originalPosterCheckBox.setVisibility(posting.optionOriginalPoster ? View.VISIBLE : View.GONE);
@@ -895,11 +934,18 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				? View.VISIBLE : View.GONE);
 		subjectView.setVisibility(posting.allowSubject && !Preferences.isPostingSubjectHidden()
 				? View.VISIBLE : View.GONE);
+		int newsVisibility = posting.allowNewsFields ? View.VISIBLE : View.GONE;
+		newsLinkView.setVisibility(newsVisibility);
+		newsCategoryView.setVisibility(newsVisibility);
+		newsFullTextView.setVisibility(newsVisibility);
+		newsHiddenView.setVisibility(newsVisibility);
+		commentView.setHint(posting.allowNewsFields ? R.string.onechan_intro : R.string.comment);
 		// Hide the section as well when all its fields and the forum's icon selector are hidden.
 		boolean showBlock = nameView.getVisibility() == View.VISIBLE || emailView.getVisibility() == View.VISIBLE
 				|| passwordView.getVisibility() == View.VISIBLE || iconView.getVisibility() == View.VISIBLE;
 		personalDataBlock.setVisibility(showBlock ? View.VISIBLE : View.GONE);
-		PostingFormAppearance.syncFieldVisibility(nameView, emailView, passwordView, subjectView);
+		PostingFormAppearance.syncFieldVisibility(nameView, emailView, passwordView, subjectView,
+				newsLinkView, newsCategoryView, newsFullTextView);
 	}
 
 	private boolean compareListOfPairs(List<Pair<String, String>> first, List<Pair<String, String>> second) {
@@ -931,6 +977,9 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				|| oldPosting.allowSubject != newPosting.allowSubject || oldPosting.optionSage != newPosting.optionSage
 				|| oldPosting.optionSpoiler != newPosting.optionSpoiler
 				|| oldPosting.optionOriginalPoster != newPosting.optionOriginalPoster
+				|| oldPosting.allowNewsFields != newPosting.allowNewsFields
+				|| !oldPosting.newsCategories.equals(newPosting.newsCategories)
+				|| !CommonUtils.equals(oldPosting.userIconDefaultLabel, newPosting.userIconDefaultLabel)
 				|| oldPosting.maxCommentLength != newPosting.maxCommentLength
 				|| !CommonUtils.equals(oldPosting.maxCommentLengthEncoding, newPosting.maxCommentLengthEncoding)
 				|| !compareListOfPairs(oldPosting.userIcons, newPosting.userIcons);
@@ -1117,7 +1166,9 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	private void updateSendButtonState() {
 		if (sendButton == null) return;
 		boolean available = sendButtonEnabled && !attachmentController.isAttachmentImportInProgress();
-		if (postingAppearance != null) {
+		if (websiteFormPreferenceCookie != null) {
+			sendButton.setEnabled(allowPosting && available && !attachmentController.isCompressionInProgress());
+		} else if (postingAppearance != null) {
 			boolean solve = postingAppearance.needsCaptchaSolution();
 			boolean content = commentView != null && !commentView.getText().toString().trim().isEmpty()
 					|| attachmentController.hasSendAttachments();
@@ -1130,6 +1181,10 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	}
 
 	private void onPrimaryAction() {
+		if (websiteFormPreferenceCookie != null) {
+			if (sendButton.isEnabled()) showWebsitePostingDialog();
+			return;
+		}
 		if (postingAppearance != null) {
 			// Always re-read real captcha/input state; a painted success accent is not validation.
 			captchaForm.publishCurrentPresentation();
@@ -1144,12 +1199,50 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		submitPostingForm();
 	}
 
+	private void showWebsitePostingDialog() {
+		Chan chan = Chan.get(getChanName());
+		String thread = getThreadNumber();
+		Uri uri = thread != null ? chan.locator.safe(false).createThreadUri(getBoardName(), thread)
+				: chan.locator.safe(false).createBoardUri(getBoardName(), 0);
+		if (uri == null || !"https".equals(uri.getScheme()) || !chan.locator.isChanHost(uri.getHost())) {
+			ClickableToast.show(R.string.unknown_address);
+			return;
+		}
+		Uri form = uri.buildUpon().fragment("postform").build();
+		String cookie = websiteFormPreferenceCookie;
+		String message = commentView.getText().toString();
+		boolean copyText = !StringUtils.isEmpty(message);
+		MotionDialogBuilder.standard(requireContext())
+				.setTitle(R.string.aoba_open_post_form)
+				.setMessage(copyText ? R.string.aoba_post_form_copy_help : R.string.aoba_post_form_help)
+				.setNegativeButton(android.R.string.cancel, null)
+				.setPositiveButton(copyText ? R.string.aoba_copy_and_open_form : R.string.aoba_open_post_form,
+						(dialog, which) -> {
+							draftController.storePostDraft(capturePostDraft());
+							if (copyText) StringUtils.copyToClipboard(requireContext(), message);
+							Runnable openForm = () -> {
+								if (isAdded() && isResumed()) NavigationUtils.handleUri(requireContext(), chan.name,
+										form, NavigationUtils.BrowserType.APP_WEBVIEW);
+							};
+							if (Preferences.isUsePrivateBrowser()) openForm.run();
+							else android.webkit.CookieManager.getInstance().setCookie(uri.toString(), cookie,
+									ignored -> openForm.run());
+						})
+				.show();
+	}
+
 	private String getTextIfVisible(EditText editText) {
 		return editText.getVisibility() == View.VISIBLE ? StringUtils.nullIfEmpty(editText.getText().toString()) : null;
 	}
 
 	private boolean isCheckedIfVisible(CheckBox checkBox) {
 		return checkBox.getVisibility() == View.VISIBLE && checkBox.isChecked();
+	}
+
+	private NewsPostFields collectNewsFields() {
+		return postingConfiguration.allowNewsFields ? new NewsPostFields(getTextIfVisible(newsLinkView),
+				getTextIfVisible(newsFullTextView), getTextIfVisible(newsCategoryView),
+				isCheckedIfVisible(newsHiddenView)) : NewsPostFields.EMPTY;
 	}
 
 	// Send boundary: visible fields, password/rating fallback and a copied captcha payload.
@@ -1181,7 +1274,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		PostingAttachmentsController.SendAttachments sendAttachments = attachmentController.createSendAttachments();
 		PostingCaptchaController.CaptchaSnapshot captcha = captchaController.snapshot(captchaForm.getInput());
 		return new PostingFormData(subject, comment, name, email, password, optionSage, optionSpoiler,
-				optionOriginalPoster, userIcon, sendAttachments, captcha);
+				optionOriginalPoster, userIcon, sendAttachments, captcha, collectNewsFields());
 	}
 
 	public void handleFailResult(PostingService.FailResult failResult) {

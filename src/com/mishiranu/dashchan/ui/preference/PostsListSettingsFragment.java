@@ -30,6 +30,13 @@ public class PostsListSettingsFragment extends PreferenceFragment {
 		addButton(R.string.thread_quick_navigation, R.string.thread_quick_navigation__search_summary)
 				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
 						.pushFragment(new ThreadQuickNavigationFragment()));
+		addButton(R.string.thread_fab_menu, R.string.thread_fab_menu_summary)
+				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
+						.pushFragment(new ThreadFabSettingsFragment()));
+		addList(Preferences.KEY_THREAD_TOOLBAR_ACTION,
+				enumList(Preferences.ThreadToolbarAction.values(), a -> a.value),
+				Preferences.DEFAULT_THREAD_TOOLBAR_ACTION.value, R.string.thread_toolbar_action,
+				enumResList(Preferences.ThreadToolbarAction.values(), a -> a.titleResId));
 		addCheck(true, Preferences.KEY_SWIPE_REPLY, Preferences.DEFAULT_SWIPE_REPLY,
 				R.string.swipe_reply, R.string.swipe_reply__summary);
 		addCheck(true, Preferences.KEY_DISPLAY_POST_YEAR, Preferences.DEFAULT_DISPLAY_POST_YEAR,

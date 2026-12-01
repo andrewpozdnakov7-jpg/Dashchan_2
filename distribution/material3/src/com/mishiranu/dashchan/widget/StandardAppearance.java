@@ -12,6 +12,7 @@ import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.view.ContextThemeWrapper;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -499,9 +500,9 @@ final class StandardAppearance {
 			@Override public void onViewAttachedToWindow(View view) {
 				// AlertController installed its content; initial measure/relayout has not run.
 				state.apply();
-				state.observeForm();
+				state.observeActions();
 			}
-			@Override public void onViewDetachedFromWindow(View view) { state.stopObservingForm(); }
+			@Override public void onViewDetachedFromWindow(View view) { state.stopObservingActions(); }
 		});
 	}
 	static void dialogMenu(AlertDialog dialog, View menu) {
@@ -521,27 +522,26 @@ final class StandardAppearance {
 		Drawable background; int width, height, preparedWidth, preparedColor, preparedRadius;
 		boolean applied, windowOwned, backgroundPrepared;
 		boolean form;
-		android.view.ViewTreeObserver formTree;
-		int formLayoutKey;
-		int formAvailableWidth = -1;
+		android.view.ViewTreeObserver actionTree;
+		int actionLayoutKey;
+		int availableWidth = -1;
 		int formTitleHeight;
-		final android.view.ViewTreeObserver.OnGlobalLayoutListener formLayout = this::updateFormLayout;
+		final android.view.ViewTreeObserver.OnGlobalLayoutListener actionLayout = this::updateActionLayout;
 		DialogState(android.app.Dialog dialog, boolean page) { this.dialog = dialog; this.page = page; }
-		void observeForm() {
-			if (!form || formTree != null) return;
-			formTree = dialog.getWindow().getDecorView().getViewTreeObserver();
-			formTree.addOnGlobalLayoutListener(formLayout);
+		void observeActions() {
+			if ((!form && bar == null) || actionTree != null) return;
+			actionTree = dialog.getWindow().getDecorView().getViewTreeObserver();
+			actionTree.addOnGlobalLayoutListener(actionLayout);
 		}
-		void stopObservingForm() {
-			if (!form) return;
-			if (formTree != null && formTree.isAlive()) formTree.removeOnGlobalLayoutListener(formLayout);
-			formTree = null; formLayoutKey = 0; formAvailableWidth = -1;
-			if (bar != null) bar.releaseFormReserve();
+		void stopObservingActions() {
+			if (actionTree != null && actionTree.isAlive()) actionTree.removeOnGlobalLayoutListener(actionLayout);
+			actionTree = null; actionLayoutKey = 0; availableWidth = -1;
+			if (form && bar != null) bar.releaseFormReserve();
 		}
-		void updateFormLayout() {
-			if (!form || !InterfaceAppearance.isEnabled(dialog.getContext()) || !(dialog instanceof AlertDialog)) return;
-			int availableWidth = ViewUtils.getWindowContentSize(dialog.getContext()).x;
-			if (availableWidth != formAvailableWidth) { formAvailableWidth = availableWidth; prepareWindow(); }
+		void updateActionLayout() {
+			if (!InterfaceAppearance.isEnabled(dialog.getContext()) || !(dialog instanceof AlertDialog)) return;
+			int currentWidth = ViewUtils.getWindowContentSize(dialog.getContext()).x;
+			if (currentWidth != availableWidth) { availableWidth = currentWidth; prepareWindow(); }
 			int key = preparedWidth;
 			AlertDialog alert = (AlertDialog) dialog;
 			for (int which : new int[]{AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL}) {
@@ -549,11 +549,11 @@ final class StandardAppearance {
 				if (button != null) key = 31 * key + java.util.Objects.hash(button.getText().toString(),
 						button.getVisibility(), button.getTextSize(), button.getTypeface());
 			}
-			if (key == formLayoutKey) {
-				if (bar != null) bar.updateFormReserve(formButtonBudget());
+			if (key == actionLayoutKey) {
+				if (form && bar != null) bar.updateFormReserve(formButtonBudget());
 				return;
 			}
-			formLayoutKey = key;
+			actionLayoutKey = key;
 			// The existing DialogState remains the sole owner of width and reflow.
 			apply();
 		}
@@ -668,6 +668,7 @@ final class StandardAppearance {
 	/** Only public button references and a validated LinearLayout parent; no internal IDs/order assumptions. */
 	private static final class ButtonBarState {
 		final LinearLayout parent; final int orientation, gravity;
+		final boolean baselineAligned;
 		final Saved saved, scroll;
 		final ArrayList<View> children = new ArrayList<>();
 		final ArrayList<LinearLayout.LayoutParams> params = new ArrayList<>();
@@ -675,6 +676,7 @@ final class StandardAppearance {
 		int formRequiredHeight;
 		ButtonBarState(LinearLayout parent) {
 			this.parent = parent; orientation = parent.getOrientation(); gravity = parent.getGravity();
+			baselineAligned = parent.isBaselineAligned();
 			saved = new Saved(parent);
 			View p = parent.getParent() instanceof android.widget.ScrollView ? (View) parent.getParent() : null;
 			scroll = p instanceof ViewGroup && ((ViewGroup) p).getChildCount() == 1 ? new Saved(p) : null;
@@ -686,6 +688,8 @@ final class StandardAppearance {
 		void restore() {
 			saved.restore(); if (scroll != null) scroll.restore();
 			parent.setOrientation(orientation); parent.setGravity(gravity);
+			parent.setBaselineAligned(baselineAligned);
+			orderChildren(false);
 			for (int i = 0; i < children.size(); i++) {
 				View child = children.get(i); child.setLayoutParams(new LinearLayout.LayoutParams(params.get(i)));
 				if (!(child instanceof Button)) child.setVisibility(visibility.get(i));
@@ -694,24 +698,48 @@ final class StandardAppearance {
 		void reflow(int width) {
 			restore();
 			parent.setMinimumHeight(0);
+			parent.setBaselineAligned(false);
 			// 12dp container + 12dp button text inset = the content's 24dp edge.
 			parent.setPaddingRelative(dp(parent, 12), dp(parent, 8), dp(parent, 12), dp(parent, 12));
 			if (scroll != null) scroll.view.setPadding(0, 0, 0, 0);
-			int desired = 0, visibleButtons = 0;
-			for (View child : children) if (child instanceof Button && child.getVisibility() != View.GONE) {
-				Button button = (Button) child;
-				button.getLayoutParams().height = ViewGroup.LayoutParams.WRAP_CONTENT;
-				desired += Math.max(dp(parent, 48), (int) Math.ceil(android.text.Layout.getDesiredWidth(button.getText(), button.getPaint())) + dp(parent, 24));
-				visibleButtons++;
+			int unspecified = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+			int desired = 0;
+			for (View child : children) {
+				if (!(child instanceof Button) || child.getVisibility() == View.GONE) continue;
+				// Include the actual font, compound drawables, padding and minimum touch size.
+				child.measure(unspecified, unspecified);
+				LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) child.getLayoutParams();
+				p.width = child.getMeasuredWidth();
+				p.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+				p.weight = 0f;
+				desired += p.width + p.getMarginStart() + p.getMarginEnd();
 			}
-			if (desired + Math.max(0, visibleButtons - 1) * dp(parent, 8) <= width) return;
-			parent.setOrientation(LinearLayout.VERTICAL); parent.setGravity(android.view.Gravity.END);
+			if (desired <= width && orientation == LinearLayout.HORIZONTAL) {
+				parent.setVerticalGravity(Gravity.CENTER_VERTICAL);
+				return;
+			}
+			parent.setOrientation(LinearLayout.VERTICAL);
+			parent.setGravity(Gravity.END);
+			orderChildren(orientation == LinearLayout.HORIZONTAL);
 			for (View child : children) {
 				if (child instanceof Button) {
-					LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-					p.topMargin = dp(parent, 4); p.bottomMargin = dp(parent, 4); child.setLayoutParams(p);
-					((Button) child).setMaxWidth(Math.max(1, width));
-				} else child.setVisibility(View.GONE);
+					LinearLayout.LayoutParams p = (LinearLayout.LayoutParams) child.getLayoutParams();
+					p.width = Math.min(p.width, Math.max(1, width - p.getMarginStart() - p.getMarginEnd()));
+					p.gravity = Gravity.END;
+					p.topMargin = dp(parent, 4);
+					p.bottomMargin = dp(parent, 4);
+				} else {
+					child.setVisibility(View.GONE);
+				}
+			}
+		}
+		private void orderChildren(boolean reversed) {
+			int count = children.size();
+			for (int i = 0; i < count; i++) {
+				if (parent.getChildAt(i) == children.get(reversed ? count - 1 - i : i)) continue;
+				// The platform can also reverse the order when its button bar stacks.
+				for (int j = 0; j < count; j++) parent.bringChildToFront(children.get(reversed ? count - 1 - j : j));
+				break;
 			}
 		}
 		void reserveFormHeight(int width) {
@@ -761,8 +789,8 @@ final class StandardAppearance {
 			button.setSingleLine(false); button.setMaxLines(Integer.MAX_VALUE); button.setAllCaps(false);
 			button.setMinHeight(dp(button, 48)); button.setMinimumHeight(dp(button, 48));
 			if (button.getLayoutParams() != null) button.getLayoutParams().height = ViewGroup.LayoutParams.WRAP_CONTENT;
-			button.setMinimumWidth(0); button.setMinWidth(0);
-			button.setMaxWidth(Math.max(1, (width - dp(decor, 48)) / Math.max(1, buttonCount) - dp(decor, 8)));
+			button.setMinimumWidth(dp(button, 48)); button.setMinWidth(dp(button, 48));
+			button.setMaxWidth(Integer.MAX_VALUE);
 			boolean destructive = which == AlertDialog.BUTTON_POSITIVE && Boolean.TRUE.equals(decor.getTag(R.id.standard_destructive_action));
 			button.setTextColor(textColors(InterfaceAppearance.contrasting(destructive ? c.error : c.primary, c.surfaceContainer, 4.5), c.surfaceContainer));
 			button.setBackgroundTintList(null); button.setBackground(new RippleDrawable(ColorStateList.valueOf(c.ripple), null,

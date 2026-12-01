@@ -43,7 +43,7 @@ public final class SettingsSearchIndex {
 			@Override
 			ContentFragment createFragment() { return new ExperimentalFragment(); }
 		},
-		THREAD_FAB(R.string.experimental_features, R.string.thread_fab_menu) {
+		THREAD_FAB(R.string.user_interface, R.string.posts_list, R.string.thread_fab_menu) {
 			@Override ContentFragment createFragment() { return new ThreadFabSettingsFragment(); }
 		},
 		CRASH_REPORTS(R.string.about, R.string.settings_diagnostics, R.string.crash_reports_saved) {
@@ -55,7 +55,7 @@ public final class SettingsSearchIndex {
 		VIDEO_COMPRESSION(R.string.media, R.string.compression_title) {
 			@Override ContentFragment createFragment() { return new VideoCompressionFragment(); }
 		},
-		MATERIAL3_DESIGN(R.string.experimental_features, R.string.material3_design_settings) {
+		MATERIAL3_DESIGN(R.string.user_interface, R.string.appearance, R.string.material3_design_settings) {
 			@Override
 			ContentFragment createFragment() { return new Material3DesignFragment(); }
 		},
@@ -164,7 +164,7 @@ public final class SettingsSearchIndex {
 		PAGE_CLEANUP(R.string.user_interface, R.string.navigation_drawer, R.string.page_cleanup) {
 			@Override ContentFragment createFragment() { return new PageCleanupSettingsFragment(); }
 		},
-		TOOLBAR_TITLE(R.string.experimental_features, R.string.toolbar_title_sizes) {
+		TOOLBAR_TITLE(R.string.user_interface, R.string.appearance, R.string.toolbar_title_sizes) {
 			@Override
 			ContentFragment createFragment() { return new ToolbarTitleSettingsFragment(); }
 		},
@@ -454,7 +454,7 @@ public final class SettingsSearchIndex {
 		add(context, entries, Screen.GENERAL, R.string.private_browser, R.string.private_browser__summary,
 				Preferences.KEY_PRIVATE_BROWSER);
 
-		add(context, entries, Screen.EXPERIMENTAL, R.string.toolbar_title_sizes,
+		add(context, entries, Screen.TOOLBAR_TITLE, R.string.toolbar_title_sizes,
 				R.string.toolbar_title_sizes__summary, null);
 		add(context, entries, Screen.POST_LIST, R.string.thread_gallery_button,
 				R.string.thread_gallery_button__summary, Preferences.KEY_THREAD_GALLERY_BUTTON);
@@ -484,7 +484,6 @@ public final class SettingsSearchIndex {
 				R.string.hardware_video_acceleration__summary, Preferences.KEY_HARDWARE_VIDEO_ACCELERATION);
 		add(context, entries, Screen.EXPERIMENTAL, R.string.s24_ultra_oneui9_toolbar_fix,
 				R.string.s24_ultra_oneui9_toolbar_fix_summary, Preferences.KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX);
-		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.lenovoKeyboardFix());
 		add(context, entries, Screen.DIAGNOSTICS, R.string.crash_report_prompt_enabled,
 				R.string.crash_report_prompt_summary, Preferences.KEY_CRASH_REPORT_PROMPTS);
 		add(context, entries, Screen.CRASH_REPORTS, R.string.crash_reports_saved, R.string.crash_reports_saved_summary, null);
@@ -541,7 +540,7 @@ public final class SettingsSearchIndex {
 		add(context, entries, Preferences.isTrackMyPostsEnabled() ? Screen.REPLY_ADVANCED : Screen.REPLY_NOTIFICATIONS, R.string.reply_erase);
 		add(context, entries, Screen.DIAGNOSTICS, R.string.video_diagnostics_start,
 				R.string.app_diagnostics_summary, null);
-		add(context, entries, Screen.EXPERIMENTAL, R.string.wallpaper_background,
+		add(context, entries, Screen.APPEARANCE, R.string.wallpaper_background,
 				R.string.wallpaper_background__summary, Preferences.KEY_WALLPAPER_ENABLED);
 		add(context, entries, Screen.COMBINED_FEEDS, R.string.configure_combined_feeds,
 				R.string.configure_combined_feeds__summary, null);
@@ -683,9 +682,10 @@ public final class SettingsSearchIndex {
 			add(context, entries, Screen.MATERIAL3_DESIGN, R.string.material3_video_player,
 					R.string.material3_video_player_summary, Preferences.KEY_NEW_VIDEO_PLAYER);
 		}
-		add(context, entries, Screen.EXPERIMENTAL, R.string.thread_toolbar_action,
+		add(context, entries, Screen.POST_LIST, R.string.thread_toolbar_action,
 				R.string.thread_toolbar_action__summary, Preferences.KEY_THREAD_TOOLBAR_ACTION);
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.compactDialogs());
+		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.attachmentGallery());
 		add(context, entries, Screen.THREAD_FAB, R.string.thread_fab_menu,
 				R.string.thread_fab_menu_summary, Preferences.KEY_THREAD_FAB_MENU);
 		add(context, entries, Screen.THREAD_FAB, R.string.thread_fab_custom_order, R.string.thread_fab_order_summary,

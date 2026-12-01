@@ -210,8 +210,8 @@ public class CaptchaForm implements View.OnClickListener, View.OnLongClickListen
 
 	public void showLoading() {
 		answerSaved = false;
-		inputView.setText(null);
 		switchToCaptchaView(CaptchaViewType.LOADING, null, false);
+		inputView.setText(null);
 	}
 
 	private void setInputEnabled(boolean enabled, boolean switchVisibility) {

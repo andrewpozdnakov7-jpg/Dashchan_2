@@ -556,6 +556,7 @@ void * playerVideoDecodeThread(void * data) {
 			lastOutputWidth, lastOutputHeight);
 	struct SwsContext * scaleContext = NULL;
 	PacketHolder * packetHolder = NULL;
+	uint64_t queuedSeekFrameGeneration = UINT64_MAX;
 	if (!frame || !extendScaleHolder(&scaleHolder, initialBufferSize, lastOutputWidth, lastOutputHeight,
 			bytesPerPixel, isYUV)) {
 		reportAllocationFailure(player, env, "software_decode_init", initialBufferSize);
@@ -647,6 +648,11 @@ void * playerVideoDecodeThread(void * data) {
 			}
 			pthread_mutex_unlock(&player->decode.video.frameMutex);
 			if (!ready) {
+				// The draw thread still owns completion if a seek frame was queued.
+				if (packetHolder->type == PACKET_HOLDER_END_OF_STREAM &&
+						queuedSeekFrameGeneration != packetHolder->generation) {
+					playerVideoCompleteSeekAtEof(player, env, packetHolder->generation);
+				}
 				break;
 			}
 
@@ -785,6 +791,7 @@ void * playerVideoDecodeThread(void * data) {
 				diagnosticsWorkEnd(player, DIAGNOSTICS_WORK_QUEUE_WAIT, queueStamp, 0);
 				if (bufferItem) {
 					if (decodedFramePosition >= 0 && player->sync.videoPositionNotSync) {
+						queuedSeekFrameGeneration = packetHolder->generation;
 						pausedSeekFrameQueued = playerVideoMarkPausedSeekFrameQueued(player);
 					}
 					DiagnosticsWorkStamp copyStamp = diagnosticsWorkBegin();

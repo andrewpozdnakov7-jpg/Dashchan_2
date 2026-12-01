@@ -15,13 +15,17 @@ public class PostingFlowContractTest {
 	}
 
 	private static String source(String className) throws Exception {
+		return sourceFile("src/com/mishiranu/dashchan/ui/posting/" + className + ".java");
+	}
+
+	private static String sourceFile(String relativePath) throws Exception {
 		Path root = Path.of(".").toAbsolutePath();
 		while (root != null) {
-			Path path = root.resolve("src/com/mishiranu/dashchan/ui/posting/" + className + ".java");
+			Path path = root.resolve(relativePath);
 			if (Files.isRegularFile(path)) return Files.readString(path, StandardCharsets.UTF_8);
 			root = root.getParent();
 		}
-		throw new AssertionError("Missing posting source: " + className);
+		throw new AssertionError("Missing posting source: " + relativePath);
 	}
 
 	private static String method(String name) throws Exception {
@@ -117,6 +121,14 @@ public class PostingFlowContractTest {
 				"if (!captchaRestoreSuccess)", "captchaController.refreshCaptcha(");
 		containsAll(method("saveDraftIfNeeded"), "draftController.saveDraft(sendCoordinator.isSendSuccess(), getChanName(), this::capturePostDraft, this::captureCaptchaDraft)");
 		containsAll(draft("saveDraft"), "if (!sendSuccess && !draftSaved)", "draftSaved = true", "store.storePost(post.get())", "store.storeCaptcha(chan, captcha.get())");
+	}
+
+	@Test public void captchaLoadingIsPublishedBeforeClearingTheInput() throws Exception {
+		String loading = method(sourceFile("src/com/mishiranu/dashchan/ui/CaptchaForm.java"), "showLoading");
+		String publishLoading = "switchToCaptchaView(CaptchaViewType.LOADING, null, false)";
+		String clearInput = "inputView.setText(null)";
+		containsAll(loading, publishLoading, clearInput);
+		assertTrue(loading.indexOf(publishLoading) < loading.indexOf(clearInput));
 	}
 
 	@Test public void destroyViewSavesBeforeReleasingViewOwnedState() throws Exception {
@@ -215,9 +227,11 @@ public class PostingFlowContractTest {
 
 	@Test public void sendCopiesCaptchaAndPersistsDraftBeforeServiceHandoff() throws Exception {
 		containsAll(method("collectPostingFormData"), "captchaController.snapshot(captchaForm.getInput())",
-				"new PostingFormData(subject, comment, name, email, password, optionSage, optionSpoiler, optionOriginalPoster, userIcon, sendAttachments, captcha)");
+				"new PostingFormData(subject, comment, name, email, password, optionSage, optionSpoiler, "
+						+ "optionOriginalPoster, userIcon, sendAttachments, captcha, collectNewsFields())");
 		containsAll(form("createRequest"), "new ChanPerformer.SendPostData(boardName, threadNumber, subject, comment, name, email, password",
-				"sage, spoiler, originalPoster, userIcon, captcha.type", "captcha.data.copy()", "captcha.needLoad, 15000, 45000");
+				"sage, spoiler, originalPoster, userIcon, captcha.type", "captcha.data.copy()", "captcha.needLoad, 15000, 45000",
+				"data.newsFields = newsFields");
 		containsAll(coordinator("send"), "form.createRequest(boardName, threadNumber)", "drafts.storeForSend(draft, chanName, captcha)",
 				"allowDialog = false", "form.createAttachmentHashes()", "form.allowFloodRetry()", "minimize()", "drafts.resetSavedGuard()");
 		containsAll(form("allowFloodRetry"), "captcha.state == ReadCaptchaTask.CaptchaState.PASS");

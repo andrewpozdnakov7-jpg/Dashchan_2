@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="aoba_mtcaptcha">MTCaptcha (website form)</string>
+	<string name="aoba_open_post_form">Open Aoba form</string>
+	<string name="aoba_copy_and_open_form">Copy text and open</string>
+	<string name="aoba_post_form_help">Complete MTCaptcha in Aoba’s form and tap Send. Add attachments there as well.</string>
+	<string name="aoba_post_form_copy_help">Paste the copied text into Aoba’s form, complete MTCaptcha, and tap Send. Your draft stays in Slooop.</string>
+	<string name="aoba_latin_captcha">Latin image CAPTCHA</string>
+	<string name="aoba_japanese_captcha">Katakana image CAPTCHA</string>
+	<string name="aoba_cyrillic_captcha">Cyrillic image CAPTCHA</string>
+	<string name="aoba_main_boards">Main</string>
+	<string name="aoba_service_boards">Service</string>
+	<string name="aoba_partner_boards">Partners</string>
+</resources>

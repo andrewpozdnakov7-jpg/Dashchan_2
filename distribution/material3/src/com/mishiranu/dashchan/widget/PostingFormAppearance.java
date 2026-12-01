@@ -982,6 +982,8 @@ public final class PostingFormAppearance {
 
 	public void setPrimaryChanged(Runnable callback) { primaryChanged = callback; }
 
+	public void setPrimaryActionLabel(int label) { primaryMotion.setActionLabel(label); }
+
 	public boolean needsCaptchaSolution() { return primaryState.mode() != PostingPrimaryState.Mode.SEND; }
 
 	private void updateCaptchaEntry() { updateCaptchaEntry(false); }
@@ -1248,7 +1250,7 @@ public final class PostingFormAppearance {
 
 	private boolean updateKeyboardViewport(boolean keyboardVisible) {
 		int overlap = 0;
-		if (keyboardVisible && body.getHeight() > 0 && Preferences.isLenovoTb320fcKeyboardFixEnabled()) {
+		if (keyboardVisible && body.getHeight() > 0) {
 			WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(body);
 			int imeBottom = insets != null && insets.isVisible(WindowInsetsCompat.Type.ime())
 					? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;

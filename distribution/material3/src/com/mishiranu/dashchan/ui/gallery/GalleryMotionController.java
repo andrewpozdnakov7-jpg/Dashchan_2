@@ -445,11 +445,19 @@ public final class GalleryMotionController {
 				(preview == null && hadImage)) { if (preview != null) preview.discard(); return; }
 		Reveal reveal = new Reveal(photo, preview); reveal.start();
 	}
+	static Reveal getActiveReveal(PhotoView photo) {
+		Object owner = photo != null ? photo.getTag(R.id.gallery_motion_owner) : null;
+		return owner instanceof Reveal ? (Reveal) owner : null;
+	}
 	static final class Reveal extends Drawable implements Runnable {
 		final PhotoView photo;
 		final Preview preview;
 		final float alpha;
 		final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+		private Object owner = this;
+		private Runnable updateHandoffAlpha;
+		private float scale = 1f, offsetX, offsetY;
+		private final RectF frameClip = new RectF();
 		ValueAnimator animator;
 		float progress;
 		boolean released;
@@ -460,24 +468,54 @@ public final class GalleryMotionController {
 			else photo.setAlpha(0f);
 			animator = ValueAnimator.ofFloat(0f, 1f); animator.setDuration(GalleryMotionSpec.REVEAL); animator.setInterpolator(InterfaceMotion.STANDARD);
 			animator.addUpdateListener(value -> {
-				if (!InterfaceMotion.isEnabled() || photo.getTag(R.id.gallery_motion_owner) != this) { run(); return; }
+				if (!InterfaceMotion.isEnabled() || photo.getTag(R.id.gallery_motion_owner) != owner) { run(); return; }
 				progress = (float) value.getAnimatedValue();
-				if (preview == null) photo.setAlpha(alpha * progress); else invalidateSelf();
+				if (preview != null) invalidateSelf();
+				else if (updateHandoffAlpha != null) updateHandoffAlpha.run();
+				else photo.setAlpha(alpha * progress);
 			});
 			animator.addListener(new AnimatorListenerAdapter() { @Override public void onAnimationEnd(Animator animation) { run(); } });
 			animator.start();
 		}
+		void handoff(Object nextOwner, Runnable updateAlpha) {
+			// The remaining reveal keeps its original clock. Only Back controls geometry now.
+			owner = nextOwner;
+			if (preview != null) photo.setGalleryPreview(owner, this);
+			else updateHandoffAlpha = updateAlpha;
+		}
+		float alphaFactor() { return preview == null && !released ? progress : 1f; }
+		void setFrame(RectF image, RectF frame, boolean crop) {
+			if (released || preview == null) return;
+			float x = frame.width() / image.width(), y = frame.height() / image.height();
+			scale = crop ? Math.max(x, y) : Math.min(x, y);
+			offsetX = frame.centerX() - image.centerX() * scale;
+			offsetY = frame.centerY() - image.centerY() * scale;
+			if (crop) frameClip.set(frame); else frameClip.setEmpty();
+		}
 		@Override public void draw(Canvas canvas) {
 			if (preview != null && !preview.bitmap.isRecycled()) {
-				paint.setAlpha(Math.round(255f * (1f - progress))); canvas.drawBitmap(preview.bitmap, null, getBounds(), paint);
+				paint.setAlpha(Math.round(255f * (1f - progress)));
+				if (owner == this) {
+					canvas.drawBitmap(preview.bitmap, null, getBounds(), paint);
+					return;
+				}
+				int saved = canvas.save();
+				try {
+					if (!frameClip.isEmpty()) canvas.clipRect(frameClip);
+					canvas.translate(offsetX, offsetY);
+					canvas.scale(scale, scale);
+					canvas.drawBitmap(preview.bitmap, null, getBounds(), paint);
+				} finally { canvas.restoreToCount(saved); }
 			}
 		}
 		@Override public void run() {
 			if (released) return; released = true;
 			if (animator != null) { animator.cancel(); animator = null; }
-			photo.clearGalleryPreview(this);
+			photo.clearGalleryPreview(owner);
 			if (photo.getTag(R.id.gallery_motion_owner) == this) { photo.setTag(R.id.gallery_motion_owner, null); photo.setAlpha(alpha); }
 			if (preview != null) preview.discard();
+			Runnable update = updateHandoffAlpha; updateHandoffAlpha = null;
+			if (update != null) update.run();
 		}
 		@Override public void setAlpha(int alpha) {}
 		@Override public void setColorFilter(ColorFilter filter) {}

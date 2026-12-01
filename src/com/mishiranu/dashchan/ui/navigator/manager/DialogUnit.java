@@ -10,6 +10,7 @@ import android.content.res.Configuration;
 import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.net.Uri;
+import android.text.InputFilter;
 import android.text.InputType;
 import android.util.Pair;
 import android.view.Gravity;
@@ -570,9 +571,8 @@ public class DialogUnit {
 			public ThreadDialogProvider create(UiManager uiManager, UiManager.ConfigurationSet configurationSet) {
 				String chanName = configurationSet.chanName;
 				Chan chan = Chan.get(chanName);
-				if (("apachan".equals(chanName) || "soyjak".equals(chanName)) && postItem.getThreadPosts(chan).isEmpty()
-						&& postItem.getThreadPostsCount() > 1 && previewPostItems == null
-						&& errorItem == null && readTask == null) {
+				if (postItem.getThreadPostsCount() > 1 && previewPostItems == null
+						&& errorItem == null && readTask == null && postItem.getThreadPosts(chan).isEmpty()) {
 					readTask = new ReadThreadPreviewTask(this, chan,
 							postItem.getBoardName(), postItem.getThreadNumber());
 					readTask.execute(ConcurrentUtils.PARALLEL_EXECUTOR);
@@ -1631,7 +1631,8 @@ public class DialogUnit {
 			boolean like) {
 		Chan chan = Chan.get(chanName);
 		ChanConfiguration.Voting voting = chan.configuration.safe().obtainVoting(postItem.getBoardName());
-		if (voting == null || postItem.hasSubmittedVote() && !voting.allowVoteChange
+		if (voting == null || voting.ratedPostsOnly && !postItem.isShowVotes()
+				|| postItem.hasSubmittedVote() && !voting.allowVoteChange
 				|| like && !voting.allowLike || !like && !voting.allowDislike) {
 			return;
 		}
@@ -1924,6 +1925,45 @@ public class DialogUnit {
 	public static class MultifunctionalViewModel extends
 			TaskViewModel.Proxy<SendMultifunctionalTask, SendMultifunctionalTask.Callback> {}
 
+	private static void showVoteCaptcha(FragmentManager fragmentManager, SendMultifunctionalTask.State state,
+			ChanPerformer.ReadCaptchaResult captcha, boolean rejected) {
+		new InstanceDialog(fragmentManager, null, provider -> {
+			MotionDialogBuilder builder = MotionDialogBuilder.standard(provider.getContext());
+			Context context = builder.getContext();
+			LinearLayout content = new LinearLayout(context);
+			content.setOrientation(LinearLayout.VERTICAL);
+			ImageView image = new ImageView(context);
+			image.setAdjustViewBounds(true);
+			image.setImageBitmap(captcha.image);
+			image.setContentDescription(context.getText(R.string.forum_image_captcha));
+			content.addView(image, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+			EditText answer = new SafePasteEditText(context);
+			answer.setId(android.R.id.edit);
+			answer.setSingleLine(true);
+			answer.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+			answer.setFilters(new InputFilter[] {new InputFilter.LengthFilter(50)});
+			answer.setHint(R.string.captcha);
+			content.addView(answer, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+			builder.setTitle(R.string.onechan_vote_captcha).setInputView(content)
+					.setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.send, null);
+			if (rejected) builder.setMessage(R.string.captcha_is_not_valid);
+			AlertDialog dialog = builder.create();
+			dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+				String input = answer.getText().toString().trim();
+				if (input.isEmpty()) {
+					answer.requestFocus();
+					return;
+				}
+				ChanPerformer.CaptchaData captchaAnswer = captcha.captchaData.copy();
+				captchaAnswer.put(ChanPerformer.CaptchaData.INPUT, input);
+				state.voteCaptchaAnswer = captchaAnswer;
+				provider.dismiss();
+				startMultifunctionalProcess(provider.getFragmentManager(), state, null, null, null);
+			}));
+			return dialog;
+		});
+	}
+
 	private static void startMultifunctionalProcess(FragmentManager fragmentManager,
 			SendMultifunctionalTask.State state, String type, String text, List<String> options) {
 		new InstanceDialog(fragmentManager, null, provider -> {
@@ -1954,6 +1994,12 @@ public class DialogUnit {
 							break;
 						}
 						case VOTE: {
+							if (state.voteCaptcha != null) {
+								ChanPerformer.ReadCaptchaResult captcha = state.voteCaptcha;
+								state.voteCaptcha = null;
+								showVoteCaptcha(provider.getFragmentManager(), state, captcha, state.voteCaptchaRejected);
+								break;
+							}
 							if (state.votePostItem != null) {
 								state.votePostItem.applyVote(state.vote, state.singleScoreVote);
 								UiManager.extract(provider).sendPostItemMessage(state.votePostItem,

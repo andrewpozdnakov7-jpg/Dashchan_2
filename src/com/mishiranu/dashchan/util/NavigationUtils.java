@@ -43,7 +43,7 @@ import java.util.HashSet;
 import java.util.List;
 
 public class NavigationUtils {
-	public enum BrowserType {AUTO, INTERNAL, EXTERNAL}
+	public enum BrowserType {AUTO, INTERNAL, EXTERNAL, APP_WEBVIEW}
 
 	public static void openSystemBrowser(Context context, Uri uri) {
 		Intent intent = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)
@@ -74,9 +74,10 @@ public class NavigationUtils {
 		}
 		boolean isWeb = Chan.getFallback().locator.isWebScheme(uri);
 		Intent intent;
-		boolean internalBrowser = isWeb && (browserType == BrowserType.INTERNAL || browserType == BrowserType.AUTO &&
+		boolean forceWebView = browserType == BrowserType.APP_WEBVIEW;
+		boolean internalBrowser = isWeb && (forceWebView || browserType == BrowserType.INTERNAL || browserType == BrowserType.AUTO &&
 				Preferences.isUseInternalBrowser());
-		if (internalBrowser && browserType != BrowserType.INTERNAL) {
+		if (internalBrowser && browserType == BrowserType.AUTO) {
 			ChanManager manager = ChanManager.getInstance();
 			PackageManager packageManager = context.getPackageManager();
 			HashSet<ComponentName> names = new HashSet<>();
@@ -100,7 +101,7 @@ public class NavigationUtils {
 		if (internalBrowser) {
 			if (Preferences.isUsePrivateBrowser()) {
 				intent = PrivateBrowserActivity.createIntent(context, uri);
-			} else if (openCustomTab(context, uri)) {
+			} else if (!forceWebView && openCustomTab(context, uri)) {
 				return;
 			} else {
 				// Keep an in-app fallback for devices without a Custom Tabs provider.

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="attachment_gallery">Собственная галерея вложений</string>
+	<string name="attachment_gallery_summary">При нажатии на скрепку показывать фото и видео в Слупе, начиная с самых новых.</string>
+	<string name="attachment_gallery_recent">Недавние</string>
+	<string name="attachment_gallery_albums">Альбомы</string>
+	<string name="attachment_gallery_files">Файлы</string>
+	<string name="attachment_gallery_attach">Прикрепить</string>
+	<string name="attachment_gallery_attach_count">Прикрепить (%1$d)</string>
+	<string name="attachment_gallery_allow">Разрешить доступ</string>
+	<string name="attachment_gallery_change_access">Изменить доступ</string>
+	<string name="attachment_gallery_system">Галерея Android</string>
+	<string name="attachment_gallery_access_hint">Разрешите доступ, чтобы увидеть здесь фото и видео.</string>
+	<string name="attachment_gallery_empty">Нет фото и видео для прикрепления</string>
+	<string name="attachment_gallery_unavailable">Не удалось загрузить фото и видео</string>
+	<string name="attachment_gallery_preview">Предпросмотр</string>
+	<string name="attachment_gallery_select">Выбрать</string>
+	<string name="attachment_gallery_deselect">Снять выбор</string>
+	<string name="attachment_gallery_select_named">Выбрать %1$s</string>
+	<string name="attachment_gallery_deselect_named">Снять выбор с %1$s</string>
+	<string name="attachment_gallery_video">Видео</string>
+	<string name="attachment_gallery_album_named">Альбомы: %1$s</string>
+	<string name="attachment_gallery_open_photo">Открыть фото: %1$s</string>
+	<string name="attachment_gallery_open_video">Открыть видео: %1$s</string>
+	<string name="attachment_gallery_position">Номер в выборе: %1$d</string>
+	<string name="attachment_gallery_video_off">Предпросмотр видео выключен</string>
+	<string name="attachment_gallery_preview_unavailable">Не удалось открыть предпросмотр</string>
+	<string name="attachment_gallery_format_unavailable">На этой доске такой формат не поддерживается</string>
+	<string name="attachment_gallery_all_media">Все медиа</string>
+	<string name="attachment_gallery_all_videos">Все видео</string>
+	<string name="attachment_gallery_expand">Развернуть галерею</string>
+	<string name="attachment_gallery_back">Назад</string>
+	<string name="attachment_gallery_fast_scroll">Прокрутка по месяцам</string>
+	<string name="attachment_gallery_already">Уже в черновике</string>
+	<string name="attachment_gallery_already_named">Уже в черновике: %1$s</string>
+</resources>

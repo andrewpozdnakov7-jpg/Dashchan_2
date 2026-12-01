@@ -79,6 +79,24 @@
 				android:maxLength="60"
 				android:singleLine="true" />
 
+			<com.mishiranu.dashchan.widget.SafePasteEditText
+				android:id="@+id/posting_news_link"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:hint="@string/onechan_link"
+				android:inputType="textUri"
+				android:singleLine="true"
+				android:visibility="gone" />
+
+			<AutoCompleteTextView
+				android:id="@+id/posting_news_category"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:hint="@string/onechan_category"
+				android:inputType="textCapSentences"
+				android:singleLine="true"
+				android:visibility="gone" />
+
 			<LinearLayout
 				android:id="@+id/comment_parent"
 				android:layout_width="match_parent"
@@ -111,6 +129,23 @@
 				android:textSize="12sp"
 				android:textColor="?android:attr/textColorSecondary"
 				android:gravity="end"
+				android:visibility="gone" />
+
+			<com.mishiranu.dashchan.widget.SafePasteEditText
+				android:id="@+id/posting_news_full_text"
+				android:layout_width="match_parent"
+				android:layout_height="wrap_content"
+				android:gravity="top"
+				android:hint="@string/onechan_full_text"
+				android:inputType="textLongMessage|textMultiLine|textCapSentences"
+				android:imeOptions="flagNoExtractUi"
+				android:visibility="gone" />
+
+			<CheckBox
+				android:id="@+id/posting_news_hidden"
+				android:layout_width="wrap_content"
+				android:layout_height="wrap_content"
+				android:text="@string/onechan_send_hidden"
 				android:visibility="gone" />
 
 			</LinearLayout>

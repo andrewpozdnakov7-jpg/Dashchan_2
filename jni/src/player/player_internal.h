@@ -359,6 +359,7 @@ int playerVideoCanPresent(Player * player);
 void playerVideoSetPausedSeekPending(Player * player, int pending);
 int playerVideoMarkPausedSeekFrameQueued(Player * player);
 void playerVideoCompletePausedSeekFrame(Player * player);
+void playerVideoCompleteSeekAtEof(Player * player, JNIEnv * env, uint64_t generation);
 void playerSetDiagnosticsAudioStage(Player * player, int stage);
 void playerSetDiagnosticsMediaCodecStage(Player * player, int stage, int64_t framePosition);
 Bridge * playerObtainBridge(Player * player, JNIEnv * env);

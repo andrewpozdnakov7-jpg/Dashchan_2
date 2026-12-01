@@ -355,4 +355,39 @@ public class StandardAppearanceTest {
 			} finally { dialog.dismiss(); }
 		});
 	}
+	@Test public void modalActionLabelsUseAvailableWidthAndStackWhenNecessary() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			for (boolean large : new boolean[]{false, true}) {
+				String label = large ? "Review all of the current settings before applying these changes" : "Просмотреть";
+				android.app.AlertDialog dialog = MotionDialogBuilder.standard(context(large ? 2f : 1f))
+						.setPositiveButton("OK", null).setNegativeButton("Отмена", null)
+						.setNeutralButton(label, null).create();
+				try {
+					dialog.create();
+					android.widget.Button neutral = dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL);
+					android.widget.Button positive = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+					LinearLayout bar = (LinearLayout) neutral.getParent();
+					boolean baselineAligned = bar.isBaselineAligned();
+					StandardAppearance.resolveDialog(dialog, true);
+					layout(bar, dialog.getWindow().getAttributes().width);
+					assertFalse(bar.isBaselineAligned());
+					if (large) {
+						assertEquals(LinearLayout.VERTICAL, bar.getOrientation());
+						assertTrue(positive.getBottom() <= neutral.getTop());
+					} else {
+						assertEquals(LinearLayout.HORIZONTAL, bar.getOrientation());
+						assertEquals(1, neutral.getLineCount());
+					}
+					for (View action : new View[]{neutral, positive}) {
+						assertTrue(action.getTop() >= bar.getPaddingTop());
+						assertTrue(action.getBottom() <= bar.getHeight() - bar.getPaddingBottom());
+					}
+					StandardAppearance.resolveDialog(dialog, false);
+					assertEquals(baselineAligned, bar.isBaselineAligned());
+				} finally {
+					dialog.dismiss();
+				}
+			}
+		});
+	}
 }

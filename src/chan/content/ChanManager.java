@@ -99,6 +99,8 @@ public class ChanManager {
 	private static final String BUILTIN_SOYJAK_NAME = "soyjak";
 	private static final String BUILTIN_AOBA_NAME = "aoba";
 	private static final String BUILTIN_ONECHAN_NAME = "onechan";
+	private static final String BUILTIN_ANCHORCHAN_NAME = "anchorchan";
+	private static final String BUILTIN_CHAN014_NAME = "chan014";
 	private static final String[] BUILTIN_REPLACED_PACKAGE_NAMES = {
 			"com.mishiranu.dashchan.chan.dvach", "io.dashchan2.chan.dvach",
 			"com.mishiranu.dashchan.chan.fourchan", "io.dashchan2.chan.fourchan",
@@ -530,6 +532,19 @@ public class ChanManager {
 		return new Extension(item.changeLoadError(result.error), result.chan);
 	}
 
+	private static Extension loadBuiltinForum(Fingerprints applicationFingerprints, String name,
+			String title, String classPrefix) {
+		MainApplication application = MainApplication.getInstance();
+		String prefix = "com.mishiranu.dashchan.chan." + name + "." + classPrefix;
+		ExtensionItem item = new ExtensionItem(ExtensionItem.Type.CHAN, name, title,
+				ExtensionItem.TrustState.TRUSTED, application.getPackageName(), BuildConfig.VERSION_NAME,
+				BuildConfig.VERSION_CODE, application.getApplicationInfo(), applicationFingerprints,
+				MAX_VERSION, true, R.drawable.ic_public, null, null, prefix + "Configuration", prefix + "Performer",
+				prefix + "Locator", prefix + "Markup", true);
+		LoadChanResult result = loadChan(item, application.getPackageManager());
+		return new Extension(item.changeLoadError(result.error), result.chan);
+	}
+
 	private ChanManager() {
 		String packageName = MainApplication.getInstance().getPackageName();
 		Chan.Provider fallbackChanProvider = new Chan.Provider(null);
@@ -598,6 +613,11 @@ public class ChanManager {
 			Extension builtInOnechan = loadBuiltinOnechan(applicationFingerprints);
 			extensions.add(builtInOnechan);
 			usedExtensionNames.add(builtInOnechan.item.name);
+			extensions.add(loadBuiltinForum(applicationFingerprints, BUILTIN_ANCHORCHAN_NAME,
+					"Anchorchan", "Anchorchan"));
+			usedExtensionNames.add(BUILTIN_ANCHORCHAN_NAME);
+			extensions.add(loadBuiltinForum(applicationFingerprints, BUILTIN_CHAN014_NAME, "014chan", "Chan014"));
+			usedExtensionNames.add(BUILTIN_CHAN014_NAME);
 			Collections.addAll(loadedPackageNames, BUILTIN_REPLACED_PACKAGE_NAMES);
 			for (String knownPackageName : BuildConfig.KNOWN_CHAN_EXTENSION_PACKAGES) {
 				loadKnownExtension(packageManager, knownPackageName, loadedPackageNames,

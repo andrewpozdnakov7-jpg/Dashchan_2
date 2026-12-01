@@ -206,6 +206,11 @@ public class GraphicsUtils {
 				// Bitmap reencoding would keep only the first frame of an animated image.
 				return false;
 			}
+			case IMAGE_HEIF:
+			case IMAGE_AVIF:
+			case IMAGE_TIFF:
+				// These formats are available for viewing; keep the original image encoding.
+				return false;
 			default: {
 				return fileHolder.isImage();
 			}

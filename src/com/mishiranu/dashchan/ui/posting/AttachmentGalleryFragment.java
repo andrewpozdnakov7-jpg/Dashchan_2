@@ -1,0 +1,1129 @@
+package com.mishiranu.dashchan.ui.posting;
+
+import android.app.Dialog;
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Parcelable;
+import android.text.TextUtils;
+import android.text.format.DateUtils;
+import android.util.LruCache;
+import android.util.Size;
+import android.view.ContextThemeWrapper;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.WindowMetrics;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.view.ViewTreeObserver;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import androidx.lifecycle.ViewModel;
+import androidx.lifecycle.ViewModelProvider;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.core.view.ViewCompat;
+import androidx.fragment.app.DialogFragment;
+import androidx.fragment.app.FragmentManager;
+import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
+import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.security.AppSecurity;
+import com.mishiranu.dashchan.content.model.FileHolder;
+import com.mishiranu.dashchan.ui.gallery.GalleryOverlay;
+import com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions;
+import com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract;
+import com.mishiranu.dashchan.util.InterfaceMotion;
+import com.mishiranu.dashchan.util.ViewUtils;
+import com.mishiranu.dashchan.widget.ClickableToast;
+import com.mishiranu.dashchan.widget.InterfaceAppearance;
+import com.mishiranu.dashchan.widget.ThemeEngine;
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Future;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** A local media picker whose result is committed to the reply form only on confirmation. */
+public final class AttachmentGalleryFragment extends DialogFragment {
+	static final String RESULT = "attachment.gallery.result";
+	static final String SELECTION = "selection";
+	static final String FILES = "files";
+	static final String SYSTEM_PHOTOS = "systemPhotos";
+	static final String OPEN_EXISTING = "openExisting";
+	private static final String EXISTING = "alreadyInDraft";
+	private static final String TAG = "attachment.gallery";
+	private static final String MIME_TYPES = "mimeTypes";
+	private static final String SLOTS = "slots";
+	private static final String ALBUM = "album";
+	private static final String GRID_STATE = "grid";
+
+	static void show(FragmentManager manager, int slots, Collection<String> mimeTypes, boolean spoiler, Bundle existing) {
+		if (manager.isStateSaved() || manager.findFragmentByTag(TAG) != null) return;
+		AttachmentGalleryFragment fragment = new AttachmentGalleryFragment();
+		Bundle args = new Bundle();
+		args.putInt(SLOTS, slots);
+		args.putBundle(EXISTING, existing);
+		args.putBoolean(PhotoEditorContract.SPOILER, spoiler);
+		args.putString(AttachmentGalleryStage.SESSION, UUID.randomUUID().toString());
+		args.putStringArrayList(MIME_TYPES, new ArrayList<>(mimeTypes));
+		fragment.setArguments(args);
+		fragment.showNow(manager, TAG);
+	}
+
+	static AttachmentGalleryFragment find(FragmentManager manager) {
+		var f = manager.findFragmentByTag(TAG);
+		return f instanceof AttachmentGalleryFragment picker ? picker : null;
+	}
+	void draftChanged(Bundle items) {
+		existing = items;
+		selected.removeAll(items.keySet());
+		if (adapter != null && !finishing) { adapter.notifyDataSetChanged(); updateSelection(); }
+	}
+	private final Handler main = new Handler(Looper.getMainLooper());
+	private final LinkedHashSet<String> selected = new LinkedHashSet<>();
+	private AttachmentGalleryAlbums albums;
+	private android.widget.PopupWindow albumPopup;
+	private FrameLayout chrome, grab, sheetView, attachActionLayer, viewport;
+	private LinearLayout messagePanel;
+	private AttachmentGalleryHeader header;
+	private int lastHostY = Integer.MIN_VALUE, lastChromeY = Integer.MIN_VALUE;
+	private boolean paddingPosted;
+	private BottomSheetBehavior<FrameLayout> behavior;
+	private GradientDrawable panelShape;
+	private final float[] radii = new float[8];
+	private final int[] screenXY = new int[2];
+	private final Rect windowBounds = new Rect();
+	private int insetTop, insetBottom, insetLeft, insetRight, radiusPx = -1;
+	private float slide;
+	private boolean compactPossible = true, wasExpanded, needsAccess;
+	private AttachmentGalleryScrubber scrubber;
+	private AttachmentGalleryFlight flight;
+	private boolean returning;
+	private Runnable removeBack;
+	private final LruCache<Uri, Bitmap> thumbnails = new LruCache<>(8 * 1024 * 1024) {
+		@Override protected int sizeOf(Uri uri, Bitmap bitmap) { return bitmap.getAllocationByteCount(); }
+	};
+	private final ActivityResultLauncher<String[]> requestAccess = registerForActivityResult(
+			new ActivityResultContracts.RequestMultiplePermissions(), result -> refreshLibrary());
+	private ExecutorService libraryExecutor, thumbnailExecutor;
+	private CancellationSignal query;
+	private List<String> mimeTypes;
+	private boolean images, videos;
+	private int slots;
+	private String album;
+	private Bundle existing;
+	private List<AttachmentGalleryMedia.Item> library = List.of();
+	private Parcelable gridState;
+	private RecyclerView grid;
+	private GridLayoutManager layout;
+	private MediaAdapter adapter;
+	private TextView status;
+	private View preparing;
+	private Button accessButton, systemButton, attachButton;
+	private String session;
+	private Bundle edits = new Bundle(), pendingEditor;
+	private SessionOwner owner;
+	private ExecutorService previewExecutor;
+	private Future<?> preparation;
+	private int previewGeneration;
+	private boolean finishing;
+	private final ActivityResultLauncher<Intent> editor = registerForActivityResult(
+			new ActivityResultContracts.StartActivityForResult(), result -> editorReturned(result.getResultCode(), result.getData()));
+
+	/** Rotation keeps the stage alive; only the final import can take ownership from the picker. */
+	public static final class SessionOwner extends ViewModel {
+		private Context app;
+		private String id;
+		private boolean transferred;
+		void bind(Context context, String session) {
+			if (id != null) return;
+			app = context.getApplicationContext();
+			id = session;
+			AttachmentGalleryStage.open(app, id);
+		}
+		@Override protected void onCleared() {
+			if (app != null && !transferred) AttachmentGalleryStage.close(app, id);
+		}
+	}
+	private ThemeEngine.Theme theme;
+
+	@Override public void onCreate(Bundle state) {
+		super.onCreate(state);
+		session = requireArguments().getString(AttachmentGalleryStage.SESSION);
+		if (!AttachmentGalleryStage.validId(session)) {
+			// Covers a picker restored across an app update from an older saved argument bundle.
+			session = UUID.randomUUID().toString();
+			requireArguments().putString(AttachmentGalleryStage.SESSION, session);
+		}
+		owner = new ViewModelProvider(this).get(SessionOwner.class);
+		owner.bind(requireContext(), session);
+		mimeTypes = requireArguments().getStringArrayList(MIME_TYPES);
+		slots = requireArguments().getInt(SLOTS);
+		existing = state != null && state.containsKey(EXISTING) ? state.getBundle(EXISTING) : requireArguments().getBundle(EXISTING);
+		if (existing == null) existing = new Bundle();
+		images = AttachmentGalleryMedia.supports(mimeTypes, "image");
+		videos = AttachmentGalleryMedia.supports(mimeTypes, "video");
+		if (state != null) {
+			album = state.getString(ALBUM);
+			wasExpanded = state.getBoolean("expanded");
+			if (state.getBundle(AttachmentGalleryStage.EDITS) != null) edits = state.getBundle(AttachmentGalleryStage.EDITS);
+			pendingEditor = state.getBundle("pendingEditor");
+			ArrayList<String> selection = state.getStringArrayList(SELECTION);
+			if (selection != null) selected.addAll(selection);
+			gridState = androidx.core.os.BundleCompat.getParcelable(state, GRID_STATE, Parcelable.class);
+		}
+	}
+
+	@NonNull @Override public Dialog onCreateDialog(Bundle state) {
+		Context context = requireContext();
+		theme = ThemeEngine.getTheme(context);
+		libraryExecutor = Executors.newSingleThreadExecutor();
+		previewExecutor = Executors.newSingleThreadExecutor();
+		thumbnailExecutor = Executors.newFixedThreadPool(2);
+		BottomSheetDialog dialog = new BottomSheetDialog(new ContextThemeWrapper(context,
+				R.style.Theme_Slooop_PhotoFileOptions), R.style.AttachmentGalleryDialogTheme) {
+			@Override public void cancel() {
+				// An outside tap or a programmatic dismissal must also work from the expanded state.
+				getBehavior().setHideable(true);
+				super.cancel();
+			}
+		};
+		AppSecurity.protectDialog(dialog);
+		if (dialog.getWindow() != null && dialog.getWindow().getDecorView() instanceof ViewGroup decor)
+			flight = new AttachmentGalleryFlight(decor);
+		getChildFragmentManager().registerFragmentLifecycleCallbacks(viewerCallbacks, false);
+		FrameLayout content = new FrameLayout(context);
+		chrome = content;
+		viewport = new FrameLayout(context); // Clips drawing AND input above the compact grip.
+		grid = new RecyclerView(context) {
+			@Override public void onDescendantInvalidated(@NonNull View child, @NonNull View target) {
+				super.onDescendantInvalidated(child, target);
+				if (header != null && header.getVisibility() == View.VISIBLE) header.invalidate();
+			}
+		};
+		grid.setItemAnimator(null);
+		grid.setClipToPadding(false);
+		grid.setPadding(0, dp(56), 0, dp(2)); // updated for the actual window once, not per drag frame
+		layout = new GridLayoutManager(context, 3);
+		grid.setLayoutManager(layout);
+		grid.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+			if (r - l == or - ol || layout == null) return;
+			int w = r - l - v.getPaddingLeft() - v.getPaddingRight();
+			int count = w < dp(258) ? 2 : w < dp(480) ? 3 : Math.max(4, w / dp(128));
+			if (count != layout.getSpanCount()) layout.setSpanCount(count);
+		});
+		adapter = new MediaAdapter();
+		grid.setAdapter(adapter);
+		viewport.addView(grid, new FrameLayout.LayoutParams(-1, -1));
+		content.addView(viewport, new FrameLayout.LayoutParams(-1, -1));
+
+		messagePanel = new LinearLayout(context);
+		messagePanel.setOrientation(LinearLayout.VERTICAL);
+		messagePanel.setGravity(Gravity.CENTER);
+		messagePanel.setPadding(dp(16), 0, dp(16), 0);
+		status = new TextView(context);
+		status.setGravity(Gravity.CENTER);
+		InterfaceAppearance.standardDescription(status);
+		messagePanel.addView(status, -1, -2);
+		accessButton = button(R.string.attachment_gallery_allow, false);
+		accessButton.setOnClickListener(v -> requestAccess.launch(AttachmentGalleryMedia.permissions(images, videos)));
+		messagePanel.addView(accessButton);
+		systemButton = button(R.string.attachment_gallery_system, false);
+		systemButton.setOnClickListener(v -> finishWith(SYSTEM_PHOTOS));
+		messagePanel.addView(systemButton);
+		content.addView(messagePanel, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+		setStatus(R.string.processing_data__ellipsis);
+
+		android.widget.ProgressBar spinner = new android.widget.ProgressBar(context);
+		spinner.setContentDescription(getString(R.string.processing_data__ellipsis));
+		spinner.setVisibility(View.GONE);
+		preparing = spinner;
+		content.addView(spinner, new FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER));
+
+		grab = new FrameLayout(context);
+		grab.setFocusable(true);
+		grab.setContentDescription(getString(R.string.attachment_gallery_expand));
+		grab.setOnClickListener(v -> {
+			if (!finishing) behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
+		});
+		View handle = new View(context);
+		handle.setBackground(rounded(theme.meta, 2));
+		handle.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+		grab.addView(handle, new FrameLayout.LayoutParams(dp(36), dp(4), Gravity.CENTER));
+		// The grip never steals the first thumbnail's tap or its numbered selection target.
+		content.addView(grab, new FrameLayout.LayoutParams(dp(84), dp(24), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+
+		header = new AttachmentGalleryHeader(context, theme, viewport, grid, this::backInSheet, this::showAlbums);
+		content.addView(header, new FrameLayout.LayoutParams(-1, dp(56), Gravity.TOP));
+		grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
+			@Override public void onScrolled(@NonNull RecyclerView v, int dx, int dy) {
+				if (header != null && header.getVisibility() == View.VISIBLE) header.invalidate();
+			}
+		});
+
+		scrubber = new AttachmentGalleryScrubber(content, grid, layout, theme,
+				p -> adapter != null && p < adapter.getItemCount() ? adapter.items.get(p).added() : 0);
+		attachButton = button(R.string.attachment_gallery_attach, true);
+		int accent = androidx.core.graphics.ColorUtils.compositeColors(theme.accent, theme.window);
+		attachButton.setTextColor(androidx.core.graphics.ColorUtils.calculateLuminance(accent) > .179 ? Color.BLACK : Color.WHITE);
+		attachButton.setPadding(dp(14), dp(4), dp(16), dp(4));
+		compoundIcon(attachButton, R.drawable.ic_attach_gallery_clip, 18, true);
+		surface(attachButton, accent);
+		attachButton.setOnClickListener(v -> finishWith(SELECTION));
+		attachButton.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+			if (b-t != ob-ot && chrome != null) paintSheet(slide);
+		});
+		ViewCompat.setOnApplyWindowInsetsListener(content, (v, insets) -> {
+			updateWindowGeometry();
+			updateAttachActionPosition();
+			paintSheet(slide);
+			return insets;
+		});
+		dialog.setContentView(content);
+		behavior = dialog.getBehavior();
+		behavior.setMaxWidth(dp(720)); behavior.setFitToContents(true); behavior.setSkipCollapsed(false);
+		dialog.setDismissWithAnimation(InterfaceMotion.isEnabled() && InterfaceMotion.duration(180) > 0);
+		dialog.setOnShowListener(v -> {
+			FrameLayout sheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+			if (sheet == null) return;
+			sheetView = sheet;
+			View host = (View) sheet.getParent();
+			sheet.setBackgroundColor(Color.TRANSPARENT);
+			panelShape = rounded(theme.window, 0); radiusPx = -1;
+			content.setBackground(panelShape); content.setClipToOutline(true);
+			ViewGroup.LayoutParams sz = sheet.getLayoutParams(); sz.height = -1; sheet.setLayoutParams(sz);
+			if (dialog.getWindow() != null && dialog.getWindow().getDecorView() instanceof ViewGroup decor) {
+				installAttachAction(decor, context);
+			}
+			behavior.addBottomSheetCallback(sheetObserver);
+			host.addOnLayoutChangeListener(hostSizeListener);
+			content.getViewTreeObserver().addOnPreDrawListener(positionObserver);
+			resizeSheet(host, true);
+			androidx.core.view.OneShotPreDrawListener.add(content, () -> {
+				updateAttachActionPosition();
+				paintSheet(slide);
+			});
+			content.addOnLayoutChangeListener((x,l,t,r,b,ol,ot,or,ob) -> {
+				updateAttachActionPosition();
+				paintSheet(slide);
+			});
+			if (android.os.Build.VERSION.SDK_INT >= 33) removeBack = registerSheetBack(dialog, this::backInSheet);
+			else dialog.getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+				@Override public void handleOnBackPressed() { backInSheet(); }
+			});
+			if (dialog.getWindow() != null && (!InterfaceMotion.isEnabled() || InterfaceMotion.duration(180) == 0))
+				dialog.getWindow().setWindowAnimations(0);
+			ViewCompat.requestApplyInsets(content);
+		});
+		if (dialog.getWindow() != null)
+			dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+		updateSelection();
+		return dialog;
+	}
+
+	// Some IMEs move the host without a layout or a BottomSheet slide callback.
+	private final ViewTreeObserver.OnPreDrawListener positionObserver = () -> {
+		if (chrome != null && sheetView != null && sheetView.getParent() instanceof View host) {
+			host.getLocationOnScreen(screenXY);
+			int hy = screenXY[1];
+			chrome.getLocationOnScreen(screenXY);
+			if (hy != lastHostY || screenXY[1] != lastChromeY) {
+				paintSheet(slide);
+				updateAttachActionPosition();
+			}
+		}
+		return true;
+	};
+
+	private final View.OnLayoutChangeListener hostSizeListener = (v,l,t,r,b,ol,ot,or,ob) -> {
+		if (r-l != or-ol || b-t != ob-ot) resizeSheet(v, false);
+	};
+
+	private final BottomSheetBehavior.BottomSheetCallback sheetObserver = new BottomSheetBehavior.BottomSheetCallback() {
+		@Override public void onSlide(@NonNull View v, float offset) { paintSheet(offset); }
+		@Override public void onStateChanged(@NonNull View v, int state) {
+			if (state == BottomSheetBehavior.STATE_EXPANDED || state == BottomSheetBehavior.STATE_COLLAPSED) {
+				wasExpanded = state == BottomSheetBehavior.STATE_EXPANDED;
+				// A drag beginning at full size must settle at the compact stop first.
+				if (behavior != null) behavior.setHideable(!compactPossible || !wasExpanded);
+				paintSheet(wasExpanded ? 1f : 0f);
+			} else if (state == BottomSheetBehavior.STATE_DRAGGING && albumPopup != null) albumPopup.dismiss();
+		}
+	};
+
+	private void resizeSheet(View host, boolean first) {
+		if (behavior == null || chrome == null) return;
+		int h = host.getHeight(), w = host.getWidth();
+		if (h <= 0 || w <= 0) { if (first) host.post(() -> { if (chrome != null && host.getHeight() > 0) resizeSheet(host, true); }); return; }
+		updateWindowGeometry();
+		boolean before = compactPossible;
+		compactPossible = h >= dp(400) && (h >= w || h >= dp(600));
+		behavior.setSkipCollapsed(!compactPossible);
+		if (!compactPossible || first) behavior.setHideable(!compactPossible || !wasExpanded);
+		behavior.setPeekHeight(compactPossible ? Math.round(h * .67f) : h, false);
+		if (first || before != compactPossible) {
+			behavior.setState(!compactPossible || wasExpanded ? BottomSheetBehavior.STATE_EXPANDED : BottomSheetBehavior.STATE_COLLAPSED);
+			paintSheet(!compactPossible || wasExpanded ? 1f : 0f);
+		} else paintSheet(slide);
+	}
+
+	private void updateWindowGeometry() {
+		Dialog dialog = getDialog();
+		if (dialog == null || dialog.getWindow() == null) return;
+		WindowMetrics metrics = dialog.getWindow().getWindowManager().getCurrentWindowMetrics();
+		windowBounds.set(metrics.getBounds());
+		var insets = metrics.getWindowInsets();
+		var bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+		insetTop = bars.top; insetLeft = bars.left; insetRight = bars.right;
+		int navigationBottom = insets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()
+				| android.view.WindowInsets.Type.displayCutout()).bottom;
+		insetBottom = Math.max(navigationBottom, insets.getInsets(android.view.WindowInsets.Type.mandatorySystemGestures()).bottom);
+	}
+
+	private void installAttachAction(ViewGroup decor, Context context) {
+		if (attachActionLayer != null) return;
+		// Keep the action outside the sheet's moving bounds and Material's status-bar padding.
+		attachActionLayer = new FrameLayout(context);
+		attachActionLayer.setVisibility(View.INVISIBLE);
+		FrameLayout.LayoutParams action = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+		action.setMarginStart(dp(12));
+		action.bottomMargin = dp(10);
+		attachActionLayer.addView(attachButton, action);
+		attachActionLayer.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> updateAttachActionPosition());
+		decor.addView(attachActionLayer, new ViewGroup.LayoutParams(-1, -1));
+	}
+
+	private void updateAttachActionPosition() {
+		FrameLayout layer = attachActionLayer;
+		if (layer == null || chrome == null || layer.getHeight() == 0 || chrome.getWidth() == 0
+				|| windowBounds.isEmpty()) return;
+		layer.getLocationOnScreen(screenXY);
+		int left = screenXY[0];
+		int right = left + layer.getWidth();
+		int bottom = screenXY[1] + layer.getHeight();
+		chrome.getLocationOnScreen(screenXY);
+		if (layer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL) {
+			int contentRight = screenXY[0] + chrome.getWidth() - chrome.getPaddingRight();
+			attachButton.setTranslationX(Math.min(0, contentRight - right));
+		} else {
+			int contentLeft = screenXY[0] + chrome.getPaddingLeft();
+			attachButton.setTranslationX(Math.max(0, contentLeft - left));
+		}
+		attachButton.setTranslationY(-Math.max(0, bottom - (windowBounds.bottom - insetBottom)));
+		paintAttachAction();
+	}
+
+	private void paintAttachAction() {
+		if (attachActionLayer == null || attachActionLayer.getHeight() == 0 || windowBounds.isEmpty()) return;
+		// Keep the position fixed while changing size and fade out only when dragging to dismiss.
+		float alpha = 1f + Math.max(-1f, Math.min(0f, slide));
+		attachActionLayer.setAlpha(alpha);
+		attachActionLayer.setVisibility(alpha > 0f ? View.VISIBLE : View.INVISIBLE);
+	}
+
+	private void paintSheet(float offset) {
+		slide = offset;
+		if (chrome == null || sheetView == null || sheetView.getParent() == null || windowBounds.isEmpty()) return;
+		float p = Math.max(0f, Math.min(1f, offset));
+		View host = (View) sheetView.getParent();
+		host.getLocationOnScreen(screenXY);
+		lastHostY = screenXY[1];
+		int safeTopEdge = Math.max(lastHostY, windowBounds.top + insetTop);
+		int hostBottom = lastHostY + host.getHeight();
+		int safeBottomEdge = Math.min(hostBottom, windowBounds.bottom - insetBottom);
+		chrome.getLocationOnScreen(screenXY);
+		lastChromeY = screenXY[1];
+		int safeTop = Math.max(0, safeTopEdge - lastChromeY); // only the actual overlap, in content coordinates
+		int contentBottom = lastChromeY + chrome.getHeight();
+		if (chrome.getWidth() > 0) {
+			int left = Math.max(0, windowBounds.left + insetLeft - screenXY[0]);
+			int right = Math.max(0, screenXY[0] + chrome.getWidth() - windowBounds.right + insetRight);
+			if (chrome.getPaddingLeft() != left || chrome.getPaddingRight() != right)
+				chrome.setPadding(left, 0, right, 0);
+		}
+		int coveredBottom = Math.max(0, contentBottom - safeBottomEdge);
+		int radius = Math.round(dp(20) * (1 - p));
+		if (panelShape != null && radius != radiusPx) {
+			radiusPx = radius;
+			for (int i = 0; i < 4; i++) radii[i] = radius;
+			panelShape.setCornerRadii(radii); chrome.invalidateOutline();
+		}
+		int full = header.rowHeight(host.getWidth(), host.getHeight());
+		ViewGroup.LayoutParams hp = header.getLayoutParams();
+		if (hp.height != full) { hp.height = full; header.setLayoutParams(hp); }
+		header.setTranslationY(safeTop);
+		// Hysteresis keeps a slow drag near the top from restarting the same fade.
+		boolean showHeader = p >= (header.targetShown() ? .76f : .86f);
+		header.present(showHeader);
+		grab.setTranslationY(safeTop); grab.setAlpha(1f - p);
+		grab.setVisibility(showHeader ? View.INVISIBLE : View.VISIBLE);
+
+		int band = Math.round(dp(24) * (1f - p));
+		int reveal = Math.round(full * p);
+		int head = safeTop + band + reveal;
+		viewport.setTranslationY(safeTop + band);
+		// Padding is scrollable; the compact band's viewport is not. The two moves
+		// cancel at the first row and never reposition the adapter during a gesture.
+		int gridOffset = head - full;
+		int bottom = grid.getPaddingBottom();
+		int actionSpace = selected.isEmpty() ? dp(2) : Math.max(dp(48), attachButton.getHeight()) + dp(18);
+		int state = behavior.getState();
+		if (state == BottomSheetBehavior.STATE_COLLAPSED || state == BottomSheetBehavior.STATE_EXPANDED) {
+			int gridCoveredBottom = Math.max(0, contentBottom + gridOffset - safeBottomEdge);
+			int maxPadding = Math.max(0, grid.getHeight() - full - dp(48));
+			bottom = Math.min(gridCoveredBottom + actionSpace, maxPadding);
+		}
+		setGridPadding(full, bottom);
+		grid.setTranslationY(reveal - grid.getPaddingTop());
+		if (header.getVisibility() == View.VISIBLE) header.invalidate();
+
+		paintAttachAction();
+		messagePanel.setTranslationY((safeTop - coveredBottom) / 2f);
+		preparing.setTranslationY((safeTop - coveredBottom) / 2f);
+		int foot = hostBottom - safeBottomEdge + actionSpace;
+		scrubber.geometry(p > .98f, head + dp(16), foot + dp(6));
+	}
+
+	private final Runnable retryPadding = () -> {
+		paddingPosted = false;
+		if (grid != null) paintSheet(slide);
+	};
+
+	private void setGridPadding(int top, int bottom) {
+		if (grid.getPaddingBottom() == bottom && grid.getPaddingTop() == top) return;
+		if (grid.isComputingLayout()) {
+			if (!paddingPosted) { paddingPosted = true; grid.postOnAnimation(retryPadding); }
+			return;
+		}
+		int oldTop = grid.getPaddingTop();
+		boolean preserveAnchor = gridState == null && !grid.hasPendingAdapterUpdates();
+		int position = preserveAnchor ? layout.findFirstVisibleItemPosition() : RecyclerView.NO_POSITION;
+		View anchor = position != RecyclerView.NO_POSITION ? layout.findViewByPosition(position) : null;
+		int offset = anchor != null ? layout.getDecoratedTop(anchor) - oldTop : 0;
+		grid.setPadding(0, top, 0, bottom);
+		if (anchor != null) layout.scrollToPositionWithOffset(position, offset);
+	}
+
+	private void surface(View v, int color) {
+		int ink = androidx.core.graphics.ColorUtils.calculateLuminance(color) > .179 ? Color.BLACK : Color.WHITE;
+		v.setBackgroundTintList(null);
+		v.setBackground(new android.graphics.drawable.RippleDrawable(
+				android.content.res.ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(ink, 44)), rounded(color, 28), null));
+		v.setStateListAnimator(null); v.setElevation(dp(2));
+	}
+
+	@androidx.annotation.RequiresApi(33)
+	private static Runnable registerSheetBack(Dialog dialog, Runnable back) {
+		var dispatcher = dialog.getOnBackInvokedDispatcher();
+		android.window.OnBackInvokedCallback callback = back::run;
+		dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback);
+		return () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+	}
+
+	private void backInSheet() {
+		if (finishing) return;
+		if (albumPopup != null && albumPopup.isShowing()) { albumPopup.dismiss(); return; }
+		Dialog dialog = getDialog();
+		if (dialog == null) return;
+		finishing = true;
+		cancelPreparation();
+		if (flight != null) flight.clear();
+		dialog.cancel();
+	}
+
+	@Override public void onResume() {
+		super.onResume();
+		refreshLibrary();
+	}
+
+	@Override public void onSaveInstanceState(@NonNull Bundle state) {
+		super.onSaveInstanceState(state);
+		state.putBundle(EXISTING, existing);
+		state.putString(ALBUM, album);
+		state.putBoolean("expanded", wasExpanded);
+		state.putBundle(AttachmentGalleryStage.EDITS, new Bundle(edits));
+		state.putBundle("pendingEditor", pendingEditor);
+		state.putStringArrayList(SELECTION, new ArrayList<>(selected));
+		state.putParcelable(GRID_STATE, gridState != null ? gridState : layout != null ? layout.onSaveInstanceState() : null);
+	}
+
+	@Override public void onStop() {
+		cancelPreparation();
+		if (flight != null && flight.leaving()) flight.clear();
+		super.onStop();
+	}
+
+	@Override public void onDestroyView() {
+		cancelPreparation();
+		getChildFragmentManager().unregisterFragmentLifecycleCallbacks(viewerCallbacks);
+		if (removeBack != null) { removeBack.run(); removeBack = null; }
+		if (albumPopup != null) { albumPopup.dismiss(); albumPopup = null; }
+		if (sheetView != null && sheetView.getParent() instanceof View host) host.removeOnLayoutChangeListener(hostSizeListener);
+		if (behavior != null) behavior.removeBottomSheetCallback(sheetObserver);
+		if (scrubber != null) scrubber.dispose();
+		if (flight != null) flight.clear();
+		if (attachActionLayer != null && attachActionLayer.getParent() instanceof ViewGroup parent) {
+			parent.removeView(attachActionLayer);
+		}
+		attachActionLayer = null;
+		if (chrome != null && chrome.getViewTreeObserver().isAlive())
+			chrome.getViewTreeObserver().removeOnPreDrawListener(positionObserver);
+		if (grid != null) grid.removeCallbacks(retryPadding);
+		if (header != null) header.dispose();
+		paddingPosted = false; viewport = null;
+		lastHostY = lastChromeY = Integer.MIN_VALUE;
+		flight = null; returning = false; behavior = null; scrubber = null; chrome = null; sheetView = null; panelShape = null;
+		grab = null; header = null; messagePanel = null; status = null; attachButton = null;
+		accessButton = null; systemButton = null;
+		if (previewExecutor != null) previewExecutor.shutdownNow();
+		previewExecutor = null;
+		preparing = null;
+		if (query != null) query.cancel();
+		query = null;
+		if (grid != null) grid.setAdapter(null);
+		grid = null;
+		layout = null;
+		adapter = null;
+		if (libraryExecutor != null) libraryExecutor.shutdownNow();
+		if (thumbnailExecutor != null) thumbnailExecutor.shutdownNow();
+		libraryExecutor = thumbnailExecutor = null;
+		thumbnails.evictAll();
+		super.onDestroyView();
+	}
+
+	private void refreshLibrary() {
+		if (finishing || grid == null || libraryExecutor == null) return;
+		cancelPreparation();
+		Context context = requireContext().getApplicationContext();
+		boolean partial = AttachmentGalleryMedia.hasPartialAccess(context);
+		boolean canReadImages = images && AttachmentGalleryMedia.hasFullAccess(context, false);
+		boolean canReadVideos = videos && AttachmentGalleryMedia.hasFullAccess(context, true);
+		needsAccess = images && !canReadImages || videos && !canReadVideos;
+		boolean canBrowse = partial || canReadImages || canReadVideos;
+		accessButton.setText(canBrowse ? R.string.attachment_gallery_change_access : R.string.attachment_gallery_allow);
+		if (albumPopup != null) { albumPopup.dismiss(); albumPopup = null; }
+		if (query != null) query.cancel();
+		query = null;
+		if (needsAccess) thumbnails.evictAll();
+		if (needsAccess || !canBrowse) {
+			// The visible set may have shrunk while we were away.
+			if (gridState == null && adapter.getItemCount() > 0) gridState = layout.onSaveInstanceState();
+			if (flight != null) flight.clear();
+			library = List.of();
+			albums = null;
+			adapter.replace(List.of());
+		}
+		header.setAvailable(false);
+		attachButton.setEnabled(false);
+		if (!canBrowse) {
+			updateLibrary(List.of(), new AttachmentGalleryAlbums(context, List.of()), R.string.attachment_gallery_access_hint);
+			return;
+		}
+		CancellationSignal signal = new CancellationSignal();
+		query = signal;
+		setStatus(adapter.getItemCount() == 0 ? R.string.processing_data__ellipsis : 0);
+		libraryExecutor.execute(() -> {
+			List<AttachmentGalleryMedia.Item> items;
+			int message;
+			try {
+				items = AttachmentGalleryMedia.read(context, mimeTypes, canReadImages || partial && images,
+						canReadVideos || partial && videos, signal);
+				message = R.string.attachment_gallery_empty;
+			} catch (RuntimeException e) {
+				if (signal.isCanceled()) return;
+				items = List.of();
+				message = R.string.attachment_gallery_unavailable;
+			}
+			List<AttachmentGalleryMedia.Item> result = items;
+			int resultMessage = message;
+			AttachmentGalleryAlbums indexed = new AttachmentGalleryAlbums(context, result);
+			main.post(() -> {
+				if (grid != null && query == signal && !signal.isCanceled()) updateLibrary(result, indexed, resultMessage);
+			});
+		});
+	}
+
+	private void updateLibrary(List<AttachmentGalleryMedia.Item> items, AttachmentGalleryAlbums indexed, int emptyMessage) {
+		query = null;
+		if (emptyMessage == R.string.attachment_gallery_unavailable) {
+			// A failed query is not proof that the selected files were removed.
+			library = List.of(); albums = null; adapter.replace(List.of());
+			header.setAlbum(getString(R.string.gallery), false);
+			setStatus(emptyMessage);
+			attachButton.setVisibility(View.GONE);
+			attachButton.setEnabled(false);
+			return;
+		}
+		library = items;
+		albums = indexed;
+		HashSet<String> available = new HashSet<>();
+		for (AttachmentGalleryMedia.Item item : items) {
+			available.add(item.uri().toString());
+		}
+		selected.retainAll(available);
+		selected.removeAll(existing.keySet());
+		for (String key : new HashSet<>(edits.keySet())) if (!available.contains(key)) edits.remove(key);
+		if (album != null && albums.get(album) == null) {
+			// Old saved states used an unprefixed MediaStore bucket ID.
+			album = albums.get("bucket:" + album) != null ? "bucket:" + album : null;
+		}
+		renderAlbum(emptyMessage);
+		if (gridState != null && adapter.getItemCount() > 0) {
+			layout.onRestoreInstanceState(gridState);
+			gridState = null;
+		}
+		updateSelection();
+	}
+
+	private void renderAlbum(int emptyMessage) {
+		var current = albums != null ? albums.get(album) : null;
+		String label = album == null || current == null ? getString(R.string.gallery) : current.label();
+		header.setAlbum(label, albums != null && !albums.isEmpty());
+		List<AttachmentGalleryMedia.Item> shown = AttachmentGalleryAlbums.filter(library, album);
+		adapter.replace(shown);
+		setStatus(shown.isEmpty() ? emptyMessage : 0);
+	}
+
+	private void setStatus(int message) {
+		messagePanel.setVisibility(message == 0 ? View.GONE : View.VISIBLE);
+		if (message != 0) status.setText(message);
+		boolean fallback = message != 0 && message != R.string.processing_data__ellipsis;
+		accessButton.setVisibility(needsAccess && fallback ? View.VISIBLE : View.GONE);
+		systemButton.setVisibility(fallback ? View.VISIBLE : View.GONE);
+	}
+
+	private void showAlbums() {
+		if (finishing || header == null || !header.targetShown() || albums == null || albums.isEmpty()
+				|| (albumPopup != null && albumPopup.isShowing())) return;
+		albumPopup = albums.popup(header.albumAnchor(), album, theme,
+				(image, uri) -> loadThumbnail(image, uri, dp(72), false), AttachmentGalleryFragment::cancelThumbnail,
+				id -> {
+					cancelPreparation();
+					album = id; gridState = null;
+					renderAlbum(R.string.attachment_gallery_empty);
+					layout.scrollToPositionWithOffset(0, 0);
+				}, needsAccess ? () -> requestAccess.launch(AttachmentGalleryMedia.permissions(images, videos)) : null);
+	}
+
+	private void toggle(AttachmentGalleryMedia.Item item) {
+		if (finishing) return;
+		cancelPreparation();
+		String key = item.uri().toString();
+		if (existing.containsKey(key)) return;
+		if (!selected.remove(key)) {
+			if (selected.size() >= slots) { ClickableToast.show(R.string.files_limit_reached); return; }
+			selected.add(key);
+		}
+		adapter.notifyItemRangeChanged(0, adapter.getItemCount(), SELECTION);
+		updateSelection();
+	}
+
+	private void updateSelection() {
+		if (grid == null || attachButton == null) return;
+		boolean appear = !selected.isEmpty() && attachButton.getVisibility() != View.VISIBLE && attachButton.isAttachedToWindow();
+		attachButton.setVisibility(selected.isEmpty() ? View.GONE : View.VISIBLE);
+		if (selected.isEmpty()) { attachButton.animate().cancel(); attachButton.setAlpha(1f); }
+		else if (appear && InterfaceMotion.isEnabled() && InterfaceMotion.duration(150) > 0) {
+			attachButton.setAlpha(0f); attachButton.animate().alpha(1f).setDuration(InterfaceMotion.duration(150)).start();
+		}
+		attachButton.setText(selected.isEmpty() ? getString(R.string.attachment_gallery_attach)
+				: getString(R.string.attachment_gallery_attach_count, selected.size()));
+		attachButton.setEnabled(!selected.isEmpty() && query == null);
+		paintSheet(slide);
+	}
+
+	private void finishWith(String action) {
+		FragmentManager manager = getParentFragmentManager();
+		if (finishing || manager.isStateSaved()) return;
+		Bundle result = new Bundle();
+		if (SELECTION.equals(action)) {
+			if (query != null || selected.isEmpty() || selected.size() > slots) return;
+			result.putStringArrayList(SELECTION, new ArrayList<>(selected));
+			Bundle used = new Bundle();
+			for (String key : selected) if (edits.containsKey(key)) used.putBundle(key, edits.getBundle(key));
+			if (!used.isEmpty()) {
+				result.putString(AttachmentGalleryStage.SESSION, session);
+				result.putBundle(AttachmentGalleryStage.EDITS, used);
+				owner.transferred = true;
+			}
+		} else {
+			result.putBoolean(action, true);
+		}
+		finishing = true;
+		cancelPreparation();
+		manager.setFragmentResult(RESULT, result);
+		dismiss();
+	}
+
+	private void cancelPreparation() {
+		previewGeneration++;
+		if (preparation != null) preparation.cancel(true);
+		preparation = null;
+		if (preparing != null) preparing.setVisibility(View.GONE);
+	}
+
+	private final FragmentManager.FragmentLifecycleCallbacks viewerCallbacks = new FragmentManager.FragmentLifecycleCallbacks() {
+		@Override public void onFragmentDetached(@NonNull FragmentManager fm, @NonNull androidx.fragment.app.Fragment f) {
+			if (f instanceof GalleryOverlay) returnToGrid();
+		}
+	};
+
+	private ImageView visibleTile(String key) {
+		if (grid == null || key == null) return null;
+		for (int i = 0; i < grid.getChildCount(); i++)
+			if (grid.getChildViewHolder(grid.getChildAt(i)) instanceof MediaTile tile && key.equals(tile.boundKey)) return tile.image;
+		return null;
+	}
+	private void returnToGrid() {
+		if (flight == null || !flight.active() || returning) return;
+		returning = true;
+		chrome.postOnAnimation(() -> resumeFlight(0));
+	}
+	private void resumeFlight(int tries) {
+		if (flight == null || !flight.active() || !isAdded() || chrome == null) { returning = false; return; }
+		ImageView tile = visibleTile(flight.key());
+		if ((tile == null || grid.isLayoutRequested() || !(tile.getDrawable() instanceof android.graphics.drawable.BitmapDrawable))
+				&& tries < 12 && chrome.isAttachedToWindow()) {
+			chrome.postOnAnimation(() -> resumeFlight(tries + 1)); return;
+		}
+		returning = false; flight.back(tile);
+	}
+
+	private void showPreview(AttachmentGalleryMedia.Item item) {
+		final String tag = GalleryOverlay.class.getName();
+		if (finishing || !isResumed() || (flight != null && flight.active()) || pendingEditor != null || preparation != null || previewExecutor == null ||
+				getChildFragmentManager().isStateSaved() || getChildFragmentManager().findFragmentByTag(tag) != null) return;
+		if (item.video() && !PostingAttachmentsController.videoPreviewAllowed(true)) {
+			ClickableToast.show(R.string.attachment_gallery_video_off);
+			return;
+		}
+		final String key = item.uri().toString();
+		Bundle info = existing.getBundle(key);
+		if (info != null) {
+			Bundle r = new Bundle(); r.putString(OPEN_EXISTING, info.getString("id"));
+			getParentFragmentManager().setFragmentResult(RESULT, r); return;
+		}
+		final Bundle edit = edits.getBundle(key);
+
+		final Context app = requireContext().getApplicationContext();
+		final int generation = ++previewGeneration;
+		main.postDelayed(() -> {
+			if (generation == previewGeneration && preparation != null && preparing != null) preparing.setVisibility(View.VISIBLE);
+		}, 250);
+		preparation = previewExecutor.submit(() -> {
+			AttachmentGalleryPreview.Source prepared;
+			try {
+				prepared = AttachmentGalleryPreview.prepare(app, session, item, edit);
+			} catch (IOException | RuntimeException e) { prepared = null; }
+			final AttachmentGalleryPreview.Source source = prepared;
+			main.post(() -> {
+				if (generation != previewGeneration) return;
+				preparation = null;
+				if (preparing != null) preparing.setVisibility(View.GONE);
+				if (finishing || !isResumed() || grid == null || getChildFragmentManager().isStateSaved()) return;
+				if (source == null) { ClickableToast.show(R.string.attachment_gallery_preview_unavailable); return; }
+				Runnable launch = () -> {
+					if (!isAdded() || !isResumed() || grid == null || finishing || getChildFragmentManager().isStateSaved()) {
+						if (flight != null) flight.clear(); return;
+					}
+					if (source.options() == null) {
+						try {
+							if (getChildFragmentManager().findFragmentByTag(tag) == null)
+								new GalleryOverlay(Uri.fromFile(source.file()), source.name()).showNow(getChildFragmentManager(), tag);
+							else if (flight != null) flight.clear();
+						} catch (IllegalStateException e) {
+							if (flight != null) flight.clear(); ClickableToast.show(R.string.attachment_gallery_preview_unavailable);
+						}
+						return;
+					}
+					String request = UUID.randomUUID().toString();
+					// The editor requires a non-negative index. In this detached session 0 is never a posting-row index.
+					Intent intent = PhotoEditorContract.input(ImageEditorActivity.createIntent(requireContext(),
+							source.hash(), source.name(), 0), source.options(), key, request,
+							requireArguments().getBoolean(PhotoEditorContract.SPOILER), source.metadata());
+					intent.putExtra(AttachmentGalleryStage.SESSION, session);
+					pendingEditor = new Bundle();
+					pendingEditor.putString("uri", key);
+					pendingEditor.putString("request", request);
+					pendingEditor.putString("hash", source.hash());
+					pendingEditor.putString("name", source.name());
+					pendingEditor.putString("mime", source.mime());
+					try {
+						boolean fromTile = AttachmentEditorMotion.prepare(requireActivity(), intent, visibleTile(key), theme.card);
+						if (fromTile && intent.getComponent() != null
+								&& ExperimentalImageEditorActivity.class.getName().equals(intent.getComponent().getClassName())) {
+							intent.setClass(requireContext(), GalleryPhotoEditorActivity.class);
+						}
+						if (fromTile || !InterfaceMotion.isEnabled() || InterfaceMotion.duration(180) == 0)
+							editor.launch(intent, androidx.core.app.ActivityOptionsCompat.makeCustomAnimation(requireContext(), 0, 0));
+						else editor.launch(intent);
+					} catch (RuntimeException e) {
+						AttachmentEditorMotion.forget(intent);
+						pendingEditor = null;
+						ClickableToast.show(R.string.attachment_gallery_preview_unavailable);
+					}
+				};
+				if (source.options() == null && flight != null) {
+					flight.open(key, visibleTile(key), source.width(), source.height(), launch);
+				}
+				else launch.run();
+			});
+		});
+	}
+
+	private void editorReturned(int code, Intent data) {
+		returnToGrid();
+		Bundle pending = pendingEditor;
+		pendingEditor = null;
+		if (code != Activity.RESULT_OK || data == null || pending == null || finishing) return;
+		String key = pending.getString("uri");
+		String hash = data.getStringExtra(ImageEditorActivity.EXTRA_RESULT_HASH);
+		String name = data.getStringExtra(ImageEditorActivity.EXTRA_RESULT_NAME);
+		PhotoAttachmentOptions options = PhotoEditorContract.read(data);
+		boolean encoded = data.getBooleanExtra(PhotoEditorContract.ENCODED, false);
+		if (key == null || TextUtils.isEmpty(name) || options == null ||
+				!AttachmentResultGuard.matches(data.getStringExtra(ImageEditorActivity.EXTRA_RESULT_SOURCE_HASH),
+						data.getStringExtra(ImageEditorActivity.EXTRA_RESULT_SOURCE_NAME), data.getStringExtra(PhotoEditorContract.ID),
+						data.getStringExtra(PhotoEditorContract.REQUEST), pending.getString("hash"), pending.getString("name"),
+						key, pending.getString("request")) || AttachmentGalleryStage.file(requireContext(), session, hash) == null ||
+				(encoded ? !options.isApplied(hash) : !hash.equals(pending.getString("hash")) || !name.equals(pending.getString("name")))) {
+			ClickableToast.show(R.string.image_editor_attachment_changed);
+			return;
+		}
+		String mime = encoded ? (options.png ? "image/png" : "image/jpeg") : pending.getString("mime");
+		if (!AttachmentGalleryMedia.allows(mimeTypes, mime, false)) {
+			ClickableToast.show(R.string.attachment_gallery_format_unavailable);
+			return;
+		}
+		edits.putBundle(key, AttachmentGalleryStage.edit(hash, name, mime, data));
+		// Editing is independent of selection; only the numbered ring changes membership.
+		if (adapter != null) adapter.refreshItem(key);
+		updateSelection();
+	}
+
+	private void compoundIcon(TextView view, int resource, int size, boolean start) {
+		android.graphics.drawable.Drawable icon = requireContext().getDrawable(resource).mutate();
+		icon.setBounds(0, 0, dp(size), dp(size));
+		icon.setTintList(view.getTextColors());
+		view.setCompoundDrawablePadding(dp(6));
+		view.setCompoundDrawablesRelative(start ? icon : null, null, start ? null : icon, null);
+	}
+
+	private void loadThumbnail(ImageView image, Uri uri, int size, boolean cache) {
+		cancelThumbnail(image);
+		Bitmap existing = cache ? thumbnails.get(uri) : null;
+		if (existing != null) {
+			image.setImageTintList(null);
+			image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+			image.setImageBitmap(existing);
+			return;
+		}
+		if (thumbnailExecutor == null) return;
+		Context context = image.getContext().getApplicationContext();
+		CancellationSignal signal = new CancellationSignal();
+		image.setTag(signal);
+		thumbnailExecutor.execute(() -> {
+			if (signal.isCanceled()) return;
+			try {
+				Bitmap bitmap;
+				if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
+					bitmap = FileHolder.obtain(new File(uri.getPath())).readImageBitmap(size, true, false);
+				} else bitmap = context.getContentResolver().loadThumbnail(uri, new Size(size, size), signal);
+				if (bitmap == null || signal.isCanceled()) return;
+				main.post(() -> {
+					if (thumbnailExecutor == null || signal.isCanceled() || image.getTag() != signal) return;
+					if (cache) {
+						thumbnails.put(uri, bitmap);
+						image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+					}
+					image.setImageTintList(null);
+					image.setImageBitmap(bitmap);
+				});
+			} catch (IOException | RuntimeException ignored) {
+				// Unsupported or removed media keeps its placeholder.
+			}
+		});
+	}
+
+	private static void cancelThumbnail(ImageView image) {
+		if (image.getTag() instanceof CancellationSignal) ((CancellationSignal) image.getTag()).cancel();
+		image.setTag(null);
+	}
+
+	private final class MediaAdapter extends RecyclerView.Adapter<MediaTile> {
+		private List<AttachmentGalleryMedia.Item> items = List.of();
+
+		void replace(List<AttachmentGalleryMedia.Item> items) {
+			if (this.items.equals(items)) return;
+			this.items = items;
+			notifyDataSetChanged();
+		}
+		void refreshItem(String key) {
+			for (int i = 0; i < items.size(); i++) {
+				if (key.equals(items.get(i).uri().toString())) {
+					notifyItemChanged(i);
+					break;
+				}
+			}
+		}
+		@NonNull @Override public MediaTile onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+			return new MediaTile(parent.getContext());
+		}
+		@Override public void onBindViewHolder(@NonNull MediaTile tile, int position) { tile.bind(items.get(position)); }
+		@Override public void onBindViewHolder(@NonNull MediaTile tile, int position, @NonNull List<Object> payloads) {
+			if (payloads.isEmpty()) onBindViewHolder(tile, position);
+			else tile.updateSelection(items.get(position));
+		}
+		@Override public void onViewRecycled(@NonNull MediaTile tile) { cancelThumbnail(tile.image); }
+		@Override public int getItemCount() { return items.size(); }
+	}
+
+	private final class MediaTile extends RecyclerView.ViewHolder {
+		private final ImageView image;
+		private String boundKey;
+		private final FrameLayout checkTarget;
+		private final TextView check, duration;
+
+		MediaTile(Context context) {
+			super(new FrameLayout(context) {
+				@Override protected void onMeasure(int width, int height) {
+					super.onMeasure(width, MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(width), MeasureSpec.EXACTLY));
+				}
+			});
+			FrameLayout root = (FrameLayout) itemView;
+			root.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
+			root.setPadding(dp(1), dp(1), dp(1), dp(1));
+			image = new ImageView(context);
+			image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+			image.setBackground(rounded(theme.card, 2));
+			image.setClipToOutline(true);
+			image.setFocusable(true);
+			root.addView(image, new FrameLayout.LayoutParams(-1, -1));
+			duration = new TextView(context);
+			duration.setTextColor(Color.WHITE);
+			ViewUtils.setTextSizeScaled(duration, 11);
+			compoundIcon(duration, R.drawable.ic_play_arrow, 12, true);
+			duration.setCompoundDrawablePadding(dp(2));
+			duration.setPadding(dp(4), dp(2), dp(4), dp(2));
+			duration.setBackground(rounded(0xb0000000, 4));
+			duration.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+			FrameLayout.LayoutParams time = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
+			time.setMargins(dp(4), 0, dp(4), dp(4));
+			root.addView(duration, time);
+			checkTarget = new FrameLayout(context);
+			checkTarget.setFocusable(true);
+			check = new TextView(context);
+			check.setGravity(Gravity.CENTER);
+			ViewUtils.setTextSizeScaled(check, 12);
+			check.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+			FrameLayout.LayoutParams number = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+			check.setMinWidth(dp(20));
+			check.setMinHeight(dp(20));
+			check.setIncludeFontPadding(false);
+			check.setPadding(dp(2), 0, dp(2), 0);
+			number.setMarginEnd(dp(5));
+			number.topMargin = dp(5);
+			checkTarget.addView(check, number);
+			root.addView(checkTarget, new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END));
+		}
+
+		void bind(AttachmentGalleryMedia.Item item) {
+			String key = item.uri().toString();
+			boundKey = key;
+			if (flight != null) flight.bind(image, key);
+			else { image.setTag(R.id.attachment_gallery_binding, key); image.setAlpha(1f); }
+			image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+			image.setImageResource(item.video() ? R.drawable.ic_play_circle_outline : R.drawable.ic_photo_library);
+			image.setImageTintList(android.content.res.ColorStateList.valueOf(theme.meta));
+			image.setContentDescription(getString(item.video() ? R.string.attachment_gallery_open_video : R.string.attachment_gallery_open_photo,
+					item.name() != null ? item.name() : ""));
+			image.setOnClickListener(v -> showPreview(item));
+			checkTarget.setOnClickListener(v -> toggle(item));
+			duration.setVisibility(item.video() ? View.VISIBLE : View.GONE);
+			if (item.video()) {
+				long seconds = item.duration() / 1000;
+				String time = DateUtils.formatElapsedTime(seconds);
+				if (time.startsWith("0") && time.length() == 5) time = time.substring(1);
+				duration.setText(item.duration() > 0 ? time : getString(R.string.attachment_gallery_video));
+			}
+			Bundle edit = edits.getBundle(item.uri().toString());
+			File preview = edit != null ? AttachmentGalleryStage.file(requireContext(), session, edit.getString("hash")) : null;
+			Bundle placed = existing.getBundle(key);
+			if (!item.video() && edit == null && placed != null && placed.getString("hash") != null)
+				preview = com.mishiranu.dashchan.content.storage.DraftsStorage.getInstance().getAttachmentDraftFile(placed.getString("hash"));
+			int width = grid.getWidth() > 0 ? grid.getWidth() / layout.getSpanCount() : dp(144);
+			if (edit == null || preview != null)
+				loadThumbnail(image, preview != null ? Uri.fromFile(preview) : item.uri(), Math.max(1, width), true);
+			else cancelThumbnail(image);
+			updateSelection(item);
+		}
+
+		void updateSelection(AttachmentGalleryMedia.Item item) {
+			String key = item.uri().toString();
+			int number = 0;
+			for (String uri : selected) {
+				number++;
+				if (key.equals(uri)) break;
+			}
+			boolean placed = existing.containsKey(key);
+			boolean checked = placed || selected.contains(key);
+			checkTarget.setEnabled(!placed);
+			check.setText(placed ? "✓" : checked ? Integer.toString(number) : "");
+			int fill = checked ? androidx.core.graphics.ColorUtils.compositeColors(theme.accent, theme.window)
+					: 0x66000000;
+			check.setTextColor(androidx.core.graphics.ColorUtils.calculateLuminance(fill) > .179 ? Color.BLACK : Color.WHITE);
+			GradientDrawable circle = rounded(fill, 100);
+			circle.setStroke(dp(1), Color.WHITE);
+			if (checked) {
+				GradientDrawable rim = rounded(Color.TRANSPARENT, 2);
+				rim.setStroke(dp(2), fill);
+				image.setForeground(rim);
+			} else image.setForeground(null);
+			check.setBackground(circle);
+			checkTarget.setSelected(checked);
+			ViewCompat.setStateDescription(checkTarget, placed ? getString(R.string.attachment_gallery_already) : checked ? getString(R.string.attachment_gallery_position, number) : null);
+			checkTarget.setContentDescription(getString(placed ? R.string.attachment_gallery_already_named : checked ? R.string.attachment_gallery_deselect_named
+					: R.string.attachment_gallery_select_named, item.name() != null ? item.name() : ""));
+		}
+	}
+
+	private GradientDrawable rounded(int color, int radius) {
+		GradientDrawable shape = new GradientDrawable();
+		shape.setColor(color);
+		shape.setCornerRadius(dp(radius));
+		return shape;
+	}
+
+	private Button button(int text, boolean primary) {
+		Button button = new Button(requireContext());
+		button.setText(text);
+		button.setAllCaps(false);
+		button.setMinHeight(dp(48));
+		InterfaceAppearance.standardCustomAction(button, primary);
+		return button;
+	}
+
+	private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+}

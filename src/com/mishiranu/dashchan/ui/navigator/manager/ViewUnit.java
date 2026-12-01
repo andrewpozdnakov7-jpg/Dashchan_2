@@ -368,6 +368,7 @@ public class ViewUnit {
 			holder.description.appendPreserveCase(sourceLabel);
 		}
 		postItem.formatThreadCardDescription(context.getResources(), false, holder.description::append);
+		appendThreadRating(holder, postItem, chan);
 
 		List<AttachmentItem> attachmentItems = postItem.getAttachmentItems();
 		if (attachmentItems != null) {
@@ -439,6 +440,7 @@ public class ViewUnit {
 			holder.description.appendPreserveCase(sourceLabel);
 		}
 		postItem.formatThreadCardDescription(context.getResources(), true, holder.description::append);
+		appendThreadRating(holder, postItem, chan);
 
 		if (attachmentItems != null && !hidden) {
 			AttachmentItem attachmentItem = attachmentItems.get(0);
@@ -457,6 +459,15 @@ public class ViewUnit {
 		holder.thumbnail.setOnLongClickListener(holder.thumbnailLongClickListener);
 
 		holder.threadContent.getLayoutParams().height = contentHeight;
+	}
+
+	private void appendThreadRating(ThreadViewHolder holder, PostItem postItem, Chan chan) {
+		if (!postItem.isShowVotes() || postItem.getHideState().hidden) return;
+		ChanConfiguration.Voting voting = chan.configuration.safe().obtainVoting(postItem.getBoardName());
+		if (voting != null && voting.singleScore) {
+			holder.description.append(holder.itemView.getContext().getString(R.string.onechan_rating_value,
+					postItem.getLikes() - postItem.getDislikes()));
+		}
 	}
 
 	public void bindThreadViewReloadAttachment(RecyclerView.ViewHolder viewHolder, AttachmentItem attachmentItem) {
@@ -599,12 +610,20 @@ public class ViewUnit {
 		holder.comment.bindSelectionPaddingView(demandSet.lastInList ? holder.textSelectionPadding : null);
 		if (postItem.isShowVotes()
 				&& (!(chan.configuration instanceof DvachChanConfiguration dvach) || dvach.isPostVotingShown())) {
-			holder.voteLike.setText(Integer.toString(postItem.getLikes()));
-			holder.voteDislike.setText(Integer.toString(postItem.getDislikes()));
-			holder.voteLike.setContentDescription(holder.itemView.getContext().getString(R.string.vote_like)
-					+ ": " + postItem.getLikes());
-			holder.voteDislike.setContentDescription(holder.itemView.getContext().getString(R.string.vote_dislike)
-					+ ": " + postItem.getDislikes());
+			ChanConfiguration.Voting voting = chan.configuration.safe().obtainVoting(postItem.getBoardName());
+			boolean singleScore = voting != null && voting.singleScore;
+			holder.voteScore.setVisibility(singleScore ? View.VISIBLE : View.GONE);
+			if (singleScore) {
+				int score = postItem.getLikes() - postItem.getDislikes();
+				holder.voteScore.setText(Integer.toString(score));
+				holder.voteScore.setContentDescription(holder.itemView.getContext().getString(R.string.onechan_rating_value, score));
+			}
+			holder.voteLike.setText(singleScore ? null : Integer.toString(postItem.getLikes()));
+			holder.voteDislike.setText(singleScore ? null : Integer.toString(postItem.getDislikes()));
+			String likeLabel = holder.itemView.getContext().getString(R.string.vote_like);
+			String dislikeLabel = holder.itemView.getContext().getString(R.string.vote_dislike);
+			holder.voteLike.setContentDescription(singleScore ? likeLabel : likeLabel + ": " + postItem.getLikes());
+			holder.voteDislike.setContentDescription(singleScore ? dislikeLabel : dislikeLabel + ": " + postItem.getDislikes());
 			holder.voting.setVisibility(View.VISIBLE);
 		} else {
 			holder.voting.setVisibility(View.GONE);
@@ -1437,6 +1456,7 @@ public class ViewUnit {
 		public final CommentTextView comment;
 		public final LinebreakLayout voting;
 		public final TextView voteLike;
+		public final TextView voteScore;
 		public final TextView voteDislike;
 		public final View textSelectionPadding;
 		public final View textBarPadding;
@@ -1480,6 +1500,7 @@ public class ViewUnit {
 			comment = itemView.findViewById(R.id.comment);
 			voting = itemView.findViewById(R.id.voting);
 			voteLike = itemView.findViewById(R.id.vote_like);
+			voteScore = itemView.findViewById(R.id.vote_score);
 			voteDislike = itemView.findViewById(R.id.vote_dislike);
 			voteLike.setTextColor(VOTE_LIKE_COUNT_COLOR);
 			voteDislike.setTextColor(VOTE_DISLIKE_COLOR);

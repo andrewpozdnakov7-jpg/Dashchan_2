@@ -581,7 +581,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 				updateSecretAbuThread();
 				getAdapter().notifyDataSetChanged();
 			} else {
-				getUiManager().navigator().navigatePostsFromCard(page.chanName, page.boardName,
+				getUiManager().navigator().navigatePostsFromCard(page.chanName, postItem.getBoardName(),
 						postItem.getThreadNumber(), null, postItem.getSubjectOrComment(), source);
 			}
 		}

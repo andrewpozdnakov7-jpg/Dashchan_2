@@ -433,8 +433,6 @@
 	<string name="delete_font_dialog_title">Удалить шрифт</string>
 	<string name="s24_ultra_oneui9_toolbar_fix">Фикс для S24 Ultra OneUI 9</string>
 	<string name="s24_ultra_oneui9_toolbar_fix_summary">Одинаковые размеры и отступы кнопок обновления и меню в верхней панели.</string>
-	<string name="lenovo_tb320fc_keyboard_fix">Фикс для клавиатуры Lenovo TB320FC</string>
-	<string name="lenovo_tb320fc_keyboard_fix_summary">Оставляет кнопки новой формы ответа над клавиатурой.</string>
 	<string name="video_diagnostics_begin">Начать</string>
 	<string name="video_diagnostics_extended">Расширенный лог</string>
 	<string name="video_diagnostics_saving">Сохранение диагностики…</string>

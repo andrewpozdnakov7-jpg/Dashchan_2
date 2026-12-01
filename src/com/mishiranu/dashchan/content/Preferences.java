@@ -2340,11 +2340,11 @@ public class Preferences {
 		return PREFERENCES.getBoolean(KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX, DEFAULT_S24_ULTRA_ONEUI9_TOOLBAR_FIX);
 	}
 
-	public static final String KEY_LENOVO_TB320FC_KEYBOARD_FIX = "experimental_lenovo_tb320fc_keyboard_fix";
-	public static final boolean DEFAULT_LENOVO_TB320FC_KEYBOARD_FIX = true;
+	public static final String KEY_ATTACHMENT_GALLERY = "experimental_attachment_gallery";
+	public static final boolean DEFAULT_ATTACHMENT_GALLERY = true;
 
-	public static boolean isLenovoTb320fcKeyboardFixEnabled() {
-		return PREFERENCES.getBoolean(KEY_LENOVO_TB320FC_KEYBOARD_FIX, DEFAULT_LENOVO_TB320FC_KEYBOARD_FIX);
+	public static boolean isAttachmentGalleryEnabled() {
+		return PREFERENCES.getBoolean(KEY_ATTACHMENT_GALLERY, DEFAULT_ATTACHMENT_GALLERY);
 	}
 
 	public static final String KEY_COMPACT_DIALOGS = "experimental_compact_dialogs";

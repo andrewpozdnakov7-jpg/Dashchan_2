@@ -17,14 +17,19 @@ import chan.http.HttpResponse;
 import chan.http.HttpValidator;
 import chan.http.MultipartEntity;
 import chan.util.StringUtils;
+import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.jsoup.Jsoup;
+import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 
 public class AobaChanPerformer extends ChanPerformer {
@@ -33,7 +38,7 @@ public class AobaChanPerformer extends ChanPerformer {
 	private static final String SESSION = "aoba_session";
 	private static final String LANGUAGE = "aoba_language";
 	private static final String CAPTCHA_LANGUAGE = "captchalang";
-	private static final String CYRILLIC_CAPTCHA = "ru";
+	private static final Pattern CAPTCHA_MODES = Pattern.compile("\\bku_captchaenabled\\s*=\\s*['\"]([a-z,]+)['\"]");
 
 	private AobaChanLocator locator() {
 		return (AobaChanLocator) get().locator;
@@ -60,18 +65,51 @@ public class AobaChanPerformer extends ChanPerformer {
 		Uri uri = locator().createApiUri("get_boards", "{}");
 		try {
 			JSONObject boards = json(new HttpRequest(uri, data).perform()).getJSONObject("result");
-			ArrayList<Board> result = new ArrayList<>();
+			LinkedHashMap<String, Board> remaining = new LinkedHashMap<>();
 			for (Iterator<String> iterator = boards.keys(); iterator.hasNext();) {
 				String name = iterator.next();
 				if (name.matches("[a-zA-Z0-9_]+")) {
-					result.add(new Board(name, boards.getJSONObject(name).optString("name", name)));
+					remaining.put(name, new Board(name, boards.getJSONObject(name).optString("name", name)));
 				}
 			}
-			if (result.isEmpty()) throw new InvalidResponseException();
-			return new ReadBoardsResult(new BoardCategory(null, result));
+			if (remaining.isEmpty()) throw new InvalidResponseException();
+			ArrayList<BoardCategory> result = new ArrayList<>();
+			try {
+				Uri page = locator().createBoardUri("b", 0);
+				String html = new HttpRequest(page, data).perform().readString();
+				storeCaptchaModes(html);
+				Document document = Jsoup.parse(html, page.toString());
+				addBoardGroup(result, remaining, document, "ms-main", R.string.aoba_main_boards);
+				addBoardGroup(result, remaining, document, "ms-service", R.string.aoba_service_boards);
+				addBoardGroup(result, remaining, document, "ms-partner", R.string.aoba_partner_boards);
+			} catch (HttpException e) {
+				if (Thread.currentThread().isInterrupted()) throw e;
+			}
+			if (!remaining.isEmpty()) result.add(new BoardCategory(null, remaining.values()));
+			return new ReadBoardsResult(result.toArray(new BoardCategory[0]));
 		} catch (JSONException e) {
 			throw new InvalidResponseException(e);
 		}
+	}
+
+	private void addBoardGroup(ArrayList<BoardCategory> result, LinkedHashMap<String, Board> remaining,
+			Document document, String id, int titleId) {
+		ArrayList<Board> group = new ArrayList<>();
+		for (Element link : document.select("#" + id + " a.menu-item[href]")) {
+			Uri uri = Uri.parse(link.absUrl("href"));
+			if (!locator().isBoardUri(uri)) continue;
+			String name = locator().getBoardName(uri);
+			Board board = remaining.remove(name);
+			if (board != null) group.add(board);
+		}
+		if (!group.isEmpty()) {
+			result.add(new BoardCategory(get().configuration.getResources().getString(titleId), group));
+		}
+	}
+
+	private void storeCaptchaModes(String html) {
+		Matcher matcher = CAPTCHA_MODES.matcher(html);
+		if (matcher.find()) ((AobaChanConfiguration) get().configuration).storeCaptchaModes(matcher.group(1));
 	}
 
 	@Override
@@ -162,11 +200,14 @@ public class AobaChanPerformer extends ChanPerformer {
 		AobaChanLocator locator = locator();
 		Uri page = data.threadNumber != null ? locator.createThreadUri(data.boardName, data.threadNumber)
 				: locator.createBoardUri(data.boardName, 0);
+		String mode = AobaChanConfiguration.getCaptchaMode(data.captchaType);
+		if ("mt".equals(mode)) throw new InvalidResponseException();
 		data.holder.setMayResolveFirewallBlock(false);
-		// Aoba offers a Cyrillic image in its captcha settings alongside the browser widget.
-		HttpResponse response = new HttpRequest(page, data).addCookie(CAPTCHA_LANGUAGE, CYRILLIC_CAPTCHA).perform();
+		HttpResponse response = new HttpRequest(page, data).addCookie(CAPTCHA_LANGUAGE, mode).perform();
 		String session = response.getCookieValue(SESSION_COOKIE);
-		Element form = Jsoup.parse(response.readString(), page.toString()).selectFirst("form#postform");
+		String html = response.readString();
+		storeCaptchaModes(html);
+		Element form = Jsoup.parse(html, page.toString()).selectFirst("form#postform");
 		if (form == null || !locator.createSendUri().equals(Uri.parse(form.absUrl("action")))) {
 			throw invalidResponse(response, "captcha_form");
 		}
@@ -179,7 +220,7 @@ public class AobaChanPerformer extends ChanPerformer {
 		}
 		if (id == null || id.val().isEmpty() || image == null) throw invalidResponse(response, "captcha_fields");
 		Element language = form.selectFirst("input[name=" + CAPTCHA_LANGUAGE + "]");
-		if (language == null || !CYRILLIC_CAPTCHA.equals(language.val())) {
+		if (language == null || !mode.equals(language.val())) {
 			throw invalidResponse(response, "captcha_language");
 		}
 		Uri imageUri = Uri.parse(image.absUrl("src"));
@@ -200,6 +241,7 @@ public class AobaChanPerformer extends ChanPerformer {
 		captcha.put(CaptchaData.CHALLENGE, id.val());
 		captcha.put(LANGUAGE, language.val());
 		return new ReadCaptchaResult(CaptchaState.CAPTCHA, captcha).setImage(bitmap)
+				.setInput("en".equals(mode) ? ChanConfiguration.Captcha.Input.LATIN : ChanConfiguration.Captcha.Input.ALL)
 				.setValidity(ChanConfiguration.Captcha.Validity.SHORT_LIFETIME);
 	}
 

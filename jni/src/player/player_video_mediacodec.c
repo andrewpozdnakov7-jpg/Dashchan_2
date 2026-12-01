@@ -395,6 +395,7 @@ void playerVideoDecodeMediaCodec(Player * player, JNIEnv * env, AVStream * strea
 		playerSetDiagnosticsMediaCodecStage(player, DIAGNOSTICS_MEDIACODEC_STAGE_IDLE, -1);
 		condBroadcastLocked(&player->decode.packets.flowCond, &player->decode.packets.flowMutex);
 		if (end) {
+			playerVideoCompleteSeekAtEof(player, env, generation);
 			playerMarkStreamFinished(player, 1);
 			// Wait for a seek/surface request or stop; EOF is not a reason to terminate the worker.
 			pthread_mutex_lock(&player->play.finishMutex);

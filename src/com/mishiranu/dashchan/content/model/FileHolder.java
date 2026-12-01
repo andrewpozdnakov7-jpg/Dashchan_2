@@ -15,10 +15,12 @@ import chan.util.StringUtils;
 import com.mishiranu.dashchan.content.MainApplication;
 import com.mishiranu.dashchan.media.JpegData;
 import com.mishiranu.dashchan.media.PngData;
+import com.mishiranu.dashchan.media.VideoPlayer;
 import com.mishiranu.dashchan.media.WebViewDecoder;
 import com.mishiranu.dashchan.util.GraphicsUtils;
 import com.mishiranu.dashchan.util.IOUtils;
 import com.mishiranu.dashchan.util.MimeTypes;
+import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -38,7 +40,8 @@ public abstract class FileHolder {
 		return StringUtils.getFileExtension(getName());
 	}
 
-	public enum ImageType {NOT_IMAGE, IMAGE_JPEG, IMAGE_PNG, IMAGE_GIF, IMAGE_WEBP, IMAGE_BMP, IMAGE_SVG}
+	public enum ImageType {NOT_IMAGE, IMAGE_JPEG, IMAGE_PNG, IMAGE_GIF, IMAGE_WEBP, IMAGE_BMP, IMAGE_SVG,
+		IMAGE_HEIF, IMAGE_AVIF, IMAGE_TIFF}
 
 	private static class ImageData {
 		public final ImageType type;
@@ -71,7 +74,7 @@ public abstract class FileHolder {
 
 		public boolean isRegionDecoderSupported() {
 			JpegData jpegData = this.jpegData;
-			return jpegData == null || !jpegData.forbidRegionDecoder;
+			return type != ImageType.IMAGE_TIFF && (jpegData == null || !jpegData.forbidRegionDecoder);
 		}
 	}
 
@@ -92,6 +95,8 @@ public abstract class FileHolder {
 	private static final int[] SIGNATURE_GIF = {'G', 'I', 'F', '8', -1, 'a'};
 	private static final int[] SIGNATURE_WEBP = {'R', 'I', 'F', 'F', -1, -1, -1, -1, 'W', 'E', 'B', 'P'};
 	private static final int[] SIGNATURE_BMP = {'B', 'M'};
+	private static final int[] SIGNATURE_TIFF_LE = {'I', 'I', 42, 0};
+	private static final int[] SIGNATURE_TIFF_BE = {'M', 'M', 0, 42};
 
 	private static boolean startsWith(byte[] where, int[] what) {
 		if (where == null || what == null) {
@@ -118,6 +123,17 @@ public abstract class FileHolder {
 		options.inJustDecodeBounds = true;
 		readBitmapSimple(options);
 		if (options.outWidth > 0 && options.outHeight > 0) {
+			// Identical ISOBMFF signatures can wrap different codecs. Use the format
+			// identified by the platform decoder, including for files without an extension.
+			if ("image/heif".equals(options.outMimeType) || "image/heic".equals(options.outMimeType)) {
+				return new ImageData(ImageType.IMAGE_HEIF, null, null, options.outWidth, options.outHeight);
+			}
+			if ("image/avif".equals(options.outMimeType)) {
+				return new ImageData(ImageType.IMAGE_AVIF, null, null, options.outWidth, options.outHeight);
+			}
+			if ("image/tiff".equals(options.outMimeType)) {
+				return new ImageData(ImageType.IMAGE_TIFF, null, null, options.outWidth, options.outHeight);
+			}
 			byte[] signature = null;
 			boolean success = false;
 			try (InputStream input = openInputStream()) {
@@ -167,7 +183,14 @@ public abstract class FileHolder {
 				}
 			}
 		} else {
-			try (InputStream input = openInputStream()) {
+			try (BufferedInputStream input = new BufferedInputStream(openInputStream())) {
+				byte[] signature = new byte[4];
+				input.mark(signature.length);
+				if (IOUtils.readExactlyCheck(input, signature, 0, signature.length)
+						&& (startsWith(signature, SIGNATURE_TIFF_LE) || startsWith(signature, SIGNATURE_TIFF_BE))) {
+					return new ImageData(ImageType.IMAGE_TIFF, null, null, -1, -1);
+				}
+				input.reset();
 				XmlPullParser parser = PARSER_FACTORY.newPullParser();
 				parser.setInput(input, null);
 				int token;
@@ -255,6 +278,13 @@ public abstract class FileHolder {
 	public Bitmap readImageBitmap(int maxSize, boolean mayUseRegionDecoder, boolean mayUseWebViewDecoder,
 			boolean mutable) {
 		ImageData imageData = getImageData();
+		if (imageData.type == ImageType.IMAGE_TIFF) {
+			try (ParcelFileDescriptor descriptor = openFileDescriptor()) {
+				return VideoPlayer.decodeTiff(MainApplication.getInstance(), descriptor, maxSize);
+			} catch (IOException e) {
+				return null;
+			}
+		}
 		if (imageData.type != ImageType.NOT_IMAGE) {
 			BitmapFactory.Options options = new BitmapFactory.Options();
 			if (mutable) {

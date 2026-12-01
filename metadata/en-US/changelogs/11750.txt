@@ -1,0 +1,6 @@
+- Attachment gallery. Enabled by default. The paperclip in the reply form opens your newest photos and videos first, with albums and previews. You can turn the gallery off in Experimental settings.
+- Image formats. Added support for viewing HEIC/HEIF, AVIF, and TIFF.
+- New forums. Added experimental support for browsing and posting on Anchorchan and 014chan.
+- 1chan.ink and Aoba. 1chan.ink now has Approved, All, and Hidden feeds, bump ordering, an expanded posting form, and voting with CAPTCHA inside Slooop. Aoba now offers a choice of CAPTCHA types.
+- Gallery and player. Improved the Predictive Back animation. Fixed endless loading when seeking in some damaged videos.
+- Settings and dialogs. Appearance options moved to Appearance, and the floating thread menu moved to Posts List. Fixed clipped dialog buttons.

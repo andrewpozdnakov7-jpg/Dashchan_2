@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.widget.Button;
@@ -151,6 +153,22 @@ public class InterfaceAppearanceTest {
 			int[] clicks = {0}; view.setOnClickListener(v -> clicks[0]++); view.setBackground(new ColorDrawable(Color.RED)); view.setPadding(20, 20, 20, 20);
 			state.restore(view); view.performClick(); assertEquals(1, clicks[0]); assertSame(original, view.getBackground());
 			assertEquals(3, view.getPaddingStart()); assertEquals(4, view.getPaddingTop()); assertEquals(5, view.getPaddingEnd()); assertEquals(6, view.getPaddingBottom());
+		});
+	}
+	@Test public void disabledFilledActionIsLegibleOnItsOwnContainer() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			Button button = new Button(context());
+			InterfaceAppearance.State state = new InterfaceAppearance.State(button);
+			state.role = InterfaceAppearance.Role.CUSTOM_ACTION;
+			button.setEnabled(false);
+			InterfaceAppearance.renderResolved(button, state, true);
+			GradientDrawable fill = (GradientDrawable) ((RippleDrawable) button.getBackground()).getDrawable(0);
+			int disabled = fill.getColor().getColorForState(button.getDrawableState(), Color.TRANSPARENT);
+			AppearanceColors palette = StandardAppearance.colors(button.getContext());
+			assertEquals(com.mishiranu.dashchan.util.OpaqueColors.blend(palette.surfaceContainer, palette.onSurface, .10f), disabled);
+			assertTrue(ColorUtils.calculateContrast(button.getCurrentTextColor(), disabled) >= 3);
+			button.setEnabled(true);
+			assertNotEquals(disabled, fill.getColor().getColorForState(button.getDrawableState(), Color.TRANSPARENT));
 		});
 	}
 }

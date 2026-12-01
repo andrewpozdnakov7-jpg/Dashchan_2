@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="onechan_approved">Approved</string>
+	<string name="onechan_all">All</string>
+	<string name="onechan_hidden">Hidden</string>
+	<string name="onechan_link">Link</string>
+	<string name="onechan_category">Category</string>
+	<string name="onechan_intro">Introduction</string>
+	<string name="onechan_full_text">Full text</string>
+	<string name="onechan_send_hidden">Post to Hidden</string>
+	<string name="onechan_anonymous_affiliation">Affiliation: Anonymous</string>
+	<string name="onechan_vote_captcha">Confirm vote</string>
+	<string name="onechan_vote_refused">The website rejected the vote</string>
+	<string name="onechan_rating_value">Rating: %1$d</string>
+</resources>
