@@ -10,6 +10,7 @@ import chan.annotation.Extendable;
 import chan.annotation.Public;
 import chan.content.model.Board;
 import chan.content.model.BoardCategory;
+import chan.content.model.NewsPostFields;
 import chan.content.model.Post;
 import chan.content.model.Posts;
 import chan.content.model.SinglePost;
@@ -308,6 +309,7 @@ public class ChanPerformer implements Chan.Linked {
 			this.validator = validator;
 			return this;
 		}
+
 	}
 
 	@Public
@@ -918,6 +920,7 @@ public class ChanPerformer implements Chan.Linked {
 		@Public public final String captchaType;
 		@Public public final CaptchaData captchaData;
 		public final boolean captchaNeedLoad;
+		public NewsPostFields newsFields = NewsPostFields.EMPTY;
 
 		public final int connectTimeout;
 		public final int readTimeout;
@@ -1219,6 +1222,7 @@ public class ChanPerformer implements Chan.Linked {
 		@Public public final int vote;
 		@Public public final boolean isLike;
 		@Public public final boolean isDislike;
+		public final CaptchaData captchaData;
 		public final HttpHolder holder;
 
 		public SendVotePostData(String boardName, String threadNumber, String postNumber, boolean isLike,
@@ -1229,6 +1233,11 @@ public class ChanPerformer implements Chan.Linked {
 		@Public
 		public SendVotePostData(String boardName, String threadNumber, String postNumber, int vote,
 				HttpHolder holder) {
+			this(boardName, threadNumber, postNumber, vote, null, holder);
+		}
+
+		public SendVotePostData(String boardName, String threadNumber, String postNumber, int vote,
+				CaptchaData captchaData, HttpHolder holder) {
 			if (vote < VOTE_DOWN || vote > VOTE_UP) throw new IllegalArgumentException("Invalid vote");
 			this.boardName = boardName;
 			this.threadNumber = threadNumber;
@@ -1236,6 +1245,7 @@ public class ChanPerformer implements Chan.Linked {
 			this.vote = vote;
 			this.isLike = vote == VOTE_UP;
 			this.isDislike = vote == VOTE_DOWN;
+			this.captchaData = captchaData;
 			this.holder = holder;
 		}
 
@@ -1247,8 +1257,16 @@ public class ChanPerformer implements Chan.Linked {
 
 	@Public
 	public static final class SendVotePostResult {
+		public final ReadCaptchaResult captcha;
+
 		@Public
-		public SendVotePostResult() {}
+		public SendVotePostResult() {
+			this(null);
+		}
+
+		public SendVotePostResult(ReadCaptchaResult captcha) {
+			this.captcha = captcha;
+		}
 	}
 
 	@Public

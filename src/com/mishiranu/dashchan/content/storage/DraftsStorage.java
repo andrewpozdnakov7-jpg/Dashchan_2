@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.content.storage;
 
+import chan.content.model.NewsPostFields;
+
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.Parcel;
@@ -391,6 +393,10 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 		private static final String KEY_OPTION_SPOILER = "optionSpoiler";
 		private static final String KEY_OPTION_ORIGINAL_POSTER = "optionOriginalPoster";
 		private static final String KEY_USER_ICON = "userIcon";
+		private static final String KEY_NEWS_LINK = "newsLink";
+		private static final String KEY_NEWS_FULL_TEXT = "newsFullText";
+		private static final String KEY_NEWS_CATEGORY = "newsCategory";
+		private static final String KEY_NEWS_HIDDEN = "newsHidden";
 
 		public final String chanName;
 		public final String boardName;
@@ -407,11 +413,21 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 		public final boolean optionSpoiler;
 		public final boolean optionOriginalPoster;
 		public final String userIcon;
+		public final NewsPostFields newsFields;
 
 		public PostDraft(String chanName, String boardName, String threadNumber,
 				String name, String email, String password, String subject, String comment, int commentCarriage,
 				ArrayList<AttachmentDraft> attachmentDrafts, boolean optionSage, boolean optionSpoiler,
 				boolean optionOriginalPoster, String userIcon) {
+			this(chanName, boardName, threadNumber, name, email, password, subject, comment, commentCarriage,
+					attachmentDrafts, optionSage, optionSpoiler, optionOriginalPoster, userIcon,
+					NewsPostFields.EMPTY);
+		}
+
+		public PostDraft(String chanName, String boardName, String threadNumber,
+				String name, String email, String password, String subject, String comment, int commentCarriage,
+				ArrayList<AttachmentDraft> attachmentDrafts, boolean optionSage, boolean optionSpoiler,
+				boolean optionOriginalPoster, String userIcon, NewsPostFields newsFields) {
 			this.chanName = chanName;
 			this.boardName = boardName;
 			this.threadNumber = threadNumber;
@@ -421,6 +437,7 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 			this.optionSage = optionSage;
 			this.optionOriginalPoster = optionOriginalPoster;
 			this.userIcon = userIcon;
+			this.newsFields = newsFields;
 			this.subject = subject;
 			this.comment = comment;
 			this.commentCarriage = commentCarriage;
@@ -439,7 +456,8 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 			return StringUtils.isEmpty(name) && StringUtils.isEmpty(email) && StringUtils.isEmpty(password) &&
 					StringUtils.isEmpty(subject) && StringUtils.isEmpty(comment) &&
 					(attachmentDrafts == null || attachmentDrafts.isEmpty()) &&
-					!optionSage && !optionSpoiler && !optionOriginalPoster && StringUtils.isEmpty(userIcon);
+					!optionSage && !optionSpoiler && !optionOriginalPoster && StringUtils.isEmpty(userIcon)
+					&& newsFields.isEmpty();
 		}
 
 		public void serialize(JsonSerial.Writer writer) throws IOException {
@@ -496,11 +514,29 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 				writer.name(KEY_USER_ICON);
 				writer.value(userIcon);
 			}
+			if (!StringUtils.isEmpty(newsFields.link())) {
+				writer.name(KEY_NEWS_LINK);
+				writer.value(newsFields.link());
+			}
+			if (!StringUtils.isEmpty(newsFields.fullText())) {
+				writer.name(KEY_NEWS_FULL_TEXT);
+				writer.value(newsFields.fullText());
+			}
+			if (!StringUtils.isEmpty(newsFields.category())) {
+				writer.name(KEY_NEWS_CATEGORY);
+				writer.value(newsFields.category());
+			}
+			if (newsFields.hidden()) {
+				writer.name(KEY_NEWS_HIDDEN);
+				writer.value(true);
+			}
 			writer.endObject();
 		}
 
 		public static PostDraft deserialize(JsonSerial.Reader reader) throws IOException, ParseException {
 			String chanName = null;
+			String newsLink = null, newsFullText = null, newsCategory = null;
+			boolean newsHidden = false;
 			String boardName = null;
 			String threadNumber = null;
 			String name = null;
@@ -582,6 +618,10 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 						userIcon = reader.nextString();
 						break;
 					}
+					case KEY_NEWS_LINK: newsLink = reader.nextString(); break;
+					case KEY_NEWS_FULL_TEXT: newsFullText = reader.nextString(); break;
+					case KEY_NEWS_CATEGORY: newsCategory = reader.nextString(); break;
+					case KEY_NEWS_HIDDEN: newsHidden = reader.nextBoolean(); break;
 					default: {
 						reader.skip();
 						break;
@@ -589,7 +629,8 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 				}
 			}
 			return new PostDraft(chanName, boardName, threadNumber, name, email, password, subject, comment,
-					commentCarriage, attachmentDrafts, optionSage, optionSpoiler, optionOriginalPoster, userIcon);
+					commentCarriage, attachmentDrafts, optionSage, optionSpoiler, optionOriginalPoster, userIcon,
+					new NewsPostFields(newsLink, newsFullText, newsCategory, newsHidden));
 		}
 	}
 

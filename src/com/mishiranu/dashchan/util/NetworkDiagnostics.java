@@ -51,6 +51,7 @@ public final class NetworkDiagnostics {
 		if (path.size() >= 2) {
 			switch (path.get(path.size() - 2)) {
 				case "thread": case "res": return "thread";
+				case "rate_post": return "vote";
 				case "thumb": return "thumbnail";
 				case "src": return "attachment";
 			}

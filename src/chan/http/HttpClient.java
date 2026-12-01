@@ -8,6 +8,7 @@ import androidx.annotation.NonNull;
 import chan.content.Chan;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
+import com.mishiranu.dashchan.BuildConfig;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakHeadlessChallenge;
 import com.mishiranu.dashchan.content.AdvancedPreferences;
@@ -476,6 +477,21 @@ public class HttpClient {
 			CookieBuilder cookieBuilder = !session.mayCheckFirewallBlock
 					? request.cookieBuilder : obtainModifiedCookieBuilder(request.cookieBuilder,
 					session.holder.chan, requestedUri, resolverIdentifier);
+			// Identify Slooop to the archive on new read requests. Requests belonging
+			// to an existing session keep the user agent used when it was created.
+			if (!userAgentSet && "arhivach".equals(session.holder.chan.name) &&
+					"https".equalsIgnoreCase(requestedUri.getScheme()) &&
+					"arhivach.vc".equalsIgnoreCase(requestedUri.getHost()) &&
+					(request.requestMethod == HttpRequest.RequestMethod.GET ||
+					request.requestMethod == HttpRequest.RequestMethod.HEAD) &&
+					(cookieBuilder == null || cookieBuilder.isEmpty()) &&
+					StringUtils.isEmpty(connection.getRequestProperty("Cookie"))) {
+				String product = "Slooop/" + BuildConfig.VERSION_NAME;
+				if (!userAgent.equals(product) && !userAgent.endsWith(" " + product)) {
+					connection.setRequestProperty("User-Agent", userAgent + " " + product);
+				}
+				if (session.diagnostics != null) session.diagnostics.event("archive_user_agent=" + product);
+			}
 			if (cookieBuilder != null) {
 				String cookieHeader = cookieBuilder.build();
 				connection.setRequestProperty("Cookie", cookieHeader);

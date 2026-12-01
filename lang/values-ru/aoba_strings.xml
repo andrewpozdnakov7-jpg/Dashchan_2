@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="aoba_mtcaptcha">MTCaptcha (форма сайта)</string>
+	<string name="aoba_open_post_form">Открыть форму Аобы</string>
+	<string name="aoba_copy_and_open_form">Скопировать текст и открыть</string>
+	<string name="aoba_post_form_help">В форме Аобы пройдите MTCaptcha и нажмите «Отправить». Вложения добавляются там же.</string>
+	<string name="aoba_post_form_copy_help">Вставьте скопированный текст в форму Аобы, пройдите MTCaptcha и нажмите «Отправить». Черновик останется в Slooop.</string>
+	<string name="aoba_latin_captcha">Капча с картинкой (латиница)</string>
+	<string name="aoba_japanese_captcha">Капча с картинкой (катакана)</string>
+	<string name="aoba_cyrillic_captcha">Капча с картинкой (кириллица)</string>
+	<string name="aoba_main_boards">Основные</string>
+	<string name="aoba_service_boards">Служебные</string>
+	<string name="aoba_partner_boards">Партнёрские</string>
+</resources>

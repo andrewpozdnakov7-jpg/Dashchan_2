@@ -429,8 +429,6 @@
 	<string name="delete_font_dialog_title">Delete font</string>
 	<string name="s24_ultra_oneui9_toolbar_fix">Fix for S24 Ultra OneUI 9</string>
 	<string name="s24_ultra_oneui9_toolbar_fix_summary">Use consistent sizes and spacing for refresh and menu buttons in the top bar.</string>
-	<string name="lenovo_tb320fc_keyboard_fix">Keyboard fix for Lenovo TB320FC</string>
-	<string name="lenovo_tb320fc_keyboard_fix_summary">Keeps the new reply form clear of the keyboard.</string>
 	<string name="video_diagnostics_begin">Start</string>
 	<string name="video_diagnostics_extended">Extended log</string>
 	<string name="video_diagnostics_saving">Saving diagnostics…</string>

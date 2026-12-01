@@ -779,6 +779,12 @@
 			"name": "3.2.94",
 			"date": "27.11.2026",
 			"changelog": true
+		},
+		{
+			"code": 11750,
+			"name": "3.2.95",
+			"date": "01.12.2026",
+			"changelog": true
 		}
 	]
 }

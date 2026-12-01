@@ -405,6 +405,11 @@ public final class EditorCanvasView extends View {
         if (pendingPose == null) cancelGeometry(); updateMatrices();
     }
 
+    public RectF attachmentPhotoFrame() {
+        return !cropMode && !comparing && zoom == 1f && pendingPose == null && !presentation.running()
+                && !frame.isEmpty() ? new RectF(frame) : null;
+    }
+
     private EditorPose capturePose() {
         displayCrop.set(EditorGeometry.cropPixels(document.state(), source.getWidth(), source.getHeight())); frameToView.mapRect(displayCrop);
         return EditorPose.capture(sourceToView, frame, displayCrop, available, cropMode, document.state().quarterTurns,

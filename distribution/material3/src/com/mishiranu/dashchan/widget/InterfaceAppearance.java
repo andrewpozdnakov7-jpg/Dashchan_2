@@ -26,6 +26,7 @@ import androidx.core.graphics.ColorUtils;
 import androidx.core.view.OneShotPreDrawListener;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.ui.posting.ExperimentalImageEditorActivity;
 import com.mishiranu.dashchan.util.InterfaceMotion;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.OpaqueColors;
@@ -57,7 +58,7 @@ public final class InterfaceAppearance {
 	}
 	private static boolean supported(Context context) {
 		for (Context current = context; current != null;) {
-			if (current.getClass().getName().equals("com.mishiranu.dashchan.ui.posting.ExperimentalImageEditorActivity")) return false;
+			if (current instanceof ExperimentalImageEditorActivity) return false;
 			Context next = current instanceof ContextWrapper ? ((ContextWrapper) current).getBaseContext() : null;
 			if (next == current) break; current = next;
 		}
@@ -111,6 +112,9 @@ public final class InterfaceAppearance {
 		// Transparent text-action containers remain transparent/translucent by design.
 		int disabled = Color.alpha(color) == 255 ? OpaqueColors.blend(surface, color, .38f)
 				: ColorUtils.blendARGB(surface, color, .38f);
+		return withDisabledColor(color, disabled);
+	}
+	private static ColorStateList withDisabledColor(int color, int disabled) {
 		return new ColorStateList(new int[][] {{-android.R.attr.state_enabled}, {}}, new int[] {disabled, color});
 	}
 	private static ColorStateList fieldStates(int normal, int focused, int window) {
@@ -525,17 +529,29 @@ public final class InterfaceAppearance {
 			}
 			case ACTION: case TEXT_ACTION: case ICON: case CUSTOM_ACTION: case CUSTOM_TEXT_ACTION: {
 				boolean filled = state.role != Role.TEXT_ACTION && state.role != Role.CUSTOM_TEXT_ACTION;
-				view.setBackgroundTintList(null); view.setBackground(ripple(view, shape(view, AppearanceShapes.EXTRA_LARGE,
-						enabled(filled ? p.accent : Color.TRANSPARENT, p.surface)), AppearanceShapes.EXTRA_LARGE, filled ? p.onAccent : p.text));
+				ColorStateList fill;
+				ColorStateList content;
+				if (filled) {
+					int disabledFill = OpaqueColors.blend(p.surface, p.text, .10f);
+					int disabledContent = OpaqueColors.blend(disabledFill, p.secondary, .38f);
+					fill = withDisabledColor(p.accent, disabledFill);
+					content = withDisabledColor(p.onAccent, contrasting(disabledContent, disabledFill, 3));
+				} else {
+					fill = enabled(Color.TRANSPARENT, p.surface);
+					content = enabled(contrasting(p.accent, p.surface, 4.5), p.surface);
+				}
+				view.setBackgroundTintList(null);
+				view.setBackground(ripple(view, shape(view, AppearanceShapes.EXTRA_LARGE, fill),
+						AppearanceShapes.EXTRA_LARGE, filled ? p.onAccent : p.text));
 				view.setElevation(0); view.setStateListAnimator(null);
 				if (view instanceof Button) {
-					Button button = (Button) view; button.setAllCaps(false); button.setTextColor(enabled(filled ? p.onAccent : contrasting(p.accent, p.surface, 4.5), filled ? p.accent : p.surface));
+					Button button = (Button) view; button.setAllCaps(false); button.setTextColor(content);
 					AppearanceTypography.apply(button, custom ? AppearanceTypography.Role.LABEL_LARGE : AppearanceTypography.Role.COMPAT_ACTION);
-					if (custom) button.setCompoundDrawableTintList(enabled(filled ? p.onAccent : contrasting(p.accent, p.surface, 4.5), filled ? p.accent : p.surface));
+					if (custom) button.setCompoundDrawableTintList(content);
 					button.setMinimumHeight(dp(view, AppearanceShapes.ACTION_MIN_HEIGHT));
 					button.setPaddingRelative(dp(view, AppearanceShapes.SPACE_16), dp(view, AppearanceShapes.SPACE_8),
 							dp(view, AppearanceShapes.SPACE_16), dp(view, AppearanceShapes.SPACE_8));
-				} else ((ImageView) view).setImageTintList(enabled(p.onAccent, p.accent));
+				} else ((ImageView) view).setImageTintList(content);
 				break;
 			}
 			case FIELD: case CUSTOM_FIELD: {

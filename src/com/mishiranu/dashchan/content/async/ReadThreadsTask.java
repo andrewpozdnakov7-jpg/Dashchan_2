@@ -91,16 +91,18 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 			}
 			ArrayList<PostItem> postItems = new ArrayList<>(result.threads.size());
 			ArrayList<String> threadNumbers = new ArrayList<>(result.threads.size());
+			String canonicalBoard = chan.configuration.safe().obtainBoard(boardName).threadBoardName;
+			String threadBoardName = canonicalBoard != null ? canonicalBoard : boardName;
 			for (ChanPerformer.ReadThreadsResult.Thread thread : result.threads) {
 				postItems.add(PostItem.createThread(thread.posts, thread.postsCount, thread.filesCount,
-						thread.postsWithFilesCount, chan, boardName, thread.threadNumber));
+						thread.postsWithFilesCount, chan, threadBoardName, thread.threadNumber));
 				threadNumbers.add(thread.threadNumber);
 			}
 			this.postItems = postItems;
 			this.boardSpeed = result.boardSpeed;
 			this.resultValidator = result.validator != null ? result.validator : holder.extractValidator();
 			hiddenThreads = CommonDatabase.getInstance().getThreads()
-					.getFlags(chan.name, boardName, threadNumbers);
+					.getFlags(chan.name, threadBoardName, threadNumbers);
 			return true;
 		} catch (HttpException e) {
 			int responseCode = e.getResponseCode();

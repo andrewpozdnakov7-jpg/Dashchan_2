@@ -113,6 +113,11 @@ public class VideoPlayer implements AutoCloseable {
 		}
 	}
 
+	/** Decode the first image of a TIFF in the same native library as the player. */
+	public static Bitmap decodeTiff(Context context, ParcelFileDescriptor descriptor, int maxSize) {
+		return loadLibraries(context).first ? holder.decodeTiff(descriptor.getFd(), maxSize) : null;
+	}
+
 	private static String formatLoadFailure(String label, IOException exception) {
 		String message = exception.getMessage();
 		if (StringUtils.isEmpty(message)) {
@@ -1884,6 +1889,7 @@ public class VideoPlayer implements AutoCloseable {
 		void setPlaying(long pointer, boolean playing);
 
 		int[] getCurrentFrame(long pointer, int[] dimensions);
+		Bitmap decodeTiff(int fd, int maxSize);
 		String[] getMetadata(long pointer);
 		void startDiagnostics();
 		String stopDiagnostics();
@@ -1944,6 +1950,7 @@ public class VideoPlayer implements AutoCloseable {
 		@Override public native void setPlaying(long pointer, boolean playing);
 
 		@Override public native int[] getCurrentFrame(long pointer, int[] dimensions);
+		@Override public native Bitmap decodeTiff(int fd, int maxSize);
 		@Override public native String[] getMetadata(long pointer);
 		@Override public native void startDiagnostics();
 		@Override public native String stopDiagnostics();

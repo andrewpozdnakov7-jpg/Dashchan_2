@@ -71,6 +71,18 @@ public class ChanFileOpenable implements MultipartEntity.Openable {
 						fileName = time + ".webp";
 						break;
 					}
+					case IMAGE_HEIF: {
+						fileName = time + ".heif";
+						break;
+					}
+					case IMAGE_AVIF: {
+						fileName = time + ".avif";
+						break;
+					}
+					case IMAGE_TIFF: {
+						fileName = time + ".tiff";
+						break;
+					}
 					case IMAGE_BMP: {
 						fileName = time + ".bmp";
 						break;

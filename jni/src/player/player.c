@@ -742,6 +742,26 @@ void playerVideoCompletePausedSeekFrame(Player * player) {
 	}
 }
 
+void playerVideoCompleteSeekAtEof(Player * player, JNIEnv * env, uint64_t generation) {
+	// Use the seek commit's lock order. Post completion before a new commit can
+	// announce that it is waiting for a frame.
+	pthread_mutex_lock(&player->audio.sleepBufferMutex);
+	pthread_mutex_lock(&player->video.sleepDrawMutex);
+	if (player->sync.videoPositionNotSync && !playerIsInterrupted(player) &&
+			!__atomic_load_n(&player->decode.packets.seekPending, __ATOMIC_ACQUIRE) &&
+			generation == __atomic_load_n(&player->decode.packets.generation, __ATOMIC_ACQUIRE)) {
+		player->sync.videoPositionNotSync = 0;
+		playerVideoSetPausedSeekPending(player, 0);
+		diagnosticsLog("player=%u seek_video_eof target_ms=%" PRId64 " generation=%" PRIu64,
+				player->meta.diagnosticsId, player->sync.seekTargetPosition, generation);
+		Bridge * bridge = playerObtainBridge(player, env);
+		PLAYER_SEND_MESSAGE(env, player, bridge, BRIDGE_MESSAGE_END_SEEKING);
+		pthread_cond_broadcast(&player->audio.sleepCond);
+	}
+	pthread_mutex_unlock(&player->video.sleepDrawMutex);
+	pthread_mutex_unlock(&player->audio.sleepBufferMutex);
+}
+
 void playerSetPlaying(jlong pointer, jboolean playing) {
 	playerApplyPlaying(POINTER_CAST(pointer), playing);
 }

@@ -128,7 +128,7 @@ public final class OutboxStorage {
 		return new DraftsStorage.PostDraft(draft.chanName, draft.boardName, draft.threadNumber,
 				draft.name, draft.email, null, draft.subject, draft.comment, draft.commentCarriage,
 				draft.attachmentDrafts != null ? new ArrayList<>(draft.attachmentDrafts) : null,
-				draft.optionSage, draft.optionSpoiler, draft.optionOriginalPoster, draft.userIcon);
+				draft.optionSage, draft.optionSpoiler, draft.optionOriginalPoster, draft.userIcon, draft.newsFields);
 	}
 
 	public Future<Void> enqueue(String id, DraftsStorage.PostDraft draft, Map<String, File> attachments) {
@@ -273,7 +273,7 @@ public final class OutboxStorage {
 			if (textOnly) {
 				return new DraftsStorage.PostDraft(draft.chanName, draft.boardName, draft.threadNumber,
 						draft.name, draft.email, null, draft.subject, draft.comment, draft.commentCarriage,
-						null, draft.optionSage, draft.optionSpoiler, draft.optionOriginalPoster, draft.userIcon);
+						null, draft.optionSage, draft.optionSpoiler, draft.optionOriginalPoster, draft.userIcon, draft.newsFields);
 			}
 			for (String attachmentHash : referencedAttachmentHashes(draft)) {
 				File file = attachmentFile(id, attachmentHash);

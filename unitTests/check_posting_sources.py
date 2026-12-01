@@ -151,9 +151,10 @@ def main():
             "? StringUtils.nullIfEmpty(passwordView.getText().toString()) : null",
             "Preferences.getPassword(Chan.get(getChanName()))", "iconView.getVisibility() == View.VISIBLE ? getUserIcon() : null",
             "attachmentController.createSendAttachments()", "captchaController.snapshot(captchaForm.getInput())",
-            "new PostingFormData(subject, comment, name, email, password, optionSage, optionSpoiler, optionOriginalPoster, userIcon, sendAttachments, captcha)")
+            "new PostingFormData(subject, comment, name, email, password, optionSage, optionSpoiler, optionOriginalPoster, userIcon, sendAttachments, captcha, collectNewsFields())")
     require(form("createRequest"), "new ChanPerformer.SendPostData(boardName, threadNumber, subject, comment, name, email, password",
-            "sage, spoiler, originalPoster, userIcon, captcha.type", "captcha.data.copy()", "captcha.needLoad, 15000, 45000")
+            "sage, spoiler, originalPoster, userIcon, captcha.type", "captcha.data.copy()", "captcha.needLoad, 15000, 45000",
+            "data.newsFields = newsFields")
     require(form("resolvePassword"), "password != null ? password : fallback.get()")
     require(form("allowFloodRetry"), "captcha.state == ReadCaptchaTask.CaptchaState.PASS")
     require(coordinator("send"), "form.createRequest(boardName, threadNumber)", "drafts.storeForSend(draft, chanName, captcha)",
@@ -222,7 +223,7 @@ def main():
             "oldTask.cancel()", "boolean currentTask = videoThumbnailTasks.get(holder) == this",
             "currentTask && host != null && attachments.contains(holder) && hash.equals(holder.hash)",
             "if (bitmap != null)", "attachmentAppearance.thumbnailFinished(holder, bitmap != null)",
-            "bitmap.recycle()", "finally { releasePermissions(); }")
+            "bitmap.recycle()", "finally { releasePermissions.run(); }")
     for field in ("captchaType captchaState captchaData loadedCaptchaType loadedCaptchaInput "
                   "loadedCaptchaValidity captchaImage captchaLarge captchaBlackAndWhite captchaLoadTime draftSaved").split():
         assert not re.search(r"(?m)^\tprivate (?:final )?[\w.<>]+ " + field + r"[; =]", source), field

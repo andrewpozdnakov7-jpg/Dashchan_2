@@ -10,7 +10,6 @@ import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.preference.core.CheckPreference;
 import com.mishiranu.dashchan.ui.preference.core.PreferenceFragment;
 import com.mishiranu.dashchan.util.SharedPreferences;
-import java.util.ArrayList;
 
 public class ExperimentalFragment extends PreferenceFragment {
 	@Override
@@ -35,43 +34,11 @@ public class ExperimentalFragment extends PreferenceFragment {
 			return;
 		}
 		removeAllPreferences();
-		if (ExperimentalPreferenceDescriptors.interfaceMotion().available) {
-			addButton(R.string.material3_design_settings, R.string.material3_design_settings_summary)
-					.setOnClickListener(p -> ((FragmentHandler) requireActivity())
-							.pushFragment(new Material3DesignFragment()));
-		}
-		ArrayList<String> toolbarValues = new ArrayList<>();
-		ArrayList<CharSequence> toolbarEntries = new ArrayList<>();
-		for (Preferences.ThreadToolbarAction action : Preferences.ThreadToolbarAction.values()) {
-			toolbarValues.add(action.value);
-			toolbarEntries.add(getString(action.titleResId));
-		}
-		addList(Preferences.KEY_THREAD_TOOLBAR_ACTION, toolbarValues,
-				Preferences.DEFAULT_THREAD_TOOLBAR_ACTION.value, R.string.thread_toolbar_action, toolbarEntries);
+		addExperimentalToggle(ExperimentalPreferenceDescriptors.attachmentGallery());
 		addCheck(true, Preferences.KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX, Preferences.DEFAULT_S24_ULTRA_ONEUI9_TOOLBAR_FIX,
 				R.string.s24_ultra_oneui9_toolbar_fix, R.string.s24_ultra_oneui9_toolbar_fix_summary);
-		addExperimentalToggle(ExperimentalPreferenceDescriptors.lenovoKeyboardFix());
-		addButton(R.string.toolbar_title_sizes, R.string.toolbar_title_sizes__summary)
-				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
-						.pushFragment(new ToolbarTitleSettingsFragment()));
 		CheckPreference compactDialogs = addExperimentalToggle(ExperimentalPreferenceDescriptors.compactDialogs());
 		if (compactDialogs != null) compactDialogs.setOnAfterChangeListener(p -> requireActivity().recreate());
-		addButton(R.string.thread_fab_menu, R.string.thread_fab_menu_summary)
-				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
-						.pushFragment(new ThreadFabSettingsFragment()));
-		CheckPreference wallpaperPreference = addCheck(true, Preferences.KEY_WALLPAPER_ENABLED,
-				Preferences.DEFAULT_WALLPAPER_ENABLED, R.string.wallpaper_background,
-				R.string.wallpaper_background__summary);
-		wallpaperPreference.setOnAfterChangeListener(p -> {
-			refreshPreferences();
-			requireActivity().recreate();
-		});
-		if (wallpaperPreference.getValue()) {
-			addButton(R.string.configure_wallpaper, R.string.configure_wallpaper__summary)
-					.setOnClickListener(p -> ((FragmentHandler) requireActivity())
-							.pushFragment(new WallpaperFragment()));
-		}
-
 	}
 
 	@Override

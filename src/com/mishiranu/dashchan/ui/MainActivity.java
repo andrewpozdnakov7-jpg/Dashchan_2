@@ -1155,8 +1155,10 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	@Override
 	public void navigatePosting(String chanName, String boardName, String threadNumber, Replyable.ReplyData... data) {
 		if (deferContentNavigation(() -> navigatePosting(chanName, boardName, threadNumber, data))) return;
+		String canonicalBoard = Chan.get(chanName).configuration.safe().obtainBoard(boardName).threadBoardName;
 		fragments.clear();
-		navigateFragment(new PostingFragment(chanName, boardName, threadNumber, Arrays.asList(data)), null, true);
+		navigateFragment(new PostingFragment(chanName, canonicalBoard != null ? canonicalBoard : boardName,
+				threadNumber, Arrays.asList(data)), null, true);
 	}
 
 	@Override

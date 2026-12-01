@@ -262,8 +262,9 @@ public class PagerUnit implements PagerInstance.Callback {
 	}
 	public PhotoView getPredictiveMediaPhotoView() {
 		PhotoView photo = getMotionMediaPhotoView();
-		return photo != null && (photo.getTag(R.id.gallery_motion_owner) == null
-				|| photo.getTag(R.id.gallery_motion_owner) instanceof PredictivePhotoPresentation)
+		Object owner = photo != null ? photo.getTag(R.id.gallery_motion_owner) : null;
+		return photo != null && (owner == null || owner instanceof PredictivePhotoPresentation
+				|| owner instanceof GalleryMotionController.Reveal)
 				&& photo.isPredictiveMediaAtRest() && photo.getWidth() > 0 && photo.getHeight() > 0 ? photo : null;
 	}
 	View getPredictiveVideoView() {
@@ -274,6 +275,10 @@ public class PagerUnit implements PagerInstance.Callback {
 		return !galleryMode && holder != null && holder.galleryItem == item && holder.photoView == photo
 				&& getMotionMediaPhotoView() == photo && (video == null || getPredictiveVideoView() == video)
 				&& photo.isPredictiveMediaAtRest();
+	}
+
+	boolean finishPendingPageSelection() {
+		return viewPager.finishPendingPageSelection();
 	}
 	void beginPredictiveVideoBack() { videoUnit.beginPredictiveBack(); }
 	void endPredictiveVideoBack() { videoUnit.endPredictiveBack(); }

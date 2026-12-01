@@ -36,7 +36,6 @@ import androidx.activity.OnBackPressedCallback;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.LocaleManager;
 import com.mishiranu.dashchan.content.model.FileHolder;
-import com.mishiranu.dashchan.content.storage.DraftsStorage;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import com.mishiranu.dashchan.widget.InterfaceAppearance;
@@ -68,6 +67,7 @@ public class ImageEditorActivity extends ComponentActivity {
 	private com.mishiranu.dashchan.widget.BackCallbackPolicy backPolicy;
 	private boolean backDelivered;
 	private OnBackPressedCallback editorBack;
+	private AttachmentEditorMotion attachmentMotion;
 	private static final String EXTRA_SOURCE_HASH = "sourceHash";
 	private static final String EXTRA_SOURCE_NAME = "sourceName";
 	private static final String EXTRA_ATTACHMENT_INDEX = "attachmentIndex";
@@ -137,18 +137,28 @@ public class ImageEditorActivity extends ComponentActivity {
 			private boolean started, ime;
 			@Override public void handleOnBackStarted(androidx.activity.BackEventCompat event) {
 				started = true; ime = com.mishiranu.dashchan.widget.PredictiveBackMotion.isImeVisible(getWindow().getDecorView());
+				if (!ime && canCloseToAttachment() && com.mishiranu.dashchan.util.InterfaceMotion.isPredictiveBackEnabled())
+					attachmentMotion.startBack();
 			}
-			@Override public void handleOnBackCancelled() { started = false; }
+			@Override public void handleOnBackProgressed(androidx.activity.BackEventCompat event) {
+				if (attachmentMotion != null) attachmentMotion.moveBack(event.getProgress());
+			}
+			@Override public void handleOnBackCancelled() {
+				started = false;
+				if (attachmentMotion != null) attachmentMotion.cancelBack();
+			}
 			@Override
 			public void handleOnBackPressed() {
 				if (backDelivered) return;
 				backDelivered = true; getWindow().getDecorView().postOnAnimation(() -> backDelivered = false);
 				boolean tracking = started; started = false;
 				boolean visible = com.mishiranu.dashchan.widget.PredictiveBackMotion.isImeVisible(getWindow().getDecorView());
-				if (tracking && !ime && visible) return;
+				if (tracking && !ime && visible) { handleOnBackCancelled(); return; }
 				if (tracking ? ime : visible) {
+					handleOnBackCancelled();
 					com.mishiranu.dashchan.widget.PredictiveBackMotion.hideIme(getWindow().getDecorView()); return;
 				}
+				if (!canCloseToAttachment() && attachmentMotion != null) attachmentMotion.cancelBack();
 				cancelEditing();
 			}
 		};
@@ -157,6 +167,7 @@ public class ImageEditorActivity extends ComponentActivity {
 		backPolicy = new com.mishiranu.dashchan.widget.BackCallbackPolicy(getWindow().getDecorView(), () ->
 				back.setEnabled(backDelivered || !com.mishiranu.dashchan.util.InterfaceMotion.isPredictiveBackEnabled()
                         || busy || fileSheet!=null || isEditorDirty()
+                        || (attachmentMotion != null && attachmentMotion.handlesBack())
                         || com.mishiranu.dashchan.widget.PredictiveBackMotion.isImeVisible(getWindow().getDecorView())));
 		sourceHash = getIntent().getStringExtra(EXTRA_SOURCE_HASH);
 		sourceName = getIntent().getStringExtra(EXTRA_SOURCE_NAME);
@@ -205,6 +216,7 @@ public class ImageEditorActivity extends ComponentActivity {
 		root.setBackgroundColor(0xff101010);
 		InterfaceAppearance.mediaWindow(root);
 		setContentView(root);
+		attachmentMotion = AttachmentEditorMotion.attach(this, root);
 		root.setOnApplyWindowInsetsListener((v, insets) -> {
 			android.graphics.Insets cutout = insets.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout());
 			v.setPadding(cutout.left, cutout.top, cutout.right, cutout.bottom);
@@ -478,13 +490,17 @@ public class ImageEditorActivity extends ComponentActivity {
 	}
 
     private boolean isEditorDirty() { return editorView!=null && editorView.hasChanges() || fileOptions!=null && !fileOptions.equals(initialOptions); }
+    private boolean canCloseToAttachment() {
+        return attachmentMotion != null && !busy && fileSheet == null && !isEditorDirty()
+                && editorView != null && !editorView.isCropping();
+    }
     private void cancelEditing() {
         if(busy)return;
         if(fileSheet!=null){fileSheet.cancel();return;}
         if(isEditorDirty()) new com.mishiranu.dashchan.content.security.SecureDialogBuilder(this,R.style.PhotoEditorDialogTheme)
                 .setMessage(R.string.pe_file_discard_changes).setNegativeButton(android.R.string.cancel,null)
                 .setPositiveButton(R.string.pe_discard_button,(d,w)->finishCanceled()).show();
-        else finishCanceled();
+        else if (!canCloseToAttachment() || !attachmentMotion.close(this::finishCanceled)) finishCanceled();
     }
     private void finishCanceled(){setResult(RESULT_CANCELED);finish();}
     private void showFileOptions() {
@@ -530,7 +546,7 @@ public class ImageEditorActivity extends ComponentActivity {
 	private void loadImage() {
 		SESSION_IO.execute(() -> {
 			PhotoEditorSessionFiles.prune(sessionDirectory.getParentFile(), System.currentTimeMillis());
-			FileHolder fileHolder = DraftsStorage.getInstance().getAttachmentDraftFileHolder(sourceHash);
+			FileHolder fileHolder = AttachmentGalleryStage.editorInput(this, getIntent(), sourceHash);
 			Bitmap bitmap = null;
 			EditorView.Snapshot restoredCanvas = null;
 			if (fileHolder != null) {
@@ -565,6 +581,7 @@ public class ImageEditorActivity extends ComponentActivity {
 					return;
 				}
 				if (result == null && session == null) {
+					if (attachmentMotion != null) attachmentMotion.reset();
 					showFailure(R.string.image_editor_load_failed);
 					return;
 				}
@@ -579,6 +596,9 @@ public class ImageEditorActivity extends ComponentActivity {
 				((View) tools.getParent()).setVisibility(View.VISIBLE);
 				saveButton.setEnabled(true);
                 addToolButtons();
+				if (attachmentMotion != null) {
+					attachmentMotion.showPhoto(editorView, () -> editorView.baseBitmap, editorView::attachmentPhotoFrame);
+				}
                 if(fileSheetState!=null)showFileOptions();
 				if (session == null && restoredRevision > 0L) {
 					ClickableToast.show(R.string.pe_session_restore_failed);
@@ -600,6 +620,7 @@ public class ImageEditorActivity extends ComponentActivity {
 
 	@Override
 	protected void onStop() {
+		if (attachmentMotion != null && !isFinishing()) attachmentMotion.reset();
 		persistSession();
 		super.onStop();
 	}
@@ -792,7 +813,7 @@ public class ImageEditorActivity extends ComponentActivity {
 					}
                     }
                     FileHolder fileHolder = FileHolder.obtain(tempFile);
-					if (fileHolder != null) hash = DraftsStorage.getInstance().storeAttachmentFile(fileHolder);
+					if (fileHolder != null) hash = AttachmentGalleryStage.editorOutput(this, getIntent(), fileHolder);
 				}
 			} catch (IOException | OutOfMemoryError e) {
 				// Reported on the UI thread.
@@ -852,6 +873,7 @@ public class ImageEditorActivity extends ComponentActivity {
 
 	@Override
 	protected void onDestroy() {
+		if (attachmentMotion != null) attachmentMotion.reset();
 		if (backPolicy != null) backPolicy.close();
 		stopped = true;
         if(fileSheet!=null){fileSheet.detach();fileSheet=null;}
@@ -997,6 +1019,14 @@ public class ImageEditorActivity extends ComponentActivity {
 		@Override
 		protected void onSizeChanged(int w, int h, int oldw, int oldh) {
 			updateMatrices();
+		}
+
+		RectF attachmentPhotoFrame() {
+			if (baseBitmap == null || getWidth() == 0 || getHeight() == 0 || viewportScale != 1f || isCropping())
+				return null;
+			RectF bounds = new RectF(0, 0, baseBitmap.getWidth(), baseBitmap.getHeight());
+			bitmapToView.mapRect(bounds);
+			return bounds;
 		}
 
 		private void updateMatrices() {
@@ -1625,5 +1655,10 @@ public class ImageEditorActivity extends ComponentActivity {
 				this(other.text, other.x, other.y, other.size);
 			}
 		}
+	}
+
+	@Override public void finish() {
+		super.finish();
+		if (attachmentMotion != null) attachmentMotion.finishActivity();
 	}
 }

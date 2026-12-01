@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="onechan_approved">Одобренные</string>
+	<string name="onechan_all">Все</string>
+	<string name="onechan_hidden">Скрытые</string>
+	<string name="onechan_link">Ссылка</string>
+	<string name="onechan_category">Категория</string>
+	<string name="onechan_intro">Вводная часть</string>
+	<string name="onechan_full_text">Подробная часть</string>
+	<string name="onechan_send_hidden">Отправить в скрытые</string>
+	<string name="onechan_anonymous_affiliation">Принадлежность: аноним</string>
+	<string name="onechan_vote_captcha">Подтверждение голоса</string>
+	<string name="onechan_vote_refused">Сайт отклонил голос</string>
+	<string name="onechan_rating_value">Рейтинг: %1$d</string>
+</resources>

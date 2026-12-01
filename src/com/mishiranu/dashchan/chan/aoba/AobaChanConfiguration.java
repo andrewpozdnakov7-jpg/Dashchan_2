@@ -2,13 +2,42 @@ package com.mishiranu.dashchan.chan.aoba;
 
 import chan.content.ChanConfiguration;
 import com.mishiranu.dashchan.R;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 
 public class AobaChanConfiguration extends ChanConfiguration {
 	static final String CAPTCHA_TYPE = "aoba_image";
+	static final String LATIN_CAPTCHA_TYPE = "aoba_latin";
+	static final String JAPANESE_CAPTCHA_TYPE = "aoba_japanese";
+	static final String MT_CAPTCHA_TYPE = "aoba_mt";
+	private static final String CAPTCHA_MODES = "captcha_modes";
 
 	public AobaChanConfiguration() {
 		addCaptchaType(CAPTCHA_TYPE);
+		addCaptchaType(MT_CAPTCHA_TYPE);
+		addCaptchaType(LATIN_CAPTCHA_TYPE);
+		addCaptchaType(JAPANESE_CAPTCHA_TYPE);
+	}
+
+	static String getCaptchaMode(String captchaType) {
+		if (MT_CAPTCHA_TYPE.equals(captchaType)) return "mt";
+		if (LATIN_CAPTCHA_TYPE.equals(captchaType)) return "en";
+		if (JAPANESE_CAPTCHA_TYPE.equals(captchaType)) return "jp";
+		return "ru";
+	}
+
+	void storeCaptchaModes(String modes) {
+		set(null, CAPTCHA_MODES, modes);
+	}
+
+	@Override
+	protected Collection<String> filterCaptchaTypes(Collection<String> types) {
+		List<String> modes = List.of(get(null, CAPTCHA_MODES, "ru,mt").split(","));
+		ArrayList<String> available = new ArrayList<>();
+		for (String type : types) if (modes.contains(getCaptchaMode(type))) available.add(type);
+		return available.isEmpty() ? List.of(CAPTCHA_TYPE) : available;
 	}
 
 	@Override
@@ -34,9 +63,18 @@ public class AobaChanConfiguration extends ChanConfiguration {
 
 	@Override
 	public Captcha obtainCustomCaptchaConfiguration(String captchaType) {
-		if (!CAPTCHA_TYPE.equals(captchaType)) return null;
 		Captcha captcha = new Captcha();
-		captcha.title = getResources().getString(R.string.forum_image_captcha);
+		if (MT_CAPTCHA_TYPE.equals(captchaType)) {
+			captcha.title = getResources().getString(R.string.aoba_mtcaptcha);
+			captcha.websiteFormPreferenceCookie = "captchalang=mt; Path=/; Secure; SameSite=Lax";
+		} else if (LATIN_CAPTCHA_TYPE.equals(captchaType)) {
+			captcha.title = getResources().getString(R.string.aoba_latin_captcha);
+			captcha.input = Captcha.Input.LATIN;
+		} else if (JAPANESE_CAPTCHA_TYPE.equals(captchaType)) {
+			captcha.title = getResources().getString(R.string.aoba_japanese_captcha);
+		} else if (CAPTCHA_TYPE.equals(captchaType)) {
+			captcha.title = getResources().getString(R.string.aoba_cyrillic_captcha);
+		} else return null;
 		captcha.validity = Captcha.Validity.SHORT_LIFETIME;
 		return captcha;
 	}

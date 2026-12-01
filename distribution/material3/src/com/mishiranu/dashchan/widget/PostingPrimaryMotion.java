@@ -51,6 +51,7 @@ final class PostingPrimaryMotion implements View.OnAttachStateChangeListener {
 	private boolean closed, enabled, success, shapePressed, resettingShape, haveColors, immediateAvailability;
 	private Runnable availabilityChanged;
 	private boolean captchaModalVisible;
+	private int actionLabel;
 	private PostingPrimaryState.Change deferredCaptchaChange;
 
 	void setCaptchaDialogVisible(boolean visible) {
@@ -104,9 +105,15 @@ final class PostingPrimaryMotion implements View.OnAttachStateChangeListener {
 	}
 	private int dp(float value) { return Math.round(value * ResourceUtils.obtainDensity(button)); }
 	private CharSequence caption() {
+		if (actionLabel != 0) return button.getContext().getText(actionLabel);
 		if (captchaModalVisible) return button.getContext().getText(R.string.posting_solve_captcha);
 		return button.getContext().getText(mode == PostingPrimaryState.Mode.SEND ? R.string.send
 				: mode == PostingPrimaryState.Mode.LOADING ? R.string.posting_primary_loading : R.string.posting_solve_captcha);
+	}
+
+	void setActionLabel(int label) {
+		actionLabel = label;
+		settle();
 	}
 	private boolean motionAllowed() {
 		return slot.isAttachedToWindow() && slot.isShown() && InterfaceMotion.isEnabled() && InterfaceMotion.duration(1) > 0;

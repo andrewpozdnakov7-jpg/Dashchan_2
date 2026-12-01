@@ -4,6 +4,10 @@
 	xmlns:tools="http://schemas.android.com/tools">
 
 	<uses-permission android:name="android.permission.INTERNET" />
+	<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+	<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+	<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+	<uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 	<uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 	<uses-permission android:name="android.permission.USE_BIOMETRIC" />
 	<uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -124,6 +128,8 @@
 				<data android:host="www.pikabu.ru" />
 				<data android:host="aoba.me" />
 				<data android:host="1chan.ink" />
+				<data android:host="anchorchan.ink" />
+				<data android:host="014chan.org" />
 			</intent-filter>
 
 		</activity>
@@ -1807,6 +1813,13 @@
 			android:name=".ui.posting.ExperimentalImageEditorActivity"
 			android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
 			android:enableOnBackInvokedCallback="true"
+			android:exported="false" />
+
+		<activity
+			android:name=".ui.posting.GalleryPhotoEditorActivity"
+			android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
+			android:enableOnBackInvokedCallback="true"
+			android:theme="@style/Theme.GalleryPhotoEntry"
 			android:exported="false" />
 
 		<activity

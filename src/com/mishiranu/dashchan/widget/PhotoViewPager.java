@@ -222,6 +222,14 @@ public class PhotoViewPager extends ViewGroup {
 		onScrollFinish(manually);
 	}
 
+	/** Bind the page already selected by a released swipe before another gesture captures it. */
+	public boolean finishPendingPageSelection() {
+		if (!queueScrollFinish) return false;
+		scrollTo(currentIndex * (getWidth() + innerPadding), 0);
+		updateCurrentScrollIndex(false);
+		return true;
+	}
+
 	private void onScrollFinish(boolean manually) {
 		requestLayout();
 		notifySwiping(false);

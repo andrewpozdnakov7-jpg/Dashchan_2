@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="attachment_gallery">Built-in attachment gallery</string>
+	<string name="attachment_gallery_summary">Show photos and videos in Slooop when you tap the paperclip, newest first.</string>
+	<string name="attachment_gallery_recent">Recent</string>
+	<string name="attachment_gallery_albums">Albums</string>
+	<string name="attachment_gallery_files">Files</string>
+	<string name="attachment_gallery_attach">Attach</string>
+	<string name="attachment_gallery_attach_count">Attach (%1$d)</string>
+	<string name="attachment_gallery_allow">Allow access</string>
+	<string name="attachment_gallery_change_access">Change access</string>
+	<string name="attachment_gallery_system">Android photo picker</string>
+	<string name="attachment_gallery_access_hint">Allow access to see photos and videos here.</string>
+	<string name="attachment_gallery_empty">No photos or videos to attach</string>
+	<string name="attachment_gallery_unavailable">Couldn’t load photos and videos</string>
+	<string name="attachment_gallery_preview">Preview</string>
+	<string name="attachment_gallery_select">Select</string>
+	<string name="attachment_gallery_deselect">Deselect</string>
+	<string name="attachment_gallery_select_named">Select %1$s</string>
+	<string name="attachment_gallery_deselect_named">Deselect %1$s</string>
+	<string name="attachment_gallery_video">Video</string>
+	<string name="attachment_gallery_album_named">Albums: %1$s</string>
+	<string name="attachment_gallery_open_photo">Open photo: %1$s</string>
+	<string name="attachment_gallery_open_video">Open video: %1$s</string>
+	<string name="attachment_gallery_position">Selection number %1$d</string>
+	<string name="attachment_gallery_video_off">Video preview is off</string>
+	<string name="attachment_gallery_preview_unavailable">Preview unavailable</string>
+	<string name="attachment_gallery_format_unavailable">This board does not accept that format</string>
+	<string name="attachment_gallery_all_media">All media</string>
+	<string name="attachment_gallery_all_videos">All videos</string>
+	<string name="attachment_gallery_expand">Expand gallery</string>
+	<string name="attachment_gallery_back">Back</string>
+	<string name="attachment_gallery_fast_scroll">Scroll by month</string>
+	<string name="attachment_gallery_already">Already attached</string>
+	<string name="attachment_gallery_already_named">Already attached: %1$s</string>
+</resources>

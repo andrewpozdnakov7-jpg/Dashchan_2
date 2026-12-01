@@ -6,7 +6,10 @@ import chan.content.ApiException;
 import chan.content.ChanConfiguration;
 import chan.content.ChanPerformer;
 import chan.content.InvalidResponseException;
+import chan.content.model.Board;
+import chan.content.model.BoardCategory;
 import chan.content.model.FileAttachment;
+import chan.content.model.Icon;
 import chan.content.model.Post;
 import chan.content.model.Posts;
 import chan.http.HttpException;
@@ -15,16 +18,23 @@ import chan.http.HttpResponse;
 import chan.http.HttpValidator;
 import chan.http.UrlEncodedEntity;
 import chan.util.StringUtils;
+import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.ui.posting.PostingFormDiagnostics;
+import java.net.HttpURLConnection;
 import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.time.Month;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.json.JSONException;
+import org.json.JSONObject;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
@@ -34,8 +44,11 @@ public class OnechanChanPerformer extends ChanPerformer {
 	private static final String SITE_SESSION_COOKIE = "key";
 	private static final String SESSION = "onechan_session";
 	private static final String SITE_SESSION = "onechan_site_session";
+	private static final String VOTE_ENDPOINT = "onechan_vote_endpoint";
+	private static final String BUMP_SORT_LINK = ".b-blog-panel_b-submenu a[href='/news/sort/updated_at/']";
 	private static final String ENTRY = ".b-blog-entry[id]";
 	private static final String COMMENT = ".b-comment[id]";
+	private static final String VOTE_CAPTCHA_FORM = "form[method=post]:has(input[name=captcha])";
 	private static final String NUMBER = "[1-9][0-9]*";
 	private static final Pattern REPLY_COUNT = Pattern.compile("(?iu)обсуждение:\\s*([0-9]+)");
 	private static final Pattern DATE = Pattern.compile(
@@ -43,9 +56,14 @@ public class OnechanChanPerformer extends ChanPerformer {
 	private static final Pattern MEDIA = Pattern.compile("(?i).*\\.(?:jpe?g|png|gif|webp|webm|mp4)$");
 	private static final String[] MONTHS = {"января", "февраля", "марта", "апреля", "мая", "июня",
 			"июля", "августа", "сентября", "октября", "ноября", "декабря"};
+	private volatile NewsSession bumpSession;
 
 	private OnechanChanLocator locator() {
 		return (OnechanChanLocator) get().locator;
+	}
+
+	private OnechanChanConfiguration configuration() {
+		return (OnechanChanConfiguration) get().configuration;
 	}
 
 	private static Document readDocument(HttpResponse response, Uri page) throws HttpException {
@@ -53,13 +71,43 @@ public class OnechanChanPerformer extends ChanPerformer {
 	}
 
 	@Override
+	public ReadBoardsResult onReadBoards(ReadBoardsData data) {
+		var resources = get().configuration.getResources();
+		return new ReadBoardsResult(new BoardCategory(null, new Board[] {
+				new Board(OnechanChanConfiguration.APPROVED, resources.getString(R.string.onechan_approved)),
+				new Board(OnechanChanConfiguration.BOARD, resources.getString(R.string.onechan_all)),
+				new Board(OnechanChanConfiguration.HIDDEN, resources.getString(R.string.onechan_hidden))}));
+	}
+
+	@Override
 	public ReadThreadsResult onReadThreads(ReadThreadsData data) throws HttpException, InvalidResponseException {
 		OnechanChanLocator locator = locator();
 		Uri page = locator.createBoardUri(data.boardName, data.pageNumber);
-		HttpResponse response = new HttpRequest(page, data).setValidator(data.validator).perform();
+		NewsSession savedSession = bumpSession;
+		HttpRequest request = new HttpRequest(page, data);
+		if (savedSession != null) savedSession.addCookies(request).setValidator(data.validator);
+		HttpResponse response = request.perform();
 		HttpValidator validator = response.getValidator();
+		NewsSession session = NewsSession.read(response, savedSession);
 		Document document = readDocument(response, page);
+		if (document.selectFirst(BUMP_SORT_LINK) != null) {
+			// The site saves its sort preference in the session for every page of the feed.
+			response = session.addCookies(new HttpRequest(locator.createBumpSortUri(), data))
+					.addHeader("Referer", page.toString()).setSuccessOnly(false).perform();
+			try {
+				if (response.getResponseCode() != 303) response.checkResponseCode();
+				session = NewsSession.read(response, session);
+			} finally {
+				response.cleanupAndDisconnect();
+			}
+			response = session.addCookies(new HttpRequest(page, data)).perform();
+			validator = response.getValidator();
+			session = NewsSession.read(response, session);
+			document = readDocument(response, page);
+			if (document.selectFirst(BUMP_SORT_LINK) != null) throw new InvalidResponseException();
+		}
 		ArrayList<Posts> threads = new ArrayList<>();
+		LinkedHashSet<String> categories = new LinkedHashSet<>();
 		for (Element entry : document.select(ENTRY)) {
 			String number = entry.id().replaceFirst("^post_", "");
 			if (!number.matches(NUMBER)) continue;
@@ -67,16 +115,47 @@ public class OnechanChanPerformer extends ChanPerformer {
 			Element info = entry.selectFirst(".b-blog-entry_b-info_b-link");
 			Matcher count = REPLY_COUNT.matcher(info != null ? info.text() : "");
 			threads.add(new Posts(post).addPostsCount(count.find() ? 1 + Integer.parseInt(count.group(1)) : 1));
+			Element category = entry.selectFirst(".b-blog-entry_b-header_m-category");
+			if (category != null && !category.text().isEmpty() && categories.size() < 100) categories.add(category.text());
 		}
-		if (threads.isEmpty()) throw new InvalidResponseException();
+		configuration().rememberCategories(categories);
+		if (threads.isEmpty() && document.selectFirst(".b-blog-panel") == null) throw new InvalidResponseException();
+		int lastPage = Math.max(0, data.pageNumber);
+		for (Element link : document.select("a[href^=/news/][href]")) {
+			Uri target = Uri.parse(link.absUrl("href"));
+			if (data.boardName.equals(locator.getBoardName(target))) {
+				int candidate = locator.getBoardPageNumber(target);
+				if (candidate < Integer.MAX_VALUE) lastPage = Math.max(lastPage, candidate);
+			}
+		}
+		get().configuration.storePagesCount(data.boardName, lastPage + 1);
+		bumpSession = session;
 		return new ReadThreadsResult(threads).setValidator(validator);
+	}
+
+	private record NewsSession(String id, String key) {
+		static NewsSession read(HttpResponse response, NewsSession previous) {
+			String id = response.getCookieValue(SESSION_COOKIE);
+			String key = response.getCookieValue(SITE_SESSION_COOKIE);
+			return new NewsSession(id != null || previous == null ? id : previous.id,
+					key != null || previous == null ? key : previous.key);
+		}
+
+		HttpRequest addCookies(HttpRequest request) {
+			return request.addCookie(SESSION_COOKIE, id).addCookie(SITE_SESSION_COOKIE, key)
+					.setRedirectHandler(HttpRequest.RedirectHandler.NONE);
+		}
 	}
 
 	@Override
 	public ReadPostsResult onReadPosts(ReadPostsData data) throws HttpException, InvalidResponseException {
 		Uri page = locator().createThreadUri(data.boardName, data.threadNumber);
-		HttpResponse response = new HttpRequest(page, data).setValidator(data.validator).perform();
+		NewsSession session = bumpSession;
+		HttpRequest request = new HttpRequest(page, data);
+		if (session != null) session.addCookies(request).setValidator(data.validator);
+		HttpResponse response = request.perform();
 		HttpValidator validator = response.getValidator();
+		bumpSession = NewsSession.read(response, session);
 		Document document = readDocument(response, page);
 		Element entry = document.getElementById("post_" + data.threadNumber);
 		if (entry == null || !entry.hasClass("b-blog-entry")) throw new InvalidResponseException();
@@ -90,6 +169,7 @@ public class OnechanChanPerformer extends ChanPerformer {
 			Element info = comment.selectFirst(".b-comment_b-info");
 			Post post = readContent(body).setPostNumber(number).setThreadNumber(data.threadNumber)
 					.setParentPostNumber(data.threadNumber).setTimestamp(parseDate(info));
+			readAffiliation(post, comment);
 			posts.add(post);
 		}
 		return new ReadPostsResult(posts).setValidator(validator).setFullThread(true);
@@ -122,9 +202,143 @@ public class OnechanChanPerformer extends ChanPerformer {
 			body.prependElement("p").appendElement("a").attr("href", external).text(title.text());
 		}
 		Element info = entry.selectFirst(".b-blog-entry_b-info_b-control");
-		return readContent(body).setPostNumber(number).setThreadNumber(number)
+		Post post = readContent(body).setPostNumber(number).setThreadNumber(number)
 				.setSubject(title.text()).setTimestamp(parseDate(info))
 				.setSticky(header.selectFirst(".b-blog-entry_b-header_b-pinned-icon") != null);
+		readAffiliation(post, entry);
+		Element rating = entry.selectFirst(".js-rate");
+		if (rating != null && entry.selectFirst("a.js-rate-up-button, a.js-rate-down-button") != null) {
+			try {
+				int score = Integer.parseInt(rating.text().replace('\u2212', '-'));
+				if (score != Integer.MIN_VALUE) post.setVote(Math.max(0, score), Math.max(0, -score));
+			} catch (NumberFormatException e) {
+				// Older and unrated news can render text in the rating slot.
+			}
+		}
+		return post;
+	}
+
+	@Override
+	public SendVotePostResult onSendVotePost(SendVotePostData data) throws HttpException, InvalidResponseException,
+			ApiException {
+		if (!OnechanChanConfiguration.isFeed(data.boardName) || !data.threadNumber.equals(data.postNumber)
+				|| !data.threadNumber.matches(NUMBER) || data.vote == SendVotePostData.VOTE_NONE) {
+			throw new ApiException(ApiException.SEND_ERROR_NO_ACCESS);
+		}
+		Uri page = locator().createThreadUri(data.boardName, data.threadNumber);
+		Uri endpoint = locator().createVoteUri(data.threadNumber, data.isLike);
+		data.getHolder().setMayResolveFirewallBlock(false);
+		long capture = PostingFormDiagnostics.captureId();
+		if (data.captchaData != null) return sendVoteAnswer(data, page, endpoint, capture);
+		recordVoteStage(capture, "requested");
+		NewsSession session = bumpSession;
+		HttpRequest request = new HttpRequest(endpoint, data).addHeader("Referer", page.toString())
+				.addHeader("Accept", "application/json").addHeader("X-Requested-With", "XMLHttpRequest")
+				.setRedirectHandler(HttpRequest.RedirectHandler.NONE);
+		if (session != null) session.addCookies(request);
+		HttpResponse response = request.perform();
+		session = NewsSession.read(response, session);
+		bumpSession = session;
+		try {
+			Object result = new JSONObject(response.readString()).get("rate");
+			if ("captcha".equals(result)) {
+				recordVoteStage(capture, "captcha_required");
+				ReadCaptchaResult captcha = readVoteCaptcha(data, page, endpoint, session);
+				recordVoteStage(capture, "captcha_ready");
+				return new SendVotePostResult(captcha);
+			}
+			if (Boolean.FALSE.equals(result)) {
+				recordVoteStage(capture, "vote_refused");
+				throw new ApiException(get().configuration.getResources().getString(R.string.onechan_vote_refused));
+			}
+			if (result instanceof Number || Boolean.TRUE.equals(result)) {
+				recordVoteStage(capture, "vote_accepted");
+				return new SendVotePostResult();
+			}
+			throw new InvalidResponseException();
+		} catch (JSONException e) {
+			throw new InvalidResponseException(e);
+		}
+	}
+
+	private static void recordVoteStage(long capture, String stage) {
+		PostingFormDiagnostics.recordNetwork(capture, "onechan_vote stage=" + stage);
+	}
+
+	private static ReadCaptchaResult readVoteCaptcha(SendVotePostData data, Uri page, Uri endpoint, NewsSession session)
+			throws HttpException, InvalidResponseException {
+		HttpResponse response = session.addCookies(new HttpRequest(endpoint, data))
+				.addHeader("Referer", page.toString()).addHeader("Accept", "text/html").perform();
+		session = NewsSession.read(response, session);
+		Element form = readDocument(response, endpoint).selectFirst(VOTE_CAPTCHA_FORM);
+		return readVoteCaptchaForm(form, data, page, endpoint, session);
+	}
+
+	private static ReadCaptchaResult readVoteCaptchaForm(Element form, SendVotePostData data, Uri page,
+			Uri endpoint, NewsSession session) throws HttpException, InvalidResponseException {
+		if (form == null || (!form.attr("action").isEmpty() && !endpoint.toString().equals(form.absUrl("action")))) {
+			throw new InvalidResponseException();
+		}
+		Element referer = form.selectFirst("input[type=hidden][name=referer]");
+		if (referer == null || !page.toString().equals(referer.val())) throw new InvalidResponseException();
+		CaptchaData captcha = new CaptchaData();
+		captcha.put(SESSION, session.id());
+		captcha.put(SITE_SESSION, session.key());
+		captcha.put(CaptchaData.REFERER, referer.val());
+		captcha.put(VOTE_ENDPOINT, endpoint.toString());
+		return readImageCaptcha(form, endpoint, data, captcha);
+	}
+
+	private SendVotePostResult sendVoteAnswer(SendVotePostData data, Uri page, Uri endpoint, long capture)
+			throws HttpException, InvalidResponseException, ApiException {
+		CaptchaData captcha = data.captchaData;
+		String answer = captcha.get(CaptchaData.INPUT);
+		String key = captcha.get(CaptchaData.CHALLENGE);
+		if (StringUtils.isEmpty(answer) || StringUtils.isEmpty(key) || StringUtils.isEmpty(captcha.get(SESSION))
+				|| !page.toString().equals(captcha.get(CaptchaData.REFERER))
+				|| !endpoint.toString().equals(captcha.get(VOTE_ENDPOINT))) {
+			throw new ApiException(ApiException.SEND_ERROR_CAPTCHA);
+		}
+		UrlEncodedEntity entity = new UrlEncodedEntity("referer", page.toString(), "captcha_key", key, "captcha", answer);
+		recordVoteStage(capture, "captcha_submitted");
+		HttpResponse response = addSessionCookies(new HttpRequest(endpoint, data), captcha)
+				.addHeader("Referer", endpoint.toString()).addHeader("Origin", "https://" + endpoint.getAuthority())
+				.setPostMethod(entity).setSuccessOnly(false).setRedirectHandler(HttpRequest.RedirectHandler.NONE)
+				.perform();
+		NewsSession session;
+		Element form;
+		try {
+			int status = response.getResponseCode();
+			Uri target = response.getRedirectedUri();
+			session = NewsSession.read(response, new NewsSession(captcha.get(SESSION), captcha.get(SITE_SESSION)));
+			if (status == HttpURLConnection.HTTP_MOVED_TEMP || status == HttpURLConnection.HTTP_SEE_OTHER) {
+				if (target != null && page.equals(target.buildUpon().fragment(null).build())) {
+					bumpSession = session;
+					recordVoteStage(capture, "vote_accepted");
+					return new SendVotePostResult();
+				}
+				throw new InvalidResponseException();
+			}
+			response.checkResponseCode();
+			form = readDocument(response, endpoint).selectFirst(VOTE_CAPTCHA_FORM);
+		} finally {
+			response.cleanupAndDisconnect();
+		}
+		if (form != null) recordVoteStage(capture, "captcha_rejected");
+		ReadCaptchaResult nextCaptcha = readVoteCaptchaForm(form, data, page, endpoint, session);
+		recordVoteStage(capture, "captcha_ready");
+		return new SendVotePostResult(nextCaptcha);
+	}
+
+	private void readAffiliation(Post post, Element element) {
+		Element icon = element.selectFirst("img[src*='/ico/homeboards/']");
+		if (icon == null) return;
+		Uri uri = Uri.parse(icon.absUrl("src"));
+		String path = uri.getPath();
+		if (!"https".equals(uri.getScheme()) || !locator().isChanHost(uri.getHost()) || path == null
+				|| !path.startsWith("/ico/homeboards/")) return;
+		String title = icon.parent() != null ? icon.parent().attr("title") : "";
+		post.setIcons(new Icon(locator(), uri, !title.isEmpty() ? title : uri.getLastPathSegment()));
 	}
 
 	private Post readContent(Element body) {
@@ -182,7 +396,9 @@ public class OnechanChanPerformer extends ChanPerformer {
 
 	@Override
 	public ReadCaptchaResult onReadCaptcha(ReadCaptchaData data) throws HttpException, InvalidResponseException {
-		if (data.mayShowLoadButton) return new ReadCaptchaResult(CaptchaState.NEED_LOAD, null);
+		if (data.mayShowLoadButton && configuration().hasAffiliations()) {
+			return new ReadCaptchaResult(CaptchaState.NEED_LOAD, null);
+		}
 		OnechanChanLocator locator = locator();
 		boolean reply = data.threadNumber != null;
 		Uri page = reply ? locator.createThreadUri(data.boardName, data.threadNumber) : locator.createAddUri();
@@ -204,14 +420,28 @@ public class OnechanChanPerformer extends ChanPerformer {
 		readSessionCookies(response, captcha);
 		Element form = readDocument(response, page).getElementById(reply ? "comment_form" : "blog_form");
 		if (form == null || !endpoint.equals(Uri.parse(form.absUrl("action")))) throw new InvalidResponseException();
+		LinkedHashMap<String, String> affiliations = new LinkedHashMap<>();
+		for (Element option : form.select(".js-homeboard-select-link[name][title]")) {
+			String id = option.attr("name");
+			String title = option.attr("title");
+			if (!"anonymous".equals(id) && !id.isEmpty() && !title.isEmpty()) affiliations.put(id, title);
+		}
+		configuration().storeAffiliations(affiliations);
 		Element key = form.selectFirst("input[name=captcha_key]");
 		if (key == null && form.selectFirst("input[name=captcha]") == null) {
 			return new ReadCaptchaResult(CaptchaState.SKIP, captcha);
 		}
+		if (data.mayShowLoadButton) return new ReadCaptchaResult(CaptchaState.NEED_LOAD, null);
+		return readImageCaptcha(form, page, data, captcha);
+	}
+
+	private static ReadCaptchaResult readImageCaptcha(Element form, Uri page, HttpRequest.Preset data,
+			CaptchaData captcha) throws HttpException, InvalidResponseException {
+		Element key = form.selectFirst("input[name=captcha_key]");
 		Element image = form.selectFirst("img#captchaimage[src], img[src*=/captcha/]");
 		if (image == null || key == null || key.val().isEmpty()) throw new InvalidResponseException();
 		Uri imageUri = Uri.parse(image.absUrl("src"));
-		if (!"https".equals(imageUri.getScheme()) || !page.getHost().equals(imageUri.getHost())
+		if (!"https".equals(imageUri.getScheme()) || !page.getAuthority().equals(imageUri.getAuthority())
 				|| !"/captcha/".equals(imageUri.getPath()) || !key.val().equals(imageUri.getQueryParameter("key"))) {
 			throw new InvalidResponseException();
 		}
@@ -244,16 +474,21 @@ public class OnechanChanPerformer extends ChanPerformer {
 		boolean reply = data.threadNumber != null;
 		Uri endpoint = reply ? locator.createReplyUri(data.threadNumber) : locator.createAddUri();
 		Uri page = reply ? locator.createThreadUri(data.boardName, data.threadNumber) : endpoint;
-		UrlEncodedEntity entity = new UrlEncodedEntity("homeboard", "anonymous", "email", "",
-				"text", StringUtils.emptyIfNull(data.comment));
+		String comment = StringUtils.emptyIfNull(data.comment);
+		UrlEncodedEntity entity = new UrlEncodedEntity("homeboard", data.userIcon != null ? data.userIcon : "anonymous",
+				"email", "", "text", comment);
 		if (reply) {
 			entity.add("post_id", data.threadNumber);
 		} else {
 			if (StringUtils.isEmpty(data.subject)) throw new ApiException(ApiException.SEND_ERROR_EMPTY_SUBJECT);
+			if (comment.codePointCount(0, comment.length()) > 1024) {
+				throw new ApiException(ApiException.SEND_ERROR_FIELD_TOO_LONG, ApiException.FLAG_KEEP_CAPTCHA);
+			}
 			entity.add("title", data.subject);
-			entity.add("link", "");
-			entity.add("category", "");
-			entity.add("text_full", "");
+			entity.add("link", StringUtils.emptyIfNull(data.newsFields.link()).trim());
+			entity.add("category", StringUtils.emptyIfNull(data.newsFields.category()).trim());
+			entity.add("text_full", StringUtils.emptyIfNull(data.newsFields.fullText()));
+			if (data.newsFields.hidden()) entity.add("hidepost", "on");
 		}
 		if (data.captchaData != null) {
 			entity.add("captcha_key", data.captchaData.get(CaptchaData.CHALLENGE));

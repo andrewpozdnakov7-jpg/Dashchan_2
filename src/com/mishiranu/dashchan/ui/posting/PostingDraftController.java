@@ -1,5 +1,6 @@
 package com.mishiranu.dashchan.ui.posting;
 
+import chan.content.model.NewsPostFields;
 import com.mishiranu.dashchan.content.service.PostingService;
 import com.mishiranu.dashchan.content.storage.DraftsStorage;
 import java.util.ArrayList;
@@ -38,8 +39,14 @@ final class PostingDraftController {
 	DraftsStorage.PostDraft obtainPostDraft(String chan, String board, String thread, String name, String email,
 			String password, String subject, String comment, int cursor, ArrayList<DraftsStorage.AttachmentDraft> attachments,
 			boolean sage, boolean spoiler, boolean originalPoster, String icon) {
+		return obtainPostDraft(chan, board, thread, name, email, password, subject, comment, cursor,
+				attachments, sage, spoiler, originalPoster, icon, NewsPostFields.EMPTY);
+	}
+	DraftsStorage.PostDraft obtainPostDraft(String chan, String board, String thread, String name, String email,
+			String password, String subject, String comment, int cursor, ArrayList<DraftsStorage.AttachmentDraft> attachments,
+			boolean sage, boolean spoiler, boolean originalPoster, String icon, NewsPostFields newsFields) {
 		return new DraftsStorage.PostDraft(chan, board, thread, name, email, password, subject, comment, cursor,
-				attachments, sage, spoiler, originalPoster, icon);
+				attachments, sage, spoiler, originalPoster, icon, newsFields);
 	}
 	DraftsStorage.PostDraft restorePostDraft(String chan, String board, String thread) {
 		DraftsStorage.PostDraft draft = store.getPostDraft(chan, board, thread);

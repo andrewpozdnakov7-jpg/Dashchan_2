@@ -46,6 +46,13 @@ public class PredictivePhotoPresentationTest {
 				return bounds;
 			} finally { pixels.recycle(); }
 		}
+		int renderedPixel(int x, int y) {
+			Bitmap pixels = Bitmap.createBitmap(240, 360, Bitmap.Config.ARGB_8888);
+			try {
+				photo.draw(new Canvas(pixels));
+				return pixels.getPixel(x, y);
+			} finally { pixels.recycle(); }
+		}
 		void assertRestored() {
 			assertNull(photo.getTag(R.id.gallery_motion_owner)); assertNull(root.getTag(R.id.gallery_motion_owner));
 			assertEquals(.7f, photo.getAlpha(), 0f); assertEquals(.8f, chrome.getAlpha(), 0f);
@@ -167,6 +174,63 @@ public class PredictivePhotoPresentationTest {
 						new BitmapDrawable(a.getResources(), s.image), false, false, false));
 				session.progress(.6f); assertTrue(p.valid()); assertTrue(session.isTracking());
 				session.cancel(); session.finish(); s.assertRestored(); assertTrue(s.photo.hasImage());
+			});
+		} finally { if (f[0] != null) f[0].image.recycle(); }
+	}
+	@Test public void thumbnailRevealKeepsItsCurrentFrameWhenBackStarts() {
+		Fixture[] f = {null};
+		Bitmap old = Bitmap.createBitmap(24, 36, Bitmap.Config.ARGB_8888);
+		old.eraseColor(Color.RED);
+		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+			scenario.onActivity(a -> f[0] = new Fixture(a)); InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+			scenario.onActivity(a -> {
+				Fixture s = f[0];
+				GalleryMotionController.Reveal reveal = new GalleryMotionController.Reveal(
+						s.photo, new GalleryMotionController.Preview(old));
+				reveal.start();
+				reveal.progress = .5f;
+				int before = s.renderedPixel(120, 180);
+				assertTrue(Color.red(before) > 0 && Color.blue(before) > 0);
+				PredictivePhotoPresentation presentation = new PredictivePhotoPresentation(s.root, s.photo, s.chrome,
+						new PredictivePhotoPresentation.Target(s.thumbnail, s.photo), null, null, () -> true);
+				PredictiveTransition back = new PredictiveTransition(s.root, presentation);
+				assertEquals(before, s.renderedPixel(120, 180));
+				assertSame(presentation, s.photo.getTag(R.id.gallery_motion_owner));
+				back.progress(.65f);
+				assertEquals(Color.TRANSPARENT, s.renderedPixel(230, 180));
+				back.cancel();
+				back.finish();
+				s.assertRestored();
+				assertTrue(old.isRecycled());
+				assertEquals(Color.BLUE, s.renderedPixel(120, 180));
+			});
+		} finally { if (!old.isRecycled()) old.recycle(); if (f[0] != null) f[0].image.recycle(); }
+	}
+	@Test public void fadeInCompletionKeepsBackInControlOfThePhoto() {
+		Fixture[] f = {null};
+		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+			scenario.onActivity(a -> f[0] = new Fixture(a)); InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+			scenario.onActivity(a -> {
+				Fixture s = f[0];
+				GalleryMotionController.Reveal reveal = new GalleryMotionController.Reveal(s.photo, null);
+				reveal.start();
+				reveal.progress = .35f;
+				float before = .7f * reveal.progress;
+				s.photo.setAlpha(before);
+				PredictivePhotoPresentation presentation = new PredictivePhotoPresentation(s.root, s.photo, s.chrome,
+						null, null, null, () -> true);
+				PredictiveTransition back = new PredictiveTransition(s.root, presentation);
+				assertEquals(before, s.photo.getAlpha(), 0f);
+				reveal.run();
+				assertEquals(.7f, s.photo.getAlpha(), 0f);
+				assertSame(presentation, s.photo.getTag(R.id.gallery_motion_owner));
+				int[] closes = {0};
+				back.progress(.6f);
+				assertTrue(back.commit(() -> closes[0]++));
+				back.finish();
+				back.finish();
+				assertEquals(1, closes[0]);
+				s.assertRestored();
 			});
 		} finally { if (f[0] != null) f[0].image.recycle(); }
 	}

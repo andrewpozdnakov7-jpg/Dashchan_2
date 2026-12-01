@@ -5,7 +5,7 @@ import chan.content.ChanLocator;
 import java.util.regex.Pattern;
 
 public class OnechanChanLocator extends ChanLocator {
-	private static final Pattern BOARD = Pattern.compile("/news(?:/all(?:/[0-9]+)?)?/?");
+	private static final Pattern BOARD = Pattern.compile("^/news(?:/(all|hidden)(?:/([0-9]+))?)?/?$");
 	private static final Pattern THREAD = Pattern.compile("^/news/res/([1-9][0-9]*)/?$");
 	private static final Pattern POST = Pattern.compile("^(?:comment_)?([1-9][0-9]*)$");
 
@@ -23,7 +23,11 @@ public class OnechanChanLocator extends ChanLocator {
 	}
 
 	@Override public String getBoardName(Uri uri) {
-		return isBoardUri(uri) || isThreadUri(uri) ? OnechanChanConfiguration.BOARD : null;
+		if (isThreadUri(uri)) return OnechanChanConfiguration.BOARD;
+		if (!isBoardUri(uri)) return null;
+		String feed = getGroupValue(uri.getPath(), BOARD, 1);
+		if (feed == null) return OnechanChanConfiguration.APPROVED;
+		return "hidden".equals(feed) ? OnechanChanConfiguration.HIDDEN : OnechanChanConfiguration.BOARD;
 	}
 
 	@Override public String getThreadNumber(Uri uri) {
@@ -35,8 +39,22 @@ public class OnechanChanLocator extends ChanLocator {
 	}
 
 	@Override public Uri createBoardUri(String boardName, int pageNumber) {
-		return pageNumber > 0 ? buildPath("news", "all", Integer.toString(pageNumber)).buildUpon()
-				.appendEncodedPath("").build() : buildPath("news", "all").buildUpon().appendEncodedPath("").build();
+		if (OnechanChanConfiguration.APPROVED.equals(boardName)) {
+			return buildPath("news").buildUpon().appendEncodedPath("").build();
+		}
+		String feed = OnechanChanConfiguration.HIDDEN.equals(boardName) ? "hidden" : "all";
+		return (pageNumber > 0 ? buildPath("news", feed, Integer.toString(pageNumber)) : buildPath("news", feed))
+				.buildUpon().appendEncodedPath("").build();
+	}
+
+	int getBoardPageNumber(Uri uri) {
+		String number = isBoardUri(uri) ? getGroupValue(uri.getPath(), BOARD, 2) : null;
+		if (number == null) return 0;
+		try {
+			return Integer.parseInt(number);
+		} catch (NumberFormatException e) {
+			return 0;
+		}
 	}
 
 	@Override public Uri createThreadUri(String boardName, String threadNumber) {
@@ -53,5 +71,14 @@ public class OnechanChanLocator extends ChanLocator {
 
 	Uri createReplyUri(String threadNumber) {
 		return buildPath("news", "res", threadNumber, "add_comment").buildUpon().appendEncodedPath("").build();
+	}
+
+	Uri createBumpSortUri() {
+		return buildPath("news", "sort", "updated_at").buildUpon().appendEncodedPath("").build();
+	}
+
+	Uri createVoteUri(String threadNumber, boolean like) {
+		return buildPath("news", "res", threadNumber, "rate_post", like ? "up" : "down")
+				.buildUpon().appendEncodedPath("").build();
 	}
 }

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The gallery reserves only unconsumed window insets in its own viewport.
+         Keep Material's moving status-bar padding out of this dialog alone. -->
+    <style name="AttachmentGalleryDialogTheme" parent="PhotoFileOptionsDialogTheme">
+        <item name="enableEdgeToEdge">false</item>
+    </style>
+</resources>

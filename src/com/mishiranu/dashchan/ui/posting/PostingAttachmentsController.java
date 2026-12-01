@@ -9,7 +9,10 @@ import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.Pair;
@@ -22,6 +25,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import androidx.activity.result.PickVisualMediaRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.widget.TextViewCompat;
 import androidx.lifecycle.ViewModelProvider;
 import chan.content.Chan;
@@ -51,6 +56,7 @@ import com.mishiranu.dashchan.ui.gallery.GalleryOverlay;
 import com.mishiranu.dashchan.ui.posting.dialog.AttachmentOptionsDialog;
 import com.mishiranu.dashchan.ui.posting.dialog.AttachmentRatingDialog;
 import com.mishiranu.dashchan.ui.posting.dialog.AttachmentWarningDialog;
+import com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.GraphicsUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
@@ -60,6 +66,7 @@ import com.mishiranu.dashchan.widget.ThemeEngine;
 import com.mishiranu.dashchan.widget.PostingAttachmentSummaryView;
 import com.mishiranu.dashchan.widget.UriPasteEditText;
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -180,6 +187,19 @@ public final class PostingAttachmentsController {
 		attachmentImportViewModel = new ViewModelProvider(owner).get(AttachmentImportViewModel.class);
 		setAttachmentImportInProgress(attachmentImportViewModel.hasTaskOrValue());
 		attachmentImportViewModel.observe(owner.getViewLifecycleOwner(), this::onAttachmentImportComplete);
+		owner.getChildFragmentManager().setFragmentResultListener(AttachmentGalleryFragment.RESULT,
+				owner.getViewLifecycleOwner(), (key, result) -> {
+					if (result.containsKey(AttachmentGalleryFragment.OPEN_EXISTING)) {
+						openExistingGalleryItem(result.getString(AttachmentGalleryFragment.OPEN_EXISTING));
+					} else if (result.getBoolean(AttachmentGalleryFragment.FILES)) {
+						openFilePicker();
+					} else if (result.getBoolean(AttachmentGalleryFragment.SYSTEM_PHOTOS)) {
+						openSystemPhotoPicker();
+					} else {
+						ArrayList<String> selection = result.getStringArrayList(AttachmentGalleryFragment.SELECTION);
+						if (selection != null) importGallerySelection(selection, result);
+					}
+				});
 	}
 
 	public boolean isImportInProgress() {
@@ -333,6 +353,10 @@ public final class PostingAttachmentsController {
 		scheduleCompression();
 	}
 	private void attachmentsChanged() {
+		if (host != null && attachmentContainer != null && attachmentContainer.isAttachedToWindow()) {
+			AttachmentGalleryFragment open = AttachmentGalleryFragment.find(host.getChildFragmentManager());
+			if (open != null) open.draftChanged(existingGalleryItems());
+		}
 		updateAttachmentSummary();
 		pruneConversionBadges();
 		host.saveDraftAfterAttachmentChange();
@@ -720,11 +744,132 @@ public final class PostingAttachmentsController {
 			ClickableToast.show(R.string.processing_data__ellipsis);
 			return;
 		}
+		if (Preferences.isAttachmentGalleryEnabled()
+				&& (AttachmentGalleryMedia.supports(postingConfiguration.attachmentMimeTypes, "image")
+				|| AttachmentGalleryMedia.supports(postingConfiguration.attachmentMimeTypes, "video"))) {
+			int slots = postingConfiguration.attachmentCount - attachments.size();
+			if (slots <= 0) {
+				ClickableToast.show(R.string.files_limit_reached);
+			} else {
+				AttachmentGalleryFragment.show(host.getChildFragmentManager(), slots,
+						postingConfiguration.attachmentMimeTypes, postingConfiguration.attachmentSpoiler, existingGalleryItems());
+			}
+		} else {
+			openFilePicker();
+		}
+	}
+
+	private void openFilePicker() {
 		if (Preferences.isOpenConfiguredAttachmentFolderEnabled()) {
 			openConfiguredAttachmentFolder();
 		} else {
 			openSystemAttachmentPicker();
 		}
+	}
+
+	private void openSystemPhotoPicker() {
+		int slots = postingConfiguration.attachmentCount - attachments.size();
+		if (slots <= 0) return;
+		Context context = requireContext();
+		if (!ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context)) {
+			openSystemAttachmentPicker();
+			return;
+		}
+		boolean images = AttachmentGalleryMedia.supports(postingConfiguration.attachmentMimeTypes, "image");
+		boolean videos = AttachmentGalleryMedia.supports(postingConfiguration.attachmentMimeTypes, "video");
+		ActivityResultContracts.PickVisualMedia.VisualMediaType type = images && videos
+				? ActivityResultContracts.PickVisualMedia.ImageAndVideo.INSTANCE
+				: images ? ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE
+						: ActivityResultContracts.PickVisualMedia.VideoOnly.INSTANCE;
+		PickVisualMediaRequest request = new PickVisualMediaRequest.Builder().setMediaType(type).build();
+		int limit = Build.VERSION.SDK_INT >= 33 ? Math.min(slots, MediaStore.getPickImagesMaxLimit()) : slots;
+		try {
+			Intent intent = limit > 1
+					? new ActivityResultContracts.PickMultipleVisualMedia(limit).createIntent(context, request)
+					: new ActivityResultContracts.PickVisualMedia().createIntent(context, request);
+			attachmentsChanged();
+			host.launchAttachmentPicker(intent);
+		} catch (ActivityNotFoundException | IllegalArgumentException e) {
+			openSystemAttachmentPicker();
+		}
+	}
+
+	private record GalleryBatch(String session, Bundle edits, Collection<String> allowed) {}
+	private record GalleryFile(String mime, PhotoAttachmentOptions options, String sourceUri) {}
+
+	// Only imports with a known MediaStore origin can get a checkmark. Never guess by name or hash.
+	private Bundle existingGalleryItems() {
+		Bundle result = new Bundle();
+		if (attachmentImportViewModel == null) return result;
+		Bundle origins = attachmentImportViewModel.origins();
+		for (AttachmentHolder holder : attachments) {
+			String uri = origins.getString(holder.attachmentId);
+			if (uri != null) {
+				Bundle info = new Bundle();
+				info.putString("id", holder.attachmentId);
+				if (!holder.video) info.putString("hash", holder.hash);
+				result.putBundle(uri, info);
+			}
+		}
+		return result;
+	}
+	private void openExistingGalleryItem(String id) {
+		if (id == null || host == null || openingPhotoEditor || openingAttachmentDialog) return;
+		for (AttachmentHolder holder : attachments) if (id.equals(holder.attachmentId)) {
+			if (holder.video) {
+				if (videoPreviewAllowed(true)) attachmentPreviewListener.onClick(holder.editButton);
+				else ClickableToast.show(R.string.attachment_gallery_video_off);
+			} else {
+				FileHolder file = resolveAttachmentFile(holder.hash);
+				if (file == null) { ClickableToast.show(R.string.attachment_gallery_preview_unavailable); return; }
+				if (Preferences.isImageEditorEnabled() && isEditableImage(file, holder.name)) {
+					attachmentEditListener.onClick(holder.editButton);
+				} else {
+					java.io.File stored = DraftsStorage.getInstance().getAttachmentDraftFile(holder.hash);
+					var fm = host.getChildFragmentManager(); String tag = GalleryOverlay.class.getName();
+					if (stored != null && !fm.isStateSaved() && fm.findFragmentByTag(tag) == null)
+						new GalleryOverlay(Uri.fromFile(stored), holder.name).show(fm, tag);
+				}
+			}
+			return;
+		}
+		ClickableToast.show(R.string.image_editor_attachment_changed);
+	}
+
+	private void importGallerySelection(ArrayList<String> selection, Bundle result) {
+		Context app = requireContext().getApplicationContext();
+		String session = result.getString(AttachmentGalleryStage.SESSION);
+		Runnable release = () -> AttachmentGalleryStage.close(app, session);
+		if (attachmentImportViewModel == null || attachmentImportViewModel.hasTaskOrValue()) {
+			release.run();
+			ClickableToast.show(R.string.processing_data__ellipsis);
+			return;
+		}
+		int available = Math.max(0, postingConfiguration.attachmentCount - attachments.size());
+		Bundle already = existingGalleryItems();
+		ArrayList<Uri> uris = new ArrayList<>();
+		for (String value : new LinkedHashSet<>(selection)) {
+			if (uris.size() >= available) break;
+			if (value == null || already.containsKey(value)) continue;
+			Uri uri = Uri.parse(value);
+			if ("content".equals(uri.getScheme()) && MediaStore.AUTHORITY.equals(uri.getAuthority())) uris.add(uri);
+		}
+		if (uris.isEmpty()) {
+			release.run();
+			ClickableToast.show(available == 0 ? R.string.files_limit_reached : R.string.no_access_to_memory);
+			return;
+		}
+		GalleryBatch batch = new GalleryBatch(session, result.getBundle(AttachmentGalleryStage.EDITS),
+				new ArrayList<>(postingConfiguration.attachmentMimeTypes));
+		if (!beginAttachmentImport(uris, selection.size(), release, batch)) {
+			release.run();
+			ClickableToast.show(R.string.unknown_error);
+		}
+	}
+
+	private static boolean allowsGalleryType(Collection<String> allowed, String mime) {
+		return mime != null && (mime.startsWith("image/") || mime.startsWith("video/"))
+				&& AttachmentGalleryMedia.allows(allowed, mime, mime.startsWith("video/"));
 	}
 
 	private static void handleMimeTypeGroup(ArrayList<String> list, Collection<String> mimeTypes, String mimeTypeGroup) {
@@ -782,15 +927,29 @@ public final class PostingAttachmentsController {
 			ClickableToast.show(getResources().getQuantityString(R.plurals
 					.number_files_havent_been_attached__format, rejectedCount, rejectedCount));
 		}
-		AttachmentImportTask task = new AttachmentImportTask(attachmentImportViewModel, acceptedUriContents);
+		ArrayList<Uri> uris = new ArrayList<>(acceptedUriContents.size());
+		for (UriPasteEditText.UriContent uriContent : acceptedUriContents) uris.add(uriContent.getUri());
+		return beginAttachmentImport(uris, uris.size(), () -> {
+			for (UriPasteEditText.UriContent uriContent : acceptedUriContents) uriContent.releasePermission();
+		}) ? UriPasteEditText.PasteResult.ACCEPTED : UriPasteEditText.PasteResult.FAILED;
+	}
+
+	private boolean beginAttachmentImport(List<Uri> uris, int requestedCount, Runnable releasePermissions) {
+		return beginAttachmentImport(uris, requestedCount, releasePermissions, null);
+	}
+
+	private boolean beginAttachmentImport(List<Uri> uris, int requestedCount, Runnable releasePermissions,
+			GalleryBatch gallery) {
+		AttachmentImportTask task = new AttachmentImportTask(attachmentImportViewModel, uris,
+				requestedCount, releasePermissions, gallery);
 		try {
 			task.execute(ConcurrentUtils.SEPARATE_EXECUTOR);
 		} catch (RuntimeException e) {
-			return UriPasteEditText.PasteResult.FAILED;
+			return false;
 		}
 		attachmentImportViewModel.attach(task);
 		setAttachmentImportInProgress(true);
-		return UriPasteEditText.PasteResult.ACCEPTED;
+		return true;
 	}
 
 	void setAttachmentImportInProgress(boolean inProgress) {
@@ -819,9 +978,25 @@ public final class PostingAttachmentsController {
 			return;
 		}
 		int oldCount = attachments.size();
-		for (Pair<String, String> attachment : result.attachments) {
-			if (attachments.size() < postingConfiguration.attachmentCount) {
+		Bundle already = result.gallery != null ? existingGalleryItems() : null;
+		for (int i = 0; i < result.attachments.size() && attachments.size() < postingConfiguration.attachmentCount; i++) {
+			Pair<String, String> attachment = result.attachments.get(i);
+			GalleryFile gallery = result.gallery != null ? result.gallery.get(i) : null;
+			if (gallery != null && (already.containsKey(gallery.sourceUri()) || !allowsGalleryType(postingConfiguration.attachmentMimeTypes, gallery.mime()))) continue;
+			PhotoAttachmentOptions options = gallery != null ? gallery.options() : null;
+			if (options == null) {
 				addAttachment(attachment.first, attachment.second);
+			} else {
+				options = options.withFlags(options.uniqueHash, options.removeMetadata, options.removeFileName,
+						options.spoiler && postingConfiguration.attachmentSpoiler);
+				addAttachment(attachment.first, attachment.second, null, options.uniqueHash, options.removeMetadata,
+						options.removeFileName, options.spoiler, options.pending(attachment.first));
+				attachments.get(attachments.size() - 1).photoOptions = options;
+			}
+			if (gallery != null && attachmentImportViewModel != null) {
+				String id = attachments.get(attachments.size()-1).attachmentId;
+				attachmentImportViewModel.remember(id, gallery.sourceUri(), attachments);
+				already.putString(gallery.sourceUri(), id);
 			}
 		}
 		int attachedCount = attachments.size() - oldCount;
@@ -839,66 +1014,104 @@ public final class PostingAttachmentsController {
 		public final ArrayList<Pair<String, String>> attachments;
 		public final int requestedCount;
 
+		private final ArrayList<GalleryFile> gallery;
 		public AttachmentImportResult(ArrayList<Pair<String, String>> attachments, int requestedCount) {
+			this(attachments, requestedCount, null);
+		}
+		private AttachmentImportResult(ArrayList<Pair<String, String>> attachments, int requestedCount,
+				ArrayList<GalleryFile> gallery) {
+			this.gallery = gallery;
 			this.attachments = attachments;
 			this.requestedCount = requestedCount;
 		}
 	}
 
 	public static class AttachmentImportViewModel extends TaskViewModel<AttachmentImportTask,
-			AttachmentImportResult> {}
+			AttachmentImportResult> {
+		private final androidx.lifecycle.SavedStateHandle state;
+		public AttachmentImportViewModel(androidx.lifecycle.SavedStateHandle state) { this.state = state; }
+		Bundle origins() {
+			Bundle b = state.get("attachmentGalleryOrigins"); return b != null ? b : new Bundle();
+		}
+		void remember(String id, String uri, List<AttachmentHolder> live) {
+			Bundle old = origins(), current = new Bundle();
+			for (AttachmentHolder h : live) if (old.containsKey(h.attachmentId))
+				current.putString(h.attachmentId, old.getString(h.attachmentId));
+			current.putString(id, uri); state.set("attachmentGalleryOrigins", current);
+		}
+	}
 
 	private static class AttachmentImportTask extends ExecutorTask<Void, AttachmentImportResult> {
 		private final AttachmentImportViewModel viewModel;
-		private final ArrayList<UriPasteEditText.UriContent> uriContents;
+		private final List<Uri> uris;
+		private final int requestedCount;
+		private final Runnable releasePermissions;
 
-		public AttachmentImportTask(AttachmentImportViewModel viewModel,
-				ArrayList<UriPasteEditText.UriContent> uriContents) {
+		private final GalleryBatch gallery;
+
+		public AttachmentImportTask(AttachmentImportViewModel viewModel, List<Uri> uris, int requestedCount,
+				Runnable releasePermissions, GalleryBatch gallery) {
+			this.gallery = gallery;
 			this.viewModel = viewModel;
-			this.uriContents = uriContents;
+			this.uris = uris;
+			this.requestedCount = requestedCount;
+			this.releasePermissions = releasePermissions;
 		}
 
 		@Override
 		protected AttachmentImportResult run() {
-			ArrayList<Pair<String, String>> attachments = new ArrayList<>(uriContents.size());
+			ArrayList<Pair<String, String>> attachments = new ArrayList<>(uris.size());
+			ArrayList<GalleryFile> details = gallery != null ? new ArrayList<>() : null;
 			try {
-				for (UriPasteEditText.UriContent uriContent : uriContents) {
+				for (Uri uri : uris) {
 					if (isCancelled()) {
 						return null;
 					}
 					try {
-						FileHolder fileHolder = FileHolder.obtainForStreaming(uriContent.getUri());
+						String mime = null;
+						Bundle edit = null;
+						PhotoAttachmentOptions options = null;
+						FileHolder fileHolder;
+						if (gallery != null) {
+							mime = AttachmentGalleryPreview.accessibleType(MainApplication.getInstance(), uri);
+							if (!allowsGalleryType(gallery.allowed(), mime)) continue;
+							if (gallery.edits() != null) edit = gallery.edits().getBundle(uri.toString());
+						}
+						if (edit == null) fileHolder = FileHolder.obtainForStreaming(uri);
+						else {
+							File file = AttachmentGalleryStage.file(MainApplication.getInstance(), gallery.session(), edit.getString("hash"));
+							mime = edit.getString("mime");
+							options = AttachmentGalleryStage.options(edit);
+							if (file == null || options == null || edit.getString("name") == null ||
+									!allowsGalleryType(gallery.allowed(), mime)) continue;
+							fileHolder = FileHolder.obtain(file);
+						}
 						if (fileHolder != null) {
 							String hash = DraftsStorage.getInstance().storeAttachmentFile(fileHolder);
-							if (hash != null && !isCancelled()) {
-								attachments.add(new Pair<>(hash, fileHolder.getName()));
+							if (hash != null && (edit == null || hash.equals(edit.getString("hash"))) && !isCancelled()) {
+								attachments.add(new Pair<>(hash, edit != null ? edit.getString("name") : fileHolder.getName()));
+								if (details != null) details.add(new GalleryFile(mime, options, uri.toString()));
 							}
 						}
-					} catch (RuntimeException e) {
+					} catch (IOException | RuntimeException e) {
 						// Continue importing the other items from the same receive-content payload.
 					}
 				}
-				return isCancelled() ? null : new AttachmentImportResult(attachments, uriContents.size());
+				return isCancelled() ? null : new AttachmentImportResult(attachments, requestedCount, details);
 			} finally {
-				releasePermissions();
+				releasePermissions.run();
 			}
 		}
 
 		@Override
 		protected void onCancel(AttachmentImportResult result) {
-			releasePermissions();
+			releasePermissions.run();
 		}
 
 		@Override
 		protected void onComplete(AttachmentImportResult result) {
 			viewModel.handleResult(result != null ? result
-					: new AttachmentImportResult(new ArrayList<>(), uriContents.size()));
-		}
-
-		private void releasePermissions() {
-			for (UriPasteEditText.UriContent uriContent : uriContents) {
-				uriContent.releasePermission();
-			}
+					: new AttachmentImportResult(new ArrayList<>(), requestedCount));
 		}
 	}
 
@@ -1614,7 +1827,7 @@ public final class PostingAttachmentsController {
 		}
 	}
 
-	private static boolean isEditableImage(FileHolder fileHolder, String name) {
+	static boolean isEditableImage(FileHolder fileHolder, String name) {
 		String extension = StringUtils.getFileExtension(name);
 		if ("gif".equals(extension) || "apng".equals(extension) || "svg".equals(extension)) return false;
 		switch (fileHolder.getImageType()) {

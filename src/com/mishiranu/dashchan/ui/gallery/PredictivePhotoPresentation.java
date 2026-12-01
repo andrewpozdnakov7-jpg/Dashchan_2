@@ -48,6 +48,8 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 	private long photoGeneration;
 	private final int photoWidth, photoHeight;
 	private final float photoAlpha, chromeAlpha;
+	private final GalleryMotionController.Reveal reveal;
+	private float mediaOpacity = 1f;
 	private GalleryMotionController.PresentationFrame surface;
 	private GalleryMotionController.PresentationFrame[] controls;
 	private int surfaceWidth, surfaceHeight, surfaceLeft, surfaceTop;
@@ -91,7 +93,9 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 		photoGeneration = photo.getGalleryImageGeneration();
 		photoWidth = photo.getWidth(); photoHeight = photo.getHeight();
 		backgroundAlpha = background != null ? background.getAlpha() : 255;
-		photoAlpha = photo.getAlpha(); chromeAlpha = chrome != null ? chrome.getAlpha() : 1f;
+		reveal = GalleryMotionController.getActiveReveal(photo);
+		photoAlpha = reveal != null ? reveal.alpha : photo.getAlpha();
+		chromeAlpha = chrome != null ? chrome.getAlpha() : 1f;
 		width = root.getWidth(); height = root.getHeight(); accessibility = root.getImportantForAccessibility();
 		surface = videoSurface != null ? new GalleryMotionController.PresentationFrame(videoSurface) : null;
 		surfaceWidth = videoSurface != null ? videoSurface.getWidth() : 0;
@@ -109,6 +113,7 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 		if (surface != null) surface.own(this);
 		for (GalleryMotionController.PresentationFrame control : controls) control.own(this);
 		root.setTag(R.id.gallery_motion_owner, this); photo.setTag(R.id.gallery_motion_owner, this);
+		if (reveal != null) reveal.handoff(this, this::updatePhotoAlpha);
 		// No temporary interactive View is added; keep the live hierarchy's accessibility focus.
 		// PhotoView draws its framework overlay before its image. A targeted grid must be
 		// below that image; a root overlay would paint over the shrinking photograph.
@@ -157,6 +162,7 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 	}
 	@Override public void onImageReplaced() {
 		if (restored) return;
+		if (reveal != null) reveal.run();
 		RectF next = photo.getGalleryImageBounds();
 		if (next == null) { run(); return; }
 		// Keep the visible rectangle at the current finger position, even when decoded
@@ -199,6 +205,7 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 	@Override public void apply(float value) {
 		fraction = value;
 		float opacity = target != null ? 1f - value : GalleryFallbackMotion.outgoingAlpha(commitProgress);
+		boolean crop = false;
 		if (target != null && image != null) {
 			if (replacementFrame != null && value < replacementFraction) {
 				PhotoTransitionGeometry.interpolate(frame, image, replacementFrame, value / replacementFraction);
@@ -206,7 +213,7 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 				PhotoTransitionGeometry.interpolate(frame, replacementFrame, replacementTarget,
 						(value - replacementFraction) / (1f - replacementFraction));
 			} else PhotoTransitionGeometry.interpolate(frame, image, target.frame, value);
-			photo.setGalleryFrame(this, frame, value > 0f && (target.crop || replacementFrame != null));
+			crop = value > 0f && (target.crop || replacementFrame != null);
 		} else if (image != null) {
 			// No matching thumbnail: a standard full-screen Back preview, not an arbitrary flight target.
 			float progress = SURFACE_EASING.getInterpolation(value);
@@ -224,16 +231,20 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 							(progress - replacedAt) / Math.max(.000001f, 1f - replacedAt));
 				}
 			}
-			photo.setGalleryFrame(this, frame, false);
-			photo.setAlpha(photoAlpha * opacity);
-		} else photo.setAlpha(photoAlpha * opacity);
+		}
+		if (image != null) {
+			photo.setGalleryFrame(this, frame, crop);
+			if (reveal != null) reveal.setFrame(image, frame, crop);
+		}
+		mediaOpacity = target != null && image != null ? 1f : opacity;
+		updatePhotoAlpha();
 		if (surface != null) {
 			if (image != null) {
 				surfaceImage.set(image); surfaceFrame.set(frame);
 				float dx = photo.getLeft() - surfaceLeft, dy = photo.getTop() - surfaceTop;
 				surfaceImage.offset(dx, dy); surfaceFrame.offset(dx, dy);
 				// Transform only the parent. Texture, decoder, orientation and user zoom stay intact.
-				surface.frame(this, surfaceImage, surfaceFrame, target != null && value > 0f && (target.crop || replacementFrame != null));
+				surface.frame(this, surfaceImage, surfaceFrame, crop);
 				surface.fade(this, target != null ? 1f : opacity);
 			} else surface.fade(this, opacity);
 		}
@@ -244,6 +255,11 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 		}
 		if (chrome != null && (grid == null || target == null)) chrome.setAlpha(chromeAlpha * opacity);
 		gridLayer.invalidateSelf();
+	}
+	private void updatePhotoAlpha() {
+		if (!restored && photo.getTag(R.id.gallery_motion_owner) == this) {
+			photo.setAlpha(photoAlpha * mediaOpacity * (reveal != null ? reveal.alphaFactor() : 1f));
+		}
 	}
 	@Override public void applyCommit(float fraction, float progress) {
 		commitProgress = progress;
@@ -258,6 +274,7 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 		finishSession = null;
 		surfaceCurrent = null;
 		gridLayerHost.getOverlay().remove(gridLayer); photo.clearGalleryFrame(this);
+		if (reveal != null) reveal.run();
 		if (surface != null) surface.release(this);
 		for (GalleryMotionController.PresentationFrame control : controls) control.release(this);
 		if (gridLeased) com.mishiranu.dashchan.widget.BackPreviewBudget.release(grid);
