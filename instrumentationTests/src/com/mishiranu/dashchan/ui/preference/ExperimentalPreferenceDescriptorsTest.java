@@ -53,11 +53,30 @@ public class ExperimentalPreferenceDescriptorsTest {
 		assertEquals(R.string.update_video_thumbnails_summary, toggle.summaryResId);
 	}
 
-	@Test public void motionDescriptionUsesTheExistingDistributionGate() {
-		ExperimentalPreferenceDescriptors.Toggle toggle = ExperimentalPreferenceDescriptors.interfaceMotion();
-		assertEquals(Preferences.KEY_NEW_INTERFACE_MOTION, toggle.key);
+	@Test public void attachmentGalleryDefaultsOnAndKeepsTheSavedChoice() {
+		ExperimentalPreferenceDescriptors.Toggle toggle = ExperimentalPreferenceDescriptors.attachmentGallery();
+		assertEquals(Preferences.KEY_ATTACHMENT_GALLERY, toggle.key);
 		assertTrue(toggle.defaultValue);
-		assertEquals(BuildConfig.ENABLE_EXPERIMENTAL_INTERFACE_MOTION, toggle.available);
+		assertTrue(toggle.available);
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			boolean hadValue = Preferences.PREFERENCES.contains(toggle.key);
+			boolean previousValue = Preferences.isAttachmentGalleryEnabled();
+			try {
+				Preferences.PREFERENCES.edit().remove(toggle.key).close();
+				assertTrue(Preferences.isAttachmentGalleryEnabled());
+				Preferences.PREFERENCES.edit().put(toggle.key, false).close();
+				assertFalse(Preferences.isAttachmentGalleryEnabled());
+			} finally {
+				if (hadValue) Preferences.PREFERENCES.edit().put(toggle.key, previousValue).close();
+				else Preferences.PREFERENCES.edit().remove(toggle.key).close();
+			}
+			Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+			List<SettingsSearchIndex.Entry> entries = SettingsSearchIndex.create(context);
+			assertEquals(1L, entries.stream().filter(entry ->
+					hasTargetKey(entry, context.getString(R.string.experimental_features), toggle.key)
+							&& entry.createFragment() instanceof ExperimentalFragment
+							&& context.getString(toggle.titleResId).equals(entry.getTitle())).count());
+		});
 	}
 
 	@Test public void retiredExperimentsAreDisabled() {
@@ -84,21 +103,24 @@ public class ExperimentalPreferenceDescriptorsTest {
 	@Test public void searchTargetsMovedMediaSettingsAndKeepsDistributionAvailability() {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-			String breadcrumb = context.getString(R.string.experimental_features);
 			List<SettingsSearchIndex.Entry> entries = SettingsSearchIndex.create(context);
+			String designBreadcrumb = context.getString(R.string.user_interface) + " \u203a "
+					+ context.getString(R.string.appearance) + " \u203a "
+					+ context.getString(R.string.material3_design_settings);
+			long designEntries = entries.stream().filter(entry ->
+					hasTargetKey(entry, designBreadcrumb, Preferences.KEY_NEW_INTERFACE_MOTION)
+							&& context.getString(R.string.material3_enable_design).equals(entry.getTitle())).count();
+			assertEquals(BuildConfig.ENABLE_EXPERIMENTAL_INTERFACE_MOTION ? 1L : 0L, designEntries);
 			for (ExperimentalPreferenceDescriptors.Toggle toggle : new ExperimentalPreferenceDescriptors.Toggle[] {
-					ExperimentalPreferenceDescriptors.interfaceMotion(),
 					ExperimentalPreferenceDescriptors.photoEditor(),
 					ExperimentalPreferenceDescriptors.videoThumbnails()}) {
 				int count = 0;
-				boolean design = Preferences.KEY_NEW_INTERFACE_MOTION.equals(toggle.key);
-				String targetBreadcrumb = design ? breadcrumb + " \u203a " + context.getString(R.string.material3_design_settings)
-						: context.getString(R.string.media) + " \u203a " + context.getString(
+				String targetBreadcrumb = context.getString(R.string.media) + " \u203a " + context.getString(
 								Preferences.KEY_NEW_PHOTO_EDITOR.equals(toggle.key) ? R.string.media_images_attachments : R.string.gallery);
 				for (SettingsSearchIndex.Entry entry : entries) {
 					if (hasTargetKey(entry, targetBreadcrumb, toggle.key)) {
 						count++;
-						assertEquals(context.getString(design ? R.string.material3_enable_design : toggle.titleResId), entry.getTitle());
+						assertEquals(context.getString(toggle.titleResId), entry.getTitle());
 						assertTrue(SettingsSearchIndex.search(entries, entry.getTitle()).contains(entry));
 					}
 				}
