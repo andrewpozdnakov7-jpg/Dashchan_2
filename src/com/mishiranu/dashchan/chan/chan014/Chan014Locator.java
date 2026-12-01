@@ -2,6 +2,7 @@ package com.mishiranu.dashchan.chan.chan014;
 
 import android.net.Uri;
 import chan.content.ChanLocator;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class Chan014Locator extends ChanLocator {
@@ -9,7 +10,7 @@ public class Chan014Locator extends ChanLocator {
 	private static final Pattern BOARD = Pattern.compile("^/([a-z0-9]+)/(?:catalog\\.html|[0-9]+\\.html)?$");
 	private static final Pattern THREAD = Pattern.compile("^/([a-z0-9]+)/res/([1-9][0-9]*)(?:\\+50)?\\.html$");
 	private static final Pattern POST = Pattern.compile("^i?([1-9][0-9]*)$");
-	private static final Pattern MEDIA = Pattern.compile("^/[a-z0-9]+/(?:src|thumb)/[^/]+\\.[^/]+$");
+	private static final Pattern MEDIA_DIRECTORY = Pattern.compile("/[a-z0-9]+/(?:src|thumb)/");
 
 	public Chan014Locator() {
 		addChanHost("014chan.org");
@@ -28,7 +29,14 @@ public class Chan014Locator extends ChanLocator {
 
 	@Override
 	public boolean isAttachmentUri(Uri uri) {
-		return uri != null && (isChanHostOrRelative(uri) || CDN.equals(uri.getHost())) && isPathMatches(uri, MEDIA);
+		if (uri == null || (!isChanHostOrRelative(uri) && !CDN.equals(uri.getHost()))) return false;
+		String path = uri.getPath();
+		if (path == null) return false;
+		Matcher directory = MEDIA_DIRECTORY.matcher(path);
+		if (!directory.lookingAt()) return false;
+		int start = directory.end();
+		int dot = path.indexOf('.', start + 1);
+		return dot >= 0 && dot < path.length() - 1 && path.indexOf('/', start) < 0;
 	}
 
 	@Override
