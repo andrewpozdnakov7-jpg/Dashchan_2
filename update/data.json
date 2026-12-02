@@ -5,14 +5,14 @@
 	"client": [
 		{
 			"title": "Release",
-			"name": "3.2.95",
-			"code": 11750,
+			"name": "3.2.96",
+			"code": 11760,
 			"minVersion": 1,
 			"maxVersion": 1,
 			"minSdk": 30,
-			"length": 47179833,
-			"sha256sum": "c2634353d9fffecf0851134edf0dd45bca5e4b06b761c434f747721bc99c3e53",
-			"source": "https://github.com/andrewpozdnakov7-jpg/Dashchan_2/releases/download/3.2.95/Slooop-3.2.95-11750-ffmpeg8-all-abi-signed.apk",
+			"length": 47216909,
+			"sha256sum": "b88ccf71c1c5f232a3535c1221bb6da47b4296eb87464b767d20f077077d8197",
+			"source": "https://github.com/andrewpozdnakov7-jpg/Dashchan_2/releases/download/3.2.96/Slooop-3.2.96-11760-ffmpeg8-all-abi-signed.apk",
 			"fingerprint": "a9fbac6c498f7ad8e7c56849afe43881966bed2ed2bc1dd1c73d0ffe0b9ebeba"
 		}
 	],
