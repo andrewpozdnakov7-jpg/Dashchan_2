@@ -393,7 +393,7 @@
 	<string name="hardware_video_acceleration">Use hardware acceleration</string>
 	<string name="hardware_video_acceleration__summary">Decode supported video with MediaCodec. The software decoder is used when hardware decoding is unavailable</string>
 	<string name="image_editor">Photo editor</string>
-	<string name="image_editor__summary">Show an editor for attached photos. Crop, rotate, flip, cover details, erase added marks, and add emoji stickers</string>
+	<string name="image_editor__summary">Edit attached images with crop, color adjustments, filters, and drawing tools.</string>
 	<string name="new_attachment_defaults">New attachment defaults</string>
 	<string name="open_configured_attachment_folder">Open the download folder for attachments</string>
 	<string name="open_configured_attachment_folder__summary">Open the system Android file picker in the download folder configured in Media settings. When disabled, Android chooses the initial location</string>
@@ -407,18 +407,9 @@
 	<string name="image_editor_load_failed">Could not open this image in the editor</string>
 	<string name="image_editor_save_failed">Could not save the edited image</string>
 	<string name="image_editor_attachment_changed">The original attachment has changed or was removed. Open the editor again.</string>
-	<string name="image_editor_crop">Crop</string>
-	<string name="image_editor_apply_crop">Apply crop</string>
-	<string name="image_editor_rotate">Rotate</string>
-	<string name="image_editor_flip">Flip</string>
-	<string name="image_editor_marker">Cover</string>
-	<string name="image_editor_brush_size__format">Brush size: %1$.1f%%</string>
-	<string name="image_editor_brush_color">Brush color</string>
 	<string name="image_editor_eraser">Eraser</string>
-	<string name="image_editor_sticker">Sticker</string>
 	<string name="image_editor_undo">Undo</string>
 	<string name="image_editor_redo">Redo</string>
-	<string name="image_editor_sticker_hint">Choose a sticker</string>
 	<string name="video_audio_boost">Boost video audio</string>
 	<string name="video_audio_boost__summary">Allow Slooop to amplify video audio above its normal level without changing system volume. Compression or distortion may occur. Disabled by default</string>
 	<string name="video_zoom_gestures">Video zoom gestures</string>

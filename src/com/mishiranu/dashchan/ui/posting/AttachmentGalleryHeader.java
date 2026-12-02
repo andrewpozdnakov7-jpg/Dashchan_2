@@ -34,11 +34,11 @@ import com.mishiranu.dashchan.util.OpaqueColors;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 
-/** Two independent actions over a scrolling media grid. No media state or navigation lives here. */
+/** Independent actions over a scrolling media grid. No media state or navigation lives here. */
 final class AttachmentGalleryHeader extends LinearLayout {
 	private static final PathInterpolator EASE_OUT = new PathInterpolator(.23f, 1f, .32f, 1f);
 	private static final int FADE_MS = 380;
-	private final ImageButton back;
+	private final ImageButton back, more;
 	private final FrameLayout album;
 	private final TextView title;
 	private final Drawable triangle;
@@ -48,10 +48,10 @@ final class AttachmentGalleryHeader extends LinearLayout {
 	private final Path mask = new Path();
 	private final RectF bounds = new RectF();
 	private final Band band;
-	private boolean target, initialized, available;
+	private boolean target, initialized, available, moreTarget;
 
 	AttachmentGalleryHeader(Context c, ThemeEngine.Theme theme, FrameLayout viewport, RecyclerView grid,
-			Runnable goBack, Runnable chooseAlbum) {
+			Runnable goBack, Runnable chooseAlbum, Runnable showMenu) {
 		super(c);
 		this.viewport = viewport;
 		this.grid = grid;
@@ -105,9 +105,24 @@ final class AttachmentGalleryHeader extends LinearLayout {
 		// The click target fills the pill, but the label and its triangle measure to their content.
 		album.addView(title, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
 		minRow = Math.max(dp(48), Math.max(dp(24), title.getPaint().getFontMetricsInt(null)) + dp(4));
-		LayoutParams ap = new LayoutParams(0, minRow, 1);
+		album.setMinimumWidth(dp(98));
+		LayoutParams ap = new LayoutParams(-2, minRow);
 		ap.setMarginStart(dp(4)); // 4dp between hit boxes + 1dp inset at each edge = 6dp.
 		addView(album, ap);
+		View spacer = new View(c);
+		spacer.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+		addView(spacer, new LayoutParams(0, 1, 1f));
+		more = new ImageButton(c);
+		more.setImageResource(R.drawable.ic_attachment_gallery_more);
+		more.setImageTintList(ColorStateList.valueOf(ink));
+		more.setScaleType(ImageView.ScaleType.CENTER);
+		more.setPadding(0, 0, 0, 0);
+		more.setContentDescription(c.getString(R.string.attachment_gallery_more));
+		more.setOnClickListener(v -> showMenu.run());
+		decorate(more, tint, ink);
+		more.setEnabled(false); more.setVisibility(INVISIBLE); more.setAlpha(0f);
+		more.setScaleX(.6f); more.setScaleY(.6f);
+		addView(more, dp(48), dp(48));
 		setAlbum(c.getString(R.string.gallery), false);
 		back.setEnabled(false);
 		ActivityManager memory = c.getSystemService(ActivityManager.class);
@@ -116,6 +131,13 @@ final class AttachmentGalleryHeader extends LinearLayout {
 	}
 
 	private int dp(int n) { return AttachmentGalleryAlbums.dp(getContext(), n); }
+
+	@Override protected void onMeasure(int widthSpec, int heightSpec) {
+		int avail = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight() - dp(104)
+				- album.getPaddingLeft() - album.getPaddingRight();
+		if (title.getMaxWidth() != Math.max(1, avail)) title.setMaxWidth(Math.max(1, avail));
+		super.onMeasure(widthSpec, heightSpec);
+	}
 
 	int rowHeight(int windowWidth, int windowHeight) {
 		int normal = Math.min(windowWidth, windowHeight) >= dp(600) ? 58 : windowWidth > windowHeight ? 48 : 56;
@@ -144,6 +166,7 @@ final class AttachmentGalleryHeader extends LinearLayout {
 	}
 
 	View albumAnchor() { return album; }
+	View moreAnchor() { return more; }
 	void setAlbum(String label, boolean canChoose) {
 		title.setText(label);
 		title.setCompoundDrawablesRelative(null, null, canChoose ? triangle : null, null);
@@ -155,8 +178,24 @@ final class AttachmentGalleryHeader extends LinearLayout {
 		album.setEnabled(target && available);
 	}
 
-	void present(boolean show) {
+	void present(boolean show, boolean canOpenMenu) {
 		boolean motion = isLaidOut() && InterfaceMotion.isEnabled() && InterfaceMotion.duration(FADE_MS) > 0;
+		boolean menu = show && canOpenMenu;
+		if (moreTarget != menu || (!motion && more.getAlpha() != (menu ? 1f : 0f))) {
+			moreTarget = menu;
+			more.animate().cancel();
+			more.setEnabled(menu); more.setFocusable(menu);
+			more.setImportantForAccessibility(menu ? IMPORTANT_FOR_ACCESSIBILITY_YES : IMPORTANT_FOR_ACCESSIBILITY_NO);
+			if (menu) more.setVisibility(VISIBLE);
+			float a = menu ? 1f : 0f, scale = menu ? 1f : .6f;
+			if (initialized && motion) {
+				more.animate().alpha(a).scaleX(scale).scaleY(scale).setDuration(FADE_MS).setInterpolator(EASE_OUT)
+						.withEndAction(() -> { if (!moreTarget) more.setVisibility(INVISIBLE); }).start();
+			} else {
+				more.setAlpha(a); more.setScaleX(scale); more.setScaleY(scale);
+				if (!menu) more.setVisibility(INVISIBLE);
+			}
+		}
 		if (initialized && show == target && (motion || getAlpha() == (show ? 1f : 0f))) return;
 		boolean animateChange = initialized && motion;
 		initialized = true;
@@ -186,7 +225,8 @@ final class AttachmentGalleryHeader extends LinearLayout {
 
 	private void addPill(View v) {
 		float inset = dp(1);
-		bounds.set(v.getLeft()+inset, v.getTop()+inset, v.getRight()-inset, v.getBottom()-inset);
+		float dx = (1f - v.getScaleX()) * v.getWidth() / 2f, dy = (1f - v.getScaleY()) * v.getHeight() / 2f;
+		bounds.set(v.getLeft()+inset+dx, v.getTop()+inset+dy, v.getRight()-inset-dx, v.getBottom()-inset-dy);
 		float radius = bounds.height()/2f;
 		mask.addRoundRect(bounds, radius, radius, Path.Direction.CW);
 	}
@@ -197,6 +237,7 @@ final class AttachmentGalleryHeader extends LinearLayout {
 			mask.rewind();
 			addPill(back);
 			addPill(album);
+			if (more.getVisibility() == VISIBLE && more.getAlpha() > 0f) addPill(more);
 			int save = canvas.save();
 			canvas.clipPath(mask);
 			band.draw(canvas, this, viewport, grid, windowColor);
@@ -206,7 +247,7 @@ final class AttachmentGalleryHeader extends LinearLayout {
 	}
 
 	void dispose() {
-		animate().cancel();
+		animate().cancel(); more.animate().cancel();
 		if (band != null) band.clear();
 	}
 

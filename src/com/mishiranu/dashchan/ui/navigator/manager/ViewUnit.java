@@ -9,6 +9,8 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.TypedArray;
+import android.graphics.Bitmap;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.SystemClock;
@@ -369,6 +371,7 @@ public class ViewUnit {
 		}
 		postItem.formatThreadCardDescription(context.getResources(), false, holder.description::append);
 		appendThreadRating(holder, postItem, chan);
+		holder.bindAffiliation(chan);
 
 		List<AttachmentItem> attachmentItems = postItem.getAttachmentItems();
 		if (attachmentItems != null) {
@@ -441,6 +444,7 @@ public class ViewUnit {
 		}
 		postItem.formatThreadCardDescription(context.getResources(), true, holder.description::append);
 		appendThreadRating(holder, postItem, chan);
+		holder.bindAffiliation(chan);
 
 		if (attachmentItems != null && !hidden) {
 			AttachmentItem attachmentItem = attachmentItems.get(0);
@@ -1289,6 +1293,7 @@ public class ViewUnit {
 		public final ImageView[] stateImages;
 		public final View threadContent;
 		public final View showOriginalPost;
+		private ImageLoader.Target affiliationTarget;
 
 		public final UiManager.ThumbnailClickListener thumbnailClickListener;
 		public final UiManager.ThumbnailLongClickListener thumbnailLongClickListener;
@@ -1376,6 +1381,37 @@ public class ViewUnit {
 			int thumbnailBackground = cardView != null ? cardView.getBackgroundColor()
 					: getPostBackgroundColor(itemView.getContext(), configurationSet);
 			thumbnail.applyRoundedCorners(thumbnailBackground);
+		}
+
+		private void bindAffiliation(Chan chan) {
+			PostItem item = getPostItem();
+			List<Post.Icon> icons = item.getIcons();
+			Post.Icon icon = "onechan".equals(chan.name) && Preferences.isDisplayIcons() && !icons.isEmpty()
+					&& !item.getHideState().hidden && subject.getVisibility() == View.VISIBLE ? icons.get(0) : null;
+			Uri uri = icon != null ? icon.uri : null;
+			if (uri == null && affiliationTarget == null) return;
+			ImageLoader loader = ImageLoader.getInstance();
+			if (affiliationTarget != null) loader.cancel(affiliationTarget);
+			subject.setCompoundDrawablesRelative(null, null, null, null);
+			subject.setContentDescription(uri != null ? subject.getText() + ", " + icon.title : null);
+			if (uri == null) return;
+			if (affiliationTarget == null) {
+				float density = ResourceUtils.obtainDensity(subject);
+				int size = Math.round(14 * density * Preferences.getMetadataTextScale());
+				subject.setCompoundDrawablePadding(Math.round(6 * density));
+				affiliationTarget = new ImageLoader.Target() {
+					@Override
+					public void onResult(String key, Bitmap bitmap, boolean error, boolean instantly) {
+						if (bitmap != null) {
+							BitmapDrawable drawable = new BitmapDrawable(subject.getResources(), bitmap);
+							drawable.setBounds(0, 0, size, size);
+							subject.setCompoundDrawablesRelative(drawable, null, null, null);
+						}
+					}
+				};
+			}
+			loader.loadImage(chan, uri.isRelative() ? chan.locator.convert(uri) : uri, null,
+					getConfigurationSet().contextCacheOnly, affiliationTarget);
 		}
 	}
 

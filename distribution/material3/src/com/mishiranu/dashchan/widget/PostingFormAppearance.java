@@ -71,7 +71,8 @@ public final class PostingFormAppearance {
 	private final List<View> inlineCommands = new ArrayList<>();
 	private final List<CompoundButton> checks = new ArrayList<>();
 	private final ViewTreeObserver.OnGlobalLayoutListener layoutListener = this::updateLayout;
-	private final ViewTreeObserver.OnGlobalFocusChangeListener focusListener = (before, after) -> updateLayout();
+	private final Runnable focusLayout = this::updateLayout;
+	private final ViewTreeObserver.OnGlobalFocusChangeListener focusListener = (before, after) -> scheduleFocusLayout();
 	private final ViewTreeObserver.OnPreDrawListener editorRevealListener = this::revealKeyboardEditor;
 	private final ViewTreeObserver.OnWindowFocusChangeListener primaryRevealFocus = this::onPrimaryRevealWindowFocus;
 	private final Runnable editorResize = this::resizeEditor;
@@ -92,6 +93,7 @@ public final class PostingFormAppearance {
 	private final View.OnAttachStateChangeListener attachmentRevealLifetime = new View.OnAttachStateChangeListener() {
 		@Override public void onViewAttachedToWindow(View view) { automaticEditorGeometry = null; }
 		@Override public void onViewDetachedFromWindow(View view) {
+			root.removeCallbacks(focusLayout);
 			cancelAttachmentReveal(); cancelEditorResize(); automaticEditorGeometry = null;
 		}
 	};
@@ -1243,7 +1245,16 @@ public final class PostingFormAppearance {
 		}
 	}
 
+	private void scheduleFocusLayout() {
+		if (closed) return;
+		// Focus can change synchronously while the IME animation updates view bounds.
+		root.removeCallbacks(focusLayout);
+		root.post(focusLayout);
+	}
+
 	private void updateLayout() {
+		root.removeCallbacks(focusLayout);
+		if (closed) return;
 		WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(scroll);
 		updateLayout(insets != null && insets.isVisible(WindowInsetsCompat.Type.ime()));
 	}
@@ -1696,6 +1707,7 @@ public final class PostingFormAppearance {
 		CaptchaDialogAppearance.unobserve(foregroundCaptchaListener);
 		deactivateToolbar();
 		closed = true;
+		root.removeCallbacks(focusLayout);
 		updateKeyboardViewport(false);
 		cancelPrimaryReveal();
 		cancelAttachmentReveal();

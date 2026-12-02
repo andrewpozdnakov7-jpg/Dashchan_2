@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+	<string name="aoba_expand_cut">Expand</string>
+	<string name="aoba_collapse_cut">Collapse</string>
 	<string name="aoba_mtcaptcha">MTCaptcha (website form)</string>
 	<string name="aoba_open_post_form">Open Aoba form</string>
 	<string name="aoba_copy_and_open_form">Copy text and open</string>

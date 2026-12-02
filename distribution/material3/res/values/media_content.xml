@@ -8,9 +8,4 @@
     <color name="standard_media_caption_scrim">#E6222222</color>
     <color name="standard_media_showcase_scrim">#F0222222</color>
     <item type="id" name="standard_media_appearance" />
-    <style name="Theme.Standard.Media.Dialog" parent="@style/Theme.Gallery.Dialog.Alert">
-        <item name="android:fontFamily">sans</item>
-        <item name="android:dialogPreferredPadding">24dp</item>
-        <item name="android:buttonBarButtonStyle">@style/Widget.Standard.DialogButton</item>
-    </style>
 </resources>

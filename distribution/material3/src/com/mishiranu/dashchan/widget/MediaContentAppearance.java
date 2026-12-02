@@ -1,6 +1,5 @@
 package com.mishiranu.dashchan.widget;
 
-import android.app.AlertDialog;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -11,7 +10,6 @@ import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.SeekBar;
 import android.widget.TextView;
-import androidx.core.view.OneShotPreDrawListener;
 import com.mishiranu.dashchan.R;
 
 /** Opt-in native media chrome only. Does not traverse images, editor canvas or HTML. */
@@ -147,27 +145,5 @@ final class MediaContentAppearance {
             }
             view.requestLayout();
         }
-    }
-    static void dialog(AlertDialog dialog) {
-        View decor = dialog.getWindow().getDecorView();
-        decor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            OneShotPreDrawListener pending;
-            @Override public void onViewAttachedToWindow(View v) {
-                pending = OneShotPreDrawListener.add(v, () -> {
-                    pending = null;
-                    if (!dialog.isShowing()) return;
-                    dialog.getWindow().setBackgroundDrawable(StandardAppearance.shape(v,
-                            v.getContext().getColor(R.color.standard_media_surface), AppearanceShapes.EXTRA_LARGE));
-                    TextView message = dialog.findViewById(android.R.id.message);
-                    if (message != null) apply(message, Role.BODY);
-                    for (int which : new int[]{AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL}) {
-                        if (dialog.getButton(which) != null) apply(dialog.getButton(which), Role.ACTION);
-                    }
-                    int available = com.mishiranu.dashchan.util.ViewUtils.getWindowContentSize(v.getContext()).x;
-                    dialog.getWindow().setLayout(Math.min(StandardAppearance.dp(v, 560), Math.max(1, available - StandardAppearance.dp(v, 48))), -2);
-                });
-            }
-            @Override public void onViewDetachedFromWindow(View v) { if (pending != null) { pending.removeListener(); pending = null; } }
-        });
     }
 }

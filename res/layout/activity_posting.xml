@@ -88,12 +88,13 @@
 				android:singleLine="true"
 				android:visibility="gone" />
 
-			<AutoCompleteTextView
+			<EditText
 				android:id="@+id/posting_news_category"
 				android:layout_width="match_parent"
 				android:layout_height="wrap_content"
+				android:drawableEnd="@drawable/ic_arrow_drop_down"
+				android:drawableTint="?android:attr/textColorSecondary"
 				android:hint="@string/onechan_category"
-				android:inputType="textCapSentences"
 				android:singleLine="true"
 				android:visibility="gone" />
 

@@ -31,6 +31,7 @@ import chan.content.Chan;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.text.style.AIGeneratedSpan;
+import com.mishiranu.dashchan.text.style.CutSpan;
 import com.mishiranu.dashchan.text.style.LinkSpan;
 import com.mishiranu.dashchan.text.style.LightSpan;
 import com.mishiranu.dashchan.text.style.OverlineSpan;
@@ -60,6 +61,7 @@ public class CommentTextView extends TextView {
 
 	private SelectionMode selectionMode;
 	private ClickableSpan spanToClick;
+	private CharSequence textWithCuts;
 	private float spanStartX, spanStartY;
 	private float lastX, lastY;
 	private long lastXYSet;
@@ -300,11 +302,26 @@ public class CommentTextView extends TextView {
 				spannable.setSpan(new RelativeSizeSpan(0.75f), length, length + 2, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
 				spannable.append(comment);
 			}
-			setText(spannable);
+			setPostText(spannable);
 		} else if (hasComment) {
-			setText(comment);
+			setPostText(comment);
 		} else {
-			setText(null);
+			setPostText(null);
+		}
+	}
+
+	private void setPostText(CharSequence text) {
+		CharSequence display = CutSpan.render(text, getContext());
+		textWithCuts = display != text ? text : null;
+		setText(display);
+	}
+
+	public void toggleCut(CutSpan.Toggle toggle) {
+		Spanned display = getSpannedText();
+		if (textWithCuts != null && display != null && display.getSpanStart(toggle) >= 0) {
+			toggle.toggle();
+			setText(CutSpan.render(textWithCuts, getContext()));
+			notifySpanStateChanged();
 		}
 	}
 
@@ -1036,14 +1053,18 @@ public class CommentTextView extends TextView {
 				LinkListener.Extra extra = new LinkListener.Extra(chanName, linkSpan.inBoardLink());
 				getLinkListener().onLinkClick(this, uri, extra, false);
 			}
+		} else if (spanToClick instanceof CutSpan.Toggle cut) {
+			cut.onClick(this);
 		} else if (spanToClick instanceof SpoilerSpan) {
 			SpoilerSpan spoilerSpan = ((SpoilerSpan) spanToClick);
 			spoilerSpan.setVisible(!spoilerSpan.isVisible());
-			SpanStateListener listener = spanStateListener;
-			if (listener != null) {
-				post(() -> listener.onSpanStateChanged(CommentTextView.this));
-			}
+			notifySpanStateChanged();
 		}
+	}
+
+	private void notifySpanStateChanged() {
+		SpanStateListener listener = spanStateListener;
+		if (listener != null) post(() -> listener.onSpanStateChanged(this));
 	}
 
 	@SuppressLint("ClickableViewAccessibility")
@@ -1096,14 +1117,21 @@ public class CommentTextView extends TextView {
 						}
 					}
 				}
-				// 2nd priority: open link
+				if (textWithCuts != null) {
+					ArrayList<CutSpan.Toggle> cuts = findSpansToClick(layout, text, CutSpan.Toggle.class, layoutPosition);
+					if (!cuts.isEmpty()) {
+						setSpanToClick(cuts.get(0), x, y);
+						return true;
+					}
+				}
+				// Open link before hiding already visible spoilers.
 				ArrayList<LinkSpan> linkSpans = findSpansToClick(layout, text, LinkSpan.class, layoutPosition);
 				if (!linkSpans.isEmpty()) {
 					setSpanToClick(linkSpans.get(0), x, y);
 					postDelayed(linkLongClickRunnable, ViewConfiguration.getLongPressTimeout());
 					return true;
 				}
-				// 3rd priority: hide spoiler
+				// Hide spoiler.
 				if (spoilersEnabled) {
 					for (SpoilerSpan span : spoilerSpans) {
 						if (span.isVisible()) {

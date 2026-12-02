@@ -12,8 +12,10 @@ import chan.util.StringUtils;
 import com.mishiranu.dashchan.content.model.PostNumber;
 import com.mishiranu.dashchan.text.HtmlParser;
 import com.mishiranu.dashchan.text.style.AIGeneratedSpan;
+import com.mishiranu.dashchan.text.style.CutSpan;
 import com.mishiranu.dashchan.text.style.GainedColorSpan;
 import com.mishiranu.dashchan.text.style.HeadingSpan;
+import com.mishiranu.dashchan.text.style.HorizontalRuleSpan;
 import com.mishiranu.dashchan.text.style.ItalicSpan;
 import com.mishiranu.dashchan.text.style.LinkSpan;
 import com.mishiranu.dashchan.text.style.LinkSuffixSpan;
@@ -24,10 +26,12 @@ import com.mishiranu.dashchan.text.style.QuoteSpan;
 import com.mishiranu.dashchan.text.style.ScriptSpan;
 import com.mishiranu.dashchan.text.style.SpoilerSpan;
 import com.mishiranu.dashchan.text.style.TabulationSpan;
+import com.mishiranu.dashchan.text.style.TranscriptionSpan;
 import com.mishiranu.dashchan.text.style.UnderlyingSpoilerSpan;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
+import org.jsoup.nodes.Element;
 import org.xml.sax.Attributes;
 
 @Extendable
@@ -77,6 +81,10 @@ public class ChanMarkup implements Chan.Linked {
 	@Public public static final int TAG_ASCII_ART = 0x00000400;
 	@Public public static final int TAG_HEADING = 0x00000800;
 	@Public public static final int TAG_AI = 0x00001600;
+	protected static final int TAG_TRANSCRIPTION = 0x00002000;
+	protected static final int TAG_CUT_BLOCK = 0x00004000;
+	protected static final int TAG_CUT_INLINE = 0x00008000;
+	protected static final int TAG_HORIZONTAL_RULE = 0x00010000;
 
 	public static final int TAG_SPECIAL_UNUSED = 0x01000000;
 	public static final int TAG_SPECIAL_LINK = 0x01000001;
@@ -307,10 +315,26 @@ public class ChanMarkup implements Chan.Linked {
 		return markup;
 	}
 
+	protected String preprocessCommentHtml(String source) {
+		return source;
+	}
+
+	protected void prepareCommentBody(Element body) {}
+
 	private static final TagItem UNUSED_TAG_ITEM = new TagItem();
 
 	private final HtmlParser.Markup<MarkupExtra, ?, ChanSpanProvider> markup =
 			new HtmlParser.Markup<MarkupExtra, TagItem, ChanSpanProvider>() {
+		@Override
+		public String preprocessHtml(String source) {
+			return preprocessCommentHtml(source);
+		}
+
+		@Override
+		public void prepareBody(Element body) {
+			prepareCommentBody(body);
+		}
+
 		@Override
 		public TagItem onBeforeTagStart(HtmlParser<MarkupExtra, TagItem, ChanSpanProvider> parser,
 				StringBuilder builder, String tagName, Attributes attributes, HtmlParser.TagData tagData) {
@@ -381,6 +405,7 @@ public class ChanMarkup implements Chan.Linked {
 			}
 			if (tag != 0) {
 				if (parser.isUnmarkMode()) {
+					if (tag == TAG_TRANSCRIPTION) tag = TAG_ITALIC;
 					CommentEditor commentEditor = provider.commentEditor;
 					if (commentEditor != null) {
 						String markupTag = commentEditor.getTag(tag, false, 0);
@@ -390,6 +415,9 @@ public class ChanMarkup implements Chan.Linked {
 					}
 				}
 				provider.add(tag, extra, builder.length());
+				if (parser.isSpanifyMode() && (tag == TAG_CUT_BLOCK || tag == TAG_CUT_INLINE || tag == TAG_HORIZONTAL_RULE)) {
+					builder.append('\u200b');
+				}
 			}
 		}
 
@@ -424,6 +452,9 @@ public class ChanMarkup implements Chan.Linked {
 					}
 				}
 				styledItem.close(end);
+				if (styledItem.tag == TAG_HORIZONTAL_RULE && parser.isSpanifyMode()) {
+					builder.append('\n');
+				}
 			}
 		}
 
@@ -668,6 +699,18 @@ public class ChanMarkup implements Chan.Linked {
 						}
 						case TAG_ITALIC: {
 							span = new ItalicSpan();
+							break;
+						}
+						case TAG_TRANSCRIPTION: {
+							span = new TranscriptionSpan();
+							break;
+						}
+						case TAG_CUT_BLOCK: case TAG_CUT_INLINE: {
+							span = new CutSpan(styledItem.tag == TAG_CUT_BLOCK);
+							break;
+						}
+						case TAG_HORIZONTAL_RULE: {
+							span = new HorizontalRuleSpan();
 							break;
 						}
 						case TAG_SUBSCRIPT: {

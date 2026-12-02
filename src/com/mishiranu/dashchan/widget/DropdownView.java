@@ -8,20 +8,27 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.net.Uri;
 import android.util.AttributeSet;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
+import chan.content.Chan;
+import com.mishiranu.dashchan.content.ImageLoader;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.List;
 
 public class DropdownView extends FrameLayout {
 	private interface TextViewFactory {
@@ -133,6 +140,10 @@ public class DropdownView extends FrameLayout {
 	}
 
 	public void setItems(Collection<? extends CharSequence> collection) {
+		setItems(collection, null, null);
+	}
+
+	public void setItems(Collection<? extends CharSequence> collection, Chan chan, List<Uri> icons) {
 		ArrayAdapter<CharSequence> adapter = new ArrayAdapter<CharSequence>(getContext(),
 				android.R.layout.simple_spinner_item) {
 			@Override
@@ -144,6 +155,36 @@ public class DropdownView extends FrameLayout {
 				selected.setEnabled(spinner.isEnabled());
 				InterfaceAppearance.standardDropdownField(DropdownView.this, spinner, selected);
 				return selected;
+			}
+
+			@Override
+			public View getDropDownView(int position, View convertView, @NonNull ViewGroup parent) {
+				if (icons == null) return super.getDropDownView(position, convertView, parent);
+				LinearLayout row = convertView instanceof LinearLayout ? (LinearLayout) convertView : null;
+				if (row == null) {
+					Context context = parent.getContext();
+					float density = ResourceUtils.obtainDensity(context);
+					row = new LinearLayout(context);
+					row.setGravity(Gravity.CENTER_VERTICAL);
+					row.setMinimumHeight(Math.round(48 * density));
+					row.setPaddingRelative(Math.round(16 * density), 0, Math.round(16 * density), 0);
+					ImageView icon = new ImageView(context);
+					icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+					int size = Math.round(20 * density);
+					row.addView(icon, size, size);
+					TextView label = factory.newInstance();
+					label.setPaddingRelative(Math.round(12 * density), 0, 0, 0);
+					row.addView(label, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+				}
+				TextView label = (TextView) row.getChildAt(1);
+				label.setText(getItem(position));
+				ImageView icon = (ImageView) row.getChildAt(0);
+				ImageLoader loader = ImageLoader.getInstance();
+				loader.cancel(icon);
+				icon.setImageDrawable(null);
+				Uri uri = icons.get(position);
+				if (uri != null) loader.loadImage(chan, uri, false, icon);
+				return row;
 			}
 		};
 		adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);

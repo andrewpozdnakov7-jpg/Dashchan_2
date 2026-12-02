@@ -5,6 +5,7 @@
 	<string name="onechan_hidden">Скрытые</string>
 	<string name="onechan_link">Ссылка</string>
 	<string name="onechan_category">Категория</string>
+	<string name="onechan_category_manual">Ввести вручную</string>
 	<string name="onechan_intro">Вводная часть</string>
 	<string name="onechan_full_text">Подробная часть</string>
 	<string name="onechan_send_hidden">Отправить в скрытые</string>

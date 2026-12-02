@@ -50,11 +50,18 @@ public class PostingImeMotionTest {
 		LinearLayout row;
 		FrameLayout slot;
 		ImageButton attachment;
+		Runnable onEditorSizeChanged;
 		Fixture(Context context) { this(context, false); }
 		Fixture(Context context, boolean editorStack) {
 			root = new InsetsRoot(context); form = new FrameLayout(context);
 			root.addView(form, new FrameLayout.LayoutParams(-1, -1));
-			editor = new EditText(context); editor.setText("retained draft"); editor.setSelection(3);
+			editor = new EditText(context) {
+				@Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+					super.onSizeChanged(width, height, oldWidth, oldHeight);
+					if (onEditorSizeChanged != null) onEditorSizeChanged.run();
+				}
+			};
+			editor.setText("retained draft"); editor.setSelection(3);
 			if (editorStack) {
 				LinearLayout stack = new LinearLayout(context); stack.setOrientation(LinearLayout.VERTICAL);
 				stack.addView(editor, new LinearLayout.LayoutParams(-1, 0, 1f));
@@ -279,7 +286,14 @@ public class PostingImeMotionTest {
 					WindowInsetsAnimation animation = new WindowInsetsAnimation(WindowInsets.Type.ime(), new LinearInterpolator(), 250);
 					f.root.dispatchWindowInsetsAnimationPrepare(animation);
 					f.editorContainer.getLayoutParams().height = 120; f.move();
+					int[] reentrantPrepareCalls = {0};
+					f.onEditorSizeChanged = () -> {
+						f.onEditorSizeChanged = null;
+						reentrantPrepareCalls[0]++;
+						f.motion.prepareLayout();
+					};
 					f.motion.onPreDraw();
+					assertEquals(1, reentrantPrepareCalls[0]);
 					assertEquals(220, f.editorContainer.getHeight()); assertEquals(160, f.tools.getTop());
 					animation.setFraction(.5f);
 					f.root.dispatchWindowInsetsAnimationProgress(new WindowInsets.Builder().build(), java.util.Collections.singletonList(animation));

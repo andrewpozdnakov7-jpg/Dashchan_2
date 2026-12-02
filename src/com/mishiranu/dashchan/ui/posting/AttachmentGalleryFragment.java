@@ -8,12 +8,15 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Parcelable;
+import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.text.format.DateUtils;
 import android.util.LruCache;
@@ -43,12 +46,15 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.security.AppSecurity;
 import com.mishiranu.dashchan.content.model.FileHolder;
+import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.gallery.GalleryOverlay;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract;
 import com.mishiranu.dashchan.util.InterfaceMotion;
+import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.widget.InterfaceAppearance;
@@ -60,24 +66,30 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Future;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** A local media picker whose result is committed to the reply form only on confirmation. */
-public final class AttachmentGalleryFragment extends DialogFragment {
+public final class AttachmentGalleryFragment extends DialogFragment implements GalleryOverlay.AttachmentGalleryOrigin {
 	static final String RESULT = "attachment.gallery.result";
 	static final String SELECTION = "selection";
 	static final String FILES = "files";
 	static final String SYSTEM_PHOTOS = "systemPhotos";
 	static final String OPEN_EXISTING = "openExisting";
+	static final String OPEN_EXISTING_SOURCE = "openExistingSource";
 	private static final String EXISTING = "alreadyInDraft";
 	private static final String TAG = "attachment.gallery";
 	private static final String MIME_TYPES = "mimeTypes";
 	private static final String SLOTS = "slots";
 	private static final String ALBUM = "album";
 	private static final String GRID_STATE = "grid";
+	private static final String MEDIA_REQUESTED = "mediaRequested";
+	private static final String DOWNLOADS_REQUESTED = "downloadsRequested";
+
+	private record Library(List<AttachmentGalleryMedia.Item> items, int emptyMessage) {}
 
 	static void show(FragmentManager manager, int slots, Collection<String> mimeTypes, boolean spoiler, Bundle existing) {
 		if (manager.isStateSaved() || manager.findFragmentByTag(TAG) != null) return;
@@ -102,7 +114,9 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		if (adapter != null && !finishing) { adapter.notifyDataSetChanged(); updateSelection(); }
 	}
 	private final Handler main = new Handler(Looper.getMainLooper());
+	private final SharedPreferences.Listener downloadFolderChanged = this::onPreferenceChanged;
 	private final LinkedHashSet<String> selected = new LinkedHashSet<>();
+	private final java.util.HashMap<String, AttachmentGalleryMedia.Item> reviewItems = new java.util.HashMap<>();
 	private AttachmentGalleryAlbums albums;
 	private android.widget.PopupWindow albumPopup;
 	private FrameLayout chrome, grab, sheetView, attachActionLayer, viewport;
@@ -134,14 +148,18 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 	private int slots;
 	private String album;
 	private Bundle existing;
-	private List<AttachmentGalleryMedia.Item> library = List.of();
+	private Library mediaLibrary, downloadsLibrary;
+	private boolean mediaRequested, downloadsRequested, openAlbumsAfterLoad;
 	private Parcelable gridState;
 	private RecyclerView grid;
 	private GridLayoutManager layout;
 	private MediaAdapter adapter;
+	private AttachmentGalleryLabels.Sizes sizes;
 	private TextView status;
 	private View preparing;
 	private Button accessButton, systemButton, attachButton;
+	private AttachmentSelectionBar selectionBar;
+	private boolean attachButtonOnRight;
 	private String session;
 	private Bundle edits = new Bundle(), pendingEditor;
 	private SessionOwner owner;
@@ -151,6 +169,43 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 	private boolean finishing;
 	private final ActivityResultLauncher<Intent> editor = registerForActivityResult(
 			new ActivityResultContracts.StartActivityForResult(), result -> editorReturned(result.getResultCode(), result.getData()));
+
+	private boolean externalPending;
+	private Bundle externalReady;
+	// Register after the existing launchers so restored editor results keep their key.
+	private final ActivityResultLauncher<Intent> external = com.mishiranu.dashchan.content.security.ProtectedActivityResults.register(
+			this, "attachment-gallery-external", new ActivityResultContracts.StartActivityForResult(), r -> {
+				externalPending = false;
+				if (finishing || !isAdded()) return;
+				if (r.getResultCode() == Activity.RESULT_OK) {
+					Bundle picked = AttachmentGalleryExternal.collect(requireContext(), r.getData(), slots, existing);
+					if (picked.getStringArrayList(AttachmentGalleryExternal.URIS).isEmpty())
+						ClickableToast.show(R.string.no_access_to_memory);
+					else externalReady = picked;
+				}
+				if (!deliverExternal() && grid != null) updateSelection();
+			});
+
+	private void launchExternal() {
+		if (finishing || externalPending || !selected.isEmpty() || slots < 1 || getParentFragmentManager().isStateSaved()) return;
+		externalPending = true;
+		updateSelection();
+		try {
+			external.launch(AttachmentGalleryExternal.chooser(mimeTypes, slots, getString(R.string.attachment_gallery_open_with)));
+		} catch (android.content.ActivityNotFoundException | SecurityException e) {
+			externalPending = false; updateSelection(); ClickableToast.show(R.string.attachment_gallery_no_picker);
+		}
+	}
+
+	private boolean deliverExternal() {
+		if (finishing || externalReady == null || !isAdded() || getParentFragmentManager().isStateSaved()) return false;
+		Bundle ready = externalReady;
+		externalReady = null; finishing = true;
+		cancelPreparation();
+		getParentFragmentManager().setFragmentResult(RESULT, ready);
+		dismiss();
+		return true;
+	}
 
 	/** Rotation keeps the stage alive; only the final import can take ownership from the picker. */
 	public static final class SessionOwner extends ViewModel {
@@ -187,18 +242,29 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		videos = AttachmentGalleryMedia.supports(mimeTypes, "video");
 		if (state != null) {
 			album = state.getString(ALBUM);
+			mediaRequested = state.getBoolean(MEDIA_REQUESTED);
+			downloadsRequested = state.getBoolean(DOWNLOADS_REQUESTED);
 			wasExpanded = state.getBoolean("expanded");
 			if (state.getBundle(AttachmentGalleryStage.EDITS) != null) edits = state.getBundle(AttachmentGalleryStage.EDITS);
 			pendingEditor = state.getBundle("pendingEditor");
+			externalPending = state.getBoolean("externalPending");
+			externalReady = state.getBundle("externalReady");
 			ArrayList<String> selection = state.getStringArrayList(SELECTION);
 			if (selection != null) selected.addAll(selection);
 			gridState = androidx.core.os.BundleCompat.getParcelable(state, GRID_STATE, Parcelable.class);
+		} else {
+			album = switch (Preferences.getAttachmentGalleryStart()) {
+				case ALL_MEDIA -> null;
+				case DOWNLOADS -> AttachmentGalleryAlbums.DOWNLOADS;
+				case LAST_ALBUM -> Preferences.getAttachmentGalleryLastAlbum();
+			};
 		}
 	}
 
 	@NonNull @Override public Dialog onCreateDialog(Bundle state) {
 		Context context = requireContext();
 		theme = ThemeEngine.getTheme(context);
+		sizes = new AttachmentGalleryLabels.Sizes(context);
 		libraryExecutor = Executors.newSingleThreadExecutor();
 		previewExecutor = Executors.newSingleThreadExecutor();
 		thumbnailExecutor = Executors.newFixedThreadPool(2);
@@ -248,7 +314,13 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		InterfaceAppearance.standardDescription(status);
 		messagePanel.addView(status, -1, -2);
 		accessButton = button(R.string.attachment_gallery_allow, false);
-		accessButton.setOnClickListener(v -> requestAccess.launch(AttachmentGalleryMedia.permissions(images, videos)));
+		accessButton.setOnClickListener(v -> {
+			if (isDownloadsAlbum()) {
+				((FragmentHandler) requireActivity()).requestStorage();
+			} else {
+				requestAccess.launch(AttachmentGalleryMedia.permissions(images, videos));
+			}
+		});
 		messagePanel.addView(accessButton);
 		systemButton = button(R.string.attachment_gallery_system, false);
 		systemButton.setOnClickListener(v -> finishWith(SYSTEM_PHOTOS));
@@ -275,7 +347,7 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		// The grip never steals the first thumbnail's tap or its numbered selection target.
 		content.addView(grab, new FrameLayout.LayoutParams(dp(84), dp(24), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
 
-		header = new AttachmentGalleryHeader(context, theme, viewport, grid, this::backInSheet, this::showAlbums);
+		header = new AttachmentGalleryHeader(context, theme, viewport, grid, this::backInSheet, this::showAlbums, this::showGalleryMenu);
 		content.addView(header, new FrameLayout.LayoutParams(-1, dp(56), Gravity.TOP));
 		grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
 			@Override public void onScrolled(@NonNull RecyclerView v, int dx, int dy) {
@@ -285,14 +357,13 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 
 		scrubber = new AttachmentGalleryScrubber(content, grid, layout, theme,
 				p -> adapter != null && p < adapter.getItemCount() ? adapter.items.get(p).added() : 0);
-		attachButton = button(R.string.attachment_gallery_attach, true);
-		int accent = androidx.core.graphics.ColorUtils.compositeColors(theme.accent, theme.window);
-		attachButton.setTextColor(androidx.core.graphics.ColorUtils.calculateLuminance(accent) > .179 ? Color.BLACK : Color.WHITE);
-		attachButton.setPadding(dp(14), dp(4), dp(16), dp(4));
-		compoundIcon(attachButton, R.drawable.ic_attach_gallery_clip, 18, true);
-		surface(attachButton, accent);
+		attachButtonOnRight = Preferences.getAttachmentGalleryAttachSide() == Preferences.AttachmentGalleryAttachSide.RIGHT;
+		selectionBar = new AttachmentSelectionBar(context, attachButtonOnRight);
+		selectionBar.setVisibility(View.GONE);
+		attachButton = selectionBar.attach;
 		attachButton.setOnClickListener(v -> finishWith(SELECTION));
-		attachButton.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+		selectionBar.review.setOnClickListener(v -> showSelected());
+		selectionBar.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
 			if (b-t != ob-ot && chrome != null) paintSheet(slide);
 		});
 		ViewCompat.setOnApplyWindowInsetsListener(content, (v, insets) -> {
@@ -407,10 +478,10 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		// Keep the action outside the sheet's moving bounds and Material's status-bar padding.
 		attachActionLayer = new FrameLayout(context);
 		attachActionLayer.setVisibility(View.INVISIBLE);
-		FrameLayout.LayoutParams action = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
-		action.setMarginStart(dp(12));
-		action.bottomMargin = dp(10);
-		attachActionLayer.addView(attachButton, action);
+		int gravity = attachButtonOnRight ? Gravity.RIGHT : Gravity.LEFT;
+		FrameLayout.LayoutParams action = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | gravity);
+		action.setMargins(dp(12), 0, dp(12), dp(10));
+		attachActionLayer.addView(selectionBar, action);
 		attachActionLayer.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> updateAttachActionPosition());
 		decor.addView(attachActionLayer, new ViewGroup.LayoutParams(-1, -1));
 	}
@@ -424,14 +495,15 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		int right = left + layer.getWidth();
 		int bottom = screenXY[1] + layer.getHeight();
 		chrome.getLocationOnScreen(screenXY);
-		if (layer.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL) {
+		selectionBar.setWindowLimit(chrome.getWidth() - chrome.getPaddingLeft() - chrome.getPaddingRight() - dp(24));
+		if (attachButtonOnRight) {
 			int contentRight = screenXY[0] + chrome.getWidth() - chrome.getPaddingRight();
-			attachButton.setTranslationX(Math.min(0, contentRight - right));
+			selectionBar.setTranslationX(Math.min(0, contentRight - right));
 		} else {
 			int contentLeft = screenXY[0] + chrome.getPaddingLeft();
-			attachButton.setTranslationX(Math.max(0, contentLeft - left));
+			selectionBar.setTranslationX(Math.max(0, contentLeft - left));
 		}
-		attachButton.setTranslationY(-Math.max(0, bottom - (windowBounds.bottom - insetBottom)));
+		selectionBar.setTranslationY(-Math.max(0, bottom - (windowBounds.bottom - insetBottom)));
 		paintAttachAction();
 	}
 
@@ -476,7 +548,7 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		header.setTranslationY(safeTop);
 		// Hysteresis keeps a slow drag near the top from restarting the same fade.
 		boolean showHeader = p >= (header.targetShown() ? .76f : .86f);
-		header.present(showHeader);
+		header.present(showHeader, selected.isEmpty() && !externalPending && !finishing);
 		grab.setTranslationY(safeTop); grab.setAlpha(1f - p);
 		grab.setVisibility(showHeader ? View.INVISIBLE : View.VISIBLE);
 
@@ -488,7 +560,7 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		// cancel at the first row and never reposition the adapter during a gesture.
 		int gridOffset = head - full;
 		int bottom = grid.getPaddingBottom();
-		int actionSpace = selected.isEmpty() ? dp(2) : Math.max(dp(48), attachButton.getHeight()) + dp(18);
+		int actionSpace = selected.isEmpty() ? dp(2) : Math.max(dp(56), selectionBar.getHeight()) + dp(18);
 		int state = behavior.getState();
 		if (state == BottomSheetBehavior.STATE_COLLAPSED || state == BottomSheetBehavior.STATE_EXPANDED) {
 			int gridCoveredBottom = Math.max(0, contentBottom + gridOffset - safeBottomEdge);
@@ -526,14 +598,6 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		if (anchor != null) layout.scrollToPositionWithOffset(position, offset);
 	}
 
-	private void surface(View v, int color) {
-		int ink = androidx.core.graphics.ColorUtils.calculateLuminance(color) > .179 ? Color.BLACK : Color.WHITE;
-		v.setBackgroundTintList(null);
-		v.setBackground(new android.graphics.drawable.RippleDrawable(
-				android.content.res.ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(ink, 44)), rounded(color, 28), null));
-		v.setStateListAnimator(null); v.setElevation(dp(2));
-	}
-
 	@androidx.annotation.RequiresApi(33)
 	private static Runnable registerSheetBack(Dialog dialog, Runnable back) {
 		var dispatcher = dialog.getOnBackInvokedDispatcher();
@@ -555,24 +619,47 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 
 	@Override public void onResume() {
 		super.onResume();
-		refreshLibrary();
+		if (!deliverExternal()) refreshLibrary();
+	}
+
+	@Override public void onStart() {
+		super.onStart();
+		Preferences.PREFERENCES.register(downloadFolderChanged);
 	}
 
 	@Override public void onSaveInstanceState(@NonNull Bundle state) {
 		super.onSaveInstanceState(state);
 		state.putBundle(EXISTING, existing);
 		state.putString(ALBUM, album);
+		state.putBoolean(MEDIA_REQUESTED, mediaRequested);
+		state.putBoolean(DOWNLOADS_REQUESTED, downloadsRequested);
 		state.putBoolean("expanded", wasExpanded);
 		state.putBundle(AttachmentGalleryStage.EDITS, new Bundle(edits));
 		state.putBundle("pendingEditor", pendingEditor);
+		state.putBoolean("externalPending", externalPending);
+		state.putBundle("externalReady", externalReady);
 		state.putStringArrayList(SELECTION, new ArrayList<>(selected));
 		state.putParcelable(GRID_STATE, gridState != null ? gridState : layout != null ? layout.onSaveInstanceState() : null);
 	}
 
 	@Override public void onStop() {
+		Preferences.PREFERENCES.unregister(downloadFolderChanged);
 		cancelPreparation();
+		openAlbumsAfterLoad = false;
+		if (scrubber != null) scrubber.reset();
 		if (flight != null && flight.leaving()) flight.clear();
 		super.onStop();
+	}
+
+	private void onPreferenceChanged(String key) {
+		if (!Preferences.KEY_DOWNLOAD_URI_TREE.equals(key) || !downloadsRequested || !isResumed() || grid == null) return;
+		downloadsLibrary = null;
+		if (isDownloadsAlbum()) {
+			gridState = null;
+			adapter.replace(List.of());
+			layout.scrollToPositionWithOffset(0, 0);
+		}
+		refreshLibrary(false);
 	}
 
 	@Override public void onDestroyView() {
@@ -588,6 +675,7 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 			parent.removeView(attachActionLayer);
 		}
 		attachActionLayer = null;
+		selectionBar = null;
 		if (chrome != null && chrome.getViewTreeObserver().isAlive())
 			chrome.getViewTreeObserver().removeOnPreDrawListener(positionObserver);
 		if (grid != null) grid.removeCallbacks(retryPadding);
@@ -602,6 +690,8 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		preparing = null;
 		if (query != null) query.cancel();
 		query = null;
+		albums = null;
+		mediaLibrary = downloadsLibrary = null;
 		if (grid != null) grid.setAdapter(null);
 		grid = null;
 		layout = null;
@@ -614,6 +704,10 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 	}
 
 	private void refreshLibrary() {
+		refreshLibrary(true);
+	}
+
+	private void refreshLibrary(boolean reload) {
 		if (finishing || grid == null || libraryExecutor == null) return;
 		cancelPreparation();
 		Context context = requireContext().getApplicationContext();
@@ -622,74 +716,130 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		boolean canReadVideos = videos && AttachmentGalleryMedia.hasFullAccess(context, true);
 		needsAccess = images && !canReadImages || videos && !canReadVideos;
 		boolean canBrowse = partial || canReadImages || canReadVideos;
-		accessButton.setText(canBrowse ? R.string.attachment_gallery_change_access : R.string.attachment_gallery_allow);
+		mediaRequested |= !isDownloadsAlbum();
+		downloadsRequested |= isDownloadsAlbum();
+		Library currentMedia = mediaLibrary;
+		Library currentDownloads = downloadsLibrary;
+		boolean readMedia = mediaRequested && (reload || currentMedia == null);
+		boolean readDownloads = downloadsRequested && (reload || currentDownloads == null);
 		if (albumPopup != null) { albumPopup.dismiss(); albumPopup = null; }
 		if (query != null) query.cancel();
-		query = null;
-		if (needsAccess) thumbnails.evictAll();
-		if (needsAccess || !canBrowse) {
+		if (readMedia && needsAccess) thumbnails.evictAll();
+		if (!isDownloadsAlbum() && (needsAccess || !canBrowse)) {
 			// The visible set may have shrunk while we were away.
 			if (gridState == null && adapter.getItemCount() > 0) gridState = layout.onSaveInstanceState();
 			if (flight != null) flight.clear();
-			library = List.of();
-			albums = null;
 			adapter.replace(List.of());
 		}
-		header.setAvailable(false);
-		attachButton.setEnabled(false);
-		if (!canBrowse) {
-			updateLibrary(List.of(), new AttachmentGalleryAlbums(context, List.of()), R.string.attachment_gallery_access_hint);
-			return;
+		if (isDownloadsAlbum()) {
+			header.setAlbum(getString(R.string.attachment_gallery_downloads), false);
+		} else {
+			header.setAvailable(false);
 		}
+		attachButton.setEnabled(false);
+		selectionBar.review.setEnabled(false);
 		CancellationSignal signal = new CancellationSignal();
 		query = signal;
+		syncReview();
 		setStatus(adapter.getItemCount() == 0 ? R.string.processing_data__ellipsis : 0);
 		libraryExecutor.execute(() -> {
-			List<AttachmentGalleryMedia.Item> items;
-			int message;
-			try {
-				items = AttachmentGalleryMedia.read(context, mimeTypes, canReadImages || partial && images,
-						canReadVideos || partial && videos, signal);
-				message = R.string.attachment_gallery_empty;
-			} catch (RuntimeException e) {
-				if (signal.isCanceled()) return;
-				items = List.of();
-				message = R.string.attachment_gallery_unavailable;
-			}
-			List<AttachmentGalleryMedia.Item> result = items;
-			int resultMessage = message;
-			AttachmentGalleryAlbums indexed = new AttachmentGalleryAlbums(context, result);
+			if (signal.isCanceled()) return;
+			Library media = readMedia ? readMediaLibrary(context, canBrowse, canReadImages || partial && images,
+					canReadVideos || partial && videos, signal) : currentMedia;
+			if (signal.isCanceled()) return;
+			Library downloads = readDownloads ? readDownloadsLibrary(context, signal) : currentDownloads;
+			if (signal.isCanceled()) return;
+			AttachmentGalleryAlbums indexed = new AttachmentGalleryAlbums(context,
+					media != null ? media.items() : null, downloads != null ? downloads.items() : null);
 			main.post(() -> {
-				if (grid != null && query == signal && !signal.isCanceled()) updateLibrary(result, indexed, resultMessage);
+				if (grid != null && query == signal && !signal.isCanceled()) updateLibraries(media, downloads, indexed);
 			});
 		});
 	}
 
-	private void updateLibrary(List<AttachmentGalleryMedia.Item> items, AttachmentGalleryAlbums indexed, int emptyMessage) {
+	private Library readMediaLibrary(Context context, boolean canBrowse, boolean canReadImages, boolean canReadVideos,
+			CancellationSignal signal) {
+		if (!canBrowse) return new Library(List.of(), R.string.attachment_gallery_access_hint);
+		try {
+			return new Library(AttachmentGalleryMedia.read(context, mimeTypes, canReadImages, canReadVideos, signal),
+					R.string.attachment_gallery_empty);
+		} catch (RuntimeException e) {
+			return new Library(List.of(), R.string.attachment_gallery_unavailable);
+		}
+	}
+
+	private Library readDownloadsLibrary(Context context, CancellationSignal signal) {
+		try {
+			Uri tree = Preferences.getDownloadUriTree(context);
+			if (tree != null) {
+				return new Library(AttachmentGalleryMedia.readDownloads(context, tree, mimeTypes, signal),
+						R.string.attachment_gallery_empty);
+			}
+		} catch (RuntimeException e) {
+			// The provider or its grant may have disappeared while reading the folder.
+		}
+		return new Library(List.of(), R.string.attachment_gallery_downloads_unavailable);
+	}
+
+	private void updateLibraries(Library media, Library downloads, AttachmentGalleryAlbums indexed) {
 		query = null;
-		if (emptyMessage == R.string.attachment_gallery_unavailable) {
-			// A failed query is not proof that the selected files were removed.
-			library = List.of(); albums = null; adapter.replace(List.of());
-			header.setAlbum(getString(R.string.gallery), false);
-			setStatus(emptyMessage);
-			attachButton.setVisibility(View.GONE);
-			attachButton.setEnabled(false);
-			return;
-		}
-		library = items;
+		mediaLibrary = media;
+		downloadsLibrary = downloads;
 		albums = indexed;
-		HashSet<String> available = new HashSet<>();
-		for (AttachmentGalleryMedia.Item item : items) {
-			available.add(item.uri().toString());
-		}
-		selected.retainAll(available);
-		selected.removeAll(existing.keySet());
-		for (String key : new HashSet<>(edits.keySet())) if (!available.contains(key)) edits.remove(key);
-		if (album != null && albums.get(album) == null) {
+		if (!mediaQueryFailed() && album != null && albums.get(album) == null) {
 			// Old saved states used an unprefixed MediaStore bucket ID.
 			album = albums.get("bucket:" + album) != null ? "bucket:" + album : null;
+			gridState = null;
+			if (scrubber != null) scrubber.reset();
 		}
-		renderAlbum(emptyMessage);
+
+		var wanted = new HashSet<>(selected);
+		var screen = getChildFragmentManager().findFragmentByTag(AttachmentSelectionReview.TAG);
+		if (screen instanceof AttachmentSelectionReview review) review.addPageKeys(wanted);
+		reviewItems.clear();
+		if (!wanted.isEmpty() || !edits.isEmpty()) {
+			HashSet<String> available = new HashSet<>();
+			for (Library lib : new Library[]{media, downloads}) if (lib != null) for (var item : lib.items()) {
+				String key = item.uri().toString(); available.add(key);
+				if (wanted.contains(key)) reviewItems.put(key, item);
+			}
+			selected.removeIf(key -> !keepSelection(key, available));
+			selected.removeAll(existing.keySet());
+			for (String key : new HashSet<>(edits.keySet())) if (!keepSelection(key, available)) edits.remove(key);
+		}
+		renderAlbum();
+		if (openAlbumsAfterLoad) {
+			openAlbumsAfterLoad = false;
+			if (isResumed()) showAlbums();
+		}
+	}
+
+	private boolean keepSelection(String key, HashSet<String> available) {
+		// An unexpected MediaStore failure does not prove that the selected file was removed.
+		return available.contains(key) || mediaQueryFailed() && isMediaStoreUri(key);
+	}
+
+	private boolean mediaQueryFailed() {
+		return mediaLibrary != null && mediaLibrary.emptyMessage() == R.string.attachment_gallery_unavailable;
+	}
+
+	private static boolean isMediaStoreUri(String key) {
+		return MediaStore.AUTHORITY.equals(Uri.parse(key).getAuthority());
+	}
+
+	private boolean isDownloadsAlbum() {
+		return AttachmentGalleryAlbums.DOWNLOADS.equals(album);
+	}
+
+	private void renderAlbum() {
+		var current = albums.get(album);
+		String label = album == null || current == null ? getString(R.string.gallery) : current.label();
+		header.setAlbum(label, true);
+		Library library = isDownloadsAlbum() ? downloadsLibrary : mediaLibrary;
+		List<AttachmentGalleryMedia.Item> shown = library == null ? List.of() : isDownloadsAlbum() ? library.items()
+				: AttachmentGalleryAlbums.filter(library.items(), album);
+		adapter.replace(shown);
+		setStatus(shown.isEmpty() && library != null ? library.emptyMessage() : 0);
 		if (gridState != null && adapter.getItemCount() > 0) {
 			layout.onRestoreInstanceState(gridState);
 			gridState = null;
@@ -697,32 +847,64 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		updateSelection();
 	}
 
-	private void renderAlbum(int emptyMessage) {
-		var current = albums != null ? albums.get(album) : null;
-		String label = album == null || current == null ? getString(R.string.gallery) : current.label();
-		header.setAlbum(label, albums != null && !albums.isEmpty());
-		List<AttachmentGalleryMedia.Item> shown = AttachmentGalleryAlbums.filter(library, album);
-		adapter.replace(shown);
-		setStatus(shown.isEmpty() ? emptyMessage : 0);
-	}
-
 	private void setStatus(int message) {
 		messagePanel.setVisibility(message == 0 ? View.GONE : View.VISIBLE);
 		if (message != 0) status.setText(message);
 		boolean fallback = message != 0 && message != R.string.processing_data__ellipsis;
-		accessButton.setVisibility(needsAccess && fallback ? View.VISIBLE : View.GONE);
+		boolean downloads = isDownloadsAlbum();
+		boolean chooseDownloads = message == R.string.attachment_gallery_downloads_unavailable;
+		accessButton.setText(downloads ? R.string.attachment_gallery_choose_downloads
+				: message == R.string.attachment_gallery_access_hint ? R.string.attachment_gallery_allow
+				: R.string.attachment_gallery_change_access);
+		accessButton.setVisibility((downloads ? chooseDownloads : needsAccess && fallback) ? View.VISIBLE : View.GONE);
 		systemButton.setVisibility(fallback ? View.VISIBLE : View.GONE);
 	}
 
-	private void showAlbums() {
-		if (finishing || header == null || !header.targetShown() || albums == null || albums.isEmpty()
+	private void showGalleryMenu() {
+		if (finishing || externalPending || !selected.isEmpty() || header == null || !header.targetShown()
 				|| (albumPopup != null && albumPopup.isShowing())) return;
+		cancelPreparation();
+		if (scrubber != null) scrubber.quiet();
+		Context c = requireContext();
+		Button row = button(R.string.attachment_gallery_open_with, false);
+		row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+		row.setPadding(dp(16), 0, dp(16), 0); row.setMinWidth(dp(160));
+		row.setBackgroundTintList(null);
+		row.setBackground(new android.graphics.drawable.RippleDrawable(
+				android.content.res.ColorStateList.valueOf(androidx.core.graphics.ColorUtils.setAlphaComponent(theme.meta, 40)),
+				rounded(theme.card, 16), null));
+		android.widget.PopupWindow pop = new android.widget.PopupWindow(row, -2, -2, true);
+		pop.setBackgroundDrawable(rounded(theme.card, 16)); pop.setElevation(dp(6)); pop.setOutsideTouchable(true);
+		pop.setInputMethodMode(android.widget.PopupWindow.INPUT_METHOD_NOT_NEEDED);
+		row.setOnClickListener(v -> { pop.dismiss(); launchExternal(); });
+		albumPopup = pop;
+		pop.showAsDropDown(header.moreAnchor(), 0, dp(4), Gravity.END);
+	}
+
+	private void showAlbums() {
+		if (finishing || header == null || !header.targetShown() || albums == null || query != null
+				|| (albumPopup != null && albumPopup.isShowing())) return;
+		if (!mediaRequested) {
+			mediaRequested = true;
+			openAlbumsAfterLoad = true;
+			refreshLibrary(false);
+			return;
+		}
+		if (scrubber != null) scrubber.quiet();
 		albumPopup = albums.popup(header.albumAnchor(), album, theme,
 				(image, uri) -> loadThumbnail(image, uri, dp(72), false), AttachmentGalleryFragment::cancelThumbnail,
 				id -> {
+					Preferences.setAttachmentGalleryLastAlbum(id);
+					if (Objects.equals(album, id)) return;
 					cancelPreparation();
 					album = id; gridState = null;
-					renderAlbum(R.string.attachment_gallery_empty);
+					if (scrubber != null) scrubber.reset();
+					if (isDownloadsAlbum() && downloadsLibrary == null) {
+						adapter.replace(List.of());
+						refreshLibrary(false);
+					} else {
+						renderAlbum();
+					}
 					layout.scrollToPositionWithOffset(0, 0);
 				}, needsAccess ? () -> requestAccess.launch(AttachmentGalleryMedia.permissions(images, videos)) : null);
 	}
@@ -735,6 +917,9 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		if (!selected.remove(key)) {
 			if (selected.size() >= slots) { ClickableToast.show(R.string.files_limit_reached); return; }
 			selected.add(key);
+			reviewItems.put(key, item);
+		} else if (getChildFragmentManager().findFragmentByTag(AttachmentSelectionReview.TAG) == null) {
+			reviewItems.remove(key);
 		}
 		adapter.notifyItemRangeChanged(0, adapter.getItemCount(), SELECTION);
 		updateSelection();
@@ -742,16 +927,60 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 
 	private void updateSelection() {
 		if (grid == null || attachButton == null) return;
-		boolean appear = !selected.isEmpty() && attachButton.getVisibility() != View.VISIBLE && attachButton.isAttachedToWindow();
-		attachButton.setVisibility(selected.isEmpty() ? View.GONE : View.VISIBLE);
-		if (selected.isEmpty()) { attachButton.animate().cancel(); attachButton.setAlpha(1f); }
+		boolean appear = !selected.isEmpty() && selectionBar.getVisibility() != View.VISIBLE && selectionBar.isAttachedToWindow();
+		selectionBar.setVisibility(selected.isEmpty() ? View.GONE : View.VISIBLE);
+		if (selected.isEmpty()) { selectionBar.animate().cancel(); selectionBar.setAlpha(1f); }
 		else if (appear && InterfaceMotion.isEnabled() && InterfaceMotion.duration(150) > 0) {
-			attachButton.setAlpha(0f); attachButton.animate().alpha(1f).setDuration(InterfaceMotion.duration(150)).start();
+			selectionBar.setAlpha(0f); selectionBar.animate().alpha(1f).setDuration(InterfaceMotion.duration(150)).start();
 		}
 		attachButton.setText(selected.isEmpty() ? getString(R.string.attachment_gallery_attach)
 				: getString(R.string.attachment_gallery_attach_count, selected.size()));
-		attachButton.setEnabled(!selected.isEmpty() && query == null);
+		attachButton.setEnabled(canAttachSelection());
+		selectionBar.review.setEnabled(canAttachSelection());
+		syncReview();
 		paintSheet(slide);
+	}
+
+	private void syncReview() {
+		var f = getChildFragmentManager().findFragmentByTag(AttachmentSelectionReview.TAG);
+		if (f instanceof AttachmentSelectionReview review) review.sync();
+	}
+
+	private void showSelected() {
+		if (!isResumed() || finishing || (flight != null && flight.active()) || !canAttachSelection() || preparation != null || pendingEditor != null ||
+				getChildFragmentManager().isStateSaved() || getChildFragmentManager().findFragmentByTag(AttachmentSelectionReview.TAG) != null) return;
+		var pages = new ArrayList<Bundle>(selected.size());
+		for (String key : selected) {
+			var item = reviewItems.get(key);
+			if (item == null) { ClickableToast.show(R.string.attachment_gallery_preview_unavailable); return; }
+			Bundle row = new Bundle(), edit = edits.getBundle(key);
+			row.putString("key",key); row.putString("name",item.name()); row.putBoolean("video",item.video());
+			if (edit != null) row.putBundle("edit",new Bundle(edit));
+			pages.add(row);
+		}
+		AttachmentSelectionReview.open(getChildFragmentManager(), session, pages);
+	}
+
+	boolean reviewContains(String key) { return selected.contains(key); }
+	int reviewCount() { return selected.size(); }
+	boolean reviewCanAttach() { return !finishing && grid != null && selected.size() <= slots && canAttachSelection(); }
+	boolean reviewCanToggle(String key) {
+		return !finishing && grid != null && query == null && !existing.containsKey(key)
+				&& (selected.contains(key) || ((!isMediaStoreUri(key) || !mediaQueryFailed()) && reviewItems.containsKey(key)));
+	}
+	void reviewToggle(String key) {
+		if (!reviewCanToggle(key)) return;
+		if (selected.contains(key)) {
+			selected.remove(key); adapter.notifyItemRangeChanged(0,adapter.getItemCount(),SELECTION); updateSelection();
+		} else {
+			var item = reviewItems.get(key); if (item != null) toggle(item);
+		}
+	}
+	void confirmReview() { if (reviewCanAttach()) finishWith(SELECTION); }
+
+	private boolean canAttachSelection() {
+		return !selected.isEmpty() && query == null
+				&& (!mediaQueryFailed() || selected.stream().noneMatch(AttachmentGalleryFragment::isMediaStoreUri));
 	}
 
 	private void finishWith(String action) {
@@ -759,7 +988,7 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		if (finishing || manager.isStateSaved()) return;
 		Bundle result = new Bundle();
 		if (SELECTION.equals(action)) {
-			if (query != null || selected.isEmpty() || selected.size() > slots) return;
+			if (!canAttachSelection() || selected.size() > slots) return;
 			result.putStringArrayList(SELECTION, new ArrayList<>(selected));
 			Bundle used = new Bundle();
 			for (String key : selected) if (edits.containsKey(key)) used.putBundle(key, edits.getBundle(key));
@@ -796,6 +1025,14 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 			if (grid.getChildViewHolder(grid.getChildAt(i)) instanceof MediaTile tile && key.equals(tile.boundKey)) return tile.image;
 		return null;
 	}
+
+	@Override public ImageView findAttachmentThumbnail(String key) {
+		return visibleTile(key);
+	}
+
+	@Override public void finishVideoOpeningAnimation(String key) {
+		if (flight != null && key.equals(flight.key())) flight.clear();
+	}
 	private void returnToGrid() {
 		if (flight == null || !flight.active() || returning) return;
 		returning = true;
@@ -822,8 +1059,11 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		final String key = item.uri().toString();
 		Bundle info = existing.getBundle(key);
 		if (info != null) {
-			Bundle r = new Bundle(); r.putString(OPEN_EXISTING, info.getString("id"));
-			getParentFragmentManager().setFragmentResult(RESULT, r); return;
+			Bundle result = new Bundle();
+			result.putString(OPEN_EXISTING, info.getString("id"));
+			result.putString(OPEN_EXISTING_SOURCE, key);
+			getParentFragmentManager().setFragmentResult(RESULT, result);
+			return;
 		}
 		final Bundle edit = edits.getBundle(key);
 
@@ -850,9 +1090,12 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 					}
 					if (source.options() == null) {
 						try {
-							if (getChildFragmentManager().findFragmentByTag(tag) == null)
-								new GalleryOverlay(Uri.fromFile(source.file()), source.name()).showNow(getChildFragmentManager(), tag);
-							else if (flight != null) flight.clear();
+							if (getChildFragmentManager().findFragmentByTag(tag) == null) {
+								Uri uri = Uri.fromFile(source.file());
+								GalleryOverlay overlay = item.video() ? GalleryOverlay.forAttachmentVideo(uri, source.name(), key)
+										: GalleryOverlay.forAttachmentImage(uri, source.name(), key);
+								overlay.showNow(getChildFragmentManager(), tag);
+							} else if (flight != null) flight.clear();
 						} catch (IllegalStateException e) {
 							if (flight != null) flight.clear(); ClickableToast.show(R.string.attachment_gallery_preview_unavailable);
 						}
@@ -860,7 +1103,7 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 					}
 					String request = UUID.randomUUID().toString();
 					// The editor requires a non-negative index. In this detached session 0 is never a posting-row index.
-					Intent intent = PhotoEditorContract.input(ImageEditorActivity.createIntent(requireContext(),
+					Intent intent = PhotoEditorContract.input(ExperimentalImageEditorActivity.createIntent(requireContext(),
 							source.hash(), source.name(), 0), source.options(), key, request,
 							requireArguments().getBoolean(PhotoEditorContract.SPOILER), source.metadata());
 					intent.putExtra(AttachmentGalleryStage.SESSION, session);
@@ -872,8 +1115,7 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 					pendingEditor.putString("mime", source.mime());
 					try {
 						boolean fromTile = AttachmentEditorMotion.prepare(requireActivity(), intent, visibleTile(key), theme.card);
-						if (fromTile && intent.getComponent() != null
-								&& ExperimentalImageEditorActivity.class.getName().equals(intent.getComponent().getClassName())) {
+						if (fromTile) {
 							intent.setClass(requireContext(), GalleryPhotoEditorActivity.class);
 						}
 						if (fromTile || !InterfaceMotion.isEnabled() || InterfaceMotion.duration(180) == 0)
@@ -885,7 +1127,7 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 						ClickableToast.show(R.string.attachment_gallery_preview_unavailable);
 					}
 				};
-				if (source.options() == null && flight != null) {
+				if (item.video() && flight != null) {
 					flight.open(key, visibleTile(key), source.width(), source.height(), launch);
 				}
 				else launch.run();
@@ -899,13 +1141,13 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		pendingEditor = null;
 		if (code != Activity.RESULT_OK || data == null || pending == null || finishing) return;
 		String key = pending.getString("uri");
-		String hash = data.getStringExtra(ImageEditorActivity.EXTRA_RESULT_HASH);
-		String name = data.getStringExtra(ImageEditorActivity.EXTRA_RESULT_NAME);
+		String hash = data.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_HASH);
+		String name = data.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_NAME);
 		PhotoAttachmentOptions options = PhotoEditorContract.read(data);
 		boolean encoded = data.getBooleanExtra(PhotoEditorContract.ENCODED, false);
 		if (key == null || TextUtils.isEmpty(name) || options == null ||
-				!AttachmentResultGuard.matches(data.getStringExtra(ImageEditorActivity.EXTRA_RESULT_SOURCE_HASH),
-						data.getStringExtra(ImageEditorActivity.EXTRA_RESULT_SOURCE_NAME), data.getStringExtra(PhotoEditorContract.ID),
+				!AttachmentResultGuard.matches(data.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_SOURCE_HASH),
+						data.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_SOURCE_NAME), data.getStringExtra(PhotoEditorContract.ID),
 						data.getStringExtra(PhotoEditorContract.REQUEST), pending.getString("hash"), pending.getString("name"),
 						key, pending.getString("request")) || AttachmentGalleryStage.file(requireContext(), session, hash) == null ||
 				(encoded ? !options.isApplied(hash) : !hash.equals(pending.getString("hash")) || !name.equals(pending.getString("name")))) {
@@ -921,14 +1163,6 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		// Editing is independent of selection; only the numbered ring changes membership.
 		if (adapter != null) adapter.refreshItem(key);
 		updateSelection();
-	}
-
-	private void compoundIcon(TextView view, int resource, int size, boolean start) {
-		android.graphics.drawable.Drawable icon = requireContext().getDrawable(resource).mutate();
-		icon.setBounds(0, 0, dp(size), dp(size));
-		icon.setTintList(view.getTextColors());
-		view.setCompoundDrawablePadding(dp(6));
-		view.setCompoundDrawablesRelative(start ? icon : null, null, start ? null : icon, null);
 	}
 
 	private void loadThumbnail(ImageView image, Uri uri, int size, boolean cache) {
@@ -950,7 +1184,7 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 				Bitmap bitmap;
 				if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
 					bitmap = FileHolder.obtain(new File(uri.getPath())).readImageBitmap(size, true, false);
-				} else bitmap = context.getContentResolver().loadThumbnail(uri, new Size(size, size), signal);
+				} else bitmap = readContentThumbnail(context, uri, size, signal);
 				if (bitmap == null || signal.isCanceled()) return;
 				main.post(() -> {
 					if (thumbnailExecutor == null || signal.isCanceled() || image.getTag() != signal) return;
@@ -965,6 +1199,26 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 				// Unsupported or removed media keeps its placeholder.
 			}
 		});
+	}
+
+	static Bitmap readContentThumbnail(Context context, Uri uri, int size, CancellationSignal signal)
+			throws IOException {
+		try {
+			return context.getContentResolver().loadThumbnail(uri, new Size(size, size), signal);
+		} catch (IOException e) {
+			if (!DocumentsContract.isTreeUri(uri)) throw e;
+		}
+		signal.throwIfCanceled();
+		String mime = context.getContentResolver().getType(uri);
+		if (mime != null && mime.startsWith("video/")) {
+			try (MediaMetadataRetriever retriever = new MediaMetadataRetriever()) {
+				retriever.setDataSource(context, uri);
+				signal.throwIfCanceled();
+				return retriever.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, size, size);
+			}
+		}
+		FileHolder holder = FileHolder.obtainForStreaming(uri);
+		return holder != null ? holder.readImageBitmap(size, true, false) : null;
 	}
 
 	private static void cancelThumbnail(ImageView image) {
@@ -1004,7 +1258,8 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 		private final ImageView image;
 		private String boundKey;
 		private final FrameLayout checkTarget;
-		private final TextView check, duration;
+		private final TextView check;
+		private final AttachmentGalleryLabels labels;
 
 		MediaTile(Context context) {
 			super(new FrameLayout(context) {
@@ -1021,17 +1276,8 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 			image.setClipToOutline(true);
 			image.setFocusable(true);
 			root.addView(image, new FrameLayout.LayoutParams(-1, -1));
-			duration = new TextView(context);
-			duration.setTextColor(Color.WHITE);
-			ViewUtils.setTextSizeScaled(duration, 11);
-			compoundIcon(duration, R.drawable.ic_play_arrow, 12, true);
-			duration.setCompoundDrawablePadding(dp(2));
-			duration.setPadding(dp(4), dp(2), dp(4), dp(2));
-			duration.setBackground(rounded(0xb0000000, 4));
-			duration.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-			FrameLayout.LayoutParams time = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
-			time.setMargins(dp(4), 0, dp(4), dp(4));
-			root.addView(duration, time);
+			labels = new AttachmentGalleryLabels(context);
+			root.addView(labels, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
 			checkTarget = new FrameLayout(context);
 			checkTarget.setFocusable(true);
 			check = new TextView(context);
@@ -1057,17 +1303,19 @@ public final class AttachmentGalleryFragment extends DialogFragment {
 			image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
 			image.setImageResource(item.video() ? R.drawable.ic_play_circle_outline : R.drawable.ic_photo_library);
 			image.setImageTintList(android.content.res.ColorStateList.valueOf(theme.meta));
-			image.setContentDescription(getString(item.video() ? R.string.attachment_gallery_open_video : R.string.attachment_gallery_open_photo,
-					item.name() != null ? item.name() : ""));
+			String action = getString(item.video() ? R.string.attachment_gallery_open_video : R.string.attachment_gallery_open_photo,
+					item.name() != null ? item.name() : "");
+			String time = null;
+			if (item.video()) {
+				time = item.duration() > 0 ? DateUtils.formatElapsedTime(item.duration() / 1000)
+						: getString(R.string.attachment_gallery_video);
+				if (time.length() == 5 && time.charAt(0) == '0') time = time.substring(1);
+			}
+			String size = sizes.format(item.sizeBytes());
+			labels.bind(time, size);
+			image.setContentDescription(android.text.TextUtils.join(", ", AttachmentGalleryLabels.describe(action, time, size)));
 			image.setOnClickListener(v -> showPreview(item));
 			checkTarget.setOnClickListener(v -> toggle(item));
-			duration.setVisibility(item.video() ? View.VISIBLE : View.GONE);
-			if (item.video()) {
-				long seconds = item.duration() / 1000;
-				String time = DateUtils.formatElapsedTime(seconds);
-				if (time.startsWith("0") && time.length() == 5) time = time.substring(1);
-				duration.setText(item.duration() > 0 ? time : getString(R.string.attachment_gallery_video));
-			}
 			Bundle edit = edits.getBundle(item.uri().toString());
 			File preview = edit != null ? AttachmentGalleryStage.file(requireContext(), session, edit.getString("hash")) : null;
 			Bundle placed = existing.getBundle(key);

@@ -9,8 +9,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
@@ -31,6 +33,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -78,11 +81,18 @@ import java.util.Map;
 
 public class GalleryOverlay extends DialogFragment implements GalleryDialog.Callback, GalleryInstance.Callback,
 		MenuProvider {
+	public interface AttachmentGalleryOrigin {
+		ImageView findAttachmentThumbnail(String key);
+		void finishVideoOpeningAnimation(String key);
+	}
+
 	private static final String EXTRA_PIP_WINDOW_RETIRED = "pipWindowRetired";
 	public enum NavigatePostMode {DISABLED, MANUALLY, ENABLED}
 
 	private static final String EXTRA_URI = "uri";
 	private static final String EXTRA_FILE_NAME = "fileName";
+	private static final String EXTRA_ATTACHMENT_VIDEO_KEY = "attachmentVideoKey";
+	private static final String EXTRA_ATTACHMENT_IMAGE_KEY = "attachmentImageKey";
 	private static final String EXTRA_CHAN_NAME = "chanName";
 	private static final String EXTRA_IMAGE_INDEX = "imageIndex";
 	private static final String EXTRA_THREAD_TITLE = "threadTitle";
@@ -305,6 +315,29 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 
 	public GalleryOverlay(Uri uri, String fileName) {
 		this(uri, fileName, null, null, 0, null, null, NavigatePostMode.DISABLED, false, null);
+	}
+
+	public static GalleryOverlay forAttachmentVideo(Uri uri, String fileName, String key) {
+		GalleryOverlay overlay = new GalleryOverlay(uri, fileName);
+		overlay.requireArguments().putString(EXTRA_ATTACHMENT_VIDEO_KEY, key);
+		return overlay;
+	}
+
+	public static GalleryOverlay forAttachmentImage(Uri uri, String fileName, String key) {
+		GalleryOverlay overlay = new GalleryOverlay(uri, fileName);
+		overlay.requireArguments().putString(EXTRA_ATTACHMENT_IMAGE_KEY, key);
+		return overlay;
+	}
+
+	private AttachmentGalleryOrigin getAttachmentGalleryOrigin(String key) {
+		return key != null && getParentFragment() instanceof AttachmentGalleryOrigin origin ? origin : null;
+	}
+
+	private Bitmap getAttachmentVideoThumbnail() {
+		String key = requireArguments().getString(EXTRA_ATTACHMENT_VIDEO_KEY);
+		AttachmentGalleryOrigin origin = getAttachmentGalleryOrigin(key);
+		ImageView image = origin != null ? origin.findAttachmentThumbnail(key) : null;
+		return image != null && image.getDrawable() instanceof BitmapDrawable drawable ? drawable.getBitmap() : null;
 	}
 
 	public GalleryOverlay(String chanName, List<GalleryItem> galleryItems, int imageIndex, String threadTitle,
@@ -596,7 +629,9 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 			imageViewPosition = new int[] {location[0], location[1],
 					queuedFromView.getWidth(), queuedFromView.getHeight()};
 		}
-		modernPhotoOpening = false;
+		String attachmentImageKey = requireArguments().getString(EXTRA_ATTACHMENT_IMAGE_KEY);
+		AttachmentGalleryOrigin attachmentOrigin = getAttachmentGalleryOrigin(attachmentImageKey);
+		modernPhotoOpening = attachmentImageKey != null && InterfaceMotion.isEnabled() && ValueAnimator.areAnimatorsEnabled();
 		if (InterfaceMotion.isEnabled() && queuedGalleryItems != null &&
 				!requireArguments().getBoolean(EXTRA_INITIAL_GALLERY_MODE)) {
 			int index = requireArguments().getInt(EXTRA_IMAGE_INDEX);
@@ -610,13 +645,15 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 				|| requireArguments().getString(EXTRA_PIP_RESTORE_TOKEN) != null;
 		if (restoring) { imageViewPosition = null; modernPhotoOpening = false; }
 		WindowManager.LayoutParams attributes = dialog.getWindow().getAttributes();
-		attributes.windowAnimations = restoring ? R.style.Animation_Gallery_Restore : imageViewPosition == null
+		int windowAnimations = restoring ? R.style.Animation_Gallery_Restore : imageViewPosition == null
 				? R.style.Animation_Gallery_Full : R.style.Animation_Gallery_Partial;
-		VideoDiagnostics.recordUi("gallery window_prepare restoring=" + restoring
-				+ " enter_animation=" + !restoring);
-		if (modernPhotoOpening) attributes.windowAnimations = 0;
+		if (modernPhotoOpening || attachmentImageKey != null) windowAnimations = 0;
 		attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams
 				.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+		dialog.getWindow().setWindowAnimations(windowAnimations);
+		VideoDiagnostics.recordUi("gallery window_prepare restoring=" + restoring
+				+ " enter_animation=" + (!restoring && windowAnimations != 0)
+				+ " attachment_photo=" + (attachmentImageKey != null) + " media_opening=" + modernPhotoOpening);
 
 		if (rootView == null) {
 			Context context = ThemeEngine.attach(new ContextThemeWrapper
@@ -651,7 +688,14 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 					modernPhotoOpening ? null : imageViewPosition, BACKGROUND_COLOR));
 			galleryMotion = new GalleryMotionController(rootView);
 		}
-		if (galleryMotion != null) galleryMotion.setSource(restoring ? null : queuedFromView);
+		if (galleryMotion != null) {
+			if (attachmentOrigin != null) {
+				galleryMotion.setAttachmentSource(attachmentOrigin.findAttachmentThumbnail(attachmentImageKey),
+						attachmentImageKey);
+			} else {
+				galleryMotion.setSource(restoring ? null : queuedFromView);
+			}
+		}
 		predictiveSources = null;
 		if (!restoring && queuedFromView instanceof com.mishiranu.dashchan.widget.AttachmentView) {
 			com.mishiranu.dashchan.widget.AttachmentView source = (com.mishiranu.dashchan.widget.AttachmentView) queuedFromView;
@@ -742,7 +786,8 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 				// Gallery has a separate dark overlay theme; refresh belongs to the underlying thread.
 				listUnit.setRefreshColor(ThemeEngine.getTheme(refreshSource != null && refreshSource.getView() != null
 						? refreshSource.getView().getContext() : requireActivity()).accent);
-				pagerUnit = new PagerUnit(instance);
+				pagerUnit = new PagerUnit(instance, requireArguments().containsKey(EXTRA_ATTACHMENT_VIDEO_KEY)
+						? this::getAttachmentVideoThumbnail : null, requireArguments().containsKey(EXTRA_ATTACHMENT_IMAGE_KEY));
 				pagerUnit.restoreLifecycleState(galleryState, savedInstanceState);
 				rootView.addView(listUnit.getRecyclerView(), InsetsLayout.LayoutParams.MATCH_PARENT,
 						InsetsLayout.LayoutParams.MATCH_PARENT);
@@ -821,7 +866,9 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 					pagerUnit.getMotionVideoSurface());
 		}
 		// The window has already been shown. Retain its native exit for grid/forced dismiss.
-		if (modernPhotoOpening && getWindow() != null) getWindow().setWindowAnimations(R.style.Animation_Gallery_Partial);
+		if (modernPhotoOpening && getWindow() != null && !requireArguments().containsKey(EXTRA_ATTACHMENT_IMAGE_KEY)) {
+			getWindow().setWindowAnimations(R.style.Animation_Gallery_Partial);
+		}
 	}
 
 	private void clearDialogCallbacks() {
@@ -1121,6 +1168,10 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 					&& !(opening && surface.getTag(R.id.gallery_motion_owner) == rootView.getTag(R.id.gallery_motion_owner))
 					|| surface.getWidth() <= 0 || surface.getHeight() <= 0)) return "skip_video_surface_owned_or_unmeasured";
 			GalleryItem item = backGestureItem; int index = backGestureIndex;
+			boolean videoItem = item != null && item.isVideo(Chan.get(instance.chanName));
+			String attachmentKey = requireArguments().getString(videoItem
+					? EXTRA_ATTACHMENT_VIDEO_KEY : EXTRA_ATTACHMENT_IMAGE_KEY);
+			AttachmentGalleryOrigin attachmentOrigin = getAttachmentGalleryOrigin(attachmentKey);
 			boolean returnToGrid = galleryWindow && !videoFullscreen;
 			android.graphics.Bitmap grid = returnToGrid && listUnit != null ? listUnit.getPredictiveGridScene() : null;
 			PredictivePhotoPresentation.Target target = null;
@@ -1142,10 +1193,21 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 				Uri resource = item != null ? item.getFileUri(Chan.get(instance.chanName)) : null;
 				com.mishiranu.dashchan.widget.AttachmentView source = predictiveSources != null
 						? predictiveSources.resolve(resource != null ? resource.toString() : null) : null;
-				if (source != null) {
-					target = new PredictivePhotoPresentation.Target(source, photo);
-					if (!target.valid(photo)) target = null;
+				if (source != null) target = new PredictivePhotoPresentation.Target(source, photo);
+				if (attachmentOrigin != null) {
+					ImageView thumbnail = attachmentOrigin.findAttachmentThumbnail(attachmentKey);
+					if (thumbnail != null) {
+						target = new PredictivePhotoPresentation.Target(thumbnail, photo, true,
+								view -> attachmentKey.equals(view.getTag(R.id.attachment_gallery_binding)), !videoItem);
+					}
 				}
+				String unavailable = target != null ? target.unavailableReason(photo) : attachmentOrigin != null
+						? "thumbnail_not_found" : "origin_not_found";
+				if (attachmentKey != null && VideoDiagnostics.isExtendedRecording()) {
+					VideoDiagnostics.recordUi("predictive_gallery attachment_target media=" + (videoItem ? "video" : "photo")
+							+ " result=" + (unavailable == null ? "ready" : unavailable));
+				}
+				if (unavailable != null) target = null;
 			}
 			android.graphics.Bitmap expectedGrid = grid;
 			boolean expectedWindow = galleryWindow;
@@ -1155,7 +1217,8 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 			if (opening && openingFrame == null) return "skip_opening_owner_changed";
 			backGesturePhoto = photo;
 			backGestureVideo = video;
-			boolean videoItem = item != null && item.isVideo(Chan.get(instance.chanName));
+			// Reveal the real attachment sheet before the player starts to shrink.
+			if (videoItem && attachmentOrigin != null) attachmentOrigin.finishVideoOpeningAnimation(attachmentKey);
 			if (videoItem) pagerUnit.beginPredictiveVideoBack();
 			PredictivePhotoPresentation presentation = new PredictivePhotoPresentation(rootView, photo, dialog.getActionBarView(), target, grid, gridBounds,
 							() -> isCurrentPhotoBackRoute(dialog, item, index, expectedWindow, expectedFullscreen) && InterfaceMotion.isPredictiveBackEnabled()

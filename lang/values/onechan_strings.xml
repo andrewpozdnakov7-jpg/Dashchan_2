@@ -5,6 +5,7 @@
 	<string name="onechan_hidden">Hidden</string>
 	<string name="onechan_link">Link</string>
 	<string name="onechan_category">Category</string>
+	<string name="onechan_category_manual">Enter manually</string>
 	<string name="onechan_intro">Introduction</string>
 	<string name="onechan_full_text">Full text</string>
 	<string name="onechan_send_hidden">Post to Hidden</string>

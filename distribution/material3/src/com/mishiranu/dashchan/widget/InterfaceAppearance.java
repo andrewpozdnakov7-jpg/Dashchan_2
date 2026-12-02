@@ -397,7 +397,6 @@ public final class InterfaceAppearance {
 	public static void discussionStatus(TextView view, boolean error) { StandardAppearance.discussionStatus(view, error); }
 	public static void quickNavigationIcon(ImageView view) { MediaContentAppearance.apply(view, MediaContentAppearance.Role.QUICK); }
 	public static void compactFooter(TextView view) { MediaContentAppearance.apply(view, MediaContentAppearance.Role.FOOTER); }
-	public static void configureMediaDialog(AlertDialog dialog) { MediaContentAppearance.dialog(dialog); }
 	public static void standardNativePanel(ViewGroup root, TextView title, TextView status, ViewGroup actions) {
 		NativeContentAppearance.panel(root, title, status, actions);
 	}

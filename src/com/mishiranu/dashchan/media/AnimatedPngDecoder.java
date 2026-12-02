@@ -333,7 +333,14 @@ public class AnimatedPngDecoder implements Runnable {
 	}
 
 	public void recycle() {
+		HANDLER.removeCallbacks(this);
 		recycleFrames(frames);
+		if (!bitmap.isRecycled()) bitmap.recycle();
+	}
+
+	Bitmap copyCurrentFrame() {
+		if (lastIndex < 0) draw();
+		return bitmap.copy(Bitmap.Config.ARGB_8888, false);
 	}
 
 	private int lastIndex = -1;

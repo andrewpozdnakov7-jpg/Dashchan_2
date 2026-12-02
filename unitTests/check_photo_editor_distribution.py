@@ -19,38 +19,36 @@ def main():
     balance = runpy.run_path(str(ROOT / "unitTests/check_photo_editor_sources.py"))["lexical_balance"]
     engine = list((ROOT / POSTING / "photo").glob("*.java"))
     activity = ROOT / POSTING / "ExperimentalImageEditorActivity.java"
-    bridge = ROOT / POSTING / "PhotoEditorBridge.java"
     required = {"EditorDocument.java", "EditorRenderer.java", "EditorCanvasView.java",
                 "EditorGeometry.java", "EditorPalette.java", "EditorColorState.java", "EditorColorPickerView.java"}
     assert required <= {p.name for p in engine}, "Incomplete shared photo engine"
-    for path in [activity, bridge, *engine]:
+    for path in [activity, *engine]:
         balance(path)
         assert not re.search(r"(?m)^import (?:static )?com\.google\.(?!android\.material\.)", text(path)), path
     for variant in (GITHUB, FDROID):
-        assert not (variant / POSTING / "PhotoEditorBridge.java").exists(), "Duplicate flavour routing"
         assert not (variant / POSTING / "ExperimentalImageEditorActivity.java").exists(), "Duplicate editor Activity"
         assert not list((variant / POSTING / "photo").glob("*.java")), "Duplicate engine"
-    routing = text(bridge)
-    assert "return true;" in routing and "Preferences.isNewPhotoEditorEnabled()" in routing
-    assert "ExperimentalImageEditorActivity.createIntent(" in routing
-    legacy = text(ROOT / POSTING / "ImageEditorActivity.java")
-    assert "PhotoEditorBridge.createIntent(" in legacy and "if (experimental != null) return experimental" in legacy
-    assert "new Intent(context, ImageEditorActivity.class)" in legacy
+    assert "new Intent(context, ExperimentalImageEditorActivity.class)" in text(activity)
+    assert not (ROOT / POSTING / "ImageEditorActivity.java").exists()
     preferences = text(ROOT / "src/com/mishiranu/dashchan/content/Preferences.java")
-    assert "DEFAULT_NEW_PHOTO_EDITOR = true" in preferences
-    assert "getBoolean(KEY_NEW_PHOTO_EDITOR, DEFAULT_NEW_PHOTO_EDITOR)" in preferences
+    assert "DEFAULT_IMAGE_EDITOR = true" in preferences
+    assert "getBoolean(KEY_IMAGE_EDITOR, DEFAULT_IMAGE_EDITOR)" in preferences
+    assert "experimental_new_photo_editor" not in preferences
     android = "{http://schemas.android.com/apk/res/android}"
     main_manifest = ET.parse(ROOT / "AndroidManifest.xml").getroot()
     activities = [n for n in main_manifest.iter("activity")
                   if n.attrib.get(android + "name") == ".ui.posting.ExperimentalImageEditorActivity"]
     assert len(activities) == 1 and activities[0].attrib[android + "exported"] == "false"
+    assert not any(n.attrib.get(android + "name") == ".ui.posting.ImageEditorActivity" for n in main_manifest.iter("activity"))
     for variant in (GITHUB, FDROID):
         manifest = ET.parse(variant / "AndroidManifest.xml").getroot()
         assert not any("ExperimentalImageEditorActivity" in n.attrib.get(android + "name", "") for n in manifest.iter())
     for locale in ("values", "values-ru"):
         resource = ROOT / "lang" / locale / "photo_editor_strings.xml"
         names = {n.attrib["name"] for n in ET.parse(resource).getroot()}
-        assert {"new_photo_editor", "new_photo_editor__summary", "pe_save"} <= names
+        assert "pe_save" in names and "new_photo_editor" not in names
+        common = ROOT / "lang" / locale / "strings.xml"
+        assert len([n for n in ET.parse(common).getroot() if n.attrib.get("name") == "image_editor"]) == 1
         for variant in (GITHUB, FDROID):
             assert not (variant / "res" / locale / resource.name).exists(), "Duplicate flavour strings"
     ET.parse(ROOT / "res/values/photo_editor_styles.xml")
@@ -62,8 +60,6 @@ def main():
             balance(path)
     for path in (ROOT / "instrumentationTests/src/com/mishiranu/dashchan").glob("PhotoEditor*Test.java"):
         balance(path)
-    assert (ROOT / "unitTests/src/com/mishiranu/dashchan/ui/posting/PhotoEditorBridgeTest.java").is_file()
-    assert not (FDROID / "unitTests/src/com/mishiranu/dashchan/ui/posting/PhotoEditorBridgeTest.java").exists()
     gradle = text(ROOT / "build.gradle")
     assert re.search(r"(?m)^\s*implementation 'com\.google\.android\.material:material:", gradle)
     assert "java.srcDirs = ['src']" in gradle and "res.srcDirs = ['res', 'lang']" in gradle

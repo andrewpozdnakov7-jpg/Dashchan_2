@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.jsoup.Jsoup;
@@ -57,6 +58,7 @@ public class OnechanChanPerformer extends ChanPerformer {
 	private static final String[] MONTHS = {"января", "февраля", "марта", "апреля", "мая", "июня",
 			"июля", "августа", "сентября", "октября", "ноября", "декабря"};
 	private volatile NewsSession bumpSession;
+	private volatile boolean siteCategoriesLoaded;
 
 	private OnechanChanLocator locator() {
 		return (OnechanChanLocator) get().locator;
@@ -333,12 +335,18 @@ public class OnechanChanPerformer extends ChanPerformer {
 	private void readAffiliation(Post post, Element element) {
 		Element icon = element.selectFirst("img[src*='/ico/homeboards/']");
 		if (icon == null) return;
-		Uri uri = Uri.parse(icon.absUrl("src"));
-		String path = uri.getPath();
-		if (!"https".equals(uri.getScheme()) || !locator().isChanHost(uri.getHost()) || path == null
-				|| !path.startsWith("/ico/homeboards/")) return;
+		Uri uri = readAffiliationIcon(icon);
+		if (uri == null) return;
 		String title = icon.parent() != null ? icon.parent().attr("title") : "";
 		post.setIcons(new Icon(locator(), uri, !title.isEmpty() ? title : uri.getLastPathSegment()));
+	}
+
+	private Uri readAffiliationIcon(Element icon) {
+		if (icon == null) return null;
+		Uri uri = Uri.parse(icon.absUrl("src"));
+		String path = uri.getPath();
+		return "https".equals(uri.getScheme()) && locator().isChanHost(uri.getHost())
+				&& path != null && path.startsWith("/ico/homeboards/") ? uri : null;
 	}
 
 	private Post readContent(Element body) {
@@ -396,7 +404,8 @@ public class OnechanChanPerformer extends ChanPerformer {
 
 	@Override
 	public ReadCaptchaResult onReadCaptcha(ReadCaptchaData data) throws HttpException, InvalidResponseException {
-		if (data.mayShowLoadButton && configuration().hasAffiliations()) {
+		if (data.mayShowLoadButton && configuration().hasAffiliations()
+				&& (data.threadNumber != null || siteCategoriesLoaded)) {
 			return new ReadCaptchaResult(CaptchaState.NEED_LOAD, null);
 		}
 		OnechanChanLocator locator = locator();
@@ -420,19 +429,50 @@ public class OnechanChanPerformer extends ChanPerformer {
 		readSessionCookies(response, captcha);
 		Element form = readDocument(response, page).getElementById(reply ? "comment_form" : "blog_form");
 		if (form == null || !endpoint.equals(Uri.parse(form.absUrl("action")))) throw new InvalidResponseException();
-		LinkedHashMap<String, String> affiliations = new LinkedHashMap<>();
+		LinkedHashMap<String, OnechanChanConfiguration.Affiliation> affiliations = new LinkedHashMap<>();
 		for (Element option : form.select(".js-homeboard-select-link[name][title]")) {
 			String id = option.attr("name");
 			String title = option.attr("title");
-			if (!"anonymous".equals(id) && !id.isEmpty() && !title.isEmpty()) affiliations.put(id, title);
+			if (!id.isEmpty() && !title.isEmpty()) {
+				affiliations.put(id, new OnechanChanConfiguration.Affiliation(title,
+						readAffiliationIcon(option.selectFirst("img[src]"))));
+			}
 		}
 		configuration().storeAffiliations(affiliations);
+		if (!reply && !siteCategoriesLoaded) readSiteCategories(data, page, captcha);
 		Element key = form.selectFirst("input[name=captcha_key]");
 		if (key == null && form.selectFirst("input[name=captcha]") == null) {
 			return new ReadCaptchaResult(CaptchaState.SKIP, captcha);
 		}
 		if (data.mayShowLoadButton) return new ReadCaptchaResult(CaptchaState.NEED_LOAD, null);
 		return readImageCaptcha(form, page, data, captcha);
+	}
+
+	private void readSiteCategories(ReadCaptchaData data, Uri postingPage, CaptchaData captcha) throws HttpException {
+		Uri endpoint = locator().buildPath("news", "cat").buildUpon().appendEncodedPath("").build();
+		try {
+			HttpResponse response = addSessionCookies(new HttpRequest(endpoint, data), captcha)
+					.addHeader("Referer", postingPage.toString()).addHeader("Accept", "application/json")
+					.addHeader("X-Requested-With", "XMLHttpRequest")
+					.setRedirectHandler(HttpRequest.RedirectHandler.NONE).perform();
+			readSessionCookies(response, captcha);
+			JSONArray options = new JSONArray(response.readString());
+			LinkedHashSet<String> categories = new LinkedHashSet<>();
+			for (int i = 0; i < options.length() && categories.size() < 100; i++) {
+				JSONObject option = options.optJSONObject(i);
+				if (option == null || option.isNull("value")) continue;
+				String title = option.optString("title").trim();
+				if (!title.isEmpty()) categories.add(title + " <" + option.optString("value") + ">");
+			}
+			if (!categories.isEmpty()) {
+				configuration().storeSiteCategories(categories);
+				siteCategoriesLoaded = true;
+			}
+		} catch (HttpException e) {
+			if (Thread.currentThread().isInterrupted()) throw e;
+		} catch (JSONException ignored) {
+			// Retain the cached choices and keep the custom category field usable.
+		}
 	}
 
 	private static ReadCaptchaResult readImageCaptcha(Element form, Uri page, HttpRequest.Preset data,
@@ -452,6 +492,7 @@ public class OnechanChanPerformer extends ChanPerformer {
 		if (bitmap == null || captcha.get(SESSION) == null) throw new InvalidResponseException();
 		captcha.put(CaptchaData.CHALLENGE, key.val());
 		return new ReadCaptchaResult(CaptchaState.CAPTCHA, captcha).setImage(bitmap)
+				.setInput(OnechanChanConfiguration.CAPTCHA_INPUT)
 				.setValidity(ChanConfiguration.Captcha.Validity.SHORT_LIFETIME);
 	}
 

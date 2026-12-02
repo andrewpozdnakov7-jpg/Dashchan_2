@@ -397,7 +397,7 @@
 	<string name="hardware_video_acceleration">Использовать аппаратное ускорение</string>
 	<string name="hardware_video_acceleration__summary">Декодировать поддерживаемое видео через MediaCodec. Если аппаратное декодирование недоступно, используется программный декодер</string>
 	<string name="image_editor">Редактор фото</string>
-	<string name="image_editor__summary">Показывать редактор для прикреплённых фотографий: обрезка, поворот, отражение, замазка, стирание добавленных мазков и эмодзи-стикеры</string>
+	<string name="image_editor__summary">Обрезка, коррекция цвета, фильтры и рисование для прикреплённых изображений.</string>
 	<string name="new_attachment_defaults">Параметры новых вложений</string>
 	<string name="open_configured_attachment_folder">Открывать папку загрузок для вложений</string>
 	<string name="open_configured_attachment_folder__summary">Открывать системный выбор файлов Android в папке загрузок, указанной в разделе «Медиа». Если отключено, начальную папку выбирает Android</string>
@@ -411,18 +411,9 @@
 	<string name="image_editor_load_failed">Не удалось открыть изображение в редакторе</string>
 	<string name="image_editor_save_failed">Не удалось сохранить изменённое изображение</string>
 	<string name="image_editor_attachment_changed">Исходное вложение изменилось или было удалено. Откройте редактор заново.</string>
-	<string name="image_editor_crop">Обрезать</string>
-	<string name="image_editor_apply_crop">Применить обрезку</string>
-	<string name="image_editor_rotate">Повернуть</string>
-	<string name="image_editor_flip">Отразить</string>
-	<string name="image_editor_marker">Замазать</string>
-	<string name="image_editor_brush_size__format">Размер кисти: %1$.1f%%</string>
-	<string name="image_editor_brush_color">Цвет кисти</string>
 	<string name="image_editor_eraser">Ластик</string>
-	<string name="image_editor_sticker">Стикер</string>
 	<string name="image_editor_undo">Отменить</string>
 	<string name="image_editor_redo">Повторить</string>
-	<string name="image_editor_sticker_hint">Выберите стикер</string>
 	<string name="video_audio_boost">Усиление звука видео</string>
 	<string name="video_audio_boost__summary">Позволяет Slooop усиливать звук видео выше обычного уровня, не меняя системную громкость. Возможны компрессия и искажения. По умолчанию выключено</string>
 	<string name="video_zoom_gestures">Масштабирование видео жестами</string>

@@ -29,7 +29,7 @@ public final class PrivacyResetPolicy {
 			"showcase_gallery sfw_mode show_my_posts show_spoilers attachment_video_preview " +
 			"toolbar_title_size toolbar_title_customization toolbar_compact_title_size toolbar_adaptive_title toolbar_title_hyphenation " +
 			"toolbar_min_title_size toolbar_title_size_step thread_gallery_button collapse_long_open_threads " +
-			"experimental_new_photo_editor experimental_new_interface_motion experimental_new_posting_form experimental_new_video_player " +
+			"experimental_new_interface_motion experimental_new_posting_form experimental_new_video_player " +
 			"experimental_thread_toolbar_action experimental_pip_diagnostic_mode swipe_reply " +
 			"wallpaper_enabled wallpaper_id wallpaper_title wallpaper_dim_amount wallpaper_card_opacity " +
 			"translation_native_language translation_engine local_translation experimental_translation_cache " +

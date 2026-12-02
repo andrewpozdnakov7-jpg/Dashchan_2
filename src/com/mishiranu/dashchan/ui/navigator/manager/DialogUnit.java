@@ -1940,7 +1940,8 @@ public class DialogUnit {
 			EditText answer = new SafePasteEditText(context);
 			answer.setId(android.R.id.edit);
 			answer.setSingleLine(true);
-			answer.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+			answer.setInputType(captcha.input == ChanConfiguration.Captcha.Input.NUMERIC
+					? InputType.TYPE_CLASS_NUMBER : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
 			answer.setFilters(new InputFilter[] {new InputFilter.LengthFilter(50)});
 			answer.setHint(R.string.captcha);
 			content.addView(answer, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);

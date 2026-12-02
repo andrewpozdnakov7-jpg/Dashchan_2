@@ -1804,12 +1804,6 @@
 			android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
 		<activity
-			android:name=".ui.posting.ImageEditorActivity"
-			android:enableOnBackInvokedCallback="true"
-			android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
-			android:exported="false" />
-
-		<activity
 			android:name=".ui.posting.ExperimentalImageEditorActivity"
 			android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
 			android:enableOnBackInvokedCallback="true"

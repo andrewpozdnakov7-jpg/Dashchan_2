@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-	<string name="attachment_gallery">Собственная галерея вложений</string>
+	<string name="attachment_gallery">Галерея вложений</string>
+	<string name="attachment_gallery_use">Использовать галерею вложений</string>
+	<string name="attachment_gallery_start">Открывать при запуске</string>
+	<string name="attachment_gallery_attach_side">Положение кнопки «Прикрепить»</string>
+	<string name="attachment_gallery_last_album">Последний альбом</string>
+	<string name="attachment_gallery_downloads">Папка загрузок</string>
+	<string name="attachment_gallery_downloads_unavailable">Папка загрузок недоступна. Выберите папку, чтобы увидеть её фото и видео.</string>
+	<string name="attachment_gallery_choose_downloads">Выбрать папку загрузок</string>
 	<string name="attachment_gallery_summary">При нажатии на скрепку показывать фото и видео в Слупе, начиная с самых новых.</string>
 	<string name="attachment_gallery_recent">Недавние</string>
 	<string name="attachment_gallery_albums">Альбомы</string>
@@ -33,4 +40,15 @@
 	<string name="attachment_gallery_fast_scroll">Прокрутка по месяцам</string>
 	<string name="attachment_gallery_already">Уже в черновике</string>
 	<string name="attachment_gallery_already_named">Уже в черновике: %1$s</string>
+	<string name="attachment_gallery_more">Действия галереи</string>
+	<string name="attachment_gallery_open_with">Открыть в…</string>
+	<string name="attachment_gallery_no_picker">Нет приложения для выбора файлов этого типа</string>
+	<string name="attachment_gallery_bytes">%1$s\u00a0Б</string>
+	<string name="attachment_gallery_kb">%1$s\u00a0КБ</string>
+	<string name="attachment_gallery_mb">%1$s\u00a0МБ</string>
+	<string name="attachment_gallery_gb">%1$s\u00a0ГБ</string>
+	<string name="attachment_gallery_tb">%1$s\u00a0ТБ</string>
+	<string name="attachment_gallery_view_selected">Посмотреть</string>
+	<string name="attachment_gallery_review_page">%1$d из %2$d</string>
+	<string name="attachment_gallery_review_play">Воспроизвести видео</string>
 </resources>

@@ -51,7 +51,7 @@ def main():
     for tree in (default, russian):
         names = [node.attrib.get("name") for node in tree if node.attrib.get("name", "").startswith("pe_")]
         assert len(names) == len(set(names)), "Duplicate photo editor strings"
-    required = set(re.findall(r"(?<!android\.)R\.string\.(pe_\w+|image_editor\w*|new_photo_editor\w*)", texts))
+    required = set(re.findall(r"(?<!android\.)R\.string\.(pe_\w+|image_editor\w*)", texts))
     assert required <= en.keys() and required <= ru.keys(), f"Missing strings: {required - (en.keys() & ru.keys())}"
     formats = re.compile(r"%\d+\$[.\d]*[dfs]")
     for key in required: assert formats.findall(en[key]) == formats.findall(ru[key]), f"Format mismatch: {key}"
@@ -133,17 +133,14 @@ def main():
     assert "attachmentController.handleActivityResult(requestCode, resultCode, data)" in posting_fragment
     posting = (COMMON / "PostingAttachmentsController.java").read_text(encoding="utf-8")
     assert "AttachmentResultGuard.matches(" in posting, "Missing stale attachment guard"
-    lexical_balance(COMMON / "ImageEditorActivity.java")
-    lexical_balance(ROOT / "instrumentationTests/src/com/mishiranu/dashchan/ui/posting/ClassicEditorSessionTest.java")
-    legacy = (COMMON / "ImageEditorActivity.java").read_text(encoding="utf-8")
-    assert "PhotoEditorBridge.createIntent(" in legacy and "if (experimental != null) return experimental" in legacy
-    bridge = (JAVA / "PhotoEditorBridge.java").read_text(encoding="utf-8")
-    assert "Preferences.isNewPhotoEditorEnabled()" in bridge and "ExperimentalImageEditorActivity.createIntent(" in bridge
-    assert "new Intent(context, ImageEditorActivity.class)" in legacy
+    assert "ExperimentalImageEditorActivity.createIntent(" in posting, "Posting must use the shared editor"
+    gallery = (COMMON / "AttachmentGalleryFragment.java").read_text(encoding="utf-8")
+    assert "ExperimentalImageEditorActivity.createIntent(" in gallery, "Gallery must use the shared editor"
+    assert not (COMMON / "ImageEditorActivity.java").exists(), "Retired editor is still present"
     print(f"PASS: {len(files)} Java files have balanced delimiters and literals")
     print(f"PASS: {len(required)} localized strings and format placeholders")
     print(f"PASS: {len(drawables)} referenced drawable resources parse as XML")
-    print("PASS: input/result extras and stale attachment guard")
+    print("PASS: one editor, input/result extras and stale attachment guard")
     print("PASS: detached export/session capture, worker/generation/AtomicFile guards and legacy session schema")
     print("PASS: persistent crop navigation, no shared-panel crossfade or doubled insets, direct switch/checkpoint")
     print("NOT RUN: Java compilation, Android tests, APK, native UI rendering")

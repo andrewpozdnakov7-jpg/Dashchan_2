@@ -57,10 +57,12 @@ import com.mishiranu.dashchan.widget.ViewFactory;
 import java.io.File;
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.function.Supplier;
 
 public class PagerUnit implements PagerInstance.Callback {
 	private final GalleryInstance galleryInstance;
 	private final PagerInstance pagerInstance;
+	private final Supplier<Bitmap> localVideoThumbnail;
 
 	private final ImageUnit imageUnit;
 	private final VideoUnit videoUnit;
@@ -94,10 +96,11 @@ public class PagerUnit implements PagerInstance.Callback {
 	private boolean tikTokTransitionRunning;
 	private int tikTokTransitionGeneration;
 
-	public PagerUnit(GalleryInstance instance) {
+	PagerUnit(GalleryInstance instance, Supplier<Bitmap> localVideoThumbnail, boolean attachmentPhotoPreview) {
 		galleryInstance = instance;
+		this.localVideoThumbnail = localVideoThumbnail;
 		pagerInstance = new PagerInstance(instance, this);
-		imageUnit = new ImageUnit(pagerInstance);
+		imageUnit = new ImageUnit(pagerInstance, attachmentPhotoPreview);
 		AudioManager audioManager = (AudioManager) instance.context.getSystemService(Context.AUDIO_SERVICE);
 		videoUnit = new VideoUnit(pagerInstance, audioManager, new VideoUnit.TikTokModeCallback() {
 			@Override
@@ -125,8 +128,10 @@ public class PagerUnit implements PagerInstance.Callback {
 		float density = ResourceUtils.obtainDensity(instance.context);
 		viewPagerParent = new FrameLayout(instance.context);
 		pagerAdapter = new PagerAdapter(instance.galleryItems);
-		pagerAdapter.setWaitBeforeNextVideo((InterfaceMotion.isEnabled()
-				? InterfaceMotion.duration(InterfaceMotion.GALLERY_DURATION) : PhotoView.INITIAL_SCALE_TRANSITION_TIME) + 100);
+		if (localVideoThumbnail == null) {
+			pagerAdapter.setWaitBeforeNextVideo((InterfaceMotion.isEnabled()
+					? InterfaceMotion.duration(InterfaceMotion.GALLERY_DURATION) : PhotoView.INITIAL_SCALE_TRANSITION_TIME) + 100);
+		}
 		viewPager = new PhotoViewPager(instance.context, pagerAdapter);
 		viewPager.setInnerPadding((int) (16f * density));
 		viewPager.setLayoutParams(new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
@@ -304,7 +309,7 @@ public class PagerUnit implements PagerInstance.Callback {
 		String name = holder.galleryItem.getFileName(chan);
 		if (name.regionMatches(true, Math.max(0, name.length() - 4), ".gif", 0, 4)
 				|| name.regionMatches(true, Math.max(0, name.length() - 5), ".apng", 0, 5)) return false;
-		return holder.animatedPngDecoder == null && holder.gifDecoder == null;
+		return holder.animatedPngDecoder == null && holder.gifDecoder == null && holder.animatedWebp == null;
 	}
 	public PhotoView getMotionMediaPhotoView() {
 		PagerInstance.ViewHolder holder = getCurrentHolder();
@@ -348,6 +353,7 @@ public class PagerUnit implements PagerInstance.Callback {
 
 	public void onResume() {
 		resumed = true;
+		imageUnit.setResumed(true);
 		pagerInstance.mediaPreloader.setResumed(true);
 		syncTikTokPreferences();
 		videoUnit.onResume();
@@ -358,6 +364,7 @@ public class PagerUnit implements PagerInstance.Callback {
 	public void onPause(boolean changingConfigurations) {
 		finishPhotoMotion();
 		resumed = false;
+		imageUnit.setResumed(false);
 		pagerInstance.mediaPreloader.setResumed(false);
 		endVolumeGesture();
 		verticalGesture = VerticalGesture.NONE;
@@ -1007,6 +1014,14 @@ public class PagerUnit implements PagerInstance.Callback {
 	private boolean presetThumbnail(PagerInstance.ViewHolder holder, boolean keepScale) {
 		if (presetVideoPageFrame(holder)) return true;
 		if (holder.videoPageFrame != null) holder.recyclePhotoView();
+		Bitmap localThumbnail = localVideoThumbnail != null ? localVideoThumbnail.get() : null;
+		if (localThumbnail != null && !localThumbnail.isRecycled()) {
+			holder.recyclePhotoView();
+			holder.simpleBitmapDrawable = new SimpleBitmapDrawable(localThumbnail, false);
+			holder.photoView.setImage(holder.simpleBitmapDrawable, localThumbnail.hasAlpha(), true, false);
+			holder.photoViewThumbnail = true;
+			return true;
+		}
 		PageTarget target = (PageTarget) holder.thumbnailTarget;
 		if (target == null) {
 			target = new PageTarget(galleryInstance, holder);
@@ -1344,7 +1359,7 @@ public class PagerUnit implements PagerInstance.Callback {
 					holder.loadState == PagerInstance.LoadState.COMPLETE &&
 					!galleryItem.isVideo(Chan.get(galleryInstance.chanName));
 			if (hasValidImage) {
-				if (holder.animatedPngDecoder != null || holder.gifDecoder != null) {
+				if (holder.animatedPngDecoder != null || holder.gifDecoder != null || holder.animatedWebp != null) {
 					holder.recyclePhotoView();
 					hasValidImage = false;
 				} else {

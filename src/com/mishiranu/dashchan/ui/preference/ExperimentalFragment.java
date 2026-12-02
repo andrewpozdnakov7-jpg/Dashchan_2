@@ -34,7 +34,9 @@ public class ExperimentalFragment extends PreferenceFragment {
 			return;
 		}
 		removeAllPreferences();
-		addExperimentalToggle(ExperimentalPreferenceDescriptors.attachmentGallery());
+		addButton(R.string.attachment_gallery, R.string.attachment_gallery_summary)
+				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
+						.pushFragment(new AttachmentGallerySettingsFragment()));
 		addCheck(true, Preferences.KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX, Preferences.DEFAULT_S24_ULTRA_ONEUI9_TOOLBAR_FIX,
 				R.string.s24_ultra_oneui9_toolbar_fix, R.string.s24_ultra_oneui9_toolbar_fix_summary);
 		CheckPreference compactDialogs = addExperimentalToggle(ExperimentalPreferenceDescriptors.compactDialogs());

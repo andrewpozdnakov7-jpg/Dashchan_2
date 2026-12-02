@@ -3,7 +3,7 @@ package com.mishiranu.dashchan.ui.posting.photo;
 import android.content.Intent;
 import org.json.JSONException;
 
-/** Both editors return a single detached transaction; posting validates identity before touching its holder. */
+/** An editor result is a detached transaction; posting validates the attachment identity before applying it. */
 public final class PhotoEditorContract {
     public static final String OPTIONS="photoOptionsV1", ID="photoAttachmentId", REQUEST="photoEditorRequest";
     public static final String SPOILER="photoSpoilerSupported", METADATA="photoMetadataSupported", ENCODED="photoEncoded";

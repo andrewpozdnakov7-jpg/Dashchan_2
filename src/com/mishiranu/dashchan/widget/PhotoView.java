@@ -101,16 +101,19 @@ public class PhotoView extends View implements ScaleGestureDetector.OnScaleGestu
 				&& animatedRestoreSwipeRunnable == null;
 	}
 	/** Render-only matrix: leave the gesture/zoom matrix intact. */
-	public void setGalleryFrame(Object owner, RectF clip, boolean crop) {
+	public void setGalleryFrame(Object owner, RectF frame, boolean crop) {
+		setGalleryFrame(owner, frame, crop, null);
+	}
+	public void setGalleryFrame(Object owner, RectF frame, boolean crop, RectF visibleFrame) {
 		Point dimensions = getDimensions();
 		if (getTag(R.id.gallery_motion_owner) != owner || dimensions == null ||
-				dimensions.x <= 0 || dimensions.y <= 0 || clip.width() <= 0f || clip.height() <= 0f) return;
-		galleryFrameOwner = owner; galleryFrameClip.set(clip);
-		float x = clip.width() / dimensions.x, y = clip.height() / dimensions.y;
+				dimensions.x <= 0 || dimensions.y <= 0 || frame.width() <= 0f || frame.height() <= 0f) return;
+		galleryFrameOwner = owner; galleryFrameClip.set(visibleFrame != null ? visibleFrame : frame);
+		float x = frame.width() / dimensions.x, y = frame.height() / dimensions.y;
 		float scale = crop ? Math.max(x, y) : Math.min(x, y);
 		galleryFrameMatrix.setScale(scale, scale);
-		galleryFrameMatrix.postTranslate(clip.centerX() - dimensions.x * scale / 2f,
-				clip.centerY() - dimensions.y * scale / 2f);
+		galleryFrameMatrix.postTranslate(frame.centerX() - dimensions.x * scale / 2f,
+				frame.centerY() - dimensions.y * scale / 2f);
 		invalidate();
 	}
 	public void clearGalleryFrame(Object owner) {

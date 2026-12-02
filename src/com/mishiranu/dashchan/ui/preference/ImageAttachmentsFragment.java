@@ -20,8 +20,8 @@ public class ImageAttachmentsFragment extends PreferenceFragment {
 		super.onViewCreated(view, savedInstanceState);
 
 		addHeader(R.string.images);
-		ExperimentalPreferenceDescriptors.Toggle editor = ExperimentalPreferenceDescriptors.photoEditor();
-		if (editor.available) addCheck(true, editor.key, editor.defaultValue, editor.titleResId, editor.summaryResId);
+		addCheck(true, Preferences.KEY_IMAGE_EDITOR, Preferences.DEFAULT_IMAGE_EDITOR,
+				R.string.image_editor, R.string.image_editor__summary);
 		addList(Preferences.KEY_LOAD_THUMBNAILS, enumList(Preferences.NetworkMode.values(), v -> v.value),
 				Preferences.DEFAULT_LOAD_THUMBNAILS.value, R.string.load_thumbnails,
 				enumResList(Preferences.NetworkMode.values(), v -> v.titleResId));
@@ -31,8 +31,6 @@ public class ImageAttachmentsFragment extends PreferenceFragment {
 				Preferences.DEFAULT_OPEN_CONFIGURED_ATTACHMENT_FOLDER,
 				R.string.open_configured_attachment_folder,
 				R.string.open_configured_attachment_folder__summary);
-		addCheck(true, Preferences.KEY_IMAGE_EDITOR, Preferences.DEFAULT_IMAGE_EDITOR,
-				R.string.image_editor, R.string.image_editor__summary);
 		addCheck(true, Preferences.KEY_DEFAULT_ATTACHMENT_UNIQUE_HASH,
 				Preferences.DEFAULT_ATTACHMENT_UNIQUE_HASH, R.string.unique_hash, 0);
 		addCheck(true, Preferences.KEY_DEFAULT_ATTACHMENT_REENCODING,
