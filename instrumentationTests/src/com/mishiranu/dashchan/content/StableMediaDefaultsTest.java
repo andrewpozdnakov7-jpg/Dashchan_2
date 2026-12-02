@@ -9,7 +9,7 @@ import java.util.UUID;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-/** Disposable preferences only; upgrade enables both features once, never resets later choices. */
+/** The video-thumbnail upgrade applies once and preserves the editor and unrelated preferences. */
 @RunWith(AndroidJUnit4.class)
 public class StableMediaDefaultsTest {
 	@Test public void oldOptOutsAreMigratedOnceAndLaterChoicesSurviveReopening() {
@@ -18,23 +18,22 @@ public class StableMediaDefaultsTest {
 			String name = "stable-media-fixture-" + UUID.randomUUID();
 			try {
 				SharedPreferences preferences = new SharedPreferences(context, name);
-				preferences.edit().put(Preferences.KEY_NEW_PHOTO_EDITOR, false)
+				preferences.edit().put(Preferences.KEY_IMAGE_EDITOR, false)
 						.put(Preferences.KEY_UPDATE_VIDEO_THUMBNAILS, false).put("unrelated", "keep").close();
 				Preferences.migrateStableMediaDefaults(preferences);
-				assertTrue(preferences.getBoolean(Preferences.KEY_NEW_PHOTO_EDITOR, false));
+				assertFalse(preferences.getBoolean(Preferences.KEY_IMAGE_EDITOR, true));
 				assertTrue(preferences.getBoolean(Preferences.KEY_UPDATE_VIDEO_THUMBNAILS, false));
 				assertEquals("keep", preferences.getString("unrelated", null));
-				preferences.edit().put(Preferences.KEY_NEW_PHOTO_EDITOR, false)
-						.put(Preferences.KEY_UPDATE_VIDEO_THUMBNAILS, false).close();
+				preferences.edit().put(Preferences.KEY_UPDATE_VIDEO_THUMBNAILS, false).close();
 				SharedPreferences reopened = new SharedPreferences(context, name);
 				Preferences.migrateStableMediaDefaults(reopened);
-				assertFalse(reopened.getBoolean(Preferences.KEY_NEW_PHOTO_EDITOR, true));
+				assertFalse(reopened.getBoolean(Preferences.KEY_IMAGE_EDITOR, true));
 				assertFalse(reopened.getBoolean(Preferences.KEY_UPDATE_VIDEO_THUMBNAILS, true));
 			} finally { context.deleteSharedPreferences(name); }
 		});
 	}
 	@Test public void freshInstallUsesBothDefaultsOn() {
-		assertTrue(Preferences.DEFAULT_NEW_PHOTO_EDITOR);
+		assertTrue(Preferences.DEFAULT_IMAGE_EDITOR);
 		assertTrue(Preferences.DEFAULT_UPDATE_VIDEO_THUMBNAILS);
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -42,7 +41,7 @@ public class StableMediaDefaultsTest {
 			try {
 				SharedPreferences preferences = new SharedPreferences(context, name);
 				Preferences.migrateStableMediaDefaults(preferences);
-				assertTrue(preferences.getBoolean(Preferences.KEY_NEW_PHOTO_EDITOR, false));
+				assertFalse(preferences.contains(Preferences.KEY_IMAGE_EDITOR));
 				assertTrue(preferences.getBoolean(Preferences.KEY_UPDATE_VIDEO_THUMBNAILS, false));
 			} finally { context.deleteSharedPreferences(name); }
 		});

@@ -7,7 +7,6 @@ import android.graphics.Paint;
 import android.graphics.Matrix;
 import android.graphics.RectF;
 import android.content.Context;
-import android.content.Intent;
 import android.os.SystemClock;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -18,9 +17,6 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
-import com.mishiranu.dashchan.content.Preferences;
-import com.mishiranu.dashchan.ui.posting.ImageEditorActivity;
-import com.mishiranu.dashchan.ui.posting.ExperimentalImageEditorActivity;
 import com.mishiranu.dashchan.ui.posting.photo.EditorDocument;
 import com.mishiranu.dashchan.ui.posting.photo.EditorCanvasView;
 import com.mishiranu.dashchan.ui.posting.photo.EditorGeometry;
@@ -328,37 +324,6 @@ public class PhotoEditorEngineTest {
                 assertEquals(1, panel.getAlpha(), .001f); assertEquals(0, panel.getTranslationY(), .001f);
             } finally { motion.release(); }
         });
-    }
-
-    @Test public void experimentalSwitchDefaultsToNewEditorAndPreservesAttachmentExtras() {
-        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-            Object previous = Preferences.PREFERENCES.getAll().get(Preferences.KEY_NEW_PHOTO_EDITOR);
-            Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
-            try {
-                Preferences.PREFERENCES.edit().remove(Preferences.KEY_NEW_PHOTO_EDITOR).close();
-                assertTrue(Preferences.isNewPhotoEditorEnabled());
-                assertEditorIntent(context, ExperimentalImageEditorActivity.class);
-                Preferences.PREFERENCES.edit().put(Preferences.KEY_NEW_PHOTO_EDITOR, true).close();
-                assertEditorIntent(context, ExperimentalImageEditorActivity.class);
-                Preferences.PREFERENCES.edit().put(Preferences.KEY_NEW_PHOTO_EDITOR, false).close();
-                assertEditorIntent(context, ImageEditorActivity.class);
-            } finally {
-                if (previous instanceof Boolean) {
-                    Preferences.PREFERENCES.edit().put(Preferences.KEY_NEW_PHOTO_EDITOR, (Boolean) previous).close();
-                } else {
-                    Preferences.PREFERENCES.edit().remove(Preferences.KEY_NEW_PHOTO_EDITOR).close();
-                }
-            }
-        });
-    }
-
-    private static void assertEditorIntent(Context context, Class<?> activity) {
-        Intent intent = ImageEditorActivity.createIntent(context, "source-hash", "photo.png", 3);
-        assertNotNull(intent.getComponent());
-        assertEquals(activity.getName(), intent.getComponent().getClassName());
-        assertEquals("source-hash", intent.getStringExtra("sourceHash"));
-        assertEquals("photo.png", intent.getStringExtra("sourceName"));
-        assertEquals(3, intent.getIntExtra("attachmentIndex", -1));
     }
 
     @Test public void obsoletePreviewCanCancelWithoutRecyclingSource() {

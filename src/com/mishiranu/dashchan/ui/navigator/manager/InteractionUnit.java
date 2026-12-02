@@ -19,6 +19,8 @@ import com.mishiranu.dashchan.content.model.GalleryItem;
 import com.mishiranu.dashchan.content.model.PostItem;
 import com.mishiranu.dashchan.content.model.PostNumber;
 import com.mishiranu.dashchan.content.service.DownloadService;
+import com.mishiranu.dashchan.text.style.CutSpan;
+import com.mishiranu.dashchan.text.style.HorizontalRuleSpan;
 import com.mishiranu.dashchan.text.style.LinkSuffixSpan;
 import com.mishiranu.dashchan.ui.ApachanEditPostDialog;
 import com.mishiranu.dashchan.ui.DialogMenu;
@@ -527,12 +529,16 @@ public class InteractionUnit {
 	static String getCopyReadyComment(CharSequence text, int start, int end) {
 		if (text instanceof Spanned) {
 			SpannableStringBuilder builder = new SpannableStringBuilder(text.subSequence(start, end));
-			LinkSuffixSpan[] spans = builder.getSpans(0, builder.length(), LinkSuffixSpan.class);
-			if (spans != null && spans.length > 0) {
-				for (LinkSuffixSpan span : spans) {
+			for (Object span : builder.getSpans(0, builder.length(), Object.class)) {
+				if (span instanceof LinkSuffixSpan) {
 					int spanStart = builder.getSpanStart(span);
 					int spanEnd = builder.getSpanEnd(span);
-					builder.delete(spanStart, spanEnd);
+					if (spanStart >= 0) builder.delete(spanStart, spanEnd);
+				} else if (span instanceof CutSpan || span instanceof HorizontalRuleSpan) {
+					int spanStart = builder.getSpanStart(span);
+					if (spanStart >= 0 && spanStart < builder.length() && builder.charAt(spanStart) == '\u200b') {
+						builder.delete(spanStart, spanStart + 1);
+					}
 				}
 			}
 			return builder.toString();

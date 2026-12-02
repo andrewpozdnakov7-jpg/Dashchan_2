@@ -139,9 +139,10 @@ public class CommentEditor {
 		if (start == -1 || end == -1) {
 			return;
 		}
-		FormatResult result = formatSelectedText(commentView.getText(), what, start, end);
-		if (result != null) {
-			commentView.setSelection(result.start, result.end);
+		Editable text = commentView.getText();
+		FormatResult result = formatSelectedText(text, what, Math.min(start, end), Math.max(start, end));
+		if (result != null && result.start >= 0 && result.end >= 0) {
+			commentView.setSelection(Math.min(result.start, text.length()), Math.min(result.end, text.length()));
 		}
 	}
 

@@ -43,6 +43,9 @@ public final class SettingsSearchIndex {
 			@Override
 			ContentFragment createFragment() { return new ExperimentalFragment(); }
 		},
+		ATTACHMENT_GALLERY(R.string.experimental_features, R.string.attachment_gallery) {
+			@Override ContentFragment createFragment() { return new AttachmentGallerySettingsFragment(); }
+		},
 		THREAD_FAB(R.string.user_interface, R.string.posts_list, R.string.thread_fab_menu) {
 			@Override ContentFragment createFragment() { return new ThreadFabSettingsFragment(); }
 		},
@@ -685,7 +688,13 @@ public final class SettingsSearchIndex {
 		add(context, entries, Screen.POST_LIST, R.string.thread_toolbar_action,
 				R.string.thread_toolbar_action__summary, Preferences.KEY_THREAD_TOOLBAR_ACTION);
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.compactDialogs());
-		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.attachmentGallery());
+		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery);
+		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_use,
+				R.string.attachment_gallery_summary, Preferences.KEY_ATTACHMENT_GALLERY);
+		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_start, 0,
+				Preferences.KEY_ATTACHMENT_GALLERY_START);
+		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_attach_side, 0,
+				Preferences.KEY_ATTACHMENT_GALLERY_ATTACH_SIDE);
 		add(context, entries, Screen.THREAD_FAB, R.string.thread_fab_menu,
 				R.string.thread_fab_menu_summary, Preferences.KEY_THREAD_FAB_MENU);
 		add(context, entries, Screen.THREAD_FAB, R.string.thread_fab_custom_order, R.string.thread_fab_order_summary,
@@ -713,7 +722,6 @@ public final class SettingsSearchIndex {
 					com.mishiranu.dashchan.media.compression.CompressionSettings.FILE_LIMIT);
 			add(context, entries, Screen.VIDEO_COMPRESSION, R.string.compression_system_test);
 		}
-		addToggle(context, entries, Screen.MEDIA_IMAGES, ExperimentalPreferenceDescriptors.photoEditor());
 		add(context, entries, Screen.CONTENTS, R.string.thread_page_preload,
 				R.string.thread_page_preload__summary, Preferences.KEY_THREAD_PAGE_PRELOAD);
 

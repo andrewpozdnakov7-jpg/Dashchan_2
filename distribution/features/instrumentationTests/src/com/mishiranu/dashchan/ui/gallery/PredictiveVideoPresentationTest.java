@@ -4,10 +4,12 @@ import static org.junit.Assert.*;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.drawable.BitmapDrawable;
 import android.view.TextureView;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.mishiranu.dashchan.R;
@@ -100,6 +102,71 @@ public class PredictiveVideoPresentationTest {
 				assertFalse(session.commit(() -> closes[0]++)); assertEquals(0, closes[0]); s.assertRestored();
 			});
 		} finally { if (f[0] != null) f[0].image.recycle(); }
+	}
+	@Test public void attachmentGalleryCellRebindRestoresThePlayerWithoutClosing() {
+		Fixture[] fixture = {null};
+		ImageView[] cell = {null};
+		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+			scenario.onActivity(activity -> {
+				Fixture current = fixture[0] = new Fixture(activity);
+				cell[0] = new ImageView(activity);
+				cell[0].setTag(R.id.attachment_gallery_binding, "video");
+				FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(48, 48);
+				params.leftMargin = 72;
+				params.topMargin = 120;
+				current.root.addView(cell[0], 0, params);
+			});
+			InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+			scenario.onActivity(activity -> {
+				Fixture current = fixture[0];
+				PredictivePhotoPresentation.Target target = new PredictivePhotoPresentation.Target(cell[0], current.photo,
+						true, view -> "video".equals(view.getTag(R.id.attachment_gallery_binding)));
+				assertTrue(target.valid(current.photo));
+				PredictivePhotoPresentation presentation = new PredictivePhotoPresentation(current.root, current.photo,
+						current.chrome, target, null, null, () -> true, current.surface, new View[] {current.controls});
+				PredictiveTransition session = new PredictiveTransition(current.root, presentation);
+				session.progress(.6f);
+				assertTrue(current.surface.getScaleX() < 1f);
+				cell[0].setTag(R.id.attachment_gallery_binding, "another-video");
+				session.progress(.7f);
+				assertFalse(session.commit(() -> fail("A recycled thumbnail must not receive the transition")));
+				current.assertRestored();
+			});
+		} finally { if (fixture[0] != null) fixture[0].image.recycle(); }
+	}
+	@Test public void partiallyVisibleAttachmentPhotoKeepsFullCropAndClipsAtTheSheetEdge() {
+		Fixture[] fixture = {null};
+		ImageView[] cell = {null};
+		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+			scenario.onActivity(activity -> {
+				Fixture current = fixture[0] = new Fixture(activity);
+				FrameLayout viewport = new FrameLayout(activity);
+				FrameLayout.LayoutParams viewportParams = new FrameLayout.LayoutParams(72, 72);
+				viewportParams.topMargin = 60;
+				current.root.addView(viewport, 0, viewportParams);
+				cell[0] = new ImageView(activity);
+				cell[0].setTag(R.id.attachment_gallery_binding, "photo");
+				viewport.addView(cell[0], new FrameLayout.LayoutParams(48, 48));
+				cell[0].setTranslationY(-12f);
+			});
+			InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+			scenario.onActivity(activity -> {
+				View thumbnail = cell[0];
+				PhotoView photo = fixture[0].photo;
+				java.util.function.Predicate<View> binding = view -> "photo".equals(view.getTag(R.id.attachment_gallery_binding));
+				PhotoTransitionGeometry.Target legacy = new PhotoTransitionGeometry.Target(thumbnail, photo, true, binding);
+				assertEquals("thumbnail_clipped", legacy.unavailableReason(photo));
+				PhotoTransitionGeometry.Target target = new PhotoTransitionGeometry.Target(thumbnail, photo, true, binding, true);
+				assertTrue(target.valid(photo));
+				assertEquals(48f, target.frame.height(), 0f);
+				assertNull(target.clipFrame(target.frame, 0f));
+				RectF clipped = target.clipFrame(target.frame, 1f);
+				assertEquals(target.frame.top + 12f, clipped.top, 0f);
+				assertEquals(target.frame.bottom, clipped.bottom, 0f);
+				thumbnail.setTag(R.id.attachment_gallery_binding, "different-photo");
+				assertEquals("thumbnail_rebound", target.unavailableReason(photo));
+			});
+		} finally { if (fixture[0] != null) fixture[0].image.recycle(); }
 	}
 	@Test public void acceptedBackClosesExactlyOnceAndRestoresBeforeTheCallback() {
 		Fixture[] f = {null};

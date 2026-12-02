@@ -19,12 +19,15 @@ import com.mishiranu.dashchan.widget.AttachmentView;
 import com.mishiranu.dashchan.widget.PhotoView;
 import com.mishiranu.dashchan.widget.SnapshotDrawing;
 import java.lang.ref.WeakReference;
+import java.util.function.Predicate;
 
 /** Media presentation only. Owns transient rendering, never item selection, zoom state or a player. */
 public final class GalleryMotionController {
 	private final View root;
-	private WeakReference<AttachmentView> source;
-	private long sourceBinding;
+	private WeakReference<View> source;
+	private Predicate<View> sourceBinding;
+	private boolean sourceCrop;
+	private boolean sourceAllowClipping;
 	private Object sourceItem;
 	private Scene scene;
 	private View[] mediaChrome = new View[0];
@@ -42,8 +45,22 @@ public final class GalleryMotionController {
 	}
 
 	public void setSource(View view) {
-		source = view instanceof AttachmentView ? new WeakReference<>((AttachmentView) view) : null;
-		sourceBinding = view instanceof AttachmentView ? ((AttachmentView) view).getImageBindingGeneration() : -1;
+		if (view instanceof AttachmentView attachment) {
+			boolean crop = attachment.isCropEnabled();
+			setSource(attachment, crop, PhotoTransitionGeometry.Target.attachmentBinding(
+					attachment.getImageBindingGeneration(), crop), false);
+		} else {
+			setSource(null, false, null, false);
+		}
+	}
+	void setAttachmentSource(View view, String key) {
+		setSource(view, true, target -> key.equals(target.getTag(R.id.attachment_gallery_binding)), true);
+	}
+	private void setSource(View view, boolean crop, Predicate<View> binding, boolean allowClipping) {
+		source = view != null ? new WeakReference<>(view) : null;
+		sourceCrop = crop;
+		sourceBinding = binding;
+		sourceAllowClipping = allowClipping;
 		sourceItem = null;
 	}
 	public void setMediaChrome(View[] views) { mediaChrome = views != null ? views.clone() : new View[0]; }
@@ -89,10 +106,11 @@ public final class GalleryMotionController {
 	void install(Scene next) { finish(); scene = next; next.prepare(); }
 
 	private PhotoTransitionGeometry.Target target(PhotoView photo, Object item) {
-		AttachmentView view = source != null ? source.get() : null;
-		if (view == null || item != sourceItem || view.getImageBindingGeneration() != sourceBinding ||
+		View view = source != null ? source.get() : null;
+		if (view == null || item != sourceItem || !sourceBinding.test(view) ||
 				!view.isAttachedToWindow() || !view.isShown() || view.getWidth() == 0 || view.getHeight() == 0) return null;
-		PhotoTransitionGeometry.Target target = new PhotoTransitionGeometry.Target(view, photo);
+		PhotoTransitionGeometry.Target target = new PhotoTransitionGeometry.Target(view, photo, sourceCrop,
+				sourceBinding, sourceAllowClipping);
 		return target.valid(photo) ? target : null;
 	}
 
@@ -302,7 +320,9 @@ public final class GalleryMotionController {
 				if (exit) PhotoTransitionGeometry.interpolate(renderedFrame, fromSwipe && swipeFrame != null ? swipeFrame : image, thumbnail, progress);
 				else PhotoTransitionGeometry.interpolate(renderedFrame, rebaseFrame != null ? rebaseFrame : thumbnail, image,
 						rebaseFrame != null ? Math.max(0f, Math.min(1f, (progress - rebaseAt) / (1f - rebaseAt))) : progress);
-				photo.setGalleryFrame(this, renderedFrame, crop && (exit ? progress > 0f : progress < 1f));
+				float thumbnailFraction = exit ? progress : 1f - progress;
+				photo.setGalleryFrame(this, renderedFrame, crop && thumbnailFraction > 0f,
+						thumbnailTarget != null ? thumbnailTarget.clipFrame(renderedFrame, thumbnailFraction) : null);
 				if (surface != null) {
 					RectF surfaceImage = new RectF(image), surfaceClip = new RectF(renderedFrame);
 					float dx = photo.getLeft() - surface.view.getLeft(), dy = photo.getTop() - surface.view.getTop();

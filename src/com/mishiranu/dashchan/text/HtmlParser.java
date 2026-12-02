@@ -42,6 +42,9 @@ public class HtmlParser<E, D, S extends HtmlParser.SpanProvider<E>> {
 	}
 
 	public interface Markup<E, D, S extends SpanProvider<E>> {
+		default String preprocessHtml(String source) { return source; }
+		default void prepareBody(Element body) {}
+
 		D onBeforeTagStart(HtmlParser<E, D, S> parser, StringBuilder builder, String tagName,
 				Attributes attributes, TagData tagData);
 		void onTagStart(HtmlParser<E, D, S> parser, StringBuilder builder, String tagName,
@@ -91,7 +94,7 @@ public class HtmlParser<E, D, S extends HtmlParser.SpanProvider<E>> {
 			Markup<E, D, S> uncheckedMarkup = (Markup<E, D, S>) IDLE_MARKUP;
 			markup = uncheckedMarkup;
 		}
-		source = source.replace("&#10;", "\n");
+		source = markup.preprocessHtml(source).replace("&#10;", "\n");
 		this.source = source;
 		this.markup = markup;
 		this.parsingMode = parsingMode;
@@ -149,6 +152,7 @@ public class HtmlParser<E, D, S extends HtmlParser.SpanProvider<E>> {
 
 	private void parseWithJsoup() {
 		Element body = Jsoup.parseBodyFragment(source).body();
+		markup.prepareBody(body);
 		Element html = body.parent();
 		boolean skipImplicitTbody = !EXPLICIT_TBODY_PATTERN.matcher(source).find();
 		// Preserve document-wrapper callbacks expected by Markup implementations.

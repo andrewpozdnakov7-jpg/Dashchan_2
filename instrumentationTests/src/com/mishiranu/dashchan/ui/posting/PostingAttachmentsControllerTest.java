@@ -285,19 +285,19 @@ public class PostingAttachmentsControllerTest {
 			try {
 				f.restore(draft(1, null, 0, null), draft(2, null, 0, null));
 				AttachmentHolder original = f.controller.getAttachmentHolder(0);
-				Intent result = new Intent().putExtra(ImageEditorActivity.EXTRA_RESULT_ATTACHMENT_INDEX, 0)
-						.putExtra(ImageEditorActivity.EXTRA_RESULT_SOURCE_HASH, original.hash)
-						.putExtra(ImageEditorActivity.EXTRA_RESULT_SOURCE_NAME, original.name)
-						.putExtra(ImageEditorActivity.EXTRA_RESULT_HASH, draft(3, null, 0, null).hash)
-						.putExtra(ImageEditorActivity.EXTRA_RESULT_NAME, "edited.txt");
+				Intent result = new Intent().putExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_ATTACHMENT_INDEX, 0)
+						.putExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_SOURCE_HASH, original.hash)
+						.putExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_SOURCE_NAME, original.name)
+						.putExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_HASH, draft(3, null, 0, null).hash)
+						.putExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_NAME, "edited.txt");
 				f.controller.moveAttachment(original, 1);
 				f.controller.handleActivityResult(C.REQUEST_CODE_IMAGE_EDITOR, Activity.RESULT_OK, result);
 				assertEquals(1, f.staleResults);
 				assertEquals(draft(2, null, 0, null).hash, f.controller.getAttachmentHolder(0).hash);
 				assertEquals(draft(1, null, 0, null).hash, original.hash);
 				AttachmentHolder current = f.controller.getAttachmentHolder(0);
-				result.putExtra(ImageEditorActivity.EXTRA_RESULT_SOURCE_HASH, current.hash)
-						.putExtra(ImageEditorActivity.EXTRA_RESULT_SOURCE_NAME, current.name);
+				result.putExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_SOURCE_HASH, current.hash)
+						.putExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_SOURCE_NAME, current.name);
 				f.controller.handleActivityResult(C.REQUEST_CODE_IMAGE_EDITOR, Activity.RESULT_OK, result);
 				assertEquals(draft(3, null, 0, null).hash, current.hash);
 				assertEquals("edited.txt", current.name);

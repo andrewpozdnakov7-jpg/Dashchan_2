@@ -190,14 +190,19 @@ public final class PostingAttachmentsController {
 		owner.getChildFragmentManager().setFragmentResultListener(AttachmentGalleryFragment.RESULT,
 				owner.getViewLifecycleOwner(), (key, result) -> {
 					if (result.containsKey(AttachmentGalleryFragment.OPEN_EXISTING)) {
-						openExistingGalleryItem(result.getString(AttachmentGalleryFragment.OPEN_EXISTING));
+						openExistingGalleryItem(result.getString(AttachmentGalleryFragment.OPEN_EXISTING),
+								AttachmentGalleryFragment.find(owner.getChildFragmentManager()),
+								result.getString(AttachmentGalleryFragment.OPEN_EXISTING_SOURCE));
+					} else if (result.containsKey(AttachmentGalleryExternal.URIS)) {
+						ArrayList<String> files = result.getStringArrayList(AttachmentGalleryExternal.URIS);
+						if (files != null) importGallerySelection(files, result, true);
 					} else if (result.getBoolean(AttachmentGalleryFragment.FILES)) {
 						openFilePicker();
 					} else if (result.getBoolean(AttachmentGalleryFragment.SYSTEM_PHOTOS)) {
 						openSystemPhotoPicker();
 					} else {
 						ArrayList<String> selection = result.getStringArrayList(AttachmentGalleryFragment.SELECTION);
-						if (selection != null) importGallerySelection(selection, result);
+						if (selection != null) importGallerySelection(selection, result, false);
 					}
 				});
 	}
@@ -794,10 +799,18 @@ public final class PostingAttachmentsController {
 		}
 	}
 
-	private record GalleryBatch(String session, Bundle edits, Collection<String> allowed) {}
-	private record GalleryFile(String mime, PhotoAttachmentOptions options, String sourceUri) {}
+	private record GalleryBatch(String session, Bundle edits, Collection<String> allowed, boolean external) {
+		boolean accepts(String mime) {
+			return external ? AttachmentGalleryExternal.allows(allowed, mime) : allowsGalleryType(allowed, mime);
+		}
+	}
+	private record GalleryFile(String mime, PhotoAttachmentOptions options, String sourceUri, boolean external) {
+		boolean stillAllowed(Collection<String> allowed) {
+			return external ? AttachmentGalleryExternal.allows(allowed, mime) : allowsGalleryType(allowed, mime);
+		}
+	}
 
-	// Only imports with a known MediaStore origin can get a checkmark. Never guess by name or hash.
+	// Only imports with a known gallery URI can get a checkmark. Never guess by name or hash.
 	private Bundle existingGalleryItems() {
 		Bundle result = new Bundle();
 		if (attachmentImportViewModel == null) return result;
@@ -813,11 +826,11 @@ public final class PostingAttachmentsController {
 		}
 		return result;
 	}
-	private void openExistingGalleryItem(String id) {
+	private void openExistingGalleryItem(String id, AttachmentGalleryFragment gallery, String key) {
 		if (id == null || host == null || openingPhotoEditor || openingAttachmentDialog) return;
 		for (AttachmentHolder holder : attachments) if (id.equals(holder.attachmentId)) {
 			if (holder.video) {
-				if (videoPreviewAllowed(true)) attachmentPreviewListener.onClick(holder.editButton);
+				if (videoPreviewAllowed(true)) openVideoPreview(holder, gallery, key);
 				else ClickableToast.show(R.string.attachment_gallery_video_off);
 			} else {
 				FileHolder file = resolveAttachmentFile(holder.hash);
@@ -826,9 +839,18 @@ public final class PostingAttachmentsController {
 					attachmentEditListener.onClick(holder.editButton);
 				} else {
 					java.io.File stored = DraftsStorage.getInstance().getAttachmentDraftFile(holder.hash);
-					var fm = host.getChildFragmentManager(); String tag = GalleryOverlay.class.getName();
-					if (stored != null && !fm.isStateSaved() && fm.findFragmentByTag(tag) == null)
-						new GalleryOverlay(Uri.fromFile(stored), holder.name).show(fm, tag);
+					boolean fromGallery = gallery != null && key != null && gallery.isAdded();
+					var manager = fromGallery ? gallery.getChildFragmentManager() : host.getChildFragmentManager();
+					String tag = GalleryOverlay.class.getName();
+					if (stored != null && !manager.isDestroyed() && !manager.isStateSaved()
+							&& manager.findFragmentByTag(tag) == null) {
+						openingAttachmentDialog = true;
+						Uri uri = Uri.fromFile(stored);
+						GalleryOverlay overlay = fromGallery ? GalleryOverlay.forAttachmentImage(uri, holder.name, key)
+								: new GalleryOverlay(uri, holder.name);
+						overlay.show(manager, tag);
+						attachmentContainer.post(clearAttachmentDialogOpening);
+					}
 				}
 			}
 			return;
@@ -836,9 +858,9 @@ public final class PostingAttachmentsController {
 		ClickableToast.show(R.string.image_editor_attachment_changed);
 	}
 
-	private void importGallerySelection(ArrayList<String> selection, Bundle result) {
+	private void importGallerySelection(ArrayList<String> selection, Bundle result, boolean external) {
 		Context app = requireContext().getApplicationContext();
-		String session = result.getString(AttachmentGalleryStage.SESSION);
+		String session = external ? null : result.getString(AttachmentGalleryStage.SESSION);
 		Runnable release = () -> AttachmentGalleryStage.close(app, session);
 		if (attachmentImportViewModel == null || attachmentImportViewModel.hasTaskOrValue()) {
 			release.run();
@@ -852,16 +874,20 @@ public final class PostingAttachmentsController {
 			if (uris.size() >= available) break;
 			if (value == null || already.containsKey(value)) continue;
 			Uri uri = Uri.parse(value);
-			if ("content".equals(uri.getScheme()) && MediaStore.AUTHORITY.equals(uri.getAuthority())) uris.add(uri);
+			boolean readable = external ? AttachmentGalleryExternal.readable(app, uri)
+					: "content".equals(uri.getScheme()) && (MediaStore.AUTHORITY.equals(uri.getAuthority())
+					|| DocumentsContract.isTreeUri(uri));
+			if (readable) uris.add(uri);
 		}
 		if (uris.isEmpty()) {
 			release.run();
 			ClickableToast.show(available == 0 ? R.string.files_limit_reached : R.string.no_access_to_memory);
 			return;
 		}
-		GalleryBatch batch = new GalleryBatch(session, result.getBundle(AttachmentGalleryStage.EDITS),
-				new ArrayList<>(postingConfiguration.attachmentMimeTypes));
-		if (!beginAttachmentImport(uris, selection.size(), release, batch)) {
+		GalleryBatch batch = new GalleryBatch(session, external ? null : result.getBundle(AttachmentGalleryStage.EDITS),
+				new ArrayList<>(postingConfiguration.attachmentMimeTypes), external);
+		int requested = external ? Math.max(selection.size(), result.getInt(AttachmentGalleryExternal.COUNT)) : selection.size();
+		if (!beginAttachmentImport(uris, requested, release, batch)) {
 			release.run();
 			ClickableToast.show(R.string.unknown_error);
 		}
@@ -982,7 +1008,7 @@ public final class PostingAttachmentsController {
 		for (int i = 0; i < result.attachments.size() && attachments.size() < postingConfiguration.attachmentCount; i++) {
 			Pair<String, String> attachment = result.attachments.get(i);
 			GalleryFile gallery = result.gallery != null ? result.gallery.get(i) : null;
-			if (gallery != null && (already.containsKey(gallery.sourceUri()) || !allowsGalleryType(postingConfiguration.attachmentMimeTypes, gallery.mime()))) continue;
+			if (gallery != null && (already.containsKey(gallery.sourceUri()) || !gallery.stillAllowed(postingConfiguration.attachmentMimeTypes))) continue;
 			PhotoAttachmentOptions options = gallery != null ? gallery.options() : null;
 			if (options == null) {
 				addAttachment(attachment.first, attachment.second);
@@ -1063,6 +1089,8 @@ public final class PostingAttachmentsController {
 			ArrayList<Pair<String, String>> attachments = new ArrayList<>(uris.size());
 			ArrayList<GalleryFile> details = gallery != null ? new ArrayList<>() : null;
 			try {
+				Uri downloadsTree = null;
+				boolean checkedDownloadsTree = false;
 				for (Uri uri : uris) {
 					if (isCancelled()) {
 						return null;
@@ -1073,8 +1101,17 @@ public final class PostingAttachmentsController {
 						PhotoAttachmentOptions options = null;
 						FileHolder fileHolder;
 						if (gallery != null) {
+							if (gallery.external()) {
+								if (!AttachmentGalleryExternal.readable(MainApplication.getInstance(), uri)) continue;
+							} else if (!MediaStore.AUTHORITY.equals(uri.getAuthority())) {
+								if (!checkedDownloadsTree) {
+									checkedDownloadsTree = true;
+									downloadsTree = Preferences.getDownloadUriTree(MainApplication.getInstance());
+								}
+								if (!AttachmentGalleryMedia.isInDownloadsTree(downloadsTree, uri)) continue;
+							}
 							mime = AttachmentGalleryPreview.accessibleType(MainApplication.getInstance(), uri);
-							if (!allowsGalleryType(gallery.allowed(), mime)) continue;
+							if (!gallery.accepts(mime)) continue;
 							if (gallery.edits() != null) edit = gallery.edits().getBundle(uri.toString());
 						}
 						if (edit == null) fileHolder = FileHolder.obtainForStreaming(uri);
@@ -1090,7 +1127,7 @@ public final class PostingAttachmentsController {
 							String hash = DraftsStorage.getInstance().storeAttachmentFile(fileHolder);
 							if (hash != null && (edit == null || hash.equals(edit.getString("hash"))) && !isCancelled()) {
 								attachments.add(new Pair<>(hash, edit != null ? edit.getString("name") : fileHolder.getName()));
-								if (details != null) details.add(new GalleryFile(mime, options, uri.toString()));
+								if (details != null) details.add(new GalleryFile(mime, options, uri.toString(), gallery.external()));
 							}
 						}
 					} catch (IOException | RuntimeException e) {
@@ -1203,15 +1240,15 @@ public final class PostingAttachmentsController {
 					break;
 				}
 				case C.REQUEST_CODE_IMAGE_EDITOR: {
-					int index = data.getIntExtra(ImageEditorActivity.EXTRA_RESULT_ATTACHMENT_INDEX, -1);
-					String hash = data.getStringExtra(ImageEditorActivity.EXTRA_RESULT_HASH);
-					String name = data.getStringExtra(ImageEditorActivity.EXTRA_RESULT_NAME);
+					int index = data.getIntExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_ATTACHMENT_INDEX, -1);
+					String hash = data.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_HASH);
+					String name = data.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_NAME);
 					AttachmentHolder holder = getAttachmentHolder(index);
                     String id = data.getStringExtra(com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract.ID);
                     String request = data.getStringExtra(com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract.REQUEST);
                     if (holder == null || !AttachmentResultGuard.matches(
-							data.getStringExtra(ImageEditorActivity.EXTRA_RESULT_SOURCE_HASH),
-							data.getStringExtra(ImageEditorActivity.EXTRA_RESULT_SOURCE_NAME), id, request,
+							data.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_SOURCE_HASH),
+							data.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_SOURCE_NAME), id, request,
                             holder.hash, holder.name, holder.attachmentId, holder.photoEditorRequest)) {
 						host.onAttachmentDiagnostic("editor_result_stale");
 						ClickableToast.show(R.string.image_editor_attachment_changed);
@@ -1294,8 +1331,10 @@ public final class PostingAttachmentsController {
 	static boolean videoPreviewAllowed(boolean available) {
 		return available && Preferences.isAttachmentVideoPreview() && Preferences.isUseVideoPlayer();
 	}
-	private final View.OnClickListener attachmentPreviewListener = v -> {
-		AttachmentHolder holder = (AttachmentHolder) v.getTag();
+	private final View.OnClickListener attachmentPreviewListener =
+			v -> openVideoPreview((AttachmentHolder) v.getTag(), null, null);
+
+	private void openVideoPreview(AttachmentHolder holder, AttachmentGalleryFragment gallery, String key) {
 		if (host == null || holder == null || !holder.video || !attachments.contains(holder)
 				|| !videoPreviewAllowed(true) || openingAttachmentDialog) {
 			return;
@@ -1307,13 +1346,19 @@ public final class PostingAttachmentsController {
 			return;
 		}
 		String tag = GalleryOverlay.class.getName();
-		androidx.fragment.app.FragmentManager manager = host.getParentFragmentManager();
+		boolean fromGallery = gallery != null && key != null && gallery.isAdded();
+		androidx.fragment.app.FragmentManager manager = fromGallery
+				? gallery.getChildFragmentManager() : host.getParentFragmentManager();
 		if (!manager.isDestroyed() && !manager.isStateSaved() && manager.findFragmentByTag(tag) == null) {
 			openingAttachmentDialog = true;
-			new GalleryOverlay(Uri.fromFile(file), converted != null ? converted.name : holder.name).show(manager, tag);
+			Uri uri = Uri.fromFile(file);
+			String name = converted != null ? converted.name : holder.name;
+			GalleryOverlay overlay = fromGallery ? GalleryOverlay.forAttachmentVideo(uri, name, key)
+					: new GalleryOverlay(uri, name);
+			overlay.show(manager, tag);
 			attachmentContainer.post(clearAttachmentDialogOpening);
 		}
-	};
+	}
 
 	private final View.OnClickListener attachmentEditListener = v -> {
 		AttachmentHolder holder = (AttachmentHolder) v.getTag();
@@ -1327,10 +1372,10 @@ public final class PostingAttachmentsController {
                 ? holder.photoOptions.withFlags(holder.optionUniqueHash,holder.optionRemoveMetadata,holder.optionRemoveFileName,holder.optionSpoiler)
                 : com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions.legacy(holder.optionUniqueHash,holder.optionRemoveMetadata,
                         holder.optionRemoveFileName,holder.optionSpoiler,holder.reencoding,file.getImageWidth(),file.getImageHeight(),
-                        file.getImageType()==FileHolder.ImageType.IMAGE_PNG);
+                        ExperimentalImageEditorActivity.prefersPng(file));
         holder.photoEditorRequest = java.util.UUID.randomUUID().toString();
         Intent intent = com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract.input(
-                ImageEditorActivity.createIntent(requireContext(),holder.hash,holder.name,attachmentIndex),options,
+                ExperimentalImageEditorActivity.createIntent(requireContext(),holder.hash,holder.name,attachmentIndex),options,
                 holder.attachmentId,holder.photoEditorRequest,postingConfiguration.attachmentSpoiler,GraphicsUtils.canRemoveMetadata(file));
         openingPhotoEditor = true;
         // Persist identity/token and exact source list before leaving the posting Activity.
@@ -1829,12 +1874,14 @@ public final class PostingAttachmentsController {
 
 	static boolean isEditableImage(FileHolder fileHolder, String name) {
 		String extension = StringUtils.getFileExtension(name);
-		if ("gif".equals(extension) || "apng".equals(extension) || "svg".equals(extension)) return false;
+		if ("svg".equals(extension)) return false;
 		switch (fileHolder.getImageType()) {
             case IMAGE_PNG: {
                 com.mishiranu.dashchan.media.PngData png=fileHolder.getPngData();
-                return png!=null && png.complete && !png.animated;
+                return png != null && png.complete;
             }
+            case IMAGE_GIF:
+            case IMAGE_WEBP:
             case IMAGE_JPEG:
             case IMAGE_BMP: return true;
 			default: return false;

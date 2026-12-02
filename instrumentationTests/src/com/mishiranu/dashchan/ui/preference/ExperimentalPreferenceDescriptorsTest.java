@@ -9,7 +9,6 @@ import com.mishiranu.dashchan.BuildConfig;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.ui.ContentFragment;
-import com.mishiranu.dashchan.ui.posting.PhotoEditorBridge;
 import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -37,14 +36,6 @@ public class ExperimentalPreferenceDescriptorsTest {
 			assertEquals(1, count);
 		});
 	}
-	@Test public void photoEditorDescriptionRespectsDistributionAndDefault() {
-		ExperimentalPreferenceDescriptors.Toggle toggle = ExperimentalPreferenceDescriptors.photoEditor();
-		assertEquals(Preferences.KEY_NEW_PHOTO_EDITOR, toggle.key);
-		assertTrue(toggle.defaultValue);
-		assertEquals(PhotoEditorBridge.isAvailable(), toggle.available);
-		assertEquals(PhotoEditorBridge.getTitleResId(), toggle.titleResId);
-		assertEquals(PhotoEditorBridge.getSummaryResId(), toggle.summaryResId);
-	}
 	@Test public void videoThumbnailsAreAvailableAndDefaultOn() {
 		ExperimentalPreferenceDescriptors.Toggle toggle = ExperimentalPreferenceDescriptors.videoThumbnails();
 		assertTrue(toggle.available); assertTrue(toggle.defaultValue);
@@ -54,28 +45,28 @@ public class ExperimentalPreferenceDescriptorsTest {
 	}
 
 	@Test public void attachmentGalleryDefaultsOnAndKeepsTheSavedChoice() {
-		ExperimentalPreferenceDescriptors.Toggle toggle = ExperimentalPreferenceDescriptors.attachmentGallery();
-		assertEquals(Preferences.KEY_ATTACHMENT_GALLERY, toggle.key);
-		assertTrue(toggle.defaultValue);
-		assertTrue(toggle.available);
+		String key = Preferences.KEY_ATTACHMENT_GALLERY;
+		assertTrue(Preferences.DEFAULT_ATTACHMENT_GALLERY);
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-			boolean hadValue = Preferences.PREFERENCES.contains(toggle.key);
+			boolean hadValue = Preferences.PREFERENCES.contains(key);
 			boolean previousValue = Preferences.isAttachmentGalleryEnabled();
 			try {
-				Preferences.PREFERENCES.edit().remove(toggle.key).close();
+				Preferences.PREFERENCES.edit().remove(key).close();
 				assertTrue(Preferences.isAttachmentGalleryEnabled());
-				Preferences.PREFERENCES.edit().put(toggle.key, false).close();
+				Preferences.PREFERENCES.edit().put(key, false).close();
 				assertFalse(Preferences.isAttachmentGalleryEnabled());
 			} finally {
-				if (hadValue) Preferences.PREFERENCES.edit().put(toggle.key, previousValue).close();
-				else Preferences.PREFERENCES.edit().remove(toggle.key).close();
+				if (hadValue) Preferences.PREFERENCES.edit().put(key, previousValue).close();
+				else Preferences.PREFERENCES.edit().remove(key).close();
 			}
 			Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
 			List<SettingsSearchIndex.Entry> entries = SettingsSearchIndex.create(context);
+			String breadcrumb = context.getString(R.string.experimental_features) + " \u203a "
+					+ context.getString(R.string.attachment_gallery);
 			assertEquals(1L, entries.stream().filter(entry ->
-					hasTargetKey(entry, context.getString(R.string.experimental_features), toggle.key)
-							&& entry.createFragment() instanceof ExperimentalFragment
-							&& context.getString(toggle.titleResId).equals(entry.getTitle())).count());
+					hasTargetKey(entry, breadcrumb, key)
+							&& entry.createFragment() instanceof AttachmentGallerySettingsFragment
+							&& context.getString(R.string.attachment_gallery_use).equals(entry.getTitle())).count());
 		});
 	}
 
@@ -90,7 +81,7 @@ public class ExperimentalPreferenceDescriptorsTest {
 		if (!breadcrumb.equals(entry.getBreadcrumb())) return false;
 		ContentFragment fragment = entry.createFragment();
 		if (Preferences.KEY_NEW_INTERFACE_MOTION.equals(key) && !(fragment instanceof Material3DesignFragment)) return false;
-		if (Preferences.KEY_NEW_PHOTO_EDITOR.equals(key) && !(fragment instanceof ImageAttachmentsFragment)) return false;
+		if (Preferences.KEY_IMAGE_EDITOR.equals(key) && !(fragment instanceof ImageAttachmentsFragment)) return false;
 		if (Preferences.KEY_UPDATE_VIDEO_THUMBNAILS.equals(key) && !(fragment instanceof GallerySettingsFragment)) return false;
 		Bundle arguments = fragment.getArguments();
 		if (arguments == null) return false;
@@ -111,22 +102,23 @@ public class ExperimentalPreferenceDescriptorsTest {
 					hasTargetKey(entry, designBreadcrumb, Preferences.KEY_NEW_INTERFACE_MOTION)
 							&& context.getString(R.string.material3_enable_design).equals(entry.getTitle())).count();
 			assertEquals(BuildConfig.ENABLE_EXPERIMENTAL_INTERFACE_MOTION ? 1L : 0L, designEntries);
-			for (ExperimentalPreferenceDescriptors.Toggle toggle : new ExperimentalPreferenceDescriptors.Toggle[] {
-					ExperimentalPreferenceDescriptors.photoEditor(),
-					ExperimentalPreferenceDescriptors.videoThumbnails()}) {
-				int count = 0;
-				String targetBreadcrumb = context.getString(R.string.media) + " \u203a " + context.getString(
-								Preferences.KEY_NEW_PHOTO_EDITOR.equals(toggle.key) ? R.string.media_images_attachments : R.string.gallery);
-				for (SettingsSearchIndex.Entry entry : entries) {
-					if (hasTargetKey(entry, targetBreadcrumb, toggle.key)) {
-						count++;
-						assertEquals(context.getString(toggle.titleResId), entry.getTitle());
-						assertTrue(SettingsSearchIndex.search(entries, entry.getTitle()).contains(entry));
-					}
-				}
-				assertEquals(toggle.key, toggle.available ? 1 : 0, count);
-			}
+			String media = context.getString(R.string.media) + " \u203a ";
+			assertSingleSearchEntry(context, entries, media + context.getString(R.string.media_images_attachments),
+					Preferences.KEY_IMAGE_EDITOR, R.string.image_editor);
+			assertSingleSearchEntry(context, entries, media + context.getString(R.string.gallery),
+					Preferences.KEY_UPDATE_VIDEO_THUMBNAILS, R.string.update_video_thumbnails);
 		});
+	}
+
+	private static void assertSingleSearchEntry(Context context, List<SettingsSearchIndex.Entry> entries,
+			String breadcrumb, String key, int title) {
+		List<SettingsSearchIndex.Entry> matches = entries.stream()
+				.filter(entry -> hasTargetKey(entry, breadcrumb, key))
+				.collect(java.util.stream.Collectors.toList());
+		assertEquals(key, 1, matches.size());
+		SettingsSearchIndex.Entry entry = matches.get(0);
+		assertEquals(context.getString(title), entry.getTitle());
+		assertTrue(SettingsSearchIndex.search(entries, entry.getTitle()).contains(entry));
 	}
 	@Test public void searchOmitsRetiredExperimentsAndRoutesDiagnosticsUnderAbout() {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {

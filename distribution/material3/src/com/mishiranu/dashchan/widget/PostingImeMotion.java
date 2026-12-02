@@ -202,10 +202,11 @@ final class PostingImeMotion implements View.OnAttachStateChangeListener {
 	}
 	/** Restore only presentation bounds before the existing sizing/alignment owner reads them. */
 	void prepareLayout() {
-		if (pose != null && !pose.layoutPrepared) {
+		Pose current = pose;
+		if (current != null && !current.layoutPrepared && !current.editorShape.updating) {
 			displayedBeforeLayout = new Frame();
-			pose.editorShape.restore();
-			pose.layoutPrepared = true;
+			current.layoutPrepared = true;
+			current.editorShape.restore();
 		}
 	}
 	void onPreDraw() {
@@ -549,13 +550,32 @@ final class PostingImeMotion implements View.OnAttachStateChangeListener {
 		root.getLocationInWindow(origin); overlayHost.getLocationInWindow(host);
 		canvas.translate(origin[0] - host[0], origin[1] - host[1]);
 	}
+	private record EditorBounds(View view, Rect natural, int delta, boolean shift) {
+		EditorBounds(View view, int delta, boolean shift) {
+			this(view, new Rect(view.getLeft(), view.getTop(), view.getRight(), view.getBottom()), delta, shift);
+		}
+
+		void apply() {
+			if (shift) view.offsetTopAndBottom(delta);
+			else view.setBottom(natural.bottom + delta);
+		}
+
+		void restore() {
+			// A new native layout wins over the preceding presentation frame.
+			if (view.getLeft() != natural.left || view.getRight() != natural.right
+					|| view.getTop() != natural.top + (shift ? delta : 0) || view.getBottom() != natural.bottom + delta) {
+				return;
+			}
+			if (shift) view.offsetTopAndBottom(-delta);
+			else view.setBottom(natural.bottom);
+		}
+	}
+
 	/** Transient bounds of a vertical editor; restored before any policy/scroll measurement. */
 	private final class EditorShape {
-		final List<View> views = new ArrayList<>();
-		final List<Rect> natural = new ArrayList<>(), presented = new ArrayList<>();
-		void remember(View view) {
-			views.add(view); natural.add(new Rect(view.getLeft(), view.getTop(), view.getRight(), view.getBottom()));
-		}
+		private List<EditorBounds> applied;
+		private boolean updating;
+
 		void apply(int height) {
 			if (!(editor instanceof android.widget.LinearLayout)) return;
 			ViewGroup group = (ViewGroup) editor;
@@ -566,24 +586,32 @@ final class PostingImeMotion implements View.OnAttachStateChangeListener {
 			android.widget.EditText input = (android.widget.EditText) group.getChildAt(0);
 			delta = Math.max(delta, input.getLineHeight() + input.getCompoundPaddingTop()
 					+ input.getCompoundPaddingBottom() - input.getHeight());
-			remember(editor); editor.setBottom(editor.getBottom() + delta);
+			if (delta == 0) return;
+
+			ArrayList<EditorBounds> bounds = new ArrayList<>(group.getChildCount() + 1);
+			bounds.add(new EditorBounds(editor, delta, false));
 			for (int i = 0; i < group.getChildCount(); i++) {
-				View child = group.getChildAt(i); remember(child);
-				if (i == 0) child.setBottom(child.getBottom() + delta);
-				else { child.setTop(child.getTop() + delta); child.setBottom(child.getBottom() + delta); }
+				bounds.add(new EditorBounds(group.getChildAt(i), delta, i > 0));
 			}
-			for (View view : views) presented.add(new Rect(view.getLeft(), view.getTop(), view.getRight(), view.getBottom()));
+			updating = true;
+			try {
+				for (EditorBounds item : bounds) item.apply();
+			} finally {
+				updating = false;
+			}
+			applied = bounds;
 		}
+
 		void restore() {
-			for (int i = 0; i < views.size(); i++) {
-				View view = views.get(i); Rect shown = presented.get(i), saved = natural.get(i);
-				// A new native layout wins over the preceding presentation frame.
-				if (view.getLeft() == shown.left && view.getTop() == shown.top
-						&& view.getRight() == shown.right && view.getBottom() == shown.bottom) {
-					view.setTop(saved.top); view.setBottom(saved.bottom);
-				}
+			List<EditorBounds> previous = applied;
+			if (previous == null) return;
+			applied = null;
+			updating = true;
+			try {
+				for (EditorBounds item : previous) item.restore();
+			} finally {
+				updating = false;
 			}
-			views.clear(); natural.clear(); presented.clear();
 		}
 	}
 	private static void drawAt(Drawable drawable, Canvas canvas, int l, int t, int r, int b) {

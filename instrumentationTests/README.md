@@ -34,27 +34,12 @@ The existing 8 `PostingDraftContractTest` serializer tests remain unchanged.
 See `unitTests/POSTING_STAGE_2.md` for scope, commands, limitations and device
 smoke. All Android/JVM tests are prepared, not run in source-only mode.
 
-The experimental photo editor is GitHub-only. Its Activity/engine/resources are
-under `distribution/github`, and `PhotoEditorEngineTest` is now in
-`distribution/github/instrumentationTests/src` (`androidTestGithub`), not shared
-Android tests. `EditorPreviewSchedulerTest` and `PhotoEditorSessionFilesTest`
-also moved to `distribution/github/unitTests/src` (`testGithub`). These tests
-are still included for GitHub; they are not silently disabled there.
-F-Droid compiles a `PhotoEditorBridge` stub, with no optional Activity, engine,
-setting/search entry or exclusive editor resources. An imported opt-in preference
-cannot enable the missing editor. Shared `PhotoEditorDistributionSmokeTest`
-checks intent routing/extras and restored opt-in on either flavour; it restores
-the temporary preference in finally. Three `testFdroid` bridge unit tests guard
-the stub. These tests are prepared, not executed in SOURCE PATCH ONLY mode.
-`unitTests/check_photo_editor_distribution.py` checks source-set isolation only;
-it does not replace compilation or an APK/merged-manifest/DEX audit.
-
-After external builds, GitHub should show the editor switch and open the new
-editor by default when no explicit choice is saved. An explicit false keeps the
-old editor; true selects the new one. F-Droid should have no setting/search entry
-and always open the old editor, including after a GitHub backup restore.
-The shared distribution smoke includes default/explicit-disable routing as well
-as imported true. These updated cases have not been executed here.
+The photo editor and its tests are shared by the GitHub and F-Droid source sets.
+`PhotoEditorDistributionSmokeTest` checks the registered activity, attachment
+extras, the enabled default and the explicit opt-out. It restores the modified
+preference in a `finally` block. `unitTests/check_photo_editor_distribution.py`
+checks common sources, resources and manifests. Compilation, the final APK and
+device behavior have separate checks.
 
 Integrated PiP rotation diagnostics are in Experimental settings and are off by
 default (`Normal mode`). Six `PipDiagnosticModeTest` JVM cases cover the pure
@@ -70,13 +55,10 @@ the comparison. After testing, restore Normal mode and check controls, PiP exit,
 gallery return and video replacement. No decoder/size/orientation policy changes
 are part of this diagnostic feature.
 
-`PhotoEditorEngineTest` covers photo editor geometry/history/bitmap processing,
-cooperative preview cancellation, detached session snapshots and the switchable
-legacy/new editor Intent contract. The switch test restores its preference in a
-finally block; use a disposable test installation as described below. These
-tests do not establish native UI appearance, keyboard layout or process-death
-restoration. The new editor is enabled by default in GitHub builds; its switch
-remains under Experimental features and the explicit saved choice takes precedence.
+`PhotoEditorEngineTest` covers geometry, history, bitmap processing, cooperative
+preview cancellation and detached session snapshots. The editor is enabled by
+default in both distributions. The switch under Media → Images and attachments
+honors the saved user choice.
 
 Editor regressions additionally exercise all fixed-aspect corners and edges,
 opposite anchors, bounds, quarter-turns, free cropping, real MotionEvent pinch

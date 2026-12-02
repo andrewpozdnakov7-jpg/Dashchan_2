@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-	<string name="new_photo_editor">Новый редактор фото</string>
-	<string name="new_photo_editor__summary">Редактор с обрезкой, коррекцией, фильтрами и рисованием. Выключите, чтобы использовать прежний редактор.</string>
 	<string name="pe_save">Сохранить</string>
+	<string name="pe_save_animation_as_photo">Сохранить анимацию как статичное фото? Во вложении останется только один кадр.</string>
 	<string name="pe_original">Удерживай: исходник</string>
 	<string name="pe_crop">Кроп</string>
 	<string name="pe_adjust">Коррекция</string>
@@ -70,8 +69,6 @@
 	<string name="pe_preview_failed">Не удалось обновить превью. Попробуй уменьшить количество правок.</string>
 	<string name="pe_restore_failed">Часть данных сессии не удалось восстановить. Проверь фото перед сохранением.</string>
 	<string name="pe_session_failed">Не удалось сохранить сессию. При закрытии процесса правки могут потеряться.</string>
-	<string name="pe_session_restore_failed">Не удалось восстановить правки. Открыто исходное изображение.</string>
-	<string name="pe_session_restored_previous">Восстановлены последние сохранённые правки. Более поздние изменения могли потеряться.</string>
 	<string name="pe_discard">Отменить правки и закрыть редактор?</string>
 	<string name="pe_discard_button">Отменить правки</string>
     <string name="pe_color_grid">Сетка</string>

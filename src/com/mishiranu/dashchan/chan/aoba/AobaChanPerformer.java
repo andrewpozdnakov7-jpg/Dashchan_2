@@ -8,6 +8,7 @@ import chan.content.ChanPerformer;
 import chan.content.InvalidResponseException;
 import chan.content.model.Board;
 import chan.content.model.BoardCategory;
+import chan.content.model.EmbeddedAttachment;
 import chan.content.model.FileAttachment;
 import chan.content.model.Post;
 import chan.content.model.Posts;
@@ -39,6 +40,12 @@ public class AobaChanPerformer extends ChanPerformer {
 	private static final String LANGUAGE = "aoba_language";
 	private static final String CAPTCHA_LANGUAGE = "captchalang";
 	private static final Pattern CAPTCHA_MODES = Pattern.compile("\\bku_captchaenabled\\s*=\\s*['\"]([a-z,]+)['\"]");
+	private static final String ESCAPED_DOUBLE_QUOTED = "\\\\\"(?:[^\"\\\\]|\\\\(?!\"))*+\\\\\"";
+	private static final String ESCAPED_SINGLE_QUOTED = "\\\\'(?:[^'\\\\]|\\\\(?!'))*+\\\\'";
+	private static final Pattern HTML_ATTRIBUTE = Pattern.compile("\\s+[\\w:.-]+(?:\\s*=\\s*("
+			+ ESCAPED_DOUBLE_QUOTED + "|" + ESCAPED_SINGLE_QUOTED + "|\"[^\"]*\"|'[^']*'|[^\\s\"'<>\\x60=]+))?");
+	private static final Pattern HTML_START_TAG = Pattern.compile("<[A-Za-z][\\w:-]*+(?:"
+			+ HTML_ATTRIBUTE.pattern() + ")*+\\s*/?>");
 
 	private AobaChanLocator locator() {
 		return (AobaChanLocator) get().locator;
@@ -168,12 +175,13 @@ public class AobaChanPerformer extends ChanPerformer {
 
 	private Post readPost(JSONObject item, String board, String thread) throws JSONException {
 		String number = item.getString("id");
+		String comment = normalizeCommentHtml(item.optString("text"));
 		Post post = new Post().setPostNumber(number).setThreadNumber(thread)
 				.setParentPostNumber(thread.equals(number) ? null : thread)
 				.setSubject(item.optString("subject")).setName(item.optString("name"))
 				.setTripcode(item.optString("tripcode")).setEmail(item.optString("email"))
 				.setSage("sage".equalsIgnoreCase(item.optString("email")))
-				.setTimestamp(item.optLong("datetime") * 1000L).setComment(item.optString("text"));
+				.setTimestamp(item.optLong("datetime") * 1000L).setComment(comment);
 		String filename = item.optString("filename");
 		String ext = item.optString("filetype").toLowerCase(Locale.ROOT);
 		if (filename.matches("[0-9]+") && ext.matches("jpe?g|png|gif|webp|webm|mp4|m4a|mp3|ogg")) {
@@ -186,8 +194,62 @@ public class AobaChanPerformer extends ChanPerformer {
 				file.setThumbnailUri(locator, locator.createFileUri(board, "thumb", filename + "s." + ext));
 			}
 			post.setAttachments(file);
+		} else {
+			EmbeddedAttachment attachment = readEmbeddedVideo(ext, filename);
+			if (attachment != null) post.setAttachments(attachment);
 		}
 		return post;
+	}
+
+	static String normalizeCommentHtml(String html) {
+		if (!html.contains("\\\"") && !html.contains("\\'")) return html;
+		// Some API posts still have escaped HTML attribute delimiters after JSON decoding.
+		Matcher tags = HTML_START_TAG.matcher(html);
+		Matcher attributes = HTML_ATTRIBUTE.matcher(html);
+		StringBuilder normalized = null;
+		int copied = 0;
+		while (tags.find()) {
+			attributes.region(tags.start(), tags.end());
+			while (attributes.find()) {
+				int start = attributes.start(1);
+				int end = attributes.end(1);
+				if (start < 0 || end - start < 4 || html.charAt(start) != '\\') continue;
+				char quote = html.charAt(start + 1);
+				if (quote != '"' && quote != '\'') continue;
+				if (normalized == null) normalized = new StringBuilder(html.length());
+				normalized.append(html, copied, start).append(quote)
+						.append(html, start + 2, end - 2).append(quote);
+				copied = end;
+			}
+		}
+		return normalized != null ? normalized.append(html, copied, html.length()).toString() : html;
+	}
+
+	private EmbeddedAttachment readEmbeddedVideo(String type, String filename) {
+		int parametersStart = filename.indexOf('&');
+		String id = parametersStart >= 0 ? filename.substring(0, parametersStart) : filename;
+		return switch (type) {
+			case "you" -> id.matches("[a-zA-Z0-9_-]{11}") ? readYouTubeVideo(id,
+					parametersStart >= 0 ? filename.substring(parametersStart + 1) : null) : null;
+			case "vim" -> id.matches("[0-9]{1,20}") ? EmbeddedAttachment.obtain("https://vimeo.com/" + id) : null;
+			case "cob" -> id.matches("[a-zA-Z0-9]{1,32}") ? new EmbeddedAttachment(
+					locator().buildPathWithSchemeHost(true, "coub.com", "view", id),
+					null, "Coub", EmbeddedAttachment.ContentType.VIDEO, false, null) : null;
+			default -> null;
+		};
+	}
+
+	private EmbeddedAttachment readYouTubeVideo(String id, String query) {
+		AobaChanLocator locator = locator();
+		Uri video = locator.buildQueryWithSchemeHost(true, "www.youtube.com", "watch", "v", id);
+		if (query != null) {
+			String time = video.buildUpon().encodedQuery(query).build().getQueryParameter("t");
+			if (time != null && time.matches("[0-9hms]{1,20}")) {
+				video = video.buildUpon().appendQueryParameter("t", time).build();
+			}
+		}
+		Uri thumbnail = locator.buildPathWithSchemeHost(true, "img.youtube.com", "vi", id, "default.jpg");
+		return new EmbeddedAttachment(video, thumbnail, "YouTube", EmbeddedAttachment.ContentType.VIDEO, false, null);
 	}
 
 	private static boolean isTrue(JSONObject item, String key) {

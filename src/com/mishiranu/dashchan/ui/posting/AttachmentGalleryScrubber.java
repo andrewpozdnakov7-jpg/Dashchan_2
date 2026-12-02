@@ -1,151 +1,279 @@
 package com.mishiranu.dashchan.ui.posting;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
 import android.os.Bundle;
-import android.text.format.DateFormat;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.FrameLayout;
-import android.widget.TextView;
+import androidx.core.graphics.ColorUtils;
+import androidx.core.view.OneShotPreDrawListener;
+import androidx.core.view.ViewCompat;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import com.mishiranu.dashchan.R;
-import com.mishiranu.dashchan.util.ViewUtils;
+import com.mishiranu.dashchan.util.InterfaceMotion;
 import com.mishiranu.dashchan.widget.ThemeEngine;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
 import java.util.function.IntToLongFunction;
 
-/** Only the moving thumb intercepts touch; the rest of the last thumbnail column stays live. */
+/** A floating 48dp target, not an invisible rail over the right column. */
 final class AttachmentGalleryScrubber {
+	private static final int MIN_EXCLUSIVE = 30, DATE_HOLD = 2000;
+	private final FrameLayout parent, touch;
 	private final RecyclerView grid;
 	private final GridLayoutManager lm;
-	private final FrameLayout parent, touch;
-	private final TextView date;
+	private final AttachmentGalleryMonth date;
+	private final Knob mark;
 	private final IntToLongFunction secondsAt;
-	private final SimpleDateFormat formatter;
-	private final Runnable hideDate;
-	private boolean expanded, held, dragged;
-	private float down, initial;
-	private int top, travel, bottom;
-	private int slop;
+	private final int slop, edge;
+	private final Runnable timeout;
+	private final RecyclerView.OnScrollListener scrollListener;
+	private final View.OnLayoutChangeListener layoutListener;
+	private ValueAnimator gripAnimation;
+	private OneShotPreDrawListener settling;
+	private boolean expanded, eligible, held, moved, dateVisible, disposed, targeting;
+	private float down, initial, finger, grip;
+	private int active = -1, top, bottom, travel, lastPosition = -1, direction = 1;
+	private String spoken;
 
 	AttachmentGalleryScrubber(FrameLayout parent, RecyclerView grid, GridLayoutManager lm, ThemeEngine.Theme theme,
 			IntToLongFunction secondsAt) {
-		this.parent = parent; this.grid = grid; this.lm = lm; this.secondsAt = secondsAt;
-		Context c = parent.getContext();
-		Locale locale = c.getResources().getConfiguration().getLocales().get(0);
-		formatter = new SimpleDateFormat(DateFormat.getBestDateTimePattern(locale, "yLLLL"), locale);
-		slop = ViewConfiguration.get(c).getScaledTouchSlop();
-		date = new TextView(c); ViewUtils.setTextSizeScaled(date, 13); date.setGravity(Gravity.CENTER); date.setSingleLine();
-		date.setBackground(AttachmentGalleryAlbums.shape(c, theme.card, 16));
-		date.setElevation(dp(2)); date.setPadding(dp(11), dp(5), dp(11), dp(5));
-		date.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-		FrameLayout.LayoutParams bubble = new FrameLayout.LayoutParams(-2, -2, Gravity.RIGHT | Gravity.TOP);
-		bubble.rightMargin = dp(28);
-		parent.addView(date, bubble);
-		hideDate = () -> date.setVisibility(View.INVISIBLE);
-		hideDate.run();
-		touch = new FrameLayout(c) {
+		this.parent=parent; this.grid=grid; this.lm=lm; this.secondsAt=secondsAt;
+		Context c=parent.getContext();
+		slop=ViewConfiguration.get(c).getScaledTouchSlop(); edge=dp(48);
+		int fill = ColorUtils.setAlphaComponent(ColorUtils.blendARGB(Color.rgb(45,57,68), theme.accent, .12f), 246);
+		date=new AttachmentGalleryMonth(c,fill,Color.WHITE);
+		FrameLayout.LayoutParams bubble = new FrameLayout.LayoutParams(-1,-2,Gravity.RIGHT|Gravity.TOP);
+		bubble.leftMargin=dp(6); bubble.rightMargin=dp(35); parent.addView(date,bubble);
+		date.setAlpha(0f); date.setScaleX(.7f); date.setScaleY(.7f); date.setVisibility(View.INVISIBLE);
+		timeout=() -> { if (!held) setDateVisible(false); };
+		touch=new FrameLayout(c) {
+			@Override public boolean dispatchTouchEvent(MotionEvent e) {
+				return eligible && super.dispatchTouchEvent(e);
+			}
 			@Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
 				super.onInitializeAccessibilityNodeInfo(info);
-				info.setClassName(android.widget.SeekBar.class.getName());
-				info.setScrollable(true);
-				info.setRangeInfo(new AccessibilityNodeInfo.RangeInfo(
-						AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_PERCENT, 0, 100, 100 * fraction()));
+				info.setClassName(android.widget.SeekBar.class.getName()); info.setScrollable(true);
+				info.setRangeInfo(new AccessibilityNodeInfo.RangeInfo(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_PERCENT,
+						0,100,100*position()));
 				info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
 				info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
 				info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS);
 			}
 			@Override public boolean performAccessibilityAction(int action, Bundle args) {
-				if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) {
-					seek(fraction() + (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ? .1f : -.1f)); return true;
+				if (!eligible) return false;
+				if (action==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD || action==AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) {
+					seek(position() + (action==AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ? .10f : -.10f));
+					rejoinGrid(); scheduleHide(); return true;
 				}
-				if (action == AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId() && args != null) {
-					seek(args.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE) / 100f); return true;
+				if (action==AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.getId() && args!=null) {
+					seek(args.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE)/100f);
+					rejoinGrid(); scheduleHide(); return true;
 				}
-				return super.performAccessibilityAction(action, args);
+				return super.performAccessibilityAction(action,args);
 			}
 		};
-		touch.setVisibility(View.INVISIBLE); touch.setFocusable(true);
+		mark=new Knob(c,fill);
+		mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+		touch.addView(mark,new FrameLayout.LayoutParams(-1,-1));
 		touch.setContentDescription(c.getString(R.string.attachment_gallery_fast_scroll));
-		View mark = new View(c);
-		mark.setBackground(AttachmentGalleryAlbums.shape(c, androidx.core.graphics.ColorUtils.setAlphaComponent(theme.controlNormal21, 200), 4));
-		FrameLayout.LayoutParams line = new FrameLayout.LayoutParams(dp(5), dp(32), Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-		line.rightMargin = dp(3); touch.addView(mark, line);
-		parent.addView(touch, new FrameLayout.LayoutParams(dp(26), dp(48), Gravity.RIGHT | Gravity.TOP));
-		touch.setOnClickListener(v -> showDate());
-		touch.setOnTouchListener((v, e) -> {
-			switch (e.getActionMasked()) {
-				case MotionEvent.ACTION_DOWN:
-					held = true; dragged = false; down = e.getRawY(); initial = fraction(); grid.stopScroll();
-					v.getParent().requestDisallowInterceptTouchEvent(true); showDate(); return true;
-				case MotionEvent.ACTION_MOVE:
-					if (Math.abs(e.getRawY() - down) > slop) dragged = true;
-					if (held && dragged && travel > 0) seek(initial + (e.getRawY() - down) / travel);
-					return true;
-				case MotionEvent.ACTION_UP:
-				case MotionEvent.ACTION_CANCEL:
-					boolean click = !dragged && e.getActionMasked() == MotionEvent.ACTION_UP;
-					held = false; v.getParent().requestDisallowInterceptTouchEvent(false);
-					if (click) v.performClick();
-					date.removeCallbacks(hideDate); date.postDelayed(hideDate, 700); return true;
-				default: return false;
-			}
-		});
-		grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
+		touch.setVisibility(View.INVISIBLE); touch.setAlpha(0f); touch.setFocusable(false);
+		touch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+		parent.addView(touch,new FrameLayout.LayoutParams(edge,edge,Gravity.RIGHT|Gravity.TOP));
+		touch.setOnClickListener(v -> { describe(rowAt(position())); if (!held) scheduleHide(); });
+		touch.setOnTouchListener((v,e) -> event(e));
+		scrollListener=new RecyclerView.OnScrollListener() {
 			@Override public void onScrolled(RecyclerView v, int dx, int dy) {
 				paint();
-				if (held || (v.getScrollState() == RecyclerView.SCROLL_STATE_SETTLING && Math.abs(dy) > dp(16))) showDate();
+				if (!eligible || held || targeting) return;
+				if (dy!=0 && v.getScrollState()==RecyclerView.SCROLL_STATE_SETTLING && Math.abs(dy)>dp(16)) {
+					describe(lm.findFirstVisibleItemPosition()); scheduleHide();
+				} else if (dy!=0 && dateVisible) describe(lm.findFirstVisibleItemPosition());
 			}
-		});
-		grid.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> paint());
+			@Override public void onScrollStateChanged(RecyclerView v, int state) {
+				if (state==RecyclerView.SCROLL_STATE_IDLE && dateVisible && !held) scheduleHide();
+			}
+		};
+		layoutListener=(v,l,t,r,b,ol,ot,or,ob)->paint();
+		grid.addOnScrollListener(scrollListener); grid.addOnLayoutChangeListener(layoutListener);
 	}
 
-	void geometry(boolean full, int safeTop, int safeBottom) {
-		expanded = full; top = safeTop; bottom = safeBottom; paint();
+	private boolean event(MotionEvent e) {
+		switch (e.getActionMasked()) {
+			case MotionEvent.ACTION_DOWN:
+				if (!eligible) return false;
+				float start=position(); cancelRejoin();
+				grid.stopScroll(); held=true; moved=false; targeting=true; finger=initial=start;
+				active=e.getPointerId(0); down=e.getRawY(); touch.removeCallbacks(timeout);
+				touch.getParent().requestDisallowInterceptTouchEvent(true);
+				describe(rowAt(finger)); return true;
+			case MotionEvent.ACTION_MOVE: {
+				int i=e.findPointerIndex(active);
+				if (!held || i<0 || travel<=0) return held;
+				float delta=e.getRawY(i)-down;
+				if (!moved && Math.abs(delta)>slop) { moved=true; setGrip(true); }
+				if (moved) seek(initial+delta/travel);
+				return true;
+			}
+			case MotionEvent.ACTION_POINTER_UP:
+				if (held && e.getPointerId(e.getActionIndex())==active) release(false);
+				return true;
+			case MotionEvent.ACTION_CANCEL: reset(); return true;
+			case MotionEvent.ACTION_UP: release(true); return true;
+			default: return held;
+		}
 	}
-	private int dp(int n) { return AttachmentGalleryAlbums.dp(parent.getContext(), n); }
-	private int stride() { return lm.getChildCount() > 0 ? Math.max(1, lm.getDecoratedMeasuredHeight(lm.getChildAt(0))) : 1; }
-	private int extent() {
-		int rows = (lm.getItemCount() + lm.getSpanCount() - 1) / lm.getSpanCount();
-		return Math.max(0, rows * stride() - grid.getHeight() + grid.getPaddingTop() + grid.getPaddingBottom());
+	private void release(boolean up) {
+		if (!held) return;
+		boolean click=up && !moved;
+		held=false; active=-1; moved=false;
+		touch.getParent().requestDisallowInterceptTouchEvent(false);
+		setGrip(false);
+		if (click) touch.performClick();
+		rejoinGrid(); scheduleHide();
 	}
-	private float fraction() {
-		int first = lm.findFirstVisibleItemPosition(), max = extent();
-		View cell = first >= 0 ? lm.findViewByPosition(first) : null;
-		if (max <= 0 || cell == null) return 0;
-		float px = (first / lm.getSpanCount()) * (float) stride() - lm.getDecoratedTop(cell) + grid.getPaddingTop();
-		return Math.max(0f, Math.min(1f, px / max));
+	private void rejoinGrid() {
+		cancelRejoin();
+		// Last MOVE can precede layout. Don't snap back to yesterday's visible row on UP.
+		settling=OneShotPreDrawListener.add(grid,() -> {
+			settling=null; if (!held) { targeting=false; paint(); }
+		});
+		grid.invalidate();
 	}
-	private void seek(float fraction) {
-		if (!expanded || lm.getItemCount() == 0) return;
-		int px = Math.round(Math.max(0f, Math.min(1f, fraction)) * extent()), cell = stride();
-		int p = Math.min(lm.getItemCount() - 1, (px / cell) * lm.getSpanCount());
-		lm.scrollToPositionWithOffset(p, -(px % cell)); grid.post(this::showDate);
+	private void cancelRejoin() { if (settling!=null) { settling.removeListener(); settling=null; } }
+	private void scheduleHide() {
+		touch.removeCallbacks(timeout);
+		if (!held && dateVisible) touch.postDelayed(timeout,DATE_HOLD);
+	}
+
+	private int dp(int n) { return AttachmentGalleryAlbums.dp(parent.getContext(),n); }
+	private int count() { return grid.getAdapter()==null ? 0 : grid.getAdapter().getItemCount(); }
+	private int stride() {
+		View v=lm.getChildAt(0);
+		return v!=null ? Math.max(1,lm.getDecoratedMeasuredHeight(v)) : 1;
+	}
+	private long extent() {
+		long rows=((long)count()+lm.getSpanCount()-1)/lm.getSpanCount();
+		return Math.max(0L,rows*stride()-grid.getHeight()+grid.getPaddingTop()+grid.getPaddingBottom());
+	}
+	private static float clamp(float n) { return Float.isNaN(n) ? 0f : Math.max(0f,Math.min(1f,n)); }
+	private float actual() {
+		int first=lm.findFirstVisibleItemPosition();
+		View cell=first<0 ? null : lm.findViewByPosition(first);
+		long max=extent();
+		if (max<=0 || cell==null) return 0f;
+		long px=(long)(first/lm.getSpanCount())*stride()-lm.getDecoratedTop(cell)+grid.getPaddingTop();
+		return clamp((float)((double)px/max));
+	}
+	private float position() { return held || targeting ? finger : actual(); }
+	private long offset(float p) { return Math.round((double)clamp(p)*extent()); }
+	private int row(long px) {
+		return (int)Math.min(count()-1L,px/stride()*lm.getSpanCount());
+	}
+	private int rowAt(float p) { return row(offset(p)); }
+	private void seek(float p) {
+		if (!eligible || count()==0) return;
+		finger=clamp(p); targeting=true;
+		long px=offset(finger); int target=row(px);
+		place(finger); describe(target);
+		lm.scrollToPositionWithOffset(target,-(int)(px%stride()));
+	}
+	private void place(float p) {
+		float y=top+clamp(p)*travel;
+		touch.setTranslationY(y); date.setTranslationY(y+(edge-date.getMeasuredHeight())/2f);
+	}
+	void geometry(boolean full,int safeTop,int safeBottom) {
+		expanded=full; top=safeTop; bottom=safeBottom; paint();
 	}
 	void paint() {
-		travel = parent.getHeight() - top - bottom - dp(48);
-		boolean show = expanded && travel > 0 && (grid.canScrollVertically(1) || grid.canScrollVertically(-1));
-		touch.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
-		if (!show) { hideDate.run(); return; }
-		float y = top + fraction() * travel;
-		touch.setTranslationY(y);
-		date.setTranslationY(y + (dp(48) - date.getHeight()) / 2f);
+		if (disposed) return;
+		travel=parent.getHeight()-top-bottom-edge;
+		boolean show=expanded && grid.getVisibility()==View.VISIBLE && count()>MIN_EXCLUSIVE && travel>0
+				&& (grid.canScrollVertically(1) || grid.canScrollVertically(-1));
+		if (eligible!=show) {
+			eligible=show;
+			if (!show) reset();
+			touch.setFocusable(show);
+			touch.setImportantForAccessibility(show ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+			fade(touch,show,100,false);
+		}
+		if (eligible) place(position());
 	}
-	private void showDate() {
-		if (touch.getVisibility() != View.VISIBLE) return;
-		int p = lm.findFirstVisibleItemPosition();
-		long sec = p >= 0 && p < lm.getItemCount() ? secondsAt.applyAsLong(p) : 0;
-		if (sec <= 0 || sec > Long.MAX_VALUE / 1000L) { hideDate.run(); return; }
-		String month = formatter.format(new Date(sec * 1000L));
-		date.setText(month); date.setVisibility(View.VISIBLE);
-		androidx.core.view.ViewCompat.setStateDescription(touch, month);
-		date.removeCallbacks(hideDate); if (!held) date.postDelayed(hideDate, 700);
+	private void describe(int index) {
+		long sec=index<0 || index>=count() ? 0 : secondsAt.applyAsLong(index);
+		if (sec<=0 || sec>Long.MAX_VALUE/1000L) {
+			setDateVisible(false); lastPosition=-1; spoken=null; ViewCompat.setStateDescription(touch,null); return;
+		}
+		if (lastPosition>=0 && index!=lastPosition) direction=Integer.compare(index,lastPosition);
+		lastPosition=index;
+		String title=date.setDate(sec,direction,dateVisible);
+		if (!title.equals(spoken)) { spoken=title; ViewCompat.setStateDescription(touch,title); }
+		setDateVisible(true);
 	}
-	void dispose() { date.removeCallbacks(hideDate); }
+	private void setDateVisible(boolean visible) {
+		if (dateVisible==visible) return;
+		dateVisible=visible; fade(date,visible,120,true);
+	}
+	private static boolean motion() { return InterfaceMotion.isEnabled() && InterfaceMotion.duration(120)>0; }
+	private void fade(View v,boolean show,int ms,boolean scale) {
+		v.animate().cancel();
+		float a=show?1f:0f, s=show||!scale ? 1f:.7f;
+		if (show) v.setVisibility(View.VISIBLE);
+		if (!motion() || !v.isLaidOut()) {
+			v.setAlpha(a); v.setScaleX(s); v.setScaleY(s);
+			if (!show) v.setVisibility(View.INVISIBLE);
+		} else {
+			v.animate().alpha(a).scaleX(s).scaleY(s).setDuration(ms).setInterpolator(InterfaceMotion.STANDARD)
+					.withEndAction(() -> { if (!(v==touch?eligible:dateVisible)) v.setVisibility(View.INVISIBLE); }).start();
+		}
+	}
+	private void setGrip(boolean pressed) {
+		if (gripAnimation!=null) { gripAnimation.cancel(); gripAnimation=null; }
+		float dest=pressed?1f:0f;
+		if (grip==dest || !motion()) { drawGrip(dest); return; }
+		gripAnimation=ValueAnimator.ofFloat(grip,dest); gripAnimation.setDuration(120);
+		gripAnimation.setInterpolator(InterfaceMotion.STANDARD);
+		gripAnimation.addUpdateListener(a->drawGrip((float)a.getAnimatedValue())); gripAnimation.start();
+	}
+	private void drawGrip(float p) {
+		grip=p; mark.invalidate(); date.setTranslationX(-dp(30)*p);
+	}
+	void quiet() { touch.removeCallbacks(timeout); setDateVisible(false); }
+	void reset() {
+		if (held && touch.getParent()!=null) touch.getParent().requestDisallowInterceptTouchEvent(false);
+		cancelRejoin(); targeting=held=moved=false; active=-1; lastPosition=-1; spoken=null;
+		ViewCompat.setStateDescription(touch,null); quiet(); setGrip(false);
+	}
+	void dispose() {
+		disposed=true; reset();
+		grid.removeOnScrollListener(scrollListener); grid.removeOnLayoutChangeListener(layoutListener);
+		if (gripAnimation!=null) gripAnimation.cancel();
+		touch.animate().cancel(); date.animate().cancel(); date.clear();
+	}
+
+	private final class Knob extends View {
+		private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+		private final Path up=new Path(), downArrow=new Path();
+		private final int fill;
+		Knob(Context c,int fill) {
+			super(c); this.fill=fill;
+			float half=dp(9)/2f, high=dp(5);
+			up.moveTo(-half,high/2); up.lineTo(0,-high/2); up.lineTo(half,high/2); up.close();
+			downArrow.moveTo(-half,-high/2); downArrow.lineTo(0,high/2); downArrow.lineTo(half,-high/2); downArrow.close();
+		}
+		@Override protected void onDraw(Canvas c) {
+			float r=dp(23), y=getHeight()/2f, left=getWidth()-dp(30);
+			paint.setColor(fill); c.drawRoundRect(left,y-r,left+dp(48),y+r,r,r,paint);
+			paint.setColor(Color.WHITE);
+			int n=c.save(); c.translate(left+dp(16),y-dp(5)-grip*dp(2)); c.drawPath(up,paint); c.restoreToCount(n);
+			n=c.save(); c.translate(left+dp(16),y+dp(5)+grip*dp(2)); c.drawPath(downArrow,paint); c.restoreToCount(n);
+		}
+	}
 }

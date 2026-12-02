@@ -14,6 +14,7 @@ import com.mishiranu.dashchan.widget.AttachmentView;
 import com.mishiranu.dashchan.widget.PhotoView;
 import com.mishiranu.dashchan.widget.PredictiveTransition;
 import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 
 /** Live-media renderer shared by both flavors; never changes a player or its zoom matrix. */
 final class PredictivePhotoPresentation implements PredictiveTransition.Presentation, PhotoView.GalleryVideoReplacementOwner {
@@ -27,6 +28,12 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 	@Override public void run() { if (finishSession != null) finishSession.run(); else restore(); }
 	static class Target extends PhotoTransitionGeometry.Target {
 		Target(AttachmentView target, PhotoView photo) { super(target, photo); }
+		Target(View target, PhotoView photo, boolean crop, Predicate<View> bindingValid) {
+			this(target, photo, crop, bindingValid, false);
+		}
+		Target(View target, PhotoView photo, boolean crop, Predicate<View> bindingValid, boolean allowClipping) {
+			super(target, photo, crop, bindingValid, allowClipping);
+		}
 	}
 	private final ViewGroup root;
 	private final PhotoView photo;
@@ -233,7 +240,7 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 			}
 		}
 		if (image != null) {
-			photo.setGalleryFrame(this, frame, crop);
+			photo.setGalleryFrame(this, frame, crop, target != null ? target.clipFrame(frame, value) : null);
 			if (reveal != null) reveal.setFrame(image, frame, crop);
 		}
 		mediaOpacity = target != null && image != null ? 1f : opacity;

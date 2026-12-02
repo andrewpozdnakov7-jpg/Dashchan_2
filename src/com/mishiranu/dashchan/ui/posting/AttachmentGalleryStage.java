@@ -107,9 +107,13 @@ final class AttachmentGalleryStage {
 	}
 
 	static FileHolder editorInput(Context context, Intent intent, String hash) {
-		if (!intent.hasExtra(SESSION)) return DraftsStorage.getInstance().getAttachmentDraftFileHolder(hash);
-		File local = file(context, intent.getStringExtra(SESSION), hash);
+		File local = editorInputFile(context, intent, hash);
 		return local != null ? FileHolder.obtain(local) : null;
+	}
+
+	static File editorInputFile(Context context, Intent intent, String hash) {
+		return intent.hasExtra(SESSION) ? file(context, intent.getStringExtra(SESSION), hash)
+				: DraftsStorage.getInstance().getAttachmentDraftFile(hash);
 	}
 
 	static String editorOutput(Context context, Intent intent, FileHolder holder) throws IOException {

@@ -20,24 +20,19 @@ public class PhotoEditorIntegrationContractTest {
 
     @Test public void photoEditorDefaultAndDistributionBoundaryRemain() throws Exception {
         String preferences = source("src/com/mishiranu/dashchan/content/Preferences.java");
-        assertTrue(preferences.contains("DEFAULT_NEW_PHOTO_EDITOR = true"));
-        assertTrue(preferences.contains("getBoolean(KEY_NEW_PHOTO_EDITOR, DEFAULT_NEW_PHOTO_EDITOR)"));
-        assertTrue(preferences.contains("PhotoEditorBridge.isAvailable() && PREFERENCES.getBoolean("));
-        // Descriptor availability and the real search/navigation result are covered by
-        // ExperimentalPreferenceDescriptorsTest in both Android distribution variants.
+        assertTrue(preferences.contains("DEFAULT_IMAGE_EDITOR = true"));
+        assertTrue(preferences.contains("getBoolean(KEY_IMAGE_EDITOR, DEFAULT_IMAGE_EDITOR)"));
+        assertFalse(preferences.contains("experimental_new_photo_editor"));
     }
 
-    @Test public void legacyEditorAndPostingGuardRemain() throws Exception {
-        String legacy = source("src/com/mishiranu/dashchan/ui/posting/ImageEditorActivity.java");
-        assertTrue(legacy.contains("PhotoEditorBridge.createIntent("));
-        assertFalse(legacy.contains("ExperimentalImageEditorActivity"));
-        assertTrue(source("src/com/mishiranu/dashchan/ui/posting/PhotoEditorBridge.java")
+    @Test public void postingAndAttachmentGalleryUseTheOnlyRegisteredEditor() throws Exception {
+        String posting = source("src/com/mishiranu/dashchan/ui/posting/PostingAttachmentsController.java");
+        assertTrue(posting.contains("ExperimentalImageEditorActivity.createIntent("));
+        assertTrue(posting.contains("AttachmentResultGuard.matches("));
+        assertTrue(source("src/com/mishiranu/dashchan/ui/posting/AttachmentGalleryFragment.java")
                 .contains("ExperimentalImageEditorActivity.createIntent("));
-        assertTrue(legacy.contains("new Intent(context, ImageEditorActivity.class)"));
-        assertTrue(source("src/com/mishiranu/dashchan/ui/posting/PostingAttachmentsController.java")
-                .contains("AttachmentResultGuard.matches("));
         String manifest = source("AndroidManifest.xml");
-        assertTrue(manifest.contains(".ui.posting.ImageEditorActivity"));
+        assertFalse(manifest.contains(".ui.posting.ImageEditorActivity"));
         assertTrue(manifest.contains(".ui.posting.ExperimentalImageEditorActivity"));
         assertFalse(source("distribution/github/AndroidManifest.xml").contains(".ui.posting.ExperimentalImageEditorActivity"));
         assertFalse(source("distribution/fdroid/AndroidManifest.xml").contains("ExperimentalImageEditorActivity"));

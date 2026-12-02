@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-	<string name="attachment_gallery">Built-in attachment gallery</string>
+	<string name="attachment_gallery">Attachment gallery</string>
+	<string name="attachment_gallery_use">Use the built-in attachment gallery</string>
+	<string name="attachment_gallery_start">Open on launch</string>
+	<string name="attachment_gallery_attach_side">Attach button position</string>
+	<string name="attachment_gallery_last_album">Last album</string>
+	<string name="attachment_gallery_downloads">Downloads folder</string>
+	<string name="attachment_gallery_downloads_unavailable">The downloads folder is unavailable. Choose a folder to see its photos and videos.</string>
+	<string name="attachment_gallery_choose_downloads">Choose downloads folder</string>
 	<string name="attachment_gallery_summary">Show photos and videos in Slooop when you tap the paperclip, newest first.</string>
 	<string name="attachment_gallery_recent">Recent</string>
 	<string name="attachment_gallery_albums">Albums</string>
@@ -33,4 +40,15 @@
 	<string name="attachment_gallery_fast_scroll">Scroll by month</string>
 	<string name="attachment_gallery_already">Already attached</string>
 	<string name="attachment_gallery_already_named">Already attached: %1$s</string>
+	<string name="attachment_gallery_more">Gallery actions</string>
+	<string name="attachment_gallery_open_with">Open in…</string>
+	<string name="attachment_gallery_no_picker">No app can pick this file type</string>
+	<string name="attachment_gallery_bytes">%1$s\u00a0B</string>
+	<string name="attachment_gallery_kb">%1$s\u00a0KB</string>
+	<string name="attachment_gallery_mb">%1$s\u00a0MB</string>
+	<string name="attachment_gallery_gb">%1$s\u00a0GB</string>
+	<string name="attachment_gallery_tb">%1$s\u00a0TB</string>
+	<string name="attachment_gallery_view_selected">Preview</string>
+	<string name="attachment_gallery_review_page">%1$d of %2$d</string>
+	<string name="attachment_gallery_review_play">Play video</string>
 </resources>

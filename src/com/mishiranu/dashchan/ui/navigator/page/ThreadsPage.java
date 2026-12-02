@@ -596,6 +596,13 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		return false;
 	}
 
+	@Override
+	public void onPostItemMessage(PostItem postItem, UiManager.Message message) {
+		if (message == UiManager.Message.POST_INVALIDATE_ALL_VIEWS && postItem.isThreadItem()) {
+			getAdapter().notifyThreadChanged(postItem);
+		}
+	}
+
 	private static void showItemPopupMenu(FragmentManager fragmentManager, PostItem postItem) {
 		new InstanceDialog(fragmentManager, null, provider -> {
 			ThreadsPage threadsPage = extract(provider);
@@ -618,6 +625,15 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 				NavigationUtils.shareLink(provider.getContext(), subject, uri);
 			});
 			if (!postItem.getHideState().hidden) {
+				ChanConfiguration.Voting voting = threadsPage.getChan().configuration.safe()
+						.obtainVoting(postItem.getBoardName());
+				if (voting != null && voting.singleScore && postItem.isShowVotes()
+						&& (!postItem.hasSubmittedVote() || voting.allowVoteChange)) {
+					if (voting.allowLike) dialogMenu.add(R.string.vote_like, () -> threadsPage.getUiManager().dialog()
+							.performSendVotePost(fragmentManager, page.chanName, postItem, true));
+					if (voting.allowDislike) dialogMenu.add(R.string.vote_dislike, () -> threadsPage.getUiManager().dialog()
+							.performSendVotePost(fragmentManager, page.chanName, postItem, false));
+				}
 				dialogMenu.add(R.string.hide, () -> {
 					threadsPage.hideThread(postItem, false);
 				});

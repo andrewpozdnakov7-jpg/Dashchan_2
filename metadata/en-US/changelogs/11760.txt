@@ -1,0 +1,5 @@
+- Attachment gallery. The Preview button opens the selected photos and videos fullscreen. Swipe through them, deselect files, and attach the rest. The button still has some bugs, and we’ll fix them soon 😺
+- Gallery settings. Open the last album, all media, or the downloads folder. Place the Attach button on the left or right. Thumbnails now show file size and video duration.
+- Photo editor. Supports animated GIF, WebP, and PNG. When saving, you can keep the current frame as a still photo.
+- Post formatting. Improved rendering and added formatting buttons on Aoba, 1chan.ink, Anchorchan, and 014chan. Aoba now highlights quotes and transcriptions, renders collapsible blocks, and displays embedded videos as attachments.
+- 1chan.ink. Fixed news category selection and added manual entry. You can vote from the thread list, and the CAPTCHA opens with the numeric keyboard.

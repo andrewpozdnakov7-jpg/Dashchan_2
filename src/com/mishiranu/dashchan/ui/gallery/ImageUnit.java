@@ -22,6 +22,7 @@ import com.mishiranu.dashchan.graphics.DecoderDrawable;
 import com.mishiranu.dashchan.graphics.SimpleBitmapDrawable;
 import com.mishiranu.dashchan.media.AnimatedPngDecoder;
 import com.mishiranu.dashchan.media.ExifData;
+import com.mishiranu.dashchan.media.AnimatedPhoto;
 import com.mishiranu.dashchan.media.GifDecoder;
 import com.mishiranu.dashchan.media.JpegData;
 import com.mishiranu.dashchan.ui.InstanceDialog;
@@ -33,13 +34,27 @@ import java.io.IOException;
 import java.util.concurrent.Executor;
 
 public class ImageUnit {
+	private boolean resumed;
+
+	void setResumed(boolean resumed) {
+		this.resumed = resumed;
+		PagerInstance.ViewHolder holder = instance.currentHolder;
+		if (holder != null && holder.animatedWebp != null) {
+			if (resumed) holder.animatedWebp.start();
+			else holder.animatedWebp.stop();
+		}
+	}
+
 	private final PagerInstance instance;
 
 	private ReadFileTask readFileTask;
 	private ReadBitmapCallback readBitmapCallback;
 
-	public ImageUnit(PagerInstance instance) {
+	private final boolean attachmentPhotoPreview;
+
+	public ImageUnit(PagerInstance instance, boolean attachmentPhotoPreview) {
 		this.instance = instance;
+		this.attachmentPhotoPreview = attachmentPhotoPreview;
 	}
 
 	public void interrupt(boolean force) {
@@ -246,6 +261,7 @@ public class ImageUnit {
 		private DecoderDrawable decoderDrawable;
 		private AnimatedPngDecoder animatedPngDecoder;
 		private GifDecoder gifDecoder;
+		private AnimatedPhoto animatedWebp;
 		private int errorMessageId;
 
 		public DecodeBitmapTask(File file, FileHolder fileHolder) {
@@ -282,6 +298,14 @@ public class ImageUnit {
 			}
 			try {
 				int maxSize = photoView.getMaximumImageSizeAsync();
+				if (fileHolder.getImageType() == FileHolder.ImageType.IMAGE_WEBP) {
+					try {
+						animatedWebp = AnimatedPhoto.open(file, fileHolder, maxSize);
+					} catch (IOException ignored) {
+						// The existing still-image path can recover a decodable frame.
+					}
+					if (animatedWebp != null) return null;
+				}
 				bitmap = fileHolder.readImageBitmap(maxSize, true, true);
 				if (bitmap == null) {
 					errorMessageId = R.string.image_is_corrupted;
@@ -316,7 +340,8 @@ public class ImageUnit {
 			}
 			holder.decodeBitmapTask = null;
 			holder.progressBar.setVisible(false, false);
-			if (bitmap != null || decoderDrawable != null || animatedPngDecoder != null || gifDecoder != null) {
+			if (bitmap != null || decoderDrawable != null || animatedPngDecoder != null || gifDecoder != null
+					|| animatedWebp != null) {
 				int width;
 				int height;
 				if (animatedPngDecoder != null) {
@@ -331,6 +356,13 @@ public class ImageUnit {
 					width = drawable.getIntrinsicWidth();
 					height = drawable.getIntrinsicHeight();
 					setPhotoViewImage(holder, drawable, true);
+				} else if (animatedWebp != null) {
+					holder.animatedWebp = animatedWebp;
+					Drawable drawable = animatedWebp.drawable();
+					width = drawable.getIntrinsicWidth();
+					height = drawable.getIntrinsicHeight();
+					setPhotoViewImage(holder, drawable, true);
+					if (resumed) animatedWebp.start();
 				} else if (decoderDrawable != null) {
 					holder.decoderDrawable = decoderDrawable;
 					width = decoderDrawable.getIntrinsicWidth();
@@ -354,18 +386,21 @@ public class ImageUnit {
 		}
 
 		private void setPhotoViewImage(PagerInstance.ViewHolder holder, Drawable drawable, boolean hasAlpha) {
-			boolean still = holder.animatedPngDecoder == null && holder.gifDecoder == null;
-			boolean predictive = holder.photoView.getTag(com.mishiranu.dashchan.R.id.gallery_motion_owner)
-					instanceof PredictivePhotoPresentation;
-			boolean preserved = (still || predictive) && holder.photoView.replaceGalleryOpeningImage(holder.galleryItem,
+			boolean still = holder.animatedPngDecoder == null && holder.gifDecoder == null && holder.animatedWebp == null;
+			Object owner = holder.photoView.getTag(com.mishiranu.dashchan.R.id.gallery_motion_owner);
+			boolean waitingForFirstFrame = owner instanceof PhotoView.GalleryImageReplacementOwner opening
+					&& opening.isPreparingImage() && !holder.photoView.hasImage();
+			boolean preserved = (still || owner instanceof PredictivePhotoPresentation || waitingForFirstFrame)
+					&& holder.photoView.replaceGalleryOpeningImage(holder.galleryItem,
 					drawable, hasAlpha, false, holder.photoViewThumbnail);
 			if (!preserved) {
 				boolean hadImage = holder.photoView.hasImage();
-				GalleryMotionController.Preview preview = still ? GalleryMotionController.capturePreview(holder.photoView) : null;
+				// The attachment viewer owns the whole entrance, including the first decoded frame.
+				boolean reveal = still && !attachmentPhotoPreview;
+				GalleryMotionController.Preview preview = reveal ? GalleryMotionController.capturePreview(holder.photoView) : null;
 				try {
 					holder.photoView.setImage(drawable, hasAlpha, false, holder.photoViewThumbnail);
-					if (still) GalleryMotionController.revealPhoto(holder.photoView, preview, hadImage);
-					else if (preview != null) preview.discard();
+					if (reveal) GalleryMotionController.revealPhoto(holder.photoView, preview, hadImage);
 				} catch (RuntimeException | Error e) {
 					if (preview != null) preview.discard();
 					throw e;
@@ -386,6 +421,10 @@ public class ImageUnit {
 			if (animatedPngDecoder != null) {
 				animatedPngDecoder.recycle();
 				animatedPngDecoder = null;
+			}
+			if (animatedWebp != null) {
+				animatedWebp.close();
+				animatedWebp = null;
 			}
 			if (decoderDrawable != null) {
 				decoderDrawable.recycle();

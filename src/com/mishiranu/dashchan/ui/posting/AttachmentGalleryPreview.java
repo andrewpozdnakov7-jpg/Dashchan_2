@@ -61,7 +61,7 @@ final class AttachmentGalleryPreview {
 					options = PhotoAttachmentOptions.legacy(Preferences.isDefaultAttachmentUniqueHash(),
 							Preferences.isDefaultAttachmentRemoveMetadata(), Preferences.isDefaultAttachmentRemoveFileName(),
 							false, reencoding, holder.getImageWidth(), holder.getImageHeight(),
-							holder.getImageType() == FileHolder.ImageType.IMAGE_PNG);
+							ExperimentalImageEditorActivity.prefersPng(holder));
 				}
 				metadata = GraphicsUtils.canRemoveMetadata(holder);
 			} else if (!C.IMAGE_EXTENSIONS.contains(StringUtils.getFileExtension(name))) {

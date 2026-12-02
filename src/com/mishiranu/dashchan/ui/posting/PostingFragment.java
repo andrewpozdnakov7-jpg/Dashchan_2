@@ -27,8 +27,6 @@ import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.view.inputmethod.InputMethodManager;
-import android.widget.ArrayAdapter;
-import android.widget.AutoCompleteTextView;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -64,6 +62,7 @@ import com.mishiranu.dashchan.content.storage.DraftsStorage;
 import com.mishiranu.dashchan.ui.CaptchaForm;
 import com.mishiranu.dashchan.ui.ContentFragment;
 import com.mishiranu.dashchan.ui.FragmentHandler;
+import com.mishiranu.dashchan.ui.posting.dialog.NewsCategoryDialog;
 import com.mishiranu.dashchan.ui.posting.dialog.SendPostFailDetailsDialog;
 import com.mishiranu.dashchan.ui.posting.text.CommentEditWatcher;
 import com.mishiranu.dashchan.ui.posting.text.MarkupButtonProvider;
@@ -194,7 +193,8 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	private boolean deletionPasswordSupported;
 	private EditText subjectView;
 	private EditText newsLinkView, newsFullTextView;
-	private AutoCompleteTextView newsCategoryView;
+	private boolean formatNewsFullText;
+	private EditText newsCategoryView;
 	private CheckBox newsHiddenView;
 	private DropdownView iconView;
 	private ViewGroup personalDataBlock;
@@ -264,6 +264,13 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		newsLinkView = view.findViewById(R.id.posting_news_link);
 		newsFullTextView = view.findViewById(R.id.posting_news_full_text);
 		newsCategoryView = view.findViewById(R.id.posting_news_category);
+		newsCategoryView.setKeyListener(null);
+		newsCategoryView.setFocusable(true);
+		newsCategoryView.setCursorVisible(false);
+		newsCategoryView.setOnClickListener(v -> NewsCategoryDialog.show(getChildFragmentManager(),
+				postingConfiguration.newsCategories, newsCategoryView.getText().toString()));
+		getChildFragmentManager().setFragmentResultListener(NewsCategoryDialog.RESULT, getViewLifecycleOwner(),
+				(key, result) -> newsCategoryView.setText(result.getString(NewsCategoryDialog.CATEGORY)));
 		newsHiddenView = view.findViewById(R.id.posting_news_hidden);
 		iconView = view.findViewById(R.id.icon);
 		personalDataBlock = view.findViewById(R.id.personal_data_block);
@@ -297,10 +304,15 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		commentEditWatcher = new CommentEditWatcher(postingConfiguration, commentView, remainingCharacters,
 				() -> resizeComment(true), () -> draftController.storePostDraft(capturePostDraft()));
 		commentView.setOnFocusChangeListener((v, hasFocus) -> {
-			updateFocusButtons(hasFocus);
 			if (hasFocus) {
+				formatNewsFullText = false;
 				scheduleCommentCursorVisibility();
 			}
+			updateFocusButtons();
+		});
+		newsFullTextView.setOnFocusChangeListener((v, hasFocus) -> {
+			if (hasFocus) formatNewsFullText = true;
+			updateFocusButtons();
 		});
 		commentView.setMinLines(COMMENT_MIN_LINES);
 		commentView.setMaxLines(COMMENT_MAX_LINES);
@@ -465,7 +477,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			subjectView.setText(postDraft.subject);
 			newsLinkView.setText(postDraft.newsFields.link());
 			newsFullTextView.setText(postDraft.newsFields.fullText());
-			newsCategoryView.setText(postDraft.newsFields.category(), false);
+			newsCategoryView.setText(postDraft.newsFields.category());
 			newsHiddenView.setChecked(postDraft.newsFields.hidden());
 			sageCheckBox.setChecked(postDraft.optionSage);
 			spoilerCheckBox.setChecked(postDraft.optionSpoiler);
@@ -671,6 +683,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		subjectView = null;
 		newsLinkView = null;
 		newsFullTextView = null;
+		formatNewsFullText = false;
 		newsCategoryView = null;
 		newsHiddenView = null;
 		iconView = null;
@@ -895,7 +908,14 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 						lastUserIconIndex = i;
 					}
 				}
-				iconView.setItems(items);
+				if (posting.userIconUris.isEmpty()) {
+					iconView.setItems(items);
+				} else {
+					ArrayList<Uri> icons = new ArrayList<>(items.size());
+					icons.add(posting.userIconUris.get("anonymous"));
+					for (Pair<String, String> iconItem : userIconItems) icons.add(posting.userIconUris.get(iconItem.first));
+					iconView.setItems(items, Chan.get(getChanName()), icons);
+				}
 				iconView.setVisibility(View.VISIBLE);
 				iconView.setSelection(lastUserIconIndex + 1);
 			} else {
@@ -910,11 +930,6 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			}
 			deletionPasswordSupported = needPassword;
 			applyPostingFieldVisibility();
-			if (posting.allowNewsFields) {
-				newsCategoryView.setThreshold(1);
-				newsCategoryView.setAdapter(new ArrayAdapter<>(requireContext(),
-						android.R.layout.simple_dropdown_item_1line, posting.newsCategories));
-			}
 			sageCheckBox.setVisibility(posting.optionSage ? View.VISIBLE : View.GONE);
 			spoilerCheckBox.setVisibility(posting.optionSpoiler ? View.VISIBLE : View.GONE);
 			originalPosterCheckBox.setVisibility(posting.optionOriginalPoster ? View.VISIBLE : View.GONE);
@@ -979,6 +994,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				|| oldPosting.optionOriginalPoster != newPosting.optionOriginalPoster
 				|| oldPosting.allowNewsFields != newPosting.allowNewsFields
 				|| !oldPosting.newsCategories.equals(newPosting.newsCategories)
+				|| !oldPosting.userIconUris.equals(newPosting.userIconUris)
 				|| !CommonUtils.equals(oldPosting.userIconDefaultLabel, newPosting.userIconDefaultLabel)
 				|| oldPosting.maxCommentLength != newPosting.maxCommentLength
 				|| !CommonUtils.equals(oldPosting.maxCommentLengthEncoding, newPosting.maxCommentLengthEncoding)
@@ -1048,34 +1064,38 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		return true;
 	}
 
-	private void updateFocusButtons(boolean commentFocused) {
+	private void updateFocusButtons() {
+		if (textFormatView == null || commentView == null || newsFullTextView == null) return;
+		boolean textFocused = commentView.hasFocus() || newsFullTextView.hasFocus();
 		for (int i = 0; i < textFormatView.getChildCount(); i++) {
-			textFormatView.getChildAt(i).setClickable(commentFocused);
+			textFormatView.getChildAt(i).setClickable(textFocused);
 		}
 	}
 
 	private final View.OnClickListener formatButtonClickListener = new View.OnClickListener() {
 		@Override
 		public void onClick(View v) {
+			if (commentView == null) return;
 			int what = (int) v.getTag();
+			EditText input = formatNewsFullText && newsFullTextView.isShown() ? newsFullTextView : commentView;
 			switch (what) {
 				case ChanMarkup.TAG_QUOTE: {
-					if (commentEditor.getTag(ChanMarkup.TAG_QUOTE, false) != null) {
-						commentEditor.formatSelectedText(commentView, what);
+					if (commentEditor != null && commentEditor.getTag(ChanMarkup.TAG_QUOTE, false) != null) {
+						commentEditor.formatSelectedText(input, what);
 					} else {
-						formatQuote();
+						formatQuote(input);
 					}
 					break;
 				}
 				default: {
-					commentEditor.formatSelectedText(commentView, what);
+					if (commentEditor != null) commentEditor.formatSelectedText(input, what);
 					break;
 				}
 			}
 			InputMethodManager inputMethodManager = (InputMethodManager) requireContext()
 					.getSystemService(Context.INPUT_METHOD_SERVICE);
 			if (inputMethodManager != null) {
-				inputMethodManager.showSoftInput(commentView, 0);
+				inputMethodManager.showSoftInput(input, 0);
 			}
 		}
 	};
@@ -1463,18 +1483,20 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		};
 	}
 
-	private void formatQuote() {
-		Editable editable = commentView.getText();
+	private void formatQuote(EditText input) {
+		Editable editable = input.getText();
 		String text = editable.toString();
-		int selectionStart = commentView.getSelectionStart();
-		int selectionEnd = commentView.getSelectionEnd();
+		int first = input.getSelectionStart();
+		int last = input.getSelectionEnd();
+		int selectionStart = first < 0 || last < 0 ? text.length() : Math.min(text.length(), Math.min(first, last));
+		int selectionEnd = first < 0 || last < 0 ? text.length() : Math.min(text.length(), Math.max(first, last));
 		String selectedText = text.substring(selectionStart, selectionEnd);
 		String oneSymbolBefore = text.substring(Math.max(selectionStart - 1, 0), selectionStart);
 		if (selectedText.startsWith(">")) {
 			String unQuotedText = removeQuoteMarkers(selectedText);
 			int diff = selectedText.length() - unQuotedText.length();
 			editable.replace(selectionStart, selectionEnd, unQuotedText);
-			commentView.setSelection(selectionStart, selectionEnd - diff);
+			input.setSelection(selectionStart, selectionEnd - diff);
 		} else {
 			String firstSymbol = oneSymbolBefore.length() == 0 || oneSymbolBefore.equals("\n") ? "" : "\n";
 			String quotedText = firstSymbol + "> " + addQuoteMarkers(selectedText);
@@ -1485,7 +1507,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			if (newEnd - newStart <= 2) {
 				newStart = newEnd;
 			}
-			commentView.setSelection(newStart, newEnd);
+			input.setSelection(newStart, newEnd);
 		}
 	}
 

@@ -7,6 +7,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.RippleDrawable;
@@ -99,6 +100,8 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
     private ToolScroll toolScroll;
     private EditorDocument document = new EditorDocument();
     private Bitmap source;
+    private com.mishiranu.dashchan.media.AnimatedPhoto animation;
+    private boolean animatedInput;
     private EditorCanvasView canvas;
     private File sessionDirectory;
     private String sourceHash, sourceName, checkpoint;
@@ -156,6 +159,13 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
     public static Intent createIntent(Context context, String sourceHash, String sourceName, int attachmentIndex) {
         return new Intent(context, ExperimentalImageEditorActivity.class).putExtra(EXTRA_SOURCE_HASH, sourceHash)
                 .putExtra(EXTRA_SOURCE_NAME, sourceName).putExtra(EXTRA_ATTACHMENT_INDEX, attachmentIndex);
+    }
+
+    static boolean prefersPng(FileHolder holder) {
+        return switch (holder.getImageType()) {
+            case IMAGE_PNG, IMAGE_GIF, IMAGE_WEBP -> true;
+            default -> false;
+        };
     }
 
     @Override protected void attachBaseContext(Context context) {
@@ -417,12 +427,20 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
     private void load() {
         worker.execute(() -> {
             Bitmap loaded = null;
+            com.mishiranu.dashchan.media.AnimatedPhoto animation = null;
             try {
                 PhotoEditorSessionFiles.prune(sessionDirectory.getParentFile(), System.currentTimeMillis());
-                FileHolder holder = AttachmentGalleryStage.editorInput(this, getIntent(), sourceHash);
-                if (holder == null) throw new IOException("Missing attachment");
-                originalWidth = holder.getImageWidth(); originalHeight = holder.getImageHeight();
-                exportPng = holder.getImageType() == FileHolder.ImageType.IMAGE_PNG;
+                File input = AttachmentGalleryStage.editorInputFile(this, getIntent(), sourceHash);
+                if (input == null) throw new IOException("Missing attachment");
+                FileHolder holder = FileHolder.obtain(input);
+                File frozen = frameFile().getBaseFile();
+                boolean frozenFrame = frozen.isFile();
+                if (!frozenFrame) animation = com.mishiranu.dashchan.media.AnimatedPhoto.open(input, holder, 0);
+                FileHolder pixels = frozenFrame ? FileHolder.obtain(frozen) : holder;
+                boolean animated = frozenFrame || animation != null;
+                originalWidth = animation != null ? animation.drawable().getIntrinsicWidth() : pixels.getImageWidth();
+                originalHeight = animation != null ? animation.drawable().getIntrinsicHeight() : pixels.getImageHeight();
+                exportPng = prefersPng(holder);
                 if(initialOptions==null) initialOptions=PhotoAttachmentOptions.legacy(false,false,false,false,null,originalWidth,originalHeight,exportPng);
                 fileOptions=initialOptions;
                 exportPng=fileOptions.png; exportQuality=fileOptions.quality;
@@ -444,7 +462,7 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
                 PhotoAttachmentOptions savedOptions=PhotoAttachmentOptions.parse(savedFileOptions);
                 if(savedOptions!=null) fileOptions=savedOptions;
                 if(savedFileSheet!=null) fileSheetState=savedFileSheet;
-                loaded = holder.readImageBitmap(1536, false, false);
+                loaded = pixels.readImageBitmap(1536, false, false);
                 if (loaded == null) throw new IOException("Unsupported photo");
                 File[] files = sessionDirectory.listFiles((dir, name) -> name.startsWith("asset-") && name.endsWith(".png"));
                 if (files != null) for (File file : files) {
@@ -457,26 +475,27 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
                     if (item.kind == EditorDocument.Kind.IMAGE && !assets.containsKey(item.asset)) restoredWithLoss = true;
                 }
                 Bitmap ready = loaded;
+                var readyAnimation = animation;
                 handler.post(() -> {
-                    if (destroyed) { ready.recycle(); return; }
-                    source = ready;
-                    canvas = new EditorCanvasView(this, source, document, assets, worker, new EditorCanvasView.Listener() {
-                        @Override public void onChange() {
-                            encodedKey = null; updateHistory();
-                            if (!document.isInTransaction() && toolBinding != null) toolBinding.run();
-                        }
-                        @Override public void onRenderFailure() { failure(R.string.pe_preview_failed); }
-                        @Override public void onLimit() { android.widget.Toast.makeText(ExperimentalImageEditorActivity.this, R.string.pe_limit, android.widget.Toast.LENGTH_SHORT).show(); }
-                    });
-                    content.removeAllViews(); content.addView(canvas, new FrameLayout.LayoutParams(-1, -1));
-                    save.setEnabled(true); buildPanel(); changed();
-                    if (attachmentMotion != null)
-                        attachmentMotion.showPhoto(canvas, () -> source, canvas::attachmentPhotoFrame);
+                    if (destroyed) {
+                        ready.recycle();
+                        if (readyAnimation != null) readyAnimation.close();
+                        return;
+                    }
+                    animatedInput = animated;
+                    this.animation = readyAnimation;
+                    installCanvas(ready);
+                    if (readyAnimation != null) {
+                        canvas.setAnimatedPreview(readyAnimation.drawable());
+                        if (getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
+                            readyAnimation.start();
+                    }
                     if (restoredWithLoss) failure(R.string.pe_restore_failed);
                     else if(fileSheetState!=null) showExport();
                 });
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 if (loaded != null) loaded.recycle();
+                if (animation != null) animation.close();
                 handler.post(() -> {
                     if (!destroyed) {
                         if (attachmentMotion != null) attachmentMotion.reset();
@@ -488,9 +507,100 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
         });
     }
 
+    private void installCanvas(Bitmap bitmap) {
+        if (canvas != null) canvas.release();
+        Bitmap previous = source;
+        source = bitmap;
+        canvas = new EditorCanvasView(this, source, document, assets, worker, new EditorCanvasView.Listener() {
+            @Override public void onChange() {
+                encodedKey = null; updateHistory();
+                if (!document.isInTransaction() && toolBinding != null) toolBinding.run();
+            }
+            @Override public void onRenderFailure() { failure(R.string.pe_preview_failed); }
+            @Override public void onLimit() {
+                android.widget.Toast.makeText(ExperimentalImageEditorActivity.this, R.string.pe_limit,
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+        });
+        content.removeAllViews();
+        content.addView(canvas, new FrameLayout.LayoutParams(-1, -1));
+        save.setEnabled(!busy);
+        buildPanel();
+        changed();
+        if (attachmentMotion != null) attachmentMotion.showPhoto(canvas, () -> source, canvas::attachmentPhotoFrame);
+        if (previous != null) worker.execute(previous::recycle);
+    }
+
+    private AtomicFile frameFile() {
+        return new AtomicFile(new File(sessionDirectory, "animation-frame.png"));
+    }
+
+    private void freezeAnimation(Runnable next) {
+        if (animation == null) {
+            next.run();
+            return;
+        }
+        final Bitmap frame;
+        try {
+            frame = animation.captureFrame();
+            if (frame == null) throw new IOException("Missing animation frame");
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            animation.start();
+            failure(R.string.pe_preview_failed);
+            return;
+        }
+        canvas.setAnimatedPreview(new BitmapDrawable(getResources(), frame));
+        setBusy(true, R.string.processing_data__ellipsis);
+        worker.execute(() -> {
+            AtomicFile frozen = frameFile();
+            Bitmap preview = null;
+            FileOutputStream stream = null;
+            try {
+                float scale = Math.min(1f, 1536f / Math.max(frame.getWidth(), frame.getHeight()));
+                preview = Bitmap.createScaledBitmap(frame, Math.max(1, Math.round(frame.getWidth() * scale)),
+                        Math.max(1, Math.round(frame.getHeight() * scale)), true);
+                stream = frozen.startWrite();
+                if (!frame.compress(Bitmap.CompressFormat.PNG, 100, stream)) throw new IOException("Frame encode failed");
+                frozen.finishWrite(stream);
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
+                if (stream != null) frozen.failWrite(stream);
+                if (preview != null && preview != frame) preview.recycle();
+                preview = null;
+            }
+            Bitmap ready = preview;
+            handler.post(() -> {
+                if (destroyed) {
+                    if (ready != null && ready != frame) ready.recycle();
+                    frame.recycle();
+                    return;
+                }
+                if (ready == null) {
+                    canvas.setAnimatedPreview(animation.drawable());
+                    frame.recycle();
+                    animation.start();
+                    setBusy(false, 0);
+                    failure(R.string.pe_preview_failed);
+                    return;
+                }
+                animation.close();
+                animation = null;
+                originalWidth = frame.getWidth();
+                originalHeight = frame.getHeight();
+                installCanvas(ready);
+                if (ready != frame) frame.recycle();
+                setBusy(false, 0);
+                next.run();
+            });
+        });
+    }
+
     private void openSection(Section target) {
         backRevision++;
         if (canvas == null || busy || target == section) return;
+        if (animation != null) {
+            freezeAnimation(() -> openSection(target));
+            return;
+        }
         canvas.finishGesture(true);
         final String nextCheckpoint;
         try { nextCheckpoint = document.toJson().toString(); }
@@ -1218,6 +1328,15 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
 
     private void saveDirect() {
         if (canvas == null || busy) return;
+        if (animatedInput) {
+            dialogBuilder().setMessage(R.string.pe_save_animation_as_photo)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.pe_save, (dialog, which) -> freezeAnimation(() -> {
+                        prepareSave();
+                        encode(true, null);
+                    })).show();
+            return;
+        }
         prepareSave();
         if(!fileOptions.needsExport(sourceHash,document.hasChanges())) {
             final PhotoAttachmentOptions options=fileOptions;
@@ -1277,6 +1396,7 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
             failure(R.string.image_editor_save_failed);
             return;
         }
+        final File frozen = animatedInput ? frameFile().getBaseFile() : null;
         setBusy(true, R.string.image_editor_saving);
         worker.execute(() -> {
             EditorDocument.State state = request.state;
@@ -1286,7 +1406,8 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
             Bitmap result = null;
             try {
                 if (!request.cacheKey.equals(encodedKey) || !output.isFile()) {
-                    FileHolder holder = AttachmentGalleryStage.editorInput(this, getIntent(), request.source.hash);
+                    FileHolder holder = frozen != null && frozen.isFile() ? FileHolder.obtain(frozen)
+                            : frozen == null ? AttachmentGalleryStage.editorInput(this, getIntent(), request.source.hash) : null;
                     if (holder == null) throw new IOException("Source removed");
                     int w = holder.getImageWidth();
                     int h = holder.getImageHeight();
@@ -1507,7 +1628,13 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
         }
     }
 
+    @Override protected void onStart() {
+        super.onStart();
+        if (animation != null && !busy) animation.start();
+    }
+
     @Override protected void onStop() {
+        if (animation != null) animation.stop();
         if (attachmentMotion != null && !isFinishing()) attachmentMotion.reset();
         settleEditor();
         // System-owned Back can finish without going through cancel(). Do not
@@ -1527,6 +1654,10 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
         if(fileSheet!=null){fileSheet.detach();fileSheet=null;}
         panelMotion.release();
         if (canvas != null) canvas.release();
+        if (animation != null) {
+            animation.close();
+            animation = null;
+        }
         // Cleanup is ordered after every render/export job; bitmaps cannot be recycled under a running worker.
         worker.execute(() -> {
             if (source != null && !source.isRecycled()) source.recycle();

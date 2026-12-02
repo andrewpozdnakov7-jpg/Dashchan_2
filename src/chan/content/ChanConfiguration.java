@@ -186,6 +186,7 @@ public class ChanConfiguration implements Chan.Linked {
 		@Public public boolean attachmentSpoiler = false;
 
 		@Public public final List<Pair<String, String>> userIcons = new ArrayList<>();
+		public final LinkedHashMap<String, Uri> userIconUris = new LinkedHashMap<>();
 		@Public public boolean hasCountryFlags = false;
 
 		@Public
@@ -467,7 +468,11 @@ public class ChanConfiguration implements Chan.Linked {
 
 	public final String formatBoardTitle(String boardName, String title) {
 		return getOption(OPTION_BOARD_TITLE_ONLY) && !StringUtils.isEmpty(title) ? title
-				: StringUtils.formatBoardTitle(get().name, boardName, title);
+				: StringUtils.formatBoardTitle(get().name, obtainBoardDisplayName(boardName), title);
+	}
+
+	protected String obtainBoardDisplayName(String boardName) {
+		return boardName;
 	}
 
 	public final String formatBoardTitle(String boardName) {

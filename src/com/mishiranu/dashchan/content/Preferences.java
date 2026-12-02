@@ -18,7 +18,6 @@ import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.media.PlaybackSpeed;
 import com.mishiranu.dashchan.media.PlayerButtonsLayout;
 import com.mishiranu.dashchan.content.translation.TranslationEngine;
-import com.mishiranu.dashchan.ui.posting.PhotoEditorBridge;
 import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.widget.ClickableToast;
 import java.io.File;
@@ -1096,7 +1095,7 @@ public class Preferences {
 				DEFAULT_DOWNLOAD_CONFLICT_MODE, DownloadConflictMode.VALUE_PROVIDER);
 	}
 
-	private static final String KEY_DOWNLOAD_URI_TREE = "download_uri_tree";
+	public static final String KEY_DOWNLOAD_URI_TREE = "download_uri_tree";
 	private static final String KEY_DOWNLOAD_DIRECTORY_SETUP_PROMPTED = "download_directory_setup_prompted";
 
 	public static Uri getDownloadUriTree(Context context) {
@@ -2347,6 +2346,58 @@ public class Preferences {
 		return PREFERENCES.getBoolean(KEY_ATTACHMENT_GALLERY, DEFAULT_ATTACHMENT_GALLERY);
 	}
 
+	public enum AttachmentGalleryStart {
+		ALL_MEDIA("all", R.string.attachment_gallery_all_media),
+		DOWNLOADS("downloads", R.string.attachment_gallery_downloads),
+		LAST_ALBUM("last", R.string.attachment_gallery_last_album);
+
+		public final String value;
+		public final int titleResId;
+
+		AttachmentGalleryStart(String value, int titleResId) {
+			this.value = value;
+			this.titleResId = titleResId;
+		}
+	}
+
+	public static final String KEY_ATTACHMENT_GALLERY_START = "attachment_gallery_start";
+	public static final AttachmentGalleryStart DEFAULT_ATTACHMENT_GALLERY_START = AttachmentGalleryStart.LAST_ALBUM;
+	private static final String KEY_ATTACHMENT_GALLERY_LAST_ALBUM = "attachment_gallery_last_album";
+
+	public static AttachmentGalleryStart getAttachmentGalleryStart() {
+		return getEnumValue(KEY_ATTACHMENT_GALLERY_START, AttachmentGalleryStart.values(),
+				DEFAULT_ATTACHMENT_GALLERY_START, start -> start.value);
+	}
+
+	public static String getAttachmentGalleryLastAlbum() {
+		return PREFERENCES.getString(KEY_ATTACHMENT_GALLERY_LAST_ALBUM, null);
+	}
+
+	public static void setAttachmentGalleryLastAlbum(String album) {
+		PREFERENCES.edit().put(KEY_ATTACHMENT_GALLERY_LAST_ALBUM, album).close();
+	}
+
+	public enum AttachmentGalleryAttachSide {
+		LEFT("left", R.string.player_buttons_zone_left),
+		RIGHT("right", R.string.player_buttons_zone_right);
+
+		public final String value;
+		public final int titleResId;
+
+		AttachmentGalleryAttachSide(String value, int titleResId) {
+			this.value = value;
+			this.titleResId = titleResId;
+		}
+	}
+
+	public static final String KEY_ATTACHMENT_GALLERY_ATTACH_SIDE = "attachment_gallery_attach_side";
+	public static final AttachmentGalleryAttachSide DEFAULT_ATTACHMENT_GALLERY_ATTACH_SIDE = AttachmentGalleryAttachSide.LEFT;
+
+	public static AttachmentGalleryAttachSide getAttachmentGalleryAttachSide() {
+		return getEnumValue(KEY_ATTACHMENT_GALLERY_ATTACH_SIDE, AttachmentGalleryAttachSide.values(),
+				DEFAULT_ATTACHMENT_GALLERY_ATTACH_SIDE, side -> side.value);
+	}
+
 	public static final String KEY_COMPACT_DIALOGS = "experimental_compact_dialogs";
 	public static final boolean DEFAULT_COMPACT_DIALOGS = false;
 	public static boolean isCompactDialogsEnabled() {
@@ -2592,9 +2643,6 @@ public class Preferences {
 	public static final boolean DEFAULT_OUTBOX_JOURNAL = false;
 	public static final String KEY_DISCUSSION_CONTEXT = "experimental_discussion_context";
 	public static final boolean DEFAULT_DISCUSSION_CONTEXT = false;
-	public static final String KEY_NEW_PHOTO_EDITOR = "experimental_new_photo_editor";
-	// Availability remains gated by the distribution bridge; an explicit user choice takes precedence.
-	public static final boolean DEFAULT_NEW_PHOTO_EDITOR = true;
 	public static final String KEY_NEW_INTERFACE_MOTION = "experimental_new_interface_motion";
 	public static final boolean DEFAULT_NEW_INTERFACE_MOTION = true;
 	public static final String KEY_NEW_POSTING_FORM = "experimental_new_posting_form";
@@ -2614,7 +2662,6 @@ public class Preferences {
 		if (!preferences.getBoolean(KEY_STABLE_MEDIA_DEFAULTS_MIGRATED, false)) {
 			// One upgrade-wide opt-in, including old explicit false values. Later choices remain intact.
 			try (SharedPreferences.Editor editor = preferences.edit()) {
-				editor.put(KEY_NEW_PHOTO_EDITOR, true);
 				editor.put(KEY_UPDATE_VIDEO_THUMBNAILS, true);
 				editor.put(KEY_STABLE_MEDIA_DEFAULTS_MIGRATED, true);
 			}
@@ -2669,10 +2716,6 @@ public class Preferences {
 
 	public static boolean isImageEditorEnabled() {
 		return PREFERENCES.getBoolean(KEY_IMAGE_EDITOR, DEFAULT_IMAGE_EDITOR);
-	}
-
-	public static boolean isNewPhotoEditorEnabled() {
-		return PhotoEditorBridge.isAvailable() && PREFERENCES.getBoolean(KEY_NEW_PHOTO_EDITOR, DEFAULT_NEW_PHOTO_EDITOR);
 	}
 
 	public static boolean isNewInterfaceMotionEnabled() {

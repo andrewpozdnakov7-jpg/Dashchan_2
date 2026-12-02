@@ -9,18 +9,22 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.CancellationSignal;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsContract.Document;
 import android.provider.MediaStore;
 import androidx.core.content.ContextCompat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 
 final class AttachmentGalleryMedia {
 	private AttachmentGalleryMedia() {}
 
-	record Item(Uri uri, String name, String albumId, String album, long added, boolean video, long duration, int width, int height) {}
+	record Item(Uri uri, String name, String albumId, String album, long added, boolean video, long duration, int width, int height, long sizeBytes) {}
 
 	static boolean supports(Collection<String> mimeTypes, String group) {
 		if (mimeTypes.isEmpty()) return true;
@@ -72,27 +76,80 @@ final class AttachmentGalleryMedia {
 		return items;
 	}
 
+	static List<Item> readDownloads(Context context, Uri tree, Collection<String> mimeTypes,
+			CancellationSignal cancellation) {
+		ContentResolver resolver = context.getContentResolver();
+		ArrayDeque<String> directories = new ArrayDeque<>();
+		HashSet<String> visited = new HashSet<>();
+		List<Item> items = new ArrayList<>();
+		directories.add(DocumentsContract.getTreeDocumentId(tree));
+		String[] projection = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
+				Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_SIZE};
+		while (!directories.isEmpty()) {
+			cancellation.throwIfCanceled();
+			String directory = directories.removeFirst();
+			if (!visited.add(directory)) continue;
+			Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, directory);
+			try (Cursor cursor = resolver.query(children, projection, null, null, null, cancellation)) {
+				if (cursor == null) throw new IllegalStateException("Downloads folder query failed");
+				int sizeColumn = cursor.getColumnIndex(Document.COLUMN_SIZE);
+				while (cursor.moveToNext()) {
+					cancellation.throwIfCanceled();
+					String id = cursor.getString(0);
+					String mime = cursor.getString(2);
+					if (id == null || mime == null) continue;
+					if (Document.MIME_TYPE_DIR.equals(mime)) {
+						directories.addLast(id);
+					} else {
+						boolean video = mime.startsWith("video/");
+						if ((video || mime.startsWith("image/")) && allows(mimeTypes, mime, video)) {
+							Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+							items.add(new Item(uri, cursor.getString(1), null, null, cursor.getLong(3) / 1000,
+									video, 0, 0, 0, readSize(cursor, sizeColumn)));
+						}
+					}
+				}
+			}
+		}
+		items.sort(Comparator.comparingLong(Item::added).reversed().thenComparing(item -> item.uri().toString()));
+		return items;
+	}
+
+	static boolean isInDownloadsTree(Uri tree, Uri uri) {
+		if (tree == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())
+				|| !DocumentsContract.isTreeUri(uri)) return false;
+		// The provider enforces that the document belongs to the granted tree when it is opened.
+		return DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getDocumentId(uri)).equals(uri);
+	}
+
 	private static void read(ContentResolver resolver, Collection<String> mimeTypes, boolean video,
 			CancellationSignal cancellation, List<Item> items) {
 		Uri collection = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
 		String[] projection = video ? new String[] {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
 				MediaStore.MediaColumns.BUCKET_ID, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
-				MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, MediaStore.Video.VideoColumns.DURATION, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT}
+				MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, MediaStore.Video.VideoColumns.DURATION, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.SIZE}
 				: new String[] {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
 						MediaStore.MediaColumns.BUCKET_ID, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
-						MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT};
+						MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.SIZE};
 		try (Cursor cursor = resolver.query(collection, projection, null, null, null, cancellation)) {
-			while (cursor != null && cursor.moveToNext()) {
+			if (cursor == null) return;
+			int sizeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE);
+			while (cursor.moveToNext()) {
 				cancellation.throwIfCanceled();
 				String mimeType = cursor.getString(5);
 				if (allows(mimeTypes, mimeType, video)) {
 					items.add(new Item(ContentUris.withAppendedId(collection, cursor.getLong(0)), cursor.getString(1),
 							cursor.getString(2), cursor.getString(3), cursor.getLong(4), video, video ? cursor.getLong(6) : 0,
-							cursor.getInt(video ? 7 : 6), cursor.getInt(video ? 8 : 7)));
+							cursor.getInt(video ? 7 : 6), cursor.getInt(video ? 8 : 7),
+							readSize(cursor, sizeColumn)));
 				}
 			}
 		} catch (SecurityException ignored) {
 			// Media access can be revoked while switching back from system settings.
 		}
+	}
+
+	private static long readSize(Cursor cursor, int column) {
+		return column >= 0 && !cursor.isNull(column) ? cursor.getLong(column) : -1L;
 	}
 }

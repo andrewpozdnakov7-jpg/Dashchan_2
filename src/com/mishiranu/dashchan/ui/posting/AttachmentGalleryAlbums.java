@@ -24,9 +24,10 @@ import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/** One snapshot of the permitted, MIME-filtered library. Bucket IDs are separate from the synthetic video bucket. */
+/** One snapshot of the permitted, MIME-filtered albums. */
 final class AttachmentGalleryAlbums {
 	static final String VIDEOS = "$video";
+	static final String DOWNLOADS = "$downloads";
 	record Entry(String id, String label, int count, Uri cover) {}
 	private static final class Bucket {
 		final String id, name;
@@ -37,13 +38,13 @@ final class AttachmentGalleryAlbums {
 	}
 	private final LinkedHashMap<String, Entry> rows = new LinkedHashMap<>();
 
-	AttachmentGalleryAlbums(Context c, List<AttachmentGalleryMedia.Item> library) {
-		if (library.isEmpty()) return;
-		Bucket all = new Bucket(null, c.getString(R.string.attachment_gallery_all_media), library.get(0).uri());
-		all.count = library.size();
+	AttachmentGalleryAlbums(Context c, List<AttachmentGalleryMedia.Item> library,
+			List<AttachmentGalleryMedia.Item> downloads) {
+		rows.put(null, root(c, null, R.string.attachment_gallery_all_media, library));
+		rows.put(DOWNLOADS, root(c, DOWNLOADS, R.string.attachment_gallery_downloads, downloads));
 		Bucket video = null;
 		LinkedHashMap<String, Bucket> real = new LinkedHashMap<>();
-		for (var item : library) {
+		for (var item : library != null ? library : List.<AttachmentGalleryMedia.Item>of()) {
 			if (item.video()) {
 				if (video == null) video = new Bucket(VIDEOS, c.getString(R.string.attachment_gallery_all_videos), item.uri());
 				video.count++;
@@ -53,13 +54,16 @@ final class AttachmentGalleryAlbums {
 				real.computeIfAbsent(id, k -> new Bucket(k, item.album(), item.uri())).count++;
 			}
 		}
-		rows.put(null, all.entry());
 		if (video != null) rows.put(VIDEOS, video.entry());
 		for (Bucket b : real.values()) rows.put(b.id, b.entry());
 	}
 
+	private static Entry root(Context context, String id, int title, List<AttachmentGalleryMedia.Item> items) {
+		int count = items != null ? items.size() : -1;
+		return new Entry(id, context.getString(title), count, count > 0 ? items.get(0).uri() : null);
+	}
+
 	Entry get(String id) { return rows.get(id); }
-	boolean isEmpty() { return rows.isEmpty(); }
 	static List<AttachmentGalleryMedia.Item> filter(List<AttachmentGalleryMedia.Item> items, String id) {
 		if (id == null) return items;
 		List<AttachmentGalleryMedia.Item> result = new ArrayList<>();
@@ -93,17 +97,18 @@ final class AttachmentGalleryAlbums {
 				Row row = reuse != null && reuse.getTag() instanceof Row ? (Row) reuse.getTag() : new Row(c);
 				Entry e = entries.get(p);
 				row.title.setText(e.label());
-				row.total.setText(java.text.NumberFormat.getIntegerInstance().format(e.count()));
+				row.total.setText(e.count() >= 0 ? java.text.NumberFormat.getIntegerInstance().format(e.count()) : null);
 				boolean current = Objects.equals(selected, e.id());
 				row.box.setSelected(current);
 				row.box.setBackground(current ? shape(c, androidx.core.graphics.ColorUtils.setAlphaComponent(theme.accent, 36), 8) : null);
 				row.title.setTypeface(null, current ? Typeface.BOLD : Typeface.NORMAL);
 				row.cover.setImageDrawable(null);
-				load.accept(row.cover, e.cover());
+				if (e.cover() != null) load.accept(row.cover, e.cover());
+				else cancel.accept(row.cover);
 				return row.box;
 			}
 		});
-		PopupWindow pop = new PopupWindow(list, Math.min(anchor.getWidth(), dp(c, 320)), -2, true);
+		PopupWindow pop = new PopupWindow(list, Math.max(1, Math.min(anchor.getRootView().getWidth() - dp(c, 24), dp(c, 272))), -2, true);
 		pop.setBackgroundDrawable(shape(c, theme.card, 16));
 		pop.setElevation(dp(c, 6));
 		pop.setOutsideTouchable(true);

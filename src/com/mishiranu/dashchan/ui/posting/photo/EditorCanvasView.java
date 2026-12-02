@@ -13,6 +13,7 @@ import android.graphics.Picture;
 import android.graphics.Path;
 import com.mishiranu.dashchan.R;
 import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -28,6 +29,7 @@ import java.util.concurrent.CancellationException;
 public final class EditorCanvasView extends View {
     public interface Listener { void onChange(); void onRenderFailure(); void onLimit(); }
     private final Bitmap source;
+    private Drawable animatedPreview;
     private final Map<String, Bitmap> assets;
     private final ExecutorService worker;
     private final Listener listener;
@@ -110,6 +112,25 @@ public final class EditorCanvasView extends View {
 
     public void setDocument(EditorDocument document) {
         finishGesture(false); invalidatePreview(); this.document = document; selected = null; refresh();
+    }
+    public void setAnimatedPreview(Drawable preview) {
+        if (animatedPreview != null) {
+            unscheduleDrawable(animatedPreview);
+            animatedPreview.setCallback(null);
+        }
+        animatedPreview = preview;
+        if (preview != null) {
+            preview.setBounds(0, 0, source.getWidth(), source.getHeight());
+            preview.setCallback(this);
+        }
+        invalidate();
+    }
+    @Override protected boolean verifyDrawable(Drawable drawable) {
+        return drawable == animatedPreview || super.verifyDrawable(drawable);
+    }
+    @Override public void invalidateDrawable(Drawable drawable) {
+        if (drawable == animatedPreview) invalidate();
+        else super.invalidateDrawable(drawable);
     }
     public void setInputEnabled(boolean enabled) { this.enabled = enabled; if (!enabled) finishGesture(true); }
     public void setCropMode(boolean crop) { finishGesture(true); cropMode = crop; selected = null; setBackgroundColor(crop ? Color.BLACK : 0xff121316); resetViewport(); }
@@ -460,7 +481,8 @@ public final class EditorCanvasView extends View {
         int saved = canvas.save();
         canvas.translate(pose.x, pose.y); canvas.rotate(pose.frameAngle); canvas.clipRect(pose.clip);
         canvas.rotate(-pose.frameAngle); canvas.translate(-pose.x, -pose.y); canvas.concat(displayImage);
-        drawScene(canvas);
+        if (animatedPreview != null) animatedPreview.draw(canvas);
+        else drawScene(canvas);
         canvas.restoreToCount(saved);
         if (brushPreviewAlpha > 0 && !cropMode) drawBrushPreview(canvas);
         if (drawing != null && isMask(drawing.kind)) drawLiveMask(canvas);
@@ -964,6 +986,7 @@ public final class EditorCanvasView extends View {
 
     /** Source and asset lifetime is owned by the Activity's single worker, not by this View. */
     public void release() {
+        setAnimatedPreview(null);
         released = true; previewScheduler.change(false); handler.removeCallbacks(compareHold); handler.removeCallbacks(renderRequest);
         settlePresentation();
         if (processed != null) { processed.recycle(); processed = null; }

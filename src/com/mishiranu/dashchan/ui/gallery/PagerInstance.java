@@ -7,6 +7,7 @@ import com.mishiranu.dashchan.content.model.GalleryItem;
 import com.mishiranu.dashchan.graphics.DecoderDrawable;
 import com.mishiranu.dashchan.graphics.SimpleBitmapDrawable;
 import com.mishiranu.dashchan.media.AnimatedPngDecoder;
+import com.mishiranu.dashchan.media.AnimatedPhoto;
 import com.mishiranu.dashchan.media.GifDecoder;
 import com.mishiranu.dashchan.media.JpegData;
 import com.mishiranu.dashchan.widget.CircularProgressBar;
@@ -78,6 +79,7 @@ public class PagerInstance {
 		public DecoderDrawable decoderDrawable;
 		public AnimatedPngDecoder animatedPngDecoder;
 		public GifDecoder gifDecoder;
+		public AnimatedPhoto animatedWebp;
 		public JpegData jpegData;
 		public boolean photoViewThumbnail;
 		VideoPageFrame videoPageFrame;
@@ -103,6 +105,10 @@ public class PagerInstance {
 			if (gifDecoder != null) {
 				gifDecoder.close();
 				gifDecoder = null;
+			}
+			if (animatedWebp != null) {
+				animatedWebp.close();
+				animatedWebp = null;
 			}
 			jpegData = null;
 			photoViewThumbnail = false;

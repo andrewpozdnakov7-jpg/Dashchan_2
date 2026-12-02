@@ -14,6 +14,7 @@ import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.storage.AutohideStorage.HideMode;
 import com.mishiranu.dashchan.graphics.ColorScheme;
 import com.mishiranu.dashchan.text.HtmlParser;
+import com.mishiranu.dashchan.text.style.CutSpan;
 import com.mishiranu.dashchan.text.style.LinkSpan;
 import com.mishiranu.dashchan.text.style.LinkSuffixSpan;
 import com.mishiranu.dashchan.text.style.MediumSpan;
@@ -657,6 +658,7 @@ public class PostItem implements AttachmentItem.Master, ChanMarkup.MarkupExtra, 
 				}
 			}
 		}
+		comment = CutSpan.render(comment, null);
 		return count > 0 && comment.length() > count ? comment.subSequence(0, count) : comment;
 	}
 
