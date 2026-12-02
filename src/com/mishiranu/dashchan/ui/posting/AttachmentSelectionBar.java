@@ -7,7 +7,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.text.Layout;
+import android.graphics.text.LineBreaker;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -61,7 +61,7 @@ final class AttachmentSelectionBar extends ViewGroup {
 	static Button action(Context c, boolean primary, boolean media) {
 		AppearanceColors p = palette(c, media);
 		Button b = new Button(c);
-		b.setAllCaps(false); b.setSingleLine(false); b.setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE);
+		b.setAllCaps(false); b.setSingleLine(false); b.setBreakStrategy(LineBreaker.BREAK_STRATEGY_SIMPLE);
 		b.setGravity(Gravity.CENTER); b.setMinWidth(dp(c,48)); b.setMinimumWidth(dp(c,48));
 		b.setMinHeight(dp(c,48)); b.setMinimumHeight(dp(c,48));
 		b.setStateListAnimator(null); b.setElevation(0); b.setBackgroundTintList(null);
