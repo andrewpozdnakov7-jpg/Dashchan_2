@@ -19,6 +19,7 @@ import chan.http.HttpValidator;
 import chan.http.MultipartEntity;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.async.ReadCaptchaTask;
 import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -39,6 +40,7 @@ public class AobaChanPerformer extends ChanPerformer {
 	private static final String SESSION = "aoba_session";
 	private static final String LANGUAGE = "aoba_language";
 	private static final String CAPTCHA_LANGUAGE = "captchalang";
+	private static final Pattern MT_SITE_KEY = Pattern.compile("[\"']sitekey[\"']\\s*:\\s*[\"'](MTPublic-[A-Za-z0-9_-]+)[\"']");
 	private static final Pattern CAPTCHA_MODES = Pattern.compile("\\bku_captchaenabled\\s*=\\s*['\"]([a-z,]+)['\"]");
 	private static final String ESCAPED_DOUBLE_QUOTED = "\\\\\"(?:[^\"\\\\]|\\\\(?!\"))*+\\\\\"";
 	private static final String ESCAPED_SINGLE_QUOTED = "\\\\'(?:[^'\\\\]|\\\\(?!'))*+\\\\'";
@@ -263,7 +265,6 @@ public class AobaChanPerformer extends ChanPerformer {
 		Uri page = data.threadNumber != null ? locator.createThreadUri(data.boardName, data.threadNumber)
 				: locator.createBoardUri(data.boardName, 0);
 		String mode = AobaChanConfiguration.getCaptchaMode(data.captchaType);
-		if ("mt".equals(mode)) throw new InvalidResponseException();
 		data.holder.setMayResolveFirewallBlock(false);
 		HttpResponse response = new HttpRequest(page, data).addCookie(CAPTCHA_LANGUAGE, mode).perform();
 		String session = response.getCookieValue(SESSION_COOKIE);
@@ -274,6 +275,17 @@ public class AobaChanPerformer extends ChanPerformer {
 			throw invalidResponse(response, "captcha_form");
 		}
 		CaptchaData captcha = new CaptchaData();
+		if ("mt".equals(mode)) {
+			Matcher key = MT_SITE_KEY.matcher(html);
+			if (!key.find() || form.selectFirst(".mtcaptcha") == null) {
+				throw invalidResponse(response, "mtcaptcha_fields");
+			}
+			captcha.put(CaptchaData.API_KEY, key.group(1));
+			captcha.put(CaptchaData.REFERER, page.toString());
+			captcha.put(SESSION, session);
+			return new ReadCaptchaResult(CaptchaState.CAPTCHA, captcha)
+					.setValidity(ChanConfiguration.Captcha.Validity.SHORT_LIFETIME);
+		}
 		Element id = form.selectFirst("input[name=captchaid]");
 		Element image = form.selectFirst("img.captchaimage[src]");
 		if (id == null && image == null && form.selectFirst("input[name=captcha]") == null) {
@@ -331,7 +343,14 @@ public class AobaChanPerformer extends ChanPerformer {
 		}
 		String session = null;
 		String language = null;
-		if (data.captchaData != null) {
+		if (AobaChanConfiguration.MT_CAPTCHA_TYPE.equals(data.captchaType)) {
+			String token = data.captchaData != null ? data.captchaData.get(ReadCaptchaTask.MTCAPTCHA_RESPONSE) : null;
+			if (StringUtils.isEmpty(token)) throw new ApiException(ApiException.SEND_ERROR_CAPTCHA);
+			session = data.captchaData.get(SESSION);
+			language = "mt";
+			entity.add("mtcaptcha-verifiedtoken", token);
+			entity.add(CAPTCHA_LANGUAGE, language);
+		} else if (data.captchaData != null) {
 			session = data.captchaData.get(SESSION);
 			language = data.captchaData.get(LANGUAGE);
 			entity.add("captchaid", data.captchaData.get(CaptchaData.CHALLENGE));

@@ -6,32 +6,56 @@ import java.util.regex.Pattern;
 
 public class OnechanChanLocator extends ChanLocator {
 	private static final Pattern BOARD = Pattern.compile("^/news(?:/(all|hidden)(?:/([0-9]+))?)?/?$");
-	private static final Pattern THREAD = Pattern.compile("^/news/res/([1-9][0-9]*)/?$");
+	private static final Pattern CA_APPROVED = Pattern.compile("^/news/([0-9]+)/?$");
+	private static final Pattern DISCUSSION_BOARD = Pattern.compile("^/(oo|rail)(?:/([0-9]+))?/?$");
+	private static final Pattern THREAD = Pattern.compile("^/(news|oo|rail)/res/([1-9][0-9]*)/?$");
+	private static final Pattern CA_ATTACHMENT = Pattern.compile("^/uploads/[^/]+/[^/]+\\.[a-zA-Z0-9]+$");
 	private static final Pattern POST = Pattern.compile("^(?:comment_)?([1-9][0-9]*)$");
 
+	final boolean hasDiscussionBoards;
+
 	public OnechanChanLocator() {
-		addChanHost("1chan.ink");
+		this("1chan.ink", false);
+	}
+
+	protected OnechanChanLocator(String host, boolean hasDiscussionBoards) {
+		this.hasDiscussionBoards = hasDiscussionBoards;
+		addChanHost(host);
 		setHttpsMode(HttpsMode.HTTPS_ONLY);
 	}
 
+	boolean isDiscussionBoard(String boardName) {
+		return hasDiscussionBoards && ("oo".equals(boardName) || "rail".equals(boardName));
+	}
+
 	@Override public boolean isBoardUri(Uri uri) {
-		return isChanHostOrRelative(uri) && isPathMatches(uri, BOARD);
+		return isChanHostOrRelative(uri) && (isPathMatches(uri, BOARD)
+				|| hasDiscussionBoards && (isPathMatches(uri, CA_APPROVED) || isPathMatches(uri, DISCUSSION_BOARD)));
 	}
 
 	@Override public boolean isThreadUri(Uri uri) {
-		return isChanHostOrRelative(uri) && isPathMatches(uri, THREAD);
+		if (!isChanHostOrRelative(uri)) return false;
+		String board = getGroupValue(uri.getPath(), THREAD, 1);
+		return OnechanChanConfiguration.BOARD.equals(board) || isDiscussionBoard(board);
+	}
+
+	@Override public boolean isAttachmentUri(Uri uri) {
+		return hasDiscussionBoards && isChanHostOrRelative(uri) && isPathMatches(uri, CA_ATTACHMENT);
 	}
 
 	@Override public String getBoardName(Uri uri) {
-		if (isThreadUri(uri)) return OnechanChanConfiguration.BOARD;
+		if (isThreadUri(uri)) return getGroupValue(uri.getPath(), THREAD, 1);
 		if (!isBoardUri(uri)) return null;
-		String feed = getGroupValue(uri.getPath(), BOARD, 1);
+		String path = uri.getPath();
+		String discussion = getGroupValue(path, DISCUSSION_BOARD, 1);
+		if (discussion != null) return discussion;
+		String feed = getGroupValue(path, BOARD, 1);
 		if (feed == null) return OnechanChanConfiguration.APPROVED;
 		return "hidden".equals(feed) ? OnechanChanConfiguration.HIDDEN : OnechanChanConfiguration.BOARD;
 	}
 
 	@Override public String getThreadNumber(Uri uri) {
-		return uri != null ? getGroupValue(uri.getPath(), THREAD, 1) : null;
+		return isThreadUri(uri) ? getGroupValue(uri.getPath(), THREAD, 2) : null;
 	}
 
 	@Override public String getPostNumber(Uri uri) {
@@ -39,8 +63,10 @@ public class OnechanChanLocator extends ChanLocator {
 	}
 
 	@Override public Uri createBoardUri(String boardName, int pageNumber) {
-		if (OnechanChanConfiguration.APPROVED.equals(boardName)) {
-			return buildPath("news").buildUpon().appendEncodedPath("").build();
+		if (isDiscussionBoard(boardName) || OnechanChanConfiguration.APPROVED.equals(boardName)) {
+			String path = isDiscussionBoard(boardName) ? boardName : "news";
+			return (hasDiscussionBoards && pageNumber > 0 ? buildPath(path, Integer.toString(pageNumber)) : buildPath(path))
+					.buildUpon().appendEncodedPath("").build();
 		}
 		String feed = OnechanChanConfiguration.HIDDEN.equals(boardName) ? "hidden" : "all";
 		return (pageNumber > 0 ? buildPath("news", feed, Integer.toString(pageNumber)) : buildPath("news", feed))
@@ -48,7 +74,13 @@ public class OnechanChanLocator extends ChanLocator {
 	}
 
 	int getBoardPageNumber(Uri uri) {
-		String number = isBoardUri(uri) ? getGroupValue(uri.getPath(), BOARD, 2) : null;
+		if (!isBoardUri(uri)) return 0;
+		String path = uri.getPath();
+		String number = getGroupValue(path, BOARD, 2);
+		if (number == null && hasDiscussionBoards) {
+			number = getGroupValue(path, CA_APPROVED, 1);
+			if (number == null) number = getGroupValue(path, DISCUSSION_BOARD, 2);
+		}
 		if (number == null) return 0;
 		try {
 			return Integer.parseInt(number);
@@ -58,7 +90,8 @@ public class OnechanChanLocator extends ChanLocator {
 	}
 
 	@Override public Uri createThreadUri(String boardName, String threadNumber) {
-		return buildPath("news", "res", threadNumber).buildUpon().appendEncodedPath("").build();
+		String board = isDiscussionBoard(boardName) ? boardName : "news";
+		return buildPath(board, "res", threadNumber).buildUpon().appendEncodedPath("").build();
 	}
 
 	@Override public Uri createPostUri(String boardName, String threadNumber, String postNumber) {

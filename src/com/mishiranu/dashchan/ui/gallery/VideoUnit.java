@@ -1542,7 +1542,7 @@ public class VideoUnit {
 
 	private static void styleTimeText(TextView view, boolean modern) {
 		if (modern) {
-			PlayerControlsStyle.text(view, 11);
+			PlayerControlsStyle.text(view, PlayerControlsStyle.TIME_LABEL_SIZE_SP);
 		} else {
 			ThemeEngine.applyStyle(view);
 			ViewUtils.setTextSizeScaled(view, 14);

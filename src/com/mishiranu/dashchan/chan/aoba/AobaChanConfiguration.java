@@ -11,12 +11,12 @@ public class AobaChanConfiguration extends ChanConfiguration {
 	static final String CAPTCHA_TYPE = "aoba_image";
 	static final String LATIN_CAPTCHA_TYPE = "aoba_latin";
 	static final String JAPANESE_CAPTCHA_TYPE = "aoba_japanese";
-	static final String MT_CAPTCHA_TYPE = "aoba_mt";
+	public static final String MT_CAPTCHA_TYPE = "aoba_mt";
 	private static final String CAPTCHA_MODES = "captcha_modes";
 
 	public AobaChanConfiguration() {
-		addCaptchaType(CAPTCHA_TYPE);
 		addCaptchaType(MT_CAPTCHA_TYPE);
+		addCaptchaType(CAPTCHA_TYPE);
 		addCaptchaType(LATIN_CAPTCHA_TYPE);
 		addCaptchaType(JAPANESE_CAPTCHA_TYPE);
 	}
@@ -66,7 +66,6 @@ public class AobaChanConfiguration extends ChanConfiguration {
 		Captcha captcha = new Captcha();
 		if (MT_CAPTCHA_TYPE.equals(captchaType)) {
 			captcha.title = getResources().getString(R.string.aoba_mtcaptcha);
-			captcha.websiteFormPreferenceCookie = "captchalang=mt; Path=/; Secure; SameSite=Lax";
 		} else if (LATIN_CAPTCHA_TYPE.equals(captchaType)) {
 			captcha.title = getResources().getString(R.string.aoba_latin_captcha);
 			captcha.input = Captcha.Input.LATIN;

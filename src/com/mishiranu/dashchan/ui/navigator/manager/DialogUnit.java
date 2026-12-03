@@ -20,6 +20,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -40,6 +41,7 @@ import chan.content.ChanPerformer;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.chan.onechan.OnechanChanConfiguration;
 import com.mishiranu.dashchan.content.ImageLoader;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.async.LocalArchiveViewModel;
@@ -559,7 +561,7 @@ public class DialogUnit {
 				implements ReadThreadPreviewTask.Callback {
 			private final WeakObservable<Runnable> observable = new WeakObservable<>();
 			public final PostItem postItem;
-			private List<PostItem> previewPostItems;
+			private ReadThreadPreviewTask.Result previewResult;
 			private ErrorItem errorItem;
 			private ReadThreadPreviewTask readTask;
 
@@ -571,10 +573,11 @@ public class DialogUnit {
 			public ThreadDialogProvider create(UiManager uiManager, UiManager.ConfigurationSet configurationSet) {
 				String chanName = configurationSet.chanName;
 				Chan chan = Chan.get(chanName);
-				if (postItem.getThreadPostsCount() > 1 && previewPostItems == null
-						&& errorItem == null && readTask == null && postItem.getThreadPosts(chan).isEmpty()) {
+				boolean includeOriginalPost = Chan.get(chanName).configuration instanceof OnechanChanConfiguration;
+				if (previewResult == null && errorItem == null && readTask == null && (includeOriginalPost
+						|| (postItem.getThreadPostsCount() > 1 && postItem.getThreadPosts(chan).isEmpty()))) {
 					readTask = new ReadThreadPreviewTask(this, chan,
-							postItem.getBoardName(), postItem.getThreadNumber());
+							postItem.getBoardName(), postItem.getThreadNumber(), includeOriginalPost);
 					readTask.execute(ConcurrentUtils.PARALLEL_EXECUTOR);
 				}
 				Replyable replyable = (click, data) -> {
@@ -606,9 +609,9 @@ public class DialogUnit {
 			}
 
 			@Override
-			public void onReadThreadPreviewSuccess(List<PostItem> postItems) {
+			public void onReadThreadPreviewSuccess(ReadThreadPreviewTask.Result result) {
 				readTask = null;
-				previewPostItems = postItems;
+				previewResult = result;
 				notifyObservers();
 			}
 
@@ -651,13 +654,15 @@ public class DialogUnit {
 		}
 
 		private void updatePostItems() {
-			PostItem postItem = factory.postItem;
+			ReadThreadPreviewTask.Result preview = factory.previewResult;
+			PostItem postItem = preview != null && preview.originalPost() != null
+					? preview.originalPost() : factory.postItem;
 			postItems.clear();
 			postItem.setOrdinalIndex(0);
 			postItem.clearReferencesFrom();
 			postItems.add(postItem);
-			List<PostItem> childPostItems = factory.previewPostItems != null ? factory.previewPostItems
-					: postItem.getThreadPosts(Chan.get(configurationSet.chanName));
+			List<PostItem> childPostItems = preview != null ? preview.replies()
+					: factory.postItem.getThreadPosts(Chan.get(configurationSet.chanName));
 			if (!childPostItems.isEmpty()) {
 				for (int i = 0; i < childPostItems.size(); i++) {
 					PostItem childPostItem = childPostItems.get(i);
@@ -672,7 +677,8 @@ public class DialogUnit {
 					}
 				}
 			}
-			gallerySet.setThreadTitle(this.postItems.get(0).getSubjectOrComment());
+			gallerySet.clear();
+			gallerySet.setThreadTitle(postItem.getSubjectOrComment());
 			for (PostItem childPostItem : postItems) {
 				gallerySet.put(childPostItem.getPostNumber(), childPostItem.getAttachmentItems());
 			}
@@ -688,7 +694,7 @@ public class DialogUnit {
 
 		private void takeResult() {
 			factory.observable.unregister(takeResult);
-			if (factory.previewPostItems != null) {
+			if (factory.previewResult != null) {
 				updatePostItems();
 				switchState(State.LIST, null);
 			} else {
@@ -1631,11 +1637,15 @@ public class DialogUnit {
 			boolean like) {
 		Chan chan = Chan.get(chanName);
 		ChanConfiguration.Voting voting = chan.configuration.safe().obtainVoting(postItem.getBoardName());
-		if (voting == null || voting.ratedPostsOnly && !postItem.isShowVotes()
+		boolean blocked = voting == null || voting.ratedPostsOnly && !postItem.isShowVotes()
 				|| postItem.hasSubmittedVote() && !voting.allowVoteChange
-				|| like && !voting.allowLike || !like && !voting.allowDislike) {
-			return;
+				|| like && !voting.allowLike || !like && !voting.allowDislike;
+		boolean stateSaved = fragmentManager.isStateSaved();
+		if (chan.configuration instanceof OnechanChanConfiguration) {
+			recordOnechanVote("onechan_vote stage=action source=" + (postItem.isThreadItem() ? "board" : "thread")
+					+ " blocked=" + blocked + " state_saved=" + stateSaved);
 		}
+		if (blocked || stateSaved) return;
 		if (voting.authorizationRequired && !voting.authorized) {
 			ClickableToast.show(R.string.sign_in_to_vote);
 			return;
@@ -1925,6 +1935,11 @@ public class DialogUnit {
 	public static class MultifunctionalViewModel extends
 			TaskViewModel.Proxy<SendMultifunctionalTask, SendMultifunctionalTask.Callback> {}
 
+	private static void recordOnechanVote(String event) {
+		com.mishiranu.dashchan.ui.posting.PostingFormDiagnostics.recordNetwork(
+				com.mishiranu.dashchan.ui.posting.PostingFormDiagnostics.captureId(), event);
+	}
+
 	private static void showVoteCaptcha(FragmentManager fragmentManager, SendMultifunctionalTask.State state,
 			ChanPerformer.ReadCaptchaResult captcha, boolean rejected) {
 		new InstanceDialog(fragmentManager, null, provider -> {
@@ -1946,21 +1961,42 @@ public class DialogUnit {
 			answer.setHint(R.string.captcha);
 			content.addView(answer, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
 			builder.setTitle(R.string.onechan_vote_captcha).setInputView(content)
-					.setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.send, null);
+					.setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.send, null)
+					.setNeutralButton(R.string.refresh, null);
 			if (rejected) builder.setMessage(R.string.captcha_is_not_valid);
 			AlertDialog dialog = builder.create();
-			dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-				String input = answer.getText().toString().trim();
-				if (input.isEmpty()) {
-					answer.requestFocus();
-					return;
+			Window window = dialog.getWindow();
+			if (window != null) {
+				int mode = window.getAttributes().softInputMode & ~WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE;
+				window.setSoftInputMode(mode | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+			}
+			answer.requestFocus();
+			dialog.setOnShowListener(ignored -> {
+				if (Chan.get(state.chanName).configuration instanceof OnechanChanConfiguration) {
+					recordOnechanVote("onechan_vote stage=captcha_shown");
 				}
-				ChanPerformer.CaptchaData captchaAnswer = captcha.captchaData.copy();
-				captchaAnswer.put(ChanPerformer.CaptchaData.INPUT, input);
-				state.voteCaptchaAnswer = captchaAnswer;
-				provider.dismiss();
-				startMultifunctionalProcess(provider.getFragmentManager(), state, null, null, null);
-			}));
+				Button refresh = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+				com.mishiranu.dashchan.ui.CaptchaForm.styleRefreshButton(refresh);
+				refresh.setOnClickListener(v -> {
+					state.voteCaptchaAnswer = captcha.captchaData.copy();
+					state.voteCaptchaRefresh = true;
+					provider.dismiss();
+					startMultifunctionalProcess(provider.getFragmentManager(), state, null, null, null);
+				});
+				dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+					String input = answer.getText().toString().trim();
+					if (input.isEmpty()) {
+						answer.requestFocus();
+						return;
+					}
+					ChanPerformer.CaptchaData captchaAnswer = captcha.captchaData.copy();
+					captchaAnswer.put(ChanPerformer.CaptchaData.INPUT, input);
+					state.voteCaptchaAnswer = captchaAnswer;
+					state.voteCaptchaRefresh = false;
+					provider.dismiss();
+					startMultifunctionalProcess(provider.getFragmentManager(), state, null, null, null);
+				});
+			});
 			return dialog;
 		});
 	}
@@ -1970,7 +2006,7 @@ public class DialogUnit {
 		new InstanceDialog(fragmentManager, null, provider -> {
 			Context context = provider.getContext();
 			ProgressDialog dialog = ProgressDialog.standard(context, null);
-			dialog.setMessage(context.getString(state.archiveQueryOnly
+			dialog.setMessage(context.getString(state.archiveQueryOnly || state.voteCaptchaRefresh
 					? R.string.loading__ellipsis : R.string.sending__ellipsis));
 			MultifunctionalViewModel viewModel = provider.getViewModel(MultifunctionalViewModel.class);
 			if (!viewModel.hasTaskOrValue()) {
@@ -2038,8 +2074,13 @@ public class DialogUnit {
 				@Override
 				public void onSendFail(ErrorItem errorItem) {
 					provider.dismiss();
+					if (state.operation == SendMultifunctionalTask.Operation.VOTE
+							&& Chan.get(state.chanName).configuration instanceof OnechanChanConfiguration) {
+						recordOnechanVote("onechan_vote stage=failed status=" + errorItem.httpResponseCode
+								+ " type=" + errorItem.type);
+					}
 					ClickableToast.show(errorItem);
-					if (!state.isArchiveSimpleQueryOnly()) {
+					if (state.operation != SendMultifunctionalTask.Operation.VOTE && !state.isArchiveSimpleQueryOnly()) {
 						showPerformSendDialog(provider.getFragmentManager(), state, type, text, options, null, false);
 					}
 				}

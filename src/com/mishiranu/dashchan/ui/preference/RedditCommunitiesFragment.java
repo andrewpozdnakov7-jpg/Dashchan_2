@@ -15,6 +15,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.FontManager;
 import com.mishiranu.dashchan.content.storage.RedditCommunities;
 import com.mishiranu.dashchan.content.storage.RedditCommunities.Category;
 import com.mishiranu.dashchan.ui.FragmentHandler;
@@ -72,12 +73,12 @@ public class RedditCommunitiesFragment extends BaseListFragment {
 						: position == 1 ? getString(R.string.reddit_add_category)
 						: row.name == null ? title(row.category) + " (" + row.category.communities.size() + ")"
 						: "r/" + row.name);
-				holder.text.setTypeface(row != null && row.name == null
-						? ResourceUtils.TYPEFACE_MEDIUM : android.graphics.Typeface.DEFAULT);
+				boolean category = row != null && row.name == null;
+				holder.text.setTypeface(FontManager.resolveTypeface(holder.text.getContext(), category));
 				int padding = (int) (ResourceUtils.obtainDensity(holder.itemView) * (row != null && row.name != null ? 32 : 16));
 				holder.text.setPaddingRelative(padding, holder.text.getPaddingTop(),
 						(int) (16 * ResourceUtils.obtainDensity(holder.itemView)), holder.text.getPaddingBottom());
-				InterfaceAppearance.serviceText(holder.text, row != null && row.name != null, row != null && row.name == null);
+				InterfaceAppearance.serviceText(holder.text, row != null && row.name != null, category);
 			}
 		};
 		getRecyclerView().setAdapter(adapter);

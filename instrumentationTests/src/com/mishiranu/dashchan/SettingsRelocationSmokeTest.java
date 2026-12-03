@@ -13,6 +13,7 @@ import com.mishiranu.dashchan.ui.preference.InterfaceFragment;
 import com.mishiranu.dashchan.ui.preference.AppearanceSettingsFragment;
 import com.mishiranu.dashchan.ui.preference.PostsListSettingsFragment;
 import com.mishiranu.dashchan.ui.preference.PostTextSizesFragment;
+import com.mishiranu.dashchan.ui.preference.ThreadQuickNavigationFragment;
 import com.mishiranu.dashchan.ui.preference.MediaFragment;
 import com.mishiranu.dashchan.ui.preference.GallerySettingsFragment;
 import com.mishiranu.dashchan.ui.preference.ImageAttachmentsFragment;
@@ -182,7 +183,8 @@ public class SettingsRelocationSmokeTest {
 			Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
 			List<SettingsSearchIndex.Entry> entries = SettingsSearchIndex.create(context);
 			assertRoute(context, entries, R.string.appearance, AppearanceSettingsFragment.class, R.string.user_interface);
-			assertRoute(context, entries, R.string.posts_list, PostsListSettingsFragment.class, R.string.user_interface);
+			assertRoute(context, entries, R.string.thread_view_settings, PostsListSettingsFragment.class,
+					R.string.user_interface);
 			assertRoute(context, entries, R.string.post_text_sizes, PostTextSizesFragment.class, R.string.user_interface);
 			String textPath = context.getString(R.string.user_interface) + " \u203a "
 					+ context.getString(R.string.appearance) + " \u203a " + context.getString(R.string.post_text_sizes);
@@ -194,14 +196,31 @@ public class SettingsRelocationSmokeTest {
 				}
 			}
 			for (int title : new int[] {R.string.thumbnail_scale, R.string.rounded_dialogs,
-					R.string.automatic_day_night_themes, R.string.touch_feedback}) {
+					R.string.automatic_day_night_themes, R.string.touch_feedback,
+					R.string.display_post_year, R.string.show_all_post_thumbnails, R.string.display_post_icons}) {
 				assertRoute(context, entries, title, AppearanceSettingsFragment.class, R.string.user_interface);
 			}
-			for (int title : new int[] {R.string.swipe_reply, R.string.max_lines_count,
-					R.string.all_attachments, R.string.advanced_search}) {
+			for (int title : new int[] {R.string.swipe_reply, R.string.post_line_limit,
+					R.string.advanced_search, R.string.thread_toolbar_action}) {
 				assertRoute(context, entries, title, PostsListSettingsFragment.class, R.string.user_interface);
 			}
+			assertRoute(context, entries, R.string.scroll_arrows_position, ThreadQuickNavigationFragment.class,
+					R.string.user_interface);
+			assertRoute(context, entries, R.string.thread_quick_navigation_transparency, ThreadQuickNavigationFragment.class,
+					R.string.user_interface);
+			assertAlias(context, entries, R.string.posts_list, R.string.thread_view_settings, PostsListSettingsFragment.class);
+			assertAlias(context, entries, R.string.all_attachments, R.string.show_all_post_thumbnails,
+					AppearanceSettingsFragment.class);
+			assertAlias(context, entries, R.string.max_lines_count, R.string.post_line_limit, PostsListSettingsFragment.class);
+			assertAlias(context, entries, R.string.thread_quick_navigation, R.string.scroll_arrows_position,
+					ThreadQuickNavigationFragment.class);
 		});
+	}
+
+	private static void assertAlias(Context context, List<SettingsSearchIndex.Entry> entries, int oldTitle, int newTitle,
+			Class<? extends ContentFragment> type) {
+		List<SettingsSearchIndex.Entry> matches = SettingsSearchIndex.search(entries, context.getString(oldTitle));
+		assertRoute(context, matches, newTitle, type, R.string.user_interface);
 	}
 
 	private static void assertRoute(Context context, List<SettingsSearchIndex.Entry> entries, int titleResId,

@@ -122,6 +122,15 @@ public class CustomDrawerLayout extends DrawerLayout {
 		if (InputGestureDiagnostics.isRecording()) gestureTrace.state(this, "drawer_anywhere_policy", gestureState());
 	}
 
+	public void cancelEdgePeekForSystemBack() {
+		if (isDrawerOpen(GravityCompat.START) || isDrawerOpen(GravityCompat.END)) return;
+		// DrawerLayout cancels the queued edge peek and closes an already peeking drawer here.
+		super.requestDisallowInterceptTouchEvent(true);
+		handle = false;
+		ignoreTouch = false;
+		InputGestureDiagnostics.event(this, "drawer_edge_peek_cancelled", "reason=system_back");
+	}
+
 	/** Keep predictive pixels in window coordinates while the native content avoids the IME. */
 	public boolean setImeViewportInset(int bottom) {
 		if (getChildCount() == 0 || !(getChildAt(0) instanceof PredictiveBackLayout)) return false;

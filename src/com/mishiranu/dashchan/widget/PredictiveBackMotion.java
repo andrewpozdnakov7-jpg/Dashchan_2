@@ -3,10 +3,16 @@ package com.mishiranu.dashchan.widget;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
+import android.app.Dialog;
+import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import androidx.annotation.RequiresApi;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import com.mishiranu.dashchan.util.InterfaceMotion;
+import com.mishiranu.dashchan.util.ResourceUtils;
 
 /** One live dismissible surface. Never changes its logical open/closed state during progress. */
 public final class PredictiveBackMotion {
@@ -30,6 +36,63 @@ public final class PredictiveBackMotion {
 	public boolean isBusy() { return view != null; }
 	public boolean isCommitting() { return committing; }
 	public float getProgress() { return progress; }
+
+	/** Opt-in for native picker dialogs, preserving their cancel listener and button actions. */
+	public static void installDialogDismissal(Dialog dialog) {
+		Window window = dialog.getWindow();
+		if (window != null && Build.VERSION.SDK_INT >= 34) {
+			Api34.install(dialog, window);
+		}
+	}
+
+	@RequiresApi(34)
+	private static final class Api34 {
+		static void install(Dialog dialog, Window window) {
+			View decor = window.getDecorView();
+			PredictiveBackMotion motion = new PredictiveBackMotion();
+			android.window.OnBackInvokedDispatcher dispatcher = dialog.getOnBackInvokedDispatcher();
+			android.window.OnBackAnimationCallback callback = new android.window.OnBackAnimationCallback() {
+				@Override public void onBackStarted(android.window.BackEvent event) {
+					if (!isImeVisible(decor)) {
+						float direction = event.getSwipeEdge() == android.window.BackEvent.EDGE_LEFT ? 1f : -1f;
+						float distance = Math.min(decor.getWidth() * BackMotionSpec.DIALOG_TRAVEL,
+								ResourceUtils.obtainDensity(decor) * BackMotionSpec.DIALOG_MAX_TRAVEL_DP);
+						motion.start(decor, direction, distance, BackMotionSpec.DIALOG_SHRINK);
+					}
+				}
+				@Override public void onBackProgressed(android.window.BackEvent event) { motion.progress(event.getProgress()); }
+				@Override public void onBackCancelled() { motion.cancel(); }
+				@Override public void onBackInvoked() {
+					if (!dialog.isShowing() || motion.isCommitting()) return;
+					if (isImeVisible(decor)) {
+						motion.finish();
+						hideIme(decor);
+					} else if (!motion.commit(() -> {
+						window.setWindowAnimations(0);
+						dialog.cancel();
+					})) {
+						dialog.cancel();
+					}
+				}
+			};
+			decor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+				private boolean registered;
+				@Override public void onViewAttachedToWindow(View view) {
+					if (InterfaceMotion.isPredictiveBackEnabled()) {
+						dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+						registered = true;
+					}
+				}
+				@Override public void onViewDetachedFromWindow(View view) {
+					if (registered) {
+						dispatcher.unregisterOnBackInvokedCallback(callback);
+						registered = false;
+					}
+					motion.finish();
+				}
+			});
+		}
+	}
 
 	/** The IME owns the first Back; never preview removal of the screen underneath it. */
 	public static boolean isImeVisible(View view) {

@@ -194,7 +194,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	private EditText subjectView;
 	private EditText newsLinkView, newsFullTextView;
 	private boolean formatNewsFullText;
-	private EditText newsCategoryView;
+	private TextView newsCategoryView;
 	private CheckBox newsHiddenView;
 	private DropdownView iconView;
 	private ViewGroup personalDataBlock;
@@ -264,9 +264,6 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		newsLinkView = view.findViewById(R.id.posting_news_link);
 		newsFullTextView = view.findViewById(R.id.posting_news_full_text);
 		newsCategoryView = view.findViewById(R.id.posting_news_category);
-		newsCategoryView.setKeyListener(null);
-		newsCategoryView.setFocusable(true);
-		newsCategoryView.setCursorVisible(false);
 		newsCategoryView.setOnClickListener(v -> NewsCategoryDialog.show(getChildFragmentManager(),
 				postingConfiguration.newsCategories, newsCategoryView.getText().toString()));
 		getChildFragmentManager().setFragmentResultListener(NewsCategoryDialog.RESULT, getViewLifecycleOwner(),
@@ -404,7 +401,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		captchaInputView.setSaveEnabled(false);
 		captchaInputParentView.setPadding(0, longFooter ? (int) (8f * density) : 0, 0, (int) (8f * density));
 		ViewUtils.setNewMarginRelative(captchaInputView, null, null, (int) (4f * density), null);
-		captchaForm = new CaptchaForm(this, true, !longFooter,
+		captchaForm = new CaptchaForm(this, true, !longFooter, !newForm,
 				footerContainer, captchaInputParentView, captchaInputView, captcha);
 		captchaController.attachView(createCaptchaHost());
 		float maxTranslationZ = (int) (2f * density);
@@ -1251,8 +1248,8 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				.show();
 	}
 
-	private String getTextIfVisible(EditText editText) {
-		return editText.getVisibility() == View.VISIBLE ? StringUtils.nullIfEmpty(editText.getText().toString()) : null;
+	private String getTextIfVisible(TextView view) {
+		return view.getVisibility() == View.VISIBLE ? StringUtils.nullIfEmpty(view.getText().toString()) : null;
 	}
 
 	private boolean isCheckedIfVisible(CheckBox checkBox) {
@@ -1273,8 +1270,18 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			return;
 		}
 		if (sendCoordinator.canSend()) {
-			try { sendCoordinator.send(collectPostingFormData(), this::capturePostDraft, this::captureCaptchaDraft); }
-			catch (PostingAttachmentsController.CompressionUnavailableException e) { attachmentController.handleCompressionUnavailable(); }
+			if (captchaController.isMtcaptchaExpired()) {
+				ClickableToast.show(R.string.captcha_is_not_valid);
+				onRefreshCaptcha(false);
+				return;
+			}
+			try {
+				if (sendCoordinator.send(collectPostingFormData(), this::capturePostDraft, this::captureCaptchaDraft)) {
+					captchaController.consumeMtcaptchaResponse();
+				}
+			} catch (PostingAttachmentsController.CompressionUnavailableException e) {
+				attachmentController.handleCompressionUnavailable();
+			}
 		}
 	}
 

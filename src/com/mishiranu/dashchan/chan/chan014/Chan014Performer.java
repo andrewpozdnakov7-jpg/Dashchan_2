@@ -37,6 +37,7 @@ public class Chan014Performer extends ChanPerformer {
 	private static final String IMAGE_CAPTCHA = "imageCaptcha";
 	private static final String MAX_FILE_SIZE = "MAX_FILE_SIZE";
 	private static final String NO_FILE = "nofile";
+	private static final String POSTING_OPTIONS = "postingOptions";
 	private static final Pattern SIZE = Pattern.compile("\\(([0-9]+(?:[.,][0-9]+)?)\\s*([KMG]?B)\\b",
 			Pattern.CASE_INSENSITIVE);
 	private static final Pattern OMITTED = Pattern.compile("^\\s*([0-9]+)\\D+(?:\\s([0-9]+)\\D+)?$");
@@ -65,6 +66,7 @@ public class Chan014Performer extends ChanPerformer {
 			boards.add(new Board(board, title));
 		}
 		if (boards.isEmpty()) throw new InvalidResponseException();
+		storePostingOptions("b", null, findPostingForm(document, "b", null));
 		return new ReadBoardsResult(new BoardCategory(null, boards));
 	}
 
@@ -74,6 +76,7 @@ public class Chan014Performer extends ChanPerformer {
 		HttpResponse response = new HttpRequest(uri, data).setValidator(data.validator).perform();
 		HttpValidator validator = response.getValidator();
 		Document document = readDocument(response, uri);
+		storePostingOptions(data.boardName, null, findPostingForm(document, data.boardName, null));
 		if (data.isCatalog()) {
 			return new ReadThreadsResult(readCatalog(document, data.boardName)).setValidator(validator);
 		}
@@ -116,13 +119,13 @@ public class Chan014Performer extends ChanPerformer {
 		if (row == null || !row.hasClass("thrdcntnr")) throw new InvalidResponseException();
 		ArrayList<Post> posts = readThread(row, data.threadNumber);
 		posts.get(0).setClosed(document.getElementById("postform") == null);
+		storePostingOptions(data.boardName, data.threadNumber, findPostingForm(document, data.boardName, data.threadNumber));
 		return new ReadPostsResult(posts).setValidator(validator).setFullThread(true);
 	}
 
 	@Override
 	public ReadCaptchaResult onReadCaptcha(ReadCaptchaData data) throws HttpException, InvalidResponseException {
 		if (data.mayShowLoadButton) return new ReadCaptchaResult(CaptchaState.NEED_LOAD, null);
-		Uri endpoint = postingEndpoint(data.boardName);
 		Uri page = postingPage(data.boardName, data.threadNumber);
 		data.holder.setMayResolveFirewallBlock(false);
 		CaptchaData captcha = new CaptchaData();
@@ -130,14 +133,11 @@ public class Chan014Performer extends ChanPerformer {
 		captcha.put(THREAD, replyThread(data.threadNumber));
 		HttpResponse response = new HttpRequest(page, data).setRedirectHandler(HttpRequest.RedirectHandler.NONE).perform();
 		updatePostingSession(response, captcha);
-		Element form = readDocument(response, page).getElementById("postform");
-		if (form == null || !endpoint.equals(Uri.parse(form.absUrl("action")))
-				|| !data.boardName.equals(attribute(form, "input[name=board]", "value"))
-				|| !replyThread(data.threadNumber).equals(attribute(form, "input[name=replythread]", "value"))) {
-			throw new InvalidResponseException();
-		}
+		Element form = findPostingForm(readDocument(response, page), data.boardName, data.threadNumber);
+		if (form == null) throw new InvalidResponseException();
 		captcha.put(MAX_FILE_SIZE, attribute(form, "input[name=MAX_FILE_SIZE]", "value"));
-		captcha.put(NO_FILE, Boolean.toString(form.selectFirst("input[name=nofile]") != null));
+		captcha.put(NO_FILE, Boolean.toString(hasPostingInput(form, NO_FILE)));
+		captcha.put(POSTING_OPTIONS, Integer.toString(storePostingOptions(data.boardName, data.threadNumber, form)));
 		Element image = form.selectFirst("img#captchaimage[src]");
 		if (image == null && form.selectFirst("input[name=captcha], input[name=faptcha]") == null) {
 			return new ReadCaptchaResult(CaptchaState.SKIP, captcha);
@@ -162,7 +162,7 @@ public class Chan014Performer extends ChanPerformer {
 		boolean newThread = data.threadNumber == null;
 		CaptchaData captcha = data.captchaData;
 		if (captcha == null || !Objects.equals(data.boardName, captcha.get(BOARD))
-				|| !replyThread(data.threadNumber).equals(captcha.get(THREAD))) {
+				|| !replyThread(data.threadNumber).equals(captcha.get(THREAD)) || captcha.get(POSTING_OPTIONS) == null) {
 			throw new ApiException(ApiException.SEND_ERROR_CAPTCHA);
 		}
 		boolean needsCaptcha = Boolean.parseBoolean(captcha.get(IMAGE_CAPTCHA));
@@ -174,17 +174,22 @@ public class Chan014Performer extends ChanPerformer {
 		if (fileCount > 1) throw new ApiException(ApiException.SEND_ERROR_FILES_TOO_MANY);
 		String message = StringUtils.emptyIfNull(data.comment);
 		if (message.trim().isEmpty() && fileCount == 0) throw new ApiException(ApiException.SEND_ERROR_EMPTY_COMMENT);
+		boolean allowNoFile = Boolean.parseBoolean(captcha.get(NO_FILE));
+		if (newThread && fileCount == 0 && !allowNoFile) {
+			throw new ApiException(ApiException.SEND_ERROR_EMPTY_FILE, ApiException.FLAG_KEEP_CAPTCHA);
+		}
+		int options = count(captcha.get(POSTING_OPTIONS));
 		MultipartEntity body = new MultipartEntity();
 		body.add("board", data.boardName);
 		body.add("replythread", replyThread(data.threadNumber));
-		body.add("name", StringUtils.emptyIfNull(data.name));
+		if ((options & Chan014Configuration.OPTION_NAME) != 0) body.add("name", StringUtils.emptyIfNull(data.name));
 		body.add("email", "");
 		body.add("em", "");
 		body.add("subject", StringUtils.emptyIfNull(data.subject));
 		body.add("message", message);
 		body.add("postpassword", StringUtils.emptyIfNull(data.password));
 		body.add("noko", "on");
-		if (data.optionSage && !newThread) body.add("sage", "on");
+		if (data.optionSage && (options & Chan014Configuration.OPTION_SAGE) != 0) body.add("sage", "on");
 		if (needsCaptcha) body.add("captcha", answer.trim());
 		if (fileCount != 0) {
 			long limit = fileSizeLimit(captcha.get(MAX_FILE_SIZE));
@@ -193,13 +198,38 @@ public class Chan014Performer extends ChanPerformer {
 				body.add(MAX_FILE_SIZE, Long.toString(limit));
 			}
 			data.attachments[0].addToEntity(body, "imagefile");
-		} else if (newThread && Boolean.parseBoolean(captcha.get(NO_FILE))) {
+			if ((options & Chan014Configuration.OPTION_FILE_SPOILER) != 0
+					&& (data.attachments[0].optionSpoiler || data.optionSpoiler)) body.add("spoiler", "on");
+		} else if (newThread) {
 			body.add(NO_FILE, "on");
 		}
 		data.getHolder().setMayResolveFirewallBlock(false);
 		HttpResponse response = postingRequest(endpoint, data, page, captcha).setSuccessOnly(false)
 				.setPostMethod(body).perform();
 		return readPostResult(response, endpoint, data);
+	}
+
+	private Element findPostingForm(Document document, String boardName, String threadNumber)
+			throws InvalidResponseException {
+		Element form = document.getElementById("postform");
+		if (form == null || !postingEndpoint(boardName).equals(Uri.parse(form.absUrl("action")))
+				|| !boardName.equals(attribute(form, "input[name=board]", "value"))
+				|| !replyThread(threadNumber).equals(attribute(form, "input[name=replythread]", "value"))) return null;
+		return form;
+	}
+
+	private int storePostingOptions(String boardName, String threadNumber, Element form) {
+		if (form == null) return 0;
+		int options = 0;
+		if (hasPostingInput(form, "name")) options |= Chan014Configuration.OPTION_NAME;
+		if (hasPostingInput(form, "sage")) options |= Chan014Configuration.OPTION_SAGE;
+		if (hasPostingInput(form, "spoiler")) options |= Chan014Configuration.OPTION_FILE_SPOILER;
+		((Chan014Configuration) get().configuration).storePostingOptions(boardName, threadNumber == null, options);
+		return options;
+	}
+
+	private static boolean hasPostingInput(Element form, String name) {
+		return form.selectFirst("input[name=" + name + "]:not([type=hidden]):not([disabled])") != null;
 	}
 
 	private SendPostResult readPostResult(HttpResponse response, Uri endpoint, SendPostData data)

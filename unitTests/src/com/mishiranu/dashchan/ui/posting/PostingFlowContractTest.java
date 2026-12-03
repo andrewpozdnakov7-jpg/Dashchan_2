@@ -182,7 +182,7 @@ public class PostingFlowContractTest {
 	}
 
 	@Test public void sendFiltersVisibilityAndKeepsPasswordRatingAndOptionFallbacks() throws Exception {
-		containsAll(method("getTextIfVisible"), "editText.getVisibility() == View.VISIBLE", "StringUtils.nullIfEmpty");
+		containsAll(method("getTextIfVisible"), "view.getVisibility() == View.VISIBLE", "StringUtils.nullIfEmpty");
 		containsAll(method("isCheckedIfVisible"), "checkBox.getVisibility() == View.VISIBLE && checkBox.isChecked()");
 		String collect = method("collectPostingFormData");
 		for (String field : new String[] {"subjectView", "commentView", "nameView", "emailView"})

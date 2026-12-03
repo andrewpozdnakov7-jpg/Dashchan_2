@@ -1,5 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 	<string name="appearance_settings_summary">Themes, thumbnails, text sizes and interface behavior</string>
-	<string name="posts_list_settings_summary">Post display, attachments, reply gestures and highlighting</string>
+	<string name="boards_and_threads">Boards and threads</string>
+	<string name="thread_view_settings">Thread view</string>
+	<string name="thread_view_settings_summary">Read posts, search and customize thread buttons</string>
+	<string name="thread_settings_reading">Reading</string>
+	<string name="thread_settings_toolbar">Top bar and title</string>
+	<string name="thread_settings_actions">Actions</string>
+	<string name="post_line_limit">Post line limit</string>
+	<string name="post_line_limit_summary">0 shows the full post</string>
+	<string name="show_all_post_thumbnails">Show all thumbnails</string>
+	<string name="show_all_post_thumbnails_summary">For posts with multiple attachments</string>
+	<string name="scroll_arrows">Scroll arrows</string>
+	<string name="scroll_arrows_summary">Jump to the start or end of the loaded list</string>
+	<string name="scroll_arrows_position">Arrow position</string>
 </resources>

@@ -14,45 +14,56 @@ import com.mishiranu.dashchan.content.model.Post;
 import com.mishiranu.dashchan.content.model.PostItem;
 import com.mishiranu.dashchan.content.model.PostNumber;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.TreeMap;
 
-public class ReadThreadPreviewTask extends HttpHolderTask<Void, Pair<ErrorItem, List<PostItem>>> {
+public class ReadThreadPreviewTask extends HttpHolderTask<Void, Pair<ErrorItem, ReadThreadPreviewTask.Result>> {
 	private static final int PREVIEW_POSTS_COUNT = 5;
 
 	private final Callback callback;
 	private final Chan chan;
 	private final String boardName;
 	private final String threadNumber;
+	private final boolean includeOriginalPost;
+
+	public record Result(PostItem originalPost, List<PostItem> replies) {}
 
 	public interface Callback {
-		void onReadThreadPreviewSuccess(List<PostItem> postItems);
+		void onReadThreadPreviewSuccess(Result result);
 		void onReadThreadPreviewFail(ErrorItem errorItem);
 	}
 
-	public ReadThreadPreviewTask(Callback callback, Chan chan, String boardName, String threadNumber) {
+	public ReadThreadPreviewTask(Callback callback, Chan chan, String boardName, String threadNumber,
+			boolean includeOriginalPost) {
 		super(chan);
 		this.callback = callback;
 		this.chan = chan;
 		this.boardName = boardName;
 		this.threadNumber = threadNumber;
+		this.includeOriginalPost = includeOriginalPost;
 	}
 
 	@Override
-	protected Pair<ErrorItem, List<PostItem>> run(HttpHolder holder) {
+	protected Pair<ErrorItem, Result> run(HttpHolder holder) {
 		try {
 			ChanPerformer.ReadPostsResult result = chan.performer.safe().onReadPosts(new ChanPerformer.ReadPostsData(
-					chan.name, boardName, threadNumber, null, true, false, holder, null));
-			if (result == null || result.posts.size() < 2) {
-				return new Pair<>(null, Collections.emptyList());
-			}
+					chan.name, boardName, threadNumber, null, !includeOriginalPost, false, holder, null));
 			TreeMap<PostNumber, Post> posts = new TreeMap<>();
-			for (Post post : result.posts) posts.put(post.number, post);
-			if (posts.size() < 2) return new Pair<>(null, Collections.emptyList());
-			PostNumber originalPostNumber = posts.firstKey();
+			if (result != null) {
+				for (Post post : result.posts) posts.put(post.number, post);
+			}
+			if (!includeOriginalPost && posts.size() < 2) {
+				return new Pair<>(null, new Result(null, List.of()));
+			}
+			PostNumber originalPostNumber = includeOriginalPost ? PostNumber.parseNullable(threadNumber)
+					: posts.firstKey();
+			Post original = originalPostNumber != null ? posts.remove(originalPostNumber) : null;
+			if (original == null) {
+				return new Pair<>(new ErrorItem(ErrorItem.Type.POST_NOT_FOUND), null);
+			}
+			PostItem originalPost = includeOriginalPost ? PostItem.createPost(original, chan,
+					boardName, threadNumber, originalPostNumber) : null;
 			ArrayList<Post> replies = new ArrayList<>(posts.values());
-			replies.remove(0);
 			int start = Math.max(0, replies.size() - PREVIEW_POSTS_COUNT);
 			ArrayList<PostItem> postItems = new ArrayList<>(replies.size() - start);
 			for (int i = start; i < replies.size(); i++) {
@@ -61,7 +72,7 @@ public class ReadThreadPreviewTask extends HttpHolderTask<Void, Pair<ErrorItem, 
 				postItem.setOrdinalIndex(i + 1);
 				postItems.add(postItem);
 			}
-			return new Pair<>(null, postItems);
+			return new Pair<>(null, new Result(originalPost, postItems));
 		} catch (HttpException e) {
 			return new Pair<>(e.getErrorItemAndHandle(), null);
 		} catch (ExtensionException | InvalidResponseException e) {
@@ -74,7 +85,7 @@ public class ReadThreadPreviewTask extends HttpHolderTask<Void, Pair<ErrorItem, 
 	}
 
 	@Override
-	protected void onComplete(Pair<ErrorItem, List<PostItem>> result) {
+	protected void onComplete(Pair<ErrorItem, Result> result) {
 		if (result.second != null) {
 			callback.onReadThreadPreviewSuccess(result.second);
 		} else {

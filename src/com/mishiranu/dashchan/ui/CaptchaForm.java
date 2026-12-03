@@ -4,13 +4,18 @@ import com.mishiranu.dashchan.widget.ContentStateMotion;
 import com.mishiranu.dashchan.widget.PostingFormAppearance;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.drawable.Drawable;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.TextView;
 import chan.content.ChanConfiguration;
@@ -25,6 +30,31 @@ public class CaptchaForm implements View.OnClickListener, View.OnLongClickListen
 		TextView.OnEditorActionListener {
 	public enum CaptchaViewType {LOADING, IMAGE, SKIP, SKIP_LOCK, ERROR}
 
+	public static void styleRefreshButton(Button button) {
+		Context context = button.getContext();
+		Drawable icon = ResourceUtils.getDrawable(context, R.attr.iconActionRefresh, 0);
+		if (icon == null) icon = ResourceUtils.getDrawable(context, R.drawable.ic_refresh);
+		float density = ResourceUtils.obtainDensity(button);
+		int size = Math.round(24f * density);
+		icon = icon.mutate();
+		icon.setTintList(button.getTextColors());
+		icon.setBounds(0, 0, size, size);
+		button.setText("");
+		button.setCompoundDrawablesRelative(icon, null, null, null);
+		button.setCompoundDrawablePadding(0);
+		int padding = Math.round(12f * density);
+		button.setPaddingRelative(padding, 0, padding, 0);
+		int touchSize = Math.round(48f * density);
+		button.setMinWidth(touchSize);
+		button.setMinimumWidth(touchSize);
+		button.setMinHeight(touchSize);
+		button.setMinimumHeight(touchSize);
+		button.getLayoutParams().width = touchSize;
+		button.requestLayout();
+		button.setContentDescription(context.getText(R.string.refresh_captcha));
+		button.setTooltipText(context.getText(R.string.refresh_captcha));
+	}
+
 	private final Callback callback;
 	private final boolean hideInput;
 	private final boolean applyHeight;
@@ -37,6 +67,7 @@ public class CaptchaForm implements View.OnClickListener, View.OnLongClickListen
 	private final View inputParentView;
 	private final EditText inputView;
 	private final View cancelView;
+	private final ImageButton refreshView;
 
 	private ChanConfiguration.Captcha.Input captchaInput;
 	private CaptchaViewType presentedCaptchaType;
@@ -52,6 +83,11 @@ public class CaptchaForm implements View.OnClickListener, View.OnLongClickListen
 
 	public CaptchaForm(Callback callback, boolean hideInput, boolean applyHeight,
 			View container, View inputParentView, EditText inputView, ChanConfiguration.Captcha captcha) {
+		this(callback, hideInput, applyHeight, true, container, inputParentView, inputView, captcha);
+	}
+
+	public CaptchaForm(Callback callback, boolean hideInput, boolean applyHeight, boolean inlineRefresh,
+			View container, View inputParentView, EditText inputView, ChanConfiguration.Captcha captcha) {
 		this.callback = callback;
 		this.hideInput = hideInput;
 		this.applyHeight = applyHeight;
@@ -63,6 +99,22 @@ public class CaptchaForm implements View.OnClickListener, View.OnLongClickListen
 		skipTextView = container.findViewById(R.id.captcha_skip_text);
 		this.inputParentView = inputParentView;
 		this.inputView = inputView;
+		if (inlineRefresh) {
+			Context context = blockView.getContext();
+			refreshView = new ImageButton(context);
+			refreshView.setBackgroundResource(ResourceUtils.getResourceId(context,
+					android.R.attr.selectableItemBackgroundBorderless, 0));
+			refreshView.setImageResource(R.drawable.ic_refresh);
+			refreshView.setImageTintList(ResourceUtils.getColorStateList(context, android.R.attr.textColorPrimary));
+			refreshView.setContentDescription(context.getText(R.string.refresh_captcha));
+			refreshView.setOnClickListener(this);
+			refreshView.setVisibility(View.GONE);
+			int size = Math.round(48f * ResourceUtils.obtainDensity(refreshView));
+			((FrameLayout) blockView).addView(refreshView, new FrameLayout.LayoutParams(size, size,
+					Gravity.END | Gravity.CENTER_VERTICAL));
+		} else {
+			refreshView = null;
+		}
 		if (hideInput) {
 			inputView.setVisibility(View.GONE);
 		}
@@ -134,7 +186,7 @@ public class CaptchaForm implements View.OnClickListener, View.OnLongClickListen
 
 	@Override
 	public void onClick(View v) {
-		if (v == cancelView) {
+		if (v == cancelView || v == refreshView) {
 			callback.onRefreshCaptcha(true);
 		} else if (v == blockParentView && v.isClickable()) {
 			callback.onRefreshCaptcha(false);
@@ -270,6 +322,12 @@ public class CaptchaForm implements View.OnClickListener, View.OnLongClickListen
 				updateCaptchaHeight(false);
 				break;
 			}
+		}
+		if (changed && refreshView != null) {
+			boolean showRefresh = captchaViewType == CaptchaViewType.IMAGE;
+			refreshView.setVisibility(showRefresh ? View.VISIBLE : View.GONE);
+			ViewUtils.setNewMarginRelative(imageView, null, null,
+					showRefresh ? refreshView.getLayoutParams().width : 0, null);
 		}
 		presentedCaptchaType = captchaViewType;
 		publishPresentation();

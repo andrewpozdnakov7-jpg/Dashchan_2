@@ -13,6 +13,7 @@ import android.widget.Checkable;
 import android.widget.CheckedTextView;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
 import android.widget.TextView;
 import android.view.Gravity;
 import com.mishiranu.dashchan.util.ResourceUtils;
@@ -60,7 +61,7 @@ public final class SecureSpinner extends DistributionSpinner {
 				return row;
 			}
 		};
-		return MotionDialogBuilder.standard(getContext()).setTitle(getPrompt())
+		return MotionDialogBuilder.standard(getContext()).withPredictiveDismissal().setTitle(getPrompt())
 				.setSingleChoiceItems(choices, getSelectedItemPosition(), (dialog, which) -> {
 					if (getAdapter() == adapter && which >= 0 && which < adapter.getCount() && choices.isEnabled(which)) {
 						setSelection(which);
@@ -73,17 +74,23 @@ public final class SecureSpinner extends DistributionSpinner {
 	/** Labels and decorative images remain adapter-owned; only the surrounding choice is ours. */
 	static final class ChoiceRow extends LinearLayout implements Checkable {
 		final FrameLayout content;
-		final CheckedTextView marker;
+		final RadioButton marker;
 		private boolean checked, hasNativeMark;
 		ChoiceRow(Context context) {
 			super(context); setOrientation(HORIZONTAL); setGravity(Gravity.CENTER_VERTICAL);
 			content = new FrameLayout(context); addView(content, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
-			marker = new CheckedTextView(context);
-			marker.setGravity(Gravity.CENTER);
-			marker.setCheckMarkDrawable(ResourceUtils.getDrawable(context, android.R.attr.listChoiceIndicatorSingle, 0));
-			marker.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO); marker.setFocusable(false);
-			LayoutParams params = new LayoutParams(Math.round(24 * ResourceUtils.obtainDensity(this)), LayoutParams.MATCH_PARENT);
-			params.setMarginStart(Math.round(16 * ResourceUtils.obtainDensity(this)));
+			marker = new RadioButton(context);
+			marker.setBackground(null);
+			marker.setPadding(0, 0, 0, 0);
+			marker.setGravity(Gravity.CENTER_VERTICAL);
+			marker.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+			marker.setFocusable(false);
+			marker.setClickable(false);
+			marker.setLongClickable(false);
+			float density = ResourceUtils.obtainDensity(this);
+			int size = Math.round(24 * density);
+			LayoutParams params = new LayoutParams(size, size);
+			params.setMarginStart(Math.round(16 * density));
 			addView(marker, params);
 		}
 		void bind(View view, boolean enabled, boolean checked) {
@@ -92,7 +99,11 @@ public final class SecureSpinner extends DistributionSpinner {
 				if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
 				content.addView(view, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
 			}
-			hasNativeMark = hasMark(view); setEnabled(enabled); setChecked(checked); refreshAppearance();
+			hasNativeMark = hasMark(view);
+			setEnabled(enabled);
+			marker.setEnabled(enabled);
+			setChecked(checked);
+			refreshAppearance();
 		}
 		private static boolean hasMark(View view) {
 			if (view instanceof CheckedTextView) {

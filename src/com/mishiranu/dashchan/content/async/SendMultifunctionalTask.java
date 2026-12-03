@@ -60,6 +60,7 @@ public class SendMultifunctionalTask extends HttpHolderTask<Void, Boolean> {
 		public boolean singleScoreVote;
 		public PostItem votePostItem;
 		public ChanPerformer.CaptchaData voteCaptchaAnswer;
+		public boolean voteCaptchaRefresh;
 		public ChanPerformer.ReadCaptchaResult voteCaptcha;
 		public boolean voteCaptchaRejected;
 		public PostItem deletedPostItem;
@@ -190,13 +191,16 @@ public class SendMultifunctionalTask extends HttpHolderTask<Void, Boolean> {
 				}
 				case VOTE: {
 					ChanPerformer.CaptchaData answer = state.voteCaptchaAnswer;
+					boolean refresh = state.voteCaptchaRefresh;
 					state.voteCaptchaAnswer = null;
 					state.voteCaptcha = null;
 					ChanPerformer.SendVotePostResult result = chan.performer.safe().onSendVotePost(
 							new ChanPerformer.SendVotePostData(state.boardName,
-							state.threadNumber, state.postNumbers.get(0).toString(), state.vote, answer, holder));
+									state.threadNumber, state.postNumbers.get(0).toString(), state.vote, answer,
+									refresh, holder));
 					state.voteCaptcha = result != null ? result.captcha : null;
-					state.voteCaptchaRejected = state.voteCaptcha != null && answer != null;
+					if (refresh && state.voteCaptcha == null) throw new InvalidResponseException();
+					state.voteCaptchaRejected = state.voteCaptcha != null && answer != null && !refresh;
 					break;
 				}
 				case ARCHIVE: {

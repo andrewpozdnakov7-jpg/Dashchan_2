@@ -2,7 +2,7 @@
 <resources>
 	<string name="aoba_expand_cut">Expand</string>
 	<string name="aoba_collapse_cut">Collapse</string>
-	<string name="aoba_mtcaptcha">MTCaptcha (website form)</string>
+	<string name="aoba_mtcaptcha">MTCaptcha</string>
 	<string name="aoba_open_post_form">Open Aoba form</string>
 	<string name="aoba_copy_and_open_form">Copy text and open</string>
 	<string name="aoba_post_form_help">Complete MTCaptcha in Aoba’s form and tap Send. Add attachments there as well.</string>

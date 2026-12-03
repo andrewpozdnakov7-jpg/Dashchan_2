@@ -2,6 +2,7 @@
 """Posting source contracts only; does not compile or run JUnit/Android code."""
 import re
 import runpy
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -134,7 +135,14 @@ def main():
                     controller.index("private void invalidateAttachments")]
     require(remove, "(AttachmentHolder) v.getTag()", "attachments.remove(holder)", "videoThumbnailTasks.remove(holder)",
             "task.cancel()", "attachmentsChanged()")
-    require(body("getTextIfVisible"), "editText.getVisibility() == View.VISIBLE", "StringUtils.nullIfEmpty")
+    require(body("getTextIfVisible"), "view.getVisibility() == View.VISIBLE", "StringUtils.nullIfEmpty")
+    require(body("collectNewsFields"), "getTextIfVisible(newsCategoryView)")
+    android = "{http://schemas.android.com/apk/res/android}"
+    layout = ET.parse(ROOT / "res/layout/activity_posting.xml")
+    category = layout.find(f".//*[@{android}id='@+id/posting_news_category']")
+    assert category is not None and category.tag == "Button"
+    assert category.get(android + "focusableInTouchMode") == "false"
+    assert category.get(android + "inputType") == "none"
     require(body("isCheckedIfVisible"), "checkBox.getVisibility() == View.VISIBLE && checkBox.isChecked()")
     send = body("submitPostingForm")
     collect = body("collectPostingFormData")

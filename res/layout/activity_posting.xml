@@ -88,14 +88,23 @@
 				android:singleLine="true"
 				android:visibility="gone" />
 
-			<EditText
+			<Button
 				android:id="@+id/posting_news_category"
+				style="?android:attr/editTextStyle"
 				android:layout_width="match_parent"
 				android:layout_height="wrap_content"
 				android:drawableEnd="@drawable/ic_arrow_drop_down"
 				android:drawableTint="?android:attr/textColorSecondary"
-				android:hint="@string/onechan_category"
+				android:ellipsize="end"
+				android:focusable="true"
+				android:focusableInTouchMode="false"
+				android:gravity="start|center_vertical"
+				android:hint="@string/onechan_category_none"
+				android:inputType="none"
+				android:minHeight="48dp"
 				android:singleLine="true"
+				android:stateListAnimator="@null"
+				android:textAllCaps="false"
 				android:visibility="gone" />
 
 			<LinearLayout

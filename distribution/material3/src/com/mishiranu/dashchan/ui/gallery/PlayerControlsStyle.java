@@ -25,7 +25,8 @@ import com.mishiranu.dashchan.graphics.BaseDrawable;
 import com.mishiranu.dashchan.util.ViewUtils;
 
 /** GitHub-only experimental video styling; playback and native controls stay in the shared player. */
-final class PlayerControlsStyle {
+public final class PlayerControlsStyle {
+	static final int TIME_LABEL_SIZE_SP = 11;
 	private static final ColorStateList BUTTON_COLORS = new ColorStateList(new int[][] {
 			new int[] {-android.R.attr.state_enabled}, new int[] {}}, new int[] {0x73ffffff, Color.WHITE});
 	private static final ColorStateList RETAINED_PLAYBACK_COLORS = ColorStateList.valueOf(Color.WHITE);
@@ -56,13 +57,21 @@ final class PlayerControlsStyle {
 
 	static void text(TextView view, int size) {
 		view.setTextColor(Color.WHITE);
+		applyTypography(view, size);
+		view.setShadowLayer(view.getResources().getDisplayMetrics().density, 0f, 0f, 0x99000000);
+		view.setGravity(Gravity.CENTER);
+	}
+
+	public static void applyTimeTypography(TextView view) {
+		applyTypography(view, TIME_LABEL_SIZE_SP);
+	}
+
+	private static void applyTypography(TextView view, int size) {
 		ViewUtils.setTextSizeScaled(view, size);
 		view.setTypeface(view.getResources().getFont(R.font.player_montserrat_semibold));
 		view.setFontFeatureSettings("tnum");
 		view.setIncludeFontPadding(false);
-		view.setShadowLayer(view.getResources().getDisplayMetrics().density, 0f, 0f, 0x99000000);
 		view.setSingleLine(true);
-		view.setGravity(Gravity.CENTER);
 	}
 
 	static void button(ImageButton view, float density, boolean center) {

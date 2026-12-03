@@ -29,6 +29,12 @@ public class AppearanceSettingsFragment extends PreferenceFragment {
 		addButton(R.string.post_text_sizes, R.string.post_text_sizes_summary)
 				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
 						.pushFragment(new PostTextSizesFragment()));
+		addCheck(true, Preferences.KEY_DISPLAY_POST_YEAR, Preferences.DEFAULT_DISPLAY_POST_YEAR,
+				R.string.display_post_year, 0).setOnAfterChangeListener(p -> requireActivity().recreate());
+		addCheck(true, Preferences.KEY_ALL_ATTACHMENTS, Preferences.DEFAULT_ALL_ATTACHMENTS,
+				R.string.show_all_post_thumbnails, R.string.show_all_post_thumbnails_summary);
+		addCheck(true, Preferences.KEY_DISPLAY_ICONS, Preferences.DEFAULT_DISPLAY_ICONS,
+				R.string.display_post_icons, R.string.display_post_icons__summary);
 		addButton(R.string.toolbar_title_sizes, R.string.toolbar_title_sizes__summary)
 				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
 						.pushFragment(new ToolbarTitleSettingsFragment()));

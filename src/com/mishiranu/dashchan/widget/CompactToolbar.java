@@ -1,6 +1,7 @@
 package com.mishiranu.dashchan.widget;
 
 import android.content.Context;
+import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.util.AttributeSet;
 import android.view.View;
@@ -15,6 +16,8 @@ import android.widget.Toolbar;
 import android.view.Menu;
 import android.view.MenuItem;
 import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.util.InputGestureDiagnostics;
+import java.util.List;
 
 /** Keeps navigation compact without shrinking its touch target below 48 dp. */
 public class CompactToolbar extends Toolbar {
@@ -22,6 +25,8 @@ public class CompactToolbar extends Toolbar {
 	private ActionMenuView actionMenu;
 	private int originalMenuMinimum;
 	private final float[] iconCenter = new float[2];
+	private final Rect backButtonBounds = new Rect();
+	private boolean protectBackButtonGestures;
 
 	public CompactToolbar(Context context, AttributeSet attrs) {
 		super(toolbarContext(context), attrs);
@@ -37,9 +42,31 @@ public class CompactToolbar extends Toolbar {
 
 	public void refreshMotionPolicy() { ToolbarSearchMotion.finish(this); }
 
+	public void setBackButtonGestureProtection(boolean enabled) {
+		if (protectBackButtonGestures != enabled) {
+			protectBackButtonGestures = enabled;
+			updateBackButtonGestureExclusion();
+		}
+	}
+
+	private void updateBackButtonGestureExclusion() {
+		backButtonBounds.setEmpty();
+		View button = protectBackButtonGestures ? findNavigationButton() : null;
+		if (button != null && button.getVisibility() == VISIBLE && button.isEnabled()) {
+			button.getHitRect(backButtonBounds);
+			if (!backButtonBounds.intersect(0, 0, getWidth(), getHeight())) backButtonBounds.setEmpty();
+		}
+		setSystemGestureExclusionRects(backButtonBounds.isEmpty() ? List.of() : List.of(new Rect(backButtonBounds)));
+	}
+
 	@Override public boolean dispatchTouchEvent(MotionEvent event) {
-		return getTag(R.id.screen_motion_owner) != null || getTag(R.id.toolbar_search_motion_owner) != null
-				|| super.dispatchTouchEvent(event);
+		if (getTag(R.id.screen_motion_owner) != null || getTag(R.id.toolbar_search_motion_owner) != null) return true;
+		if (protectBackButtonGestures && event.getActionMasked() == MotionEvent.ACTION_DOWN
+				&& backButtonBounds.contains((int) event.getX(), (int) event.getY()) && getParent() != null) {
+			getParent().requestDisallowInterceptTouchEvent(true);
+			InputGestureDiagnostics.event(this, "toolbar_back_touch_protected", "gesture=" + event.getDownTime());
+		}
+		return super.dispatchTouchEvent(event);
 	}
 
 	@Override protected void onDetachedFromWindow() {
@@ -49,21 +76,11 @@ public class CompactToolbar extends Toolbar {
 
 	@Override
 	protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-		Drawable navigationIcon = getNavigationIcon();
-		if (navigationIcon != null) {
+		View navigationButton = findNavigationButton();
+		if (navigationButton != null) {
 			int width = Math.round(48f * getResources().getDisplayMetrics().density);
-			for (int i = 0; i < getChildCount(); i++) {
-				View child = getChildAt(i);
-				// Only the actual navigation button: leave menu, search and custom views alone.
-				if (child instanceof ImageButton && ((ImageButton) child).getDrawable() == navigationIcon) {
-					if (child.getMinimumWidth() != width) {
-						child.setMinimumWidth(width);
-					}
-					ViewGroup.LayoutParams params = child.getLayoutParams();
-					params.width = width;
-					break;
-				}
-			}
+			if (navigationButton.getMinimumWidth() != width) navigationButton.setMinimumWidth(width);
+			navigationButton.getLayoutParams().width = width;
 		}
 		super.onMeasure(widthMeasureSpec, heightMeasureSpec);
 		if (fixedActionSpacing) {
@@ -73,6 +90,20 @@ public class CompactToolbar extends Toolbar {
 				super.onMeasure(widthMeasureSpec, heightMeasureSpec);
 			}
 		}
+	}
+
+	private View findNavigationButton() {
+		Drawable navigationIcon = getNavigationIcon();
+		if (navigationIcon != null) {
+			for (int i = 0; i < getChildCount(); i++) {
+				View child = getChildAt(i);
+				// Only the actual navigation button: leave menu, search and custom views alone.
+				if (child instanceof ImageButton && ((ImageButton) child).getDrawable() == navigationIcon) {
+					return child;
+				}
+			}
+		}
+		return null;
 	}
 
 	private ActionMenuView findActionMenu() {
@@ -153,6 +184,7 @@ public class CompactToolbar extends Toolbar {
 
 	@Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
 		super.onLayout(changed, left, top, right, bottom);
+		if (protectBackButtonGestures) updateBackButtonGestureExclusion();
 		if (!fixedActionSpacing) return;
 		ActionMenuView menu = findActionMenu();
 		if (menu == null) return;

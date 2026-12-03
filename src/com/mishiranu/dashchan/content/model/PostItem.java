@@ -10,6 +10,7 @@ import chan.content.ChanConfiguration;
 import chan.content.ChanMarkup;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.chan.onechan.OnechanChanConfiguration;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.storage.AutohideStorage.HideMode;
 import com.mishiranu.dashchan.graphics.ColorScheme;
@@ -209,14 +210,19 @@ public class PostItem implements AttachmentItem.Master, ChanMarkup.MarkupExtra, 
 	}
 
 	public boolean hasSubmittedVote() {
-		return submittedVote != 0;
+		return getSubmittedVote() != 0;
 	}
 
 	public boolean isSubmittedVoteLike() {
-		return submittedVote > 0;
+		return getSubmittedVote() > 0;
 	}
 
 	public int getSubmittedVote() {
+		if (submittedVote == 0 && post.vote != null && isOriginalPost()
+				&& Chan.get(chanName).configuration instanceof OnechanChanConfiguration onechan) {
+			// A reloaded score already includes accepted votes; share only the button state.
+			return onechan.getConfirmedVote(threadNumber);
+		}
 		return submittedVote;
 	}
 

@@ -51,14 +51,17 @@ public class InterfaceFragment extends PreferenceFragment {
 					.setOnClickListener(p -> ((FragmentHandler) requireActivity())
 							.pushFragment(new PredictiveBackSettingsFragment()));
 		}
+		addButton(R.string.scroll_arrows, R.string.scroll_arrows_summary)
+				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
+						.pushFragment(new ThreadQuickNavigationFragment()));
 
-		addHeader(R.string.threads_list);
+		addHeader(R.string.boards_and_threads);
 		addCheck(true, Preferences.KEY_PAGE_BY_PAGE, Preferences.DEFAULT_PAGE_BY_PAGE,
 				R.string.paged_board_navigation, R.string.paged_board_navigation__summary);
 		addCheck(true, Preferences.KEY_HIDE_THREADS_WITH_SWIPE,
 				Preferences.DEFAULT_HIDE_THREADS_WITH_SWIPE, R.string.hide_threads_with_swipe, 0);
 
-		addButton(R.string.posts_list, R.string.posts_list_settings_summary)
+		addButton(R.string.thread_view_settings, R.string.thread_view_settings_summary)
 				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
 						.pushFragment(new PostsListSettingsFragment()));
 

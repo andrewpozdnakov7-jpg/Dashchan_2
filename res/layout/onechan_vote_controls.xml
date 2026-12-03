@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	android:id="@+id/onechan_vote_controls"
+	android:layout_width="wrap_content"
+	android:layout_height="wrap_content"
+	android:gravity="center_vertical"
+	android:baselineAligned="false">
+
+	<Button
+		style="?android:attr/borderlessButtonStyle"
+		android:stateListAnimator="@null"
+		android:backgroundTint="@null"
+		android:paddingTop="0dp"
+		android:paddingBottom="0dp"
+		android:id="@id/vote_like"
+		android:layout_width="48dp"
+		android:layout_height="48dp"
+		android:gravity="center_vertical"
+		android:paddingStart="15dp"
+		android:paddingEnd="15dp"
+		android:drawableStart="@drawable/ic_vote_like"
+		android:background="?android:attr/selectableItemBackgroundBorderless"
+		android:foreground="@drawable/onechan_vote_mark"
+		android:focusable="true"
+		android:focusableInTouchMode="false" />
+
+	<TextView
+		android:id="@id/vote_score"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:minWidth="24dp"
+		android:gravity="center"
+		android:paddingHorizontal="2dp"
+		android:textSize="@dimen/onechan_card_score_text"
+		android:fontFeatureSettings="tnum"
+		android:textDirection="ltr"
+		android:textColor="?attr/colorTextPost" />
+
+	<Button
+		style="?android:attr/borderlessButtonStyle"
+		android:stateListAnimator="@null"
+		android:backgroundTint="@null"
+		android:paddingTop="0dp"
+		android:paddingBottom="0dp"
+		android:id="@id/vote_dislike"
+		android:layout_width="48dp"
+		android:layout_height="48dp"
+		android:gravity="center_vertical"
+		android:paddingStart="15dp"
+		android:paddingEnd="15dp"
+		android:drawableStart="@drawable/ic_vote_dislike"
+		android:background="?android:attr/selectableItemBackgroundBorderless"
+		android:foreground="@drawable/onechan_vote_mark"
+		android:focusable="true"
+		android:focusableInTouchMode="false" />
+</LinearLayout>

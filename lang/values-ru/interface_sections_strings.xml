@@ -1,5 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 	<string name="appearance_settings_summary">Темы, миниатюры, размеры текста и поведение интерфейса</string>
-	<string name="posts_list_settings_summary">Отображение сообщений, вложения, жест ответа и подсветка</string>
+	<string name="boards_and_threads">Доски и треды</string>
+	<string name="thread_view_settings">Просмотр треда</string>
+	<string name="thread_view_settings_summary">Чтение постов, поиск и кнопки треда</string>
+	<string name="thread_settings_reading">Чтение</string>
+	<string name="thread_settings_toolbar">Верхняя панель и название</string>
+	<string name="thread_settings_actions">Действия</string>
+	<string name="post_line_limit">Лимит строк в посте</string>
+	<string name="post_line_limit_summary">0 — показывать пост целиком</string>
+	<string name="show_all_post_thumbnails">Показывать все миниатюры</string>
+	<string name="show_all_post_thumbnails_summary">Если в посте несколько вложений</string>
+	<string name="scroll_arrows">Стрелки прокрутки</string>
+	<string name="scroll_arrows_summary">В начало или конец загруженного списка</string>
+	<string name="scroll_arrows_position">Положение стрелок</string>
 </resources>
