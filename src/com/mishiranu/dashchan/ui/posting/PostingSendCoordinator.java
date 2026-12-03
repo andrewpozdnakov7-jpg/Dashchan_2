@@ -140,8 +140,8 @@ final class PostingSendCoordinator {
 	boolean canSend() { return postingBinder != null && host != null; }
 	boolean isSendSuccess() { return sendSuccess; }
 
-	void send(PostingFormData form, Supplier<DraftsStorage.PostDraft> post, Supplier<DraftsStorage.CaptchaDraft> captcha) {
-		if (!canSend()) return;
+	boolean send(PostingFormData form, Supplier<DraftsStorage.PostDraft> post, Supplier<DraftsStorage.CaptchaDraft> captcha) {
+		if (!canSend()) return false;
 		ChanPerformer.SendPostData request = form.createRequest(boardName, threadNumber);
 		DraftsStorage.PostDraft draft = post.get();
 		drafts.storeForSend(draft, chanName, captcha);
@@ -150,10 +150,11 @@ final class PostingSendCoordinator {
 			host.setSendButtonEnabled(false);
 			host.dismissPostingProgress();
 			minimize();
-		} else {
-			allowDialog = true;
-			drafts.resetSavedGuard();
+			return true;
 		}
+		allowDialog = true;
+		drafts.resetSavedGuard();
+		return false;
 	}
 	void cancel() {
 		if (host != null) host.forgetPostingProgress();

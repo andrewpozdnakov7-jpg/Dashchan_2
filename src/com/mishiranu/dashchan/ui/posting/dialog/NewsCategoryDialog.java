@@ -25,7 +25,7 @@ public final class NewsCategoryDialog extends DialogFragment {
 
 	public static void show(FragmentManager manager, List<String> options, String category) {
 		if (!manager.isStateSaved() && manager.findFragmentByTag(TAG) == null) {
-			create(options, category, options.isEmpty()).showNow(manager, TAG);
+			create(options, category, false).showNow(manager, TAG);
 		}
 	}
 
@@ -43,14 +43,19 @@ public final class NewsCategoryDialog extends DialogFragment {
 	@Override
 	public Dialog onCreateDialog(Bundle savedInstanceState) {
 		Bundle arguments = requireArguments();
-		String category = arguments.getString(CATEGORY, "");
-		MotionDialogBuilder builder = MotionDialogBuilder.standard(requireContext()).setTitle(R.string.onechan_category);
+		String category = arguments.getString(CATEGORY, "").trim();
+		MotionDialogBuilder builder = MotionDialogBuilder.standard(requireContext())
+				.withPredictiveDismissal().setTitle(R.string.onechan_category);
 		builder.setNegativeButton(android.R.string.cancel, null);
 		if (!arguments.getBoolean(MANUAL)) {
 			ArrayList<String> options = arguments.getStringArrayList(OPTIONS);
-			return builder.setSingleChoiceItems(options.toArray(new String[0]), options.indexOf(category),
+			ArrayList<String> values = new ArrayList<>(options);
+			values.add(0, "");
+			String[] labels = values.toArray(new String[0]);
+			labels[0] = getString(R.string.onechan_category_none);
+			return builder.setSingleChoiceItems(labels, values.indexOf(category),
 					(dialog, which) -> {
-						publishCategory(options.get(which));
+						publishCategory(values.get(which));
 						dismiss();
 					}).setNeutralButton(R.string.onechan_category_manual, (dialog, which) -> {
 						FragmentManager manager = getParentFragmentManager();
@@ -68,7 +73,7 @@ public final class NewsCategoryDialog extends DialogFragment {
 		input.setSelection(input.length());
 		input.requestFocus();
 		AlertDialog dialog = builder.setInputView(input)
-				.setPositiveButton(android.R.string.ok, (d, which) -> publishCategory(input.getText().toString()))
+				.setPositiveButton(android.R.string.ok, (d, which) -> publishCategory(input.getText().toString().trim()))
 				.create();
 		Window window = dialog.getWindow();
 		if (window != null) window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);

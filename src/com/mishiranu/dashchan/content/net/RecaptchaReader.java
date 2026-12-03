@@ -8,11 +8,13 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -22,10 +24,13 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.ProgressBar;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.DialogFragment;
 import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import chan.http.HttpException;
 import chan.http.HttpHolder;
 import chan.util.StringUtils;
@@ -40,8 +45,13 @@ import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.util.WebViewUtils;
 import com.mishiranu.dashchan.widget.ScaledWebView;
 import java.util.Arrays;
+import java.util.Set;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 public class RecaptchaReader {
+	public enum Widget {RECAPTCHA, HCAPTCHA, MTCAPTCHA}
+
 	private static final float EXTRA_SCALE_FOR_SYSTEM_PADDING = 0.8f;
 
 	private static final RecaptchaReader INSTANCE = new RecaptchaReader();
@@ -96,7 +106,7 @@ public class RecaptchaReader {
 		ChallengeExtra.ForegroundSolver solver = (newHolder, challengeExtra) -> {
 			synchronized (accessLock) {
 				String response = ForegroundManager.getInstance()
-						.requireUserRecaptchaV2(refererFinal, apiKey, invisible, false, challengeExtra);
+						.requireUserRecaptchaV2(refererFinal, apiKey, invisible, Widget.RECAPTCHA, challengeExtra);
 				if (response == null) {
 					throw new CancelException();
 				}
@@ -105,7 +115,7 @@ public class RecaptchaReader {
 		};
 		synchronized (accessLock) {
 			if (solveInBackground) {
-				return new BackgroundSolver(solver, refererFinal, apiKey, invisible, false).await();
+				return new BackgroundSolver(solver, refererFinal, apiKey, invisible, Widget.RECAPTCHA).await();
 			} else {
 				return new ChallengeExtra(solver, null, null);
 			}
@@ -118,7 +128,7 @@ public class RecaptchaReader {
 		ChallengeExtra.ForegroundSolver solver = (holder, challengeExtra) -> {
 			synchronized (accessLock) {
 				String response = ForegroundManager.getInstance()
-						.requireUserRecaptchaV2(refererFinal, apiKey, false, true, challengeExtra);
+						.requireUserRecaptchaV2(refererFinal, apiKey, false, Widget.HCAPTCHA, challengeExtra);
 				if (response == null) {
 					throw new CancelException();
 				}
@@ -127,11 +137,26 @@ public class RecaptchaReader {
 		};
 		synchronized (accessLock) {
 			if (solveInBackground) {
-				return new BackgroundSolver(solver, refererFinal, apiKey, false, true).await();
+				return new BackgroundSolver(solver, refererFinal, apiKey, false, Widget.HCAPTCHA).await();
 			} else {
 				return new ChallengeExtra(solver, null, null);
 			}
 		}
+	}
+
+	public ChallengeExtra getChallengeMtcaptcha(String siteKey, String referer) throws HttpException {
+		if (siteKey == null || !siteKey.matches("MTPublic-[A-Za-z0-9_-]+")
+				|| referer == null || !"https".equals(Uri.parse(referer).getScheme())) {
+			throw new HttpException(ErrorItem.Type.INVALID_RESPONSE, false, false);
+		}
+		return new ChallengeExtra((holder, challengeExtra) -> {
+			synchronized (accessLock) {
+				String response = ForegroundManager.getInstance()
+						.requireUserRecaptchaV2(referer, siteKey, false, Widget.MTCAPTCHA, challengeExtra);
+				if (response == null) throw new CancelException();
+				return response;
+			}
+		}, null, null);
 	}
 
 	public static class CancelException extends Exception {
@@ -143,13 +168,13 @@ public class RecaptchaReader {
 			public final String referer;
 			public final String apiKey;
 			public final boolean invisible;
-			public final boolean hcaptcha;
+			public final Widget widget;
 
-			public Arguments(String referer, String apiKey, boolean invisible, boolean hcaptcha) {
+			public Arguments(String referer, String apiKey, boolean invisible, Widget widget) {
 				this.referer = referer;
 				this.apiKey = apiKey;
 				this.invisible = invisible;
-				this.hcaptcha = hcaptcha;
+				this.widget = widget;
 			}
 		}
 
@@ -165,6 +190,7 @@ public class RecaptchaReader {
 		}
 
 		private ScaledWebView webView;
+		private boolean mtcaptcha;
 
 		private float scale = 1f;
 		private float extraScale = 1f;
@@ -216,16 +242,7 @@ public class RecaptchaReader {
 				settings.setBuiltInZoomControls(false);
 				webView.setHorizontalScrollBarEnabled(false);
 				webView.setVerticalScrollBarEnabled(false);
-				webView.addJavascriptInterface(javascriptInterface, "jsi");
 				webView.setWebViewClient(client);
-				webView.setWebChromeClient(new WebChromeClient() {
-					@Override
-					public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
-						Log.d("RecaptchaReader", "Console message: " + consoleMessage.lineNumber() + " "
-								+ consoleMessage.sourceId() + " " + consoleMessage.message());
-						return super.onConsoleMessage(consoleMessage);
-					}
-				});
 			}
 			this.scale = scale;
 			webView.setScale(getTotalScale());
@@ -246,10 +263,38 @@ public class RecaptchaReader {
 
 			if (load) {
 				Arguments arguments = argumentsProvider.create();
-				String data = IOUtils.readRawResourceString(webView.getResources(), R.raw.web_recaptcha_v2)
-						.replace("__REPLACE_API_KEY__", arguments.apiKey)
-						.replace("__REPLACE_INVISIBLE__", arguments.invisible ? "true" : "false")
-						.replace("__REPLACE_HCAPTCHA__", arguments.hcaptcha ? "true" : "false");
+				mtcaptcha = arguments.widget == Widget.MTCAPTCHA;
+				String data;
+				if (mtcaptcha) {
+					Uri uri = Uri.parse(arguments.referer);
+					if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+							|| uri.getHost() == null) {
+						javascriptInterface.onError();
+						return webView;
+					}
+					CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+					WebViewCompat.addWebMessageListener(webView, "MtcaptchaResult",
+							Set.of("https://" + uri.getEncodedAuthority()), (view, message, sourceOrigin,
+									isMainFrame, replyProxy) -> {
+								if (view == webView && isMainFrame) onMtcaptchaMessage(message.getData());
+							});
+					data = IOUtils.readRawResourceString(webView.getResources(), R.raw.web_mtcaptcha)
+							.replace("__REPLACE_API_KEY__", arguments.apiKey);
+				} else {
+					webView.addJavascriptInterface(javascriptInterface, "jsi");
+					webView.setWebChromeClient(new WebChromeClient() {
+						@Override
+						public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
+							Log.d("RecaptchaReader", "Console message: " + consoleMessage.lineNumber() + " "
+									+ consoleMessage.sourceId() + " " + consoleMessage.message());
+							return super.onConsoleMessage(consoleMessage);
+						}
+					});
+					data = IOUtils.readRawResourceString(webView.getResources(), R.raw.web_recaptcha_v2)
+							.replace("__REPLACE_API_KEY__", arguments.apiKey)
+							.replace("__REPLACE_INVISIBLE__", arguments.invisible ? "true" : "false")
+							.replace("__REPLACE_HCAPTCHA__", arguments.widget == Widget.HCAPTCHA ? "true" : "false");
+				}
 				webView.loadDataWithBaseURL(arguments.referer, data, "text/html", "UTF-8", null);
 			}
 			return webView;
@@ -285,8 +330,27 @@ public class RecaptchaReader {
 			}
 		}
 
-		@SuppressWarnings("unused")
-		private final Object javascriptInterface = new Object() {
+		private void onMtcaptchaMessage(String data) {
+			if (data == null || data.length() > 4096) return;
+			try {
+				JSONObject message = new JSONObject(data);
+				switch (message.optString("type")) {
+					case "size": {
+						int width = message.optInt("width"), height = message.optInt("height");
+						if (width > 0 && width <= 1000 && height > 0 && height <= 1200) {
+							javascriptInterface.onSizeChanged(width, height);
+						}
+						break;
+					}
+					case "verified": javascriptInterface.onResponse(message.optString("token")); break;
+					case "error": javascriptInterface.onError(); break;
+				}
+			} catch (JSONException ignored) {}
+		}
+
+		private final JavascriptBridge javascriptInterface = new JavascriptBridge();
+
+		private final class JavascriptBridge {
 			@JavascriptInterface
 			public void onResponse(String response) {
 				ConcurrentUtils.HANDLER.post(() -> {
@@ -360,7 +424,7 @@ public class RecaptchaReader {
 					}
 				});
 			}
-		};
+		}
 
 		private final WebViewClient client = new WebViewClient() {
 			@Override
@@ -387,6 +451,12 @@ public class RecaptchaReader {
 
 			@Override
 			public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+				if (mtcaptcha && !request.isForMainFrame()) {
+					Uri url = request.getUrl();
+					String host = url.getHost();
+					if ("https".equals(url.getScheme()) && host != null
+							&& (host.equals("mtcaptcha.com") || host.endsWith(".mtcaptcha.com"))) return false;
+				}
 				return true;
 			}
 
@@ -408,6 +478,10 @@ public class RecaptchaReader {
 				super.onReceivedError(view, request, error);
 
 				if (request == null || request.isForMainFrame()) {
+					if (mtcaptcha) {
+						javascriptInterface.onError();
+						return;
+					}
 					handleReceivedError(request != null ? request.getUrl().toString() : null);
 				}
 			}
@@ -441,12 +515,12 @@ public class RecaptchaReader {
 		private boolean cancel;
 
 		private BackgroundSolver(ChallengeExtra.ForegroundSolver solver,
-				String referer, String apiKey, boolean invisible, boolean hcaptcha) {
+				String referer, String apiKey, boolean invisible, Widget widget) {
 			this.solver = solver;
 			holder = ConcurrentUtils.mainGet(() -> {
 				WebViewHolder holder = new WebViewHolder();
 				holder.obtainWebView(MainApplication.getInstance(), null, 0, () -> new WebViewHolder
-						.Arguments(referer, apiKey, invisible, hcaptcha));
+						.Arguments(referer, apiKey, invisible, widget));
 				holder.callback = BackgroundSolver.this;
 				return holder;
 			});
@@ -530,23 +604,24 @@ public class RecaptchaReader {
 		private static final String EXTRA_REFERER = "referer";
 		private static final String EXTRA_API_KEY = "apiKey";
 		private static final String EXTRA_INVISIBLE = "invisible";
-		private static final String EXTRA_HCAPTCHA = "hcaptcha";
+		private static final String EXTRA_WIDGET = "widget";
 
 		public V2Dialog() {}
 
-		public V2Dialog(String referer, String apiKey, boolean invisible, boolean hcaptcha,
+		public V2Dialog(String referer, String apiKey, boolean invisible, Widget widget,
 				ChallengeExtra challengeExtra) {
 			Bundle args = new Bundle();
 			args.putString(EXTRA_REFERER, referer);
 			args.putString(EXTRA_API_KEY, apiKey);
 			args.putBoolean(EXTRA_INVISIBLE, invisible);
-			args.putBoolean(EXTRA_HCAPTCHA, hcaptcha);
+			args.putString(EXTRA_WIDGET, widget.name());
 			setArguments(args);
 			this.challengeExtra = challengeExtra;
 		}
 
 		private WebViewViewModel webView;
 		private ChallengeExtra challengeExtra;
+		private ProgressBar progress;
 
 		private boolean started = false;
 		private boolean shown = false;
@@ -555,6 +630,7 @@ public class RecaptchaReader {
 		private final WebViewHolder.Callback callback = new WebViewHolder.Callback() {
 			@Override
 			public void onLoad() {
+				if (progress != null) progress.setVisibility(View.GONE);
 				showDialog();
 				performClick();
 			}
@@ -608,11 +684,22 @@ public class RecaptchaReader {
 				performClick();
 			}
 
+			Widget widget = getWidget();
 			webView.destroyCallback = this::publishDestroyInternal;
 			webView.holder.obtainWebView(requireContext().getApplicationContext(), layout, 0, () -> new WebViewHolder
 					.Arguments(requireArguments().getString(EXTRA_REFERER), requireArguments().getString(EXTRA_API_KEY),
-					requireArguments().getBoolean(EXTRA_INVISIBLE), requireArguments().getBoolean(EXTRA_HCAPTCHA)));
+					requireArguments().getBoolean(EXTRA_INVISIBLE), widget));
+			if (widget == Widget.MTCAPTCHA && !webView.holder.loaded) {
+				progress = new ProgressBar(dialog.getContext());
+				layout.addView(progress, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+						ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+				showDialog();
+			}
 			return dialog;
+		}
+
+		private Widget getWidget() {
+			return Widget.valueOf(requireArguments().getString(EXTRA_WIDGET, Widget.RECAPTCHA.name()));
 		}
 
 		@Override
@@ -637,9 +724,12 @@ public class RecaptchaReader {
 
 			if (webView != null) {
 				webView.holder.setCallback(callback);
-				if (!shown && webView.holder.loaded) {
-					showDialog();
-					performClick();
+				if (webView != null && webView.holder.loaded) {
+					if (progress != null) progress.setVisibility(View.GONE);
+					if (!shown) {
+						showDialog();
+						performClick();
+					}
 				}
 			}
 		}
@@ -659,6 +749,12 @@ public class RecaptchaReader {
 			started = false;
 		}
 
+		@Override
+		public void onDestroyView() {
+			progress = null;
+			super.onDestroyView();
+		}
+
 		private void showDialog() {
 			if (!shown) {
 				shown = true;
@@ -669,6 +765,7 @@ public class RecaptchaReader {
 		}
 
 		private void performClick() {
+			if (getWidget() == Widget.MTCAPTCHA) return;
 			if (!webView.clicked) {
 				webView.clicked = true;
 				if (!requireArguments().getBoolean(EXTRA_INVISIBLE)) {

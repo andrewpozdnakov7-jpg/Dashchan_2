@@ -1,0 +1,4 @@
+- 1chan.ink. Thread previews show the full opening post and the latest replies. Voting buttons match on the board and in the thread, and your vote stays marked when switching between them. The category picker opens on the first tap, even with the keyboard open.
+- Aoba. MTCaptcha opens inside the app and is selected by default. Second-level quotes have their own color. Anchorchan highlights reverse quotes in red.
+- 014chan. Improved markup rendering. The posting form follows each board’s rules for names, sage, spoilers, and required attachments.
+- Interface. Reading and action settings are grouped under Thread view. In Automatic mode, the back button is hidden when Predictive Back is active. An experimental fix is available for Lenovo TB375FC.

@@ -19,6 +19,7 @@ import com.mishiranu.dashchan.media.PlaybackSpeed;
 import com.mishiranu.dashchan.media.PlayerButtonsLayout;
 import com.mishiranu.dashchan.content.translation.TranslationEngine;
 import com.mishiranu.dashchan.util.SharedPreferences;
+import com.mishiranu.dashchan.util.SystemNavigationMode;
 import com.mishiranu.dashchan.widget.ClickableToast;
 import java.io.File;
 import java.security.SecureRandom;
@@ -2339,6 +2340,14 @@ public class Preferences {
 		return PREFERENCES.getBoolean(KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX, DEFAULT_S24_ULTRA_ONEUI9_TOOLBAR_FIX);
 	}
 
+	public static final String KEY_LENOVO_TB375FC_BACK_FIX = "experimental_lenovo_tb375fc_back_fix";
+	public static final boolean DEFAULT_LENOVO_TB375FC_BACK_FIX = false;
+
+	public static boolean isLenovoTb375fcBackFixEnabled() {
+		return PREFERENCES.getBoolean(KEY_LENOVO_TB375FC_BACK_FIX, DEFAULT_LENOVO_TB375FC_BACK_FIX)
+				&& getEffectiveThreadToolbarAction() != ThreadToolbarAction.HIDDEN;
+	}
+
 	public static final String KEY_ATTACHMENT_GALLERY = "experimental_attachment_gallery";
 	public static final boolean DEFAULT_ATTACHMENT_GALLERY = true;
 
@@ -2671,6 +2680,7 @@ public class Preferences {
 		return PREFERENCES.getBoolean(KEY_UPDATE_VIDEO_THUMBNAILS, DEFAULT_UPDATE_VIDEO_THUMBNAILS);
 	}
 	public enum ThreadToolbarAction {
+		AUTOMATIC("automatic", R.string.thread_toolbar_automatic),
 		BACK("back", R.string.thread_toolbar_back),
 		THREAD_LIST("thread_list", R.string.thread_toolbar_list),
 		HIDDEN("hidden", R.string.thread_toolbar_hidden);
@@ -2683,14 +2693,23 @@ public class Preferences {
 			this.value = value;
 			this.titleResId = titleResId;
 		}
+
+		public ThreadToolbarAction resolve(boolean predictiveBackEnabled) {
+			if (this == AUTOMATIC) return predictiveBackEnabled ? HIDDEN : BACK;
+			return this;
+		}
 	}
 
 	public static final String KEY_THREAD_TOOLBAR_ACTION = "experimental_thread_toolbar_action";
-	public static final ThreadToolbarAction DEFAULT_THREAD_TOOLBAR_ACTION = ThreadToolbarAction.BACK;
+	public static final ThreadToolbarAction DEFAULT_THREAD_TOOLBAR_ACTION = ThreadToolbarAction.AUTOMATIC;
 
 	public static ThreadToolbarAction getThreadToolbarAction() {
 		return getEnumValue(KEY_THREAD_TOOLBAR_ACTION, ThreadToolbarAction.values(),
 				DEFAULT_THREAD_TOOLBAR_ACTION, ThreadToolbarAction.VALUE_PROVIDER);
+	}
+
+	public static ThreadToolbarAction getEffectiveThreadToolbarAction() {
+		return getThreadToolbarAction().resolve(SystemNavigationMode.isPredictiveBackEnabled());
 	}
 
 	public static final String KEY_PIP_DIAGNOSTIC_MODE = "experimental_pip_diagnostic_mode";
@@ -2734,6 +2753,12 @@ public class Preferences {
 	}
 
 	public static final String KEY_VIDEO_BUTTONS_LAYOUT = "video_buttons_layout_v1";
+	public static final String KEY_PLAYER_PREVIEW_SPEED_TYPOGRAPHY = "experimental_player_preview_speed_typography";
+	public static final boolean DEFAULT_PLAYER_PREVIEW_SPEED_TYPOGRAPHY = false;
+
+	public static boolean isPlayerPreviewSpeedTypographyEnabled() {
+		return PREFERENCES.getBoolean(KEY_PLAYER_PREVIEW_SPEED_TYPOGRAPHY, DEFAULT_PLAYER_PREVIEW_SPEED_TYPOGRAPHY);
+	}
 
 	public static PlayerButtonsLayout getVideoButtonsLayout() {
 		return PlayerButtonsLayout.decode(PREFERENCES.getString(KEY_VIDEO_BUTTONS_LAYOUT, null));

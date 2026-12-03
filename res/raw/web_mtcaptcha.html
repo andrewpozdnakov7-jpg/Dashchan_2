@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+<head>
+	<meta charset="utf-8">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://*.mtcaptcha.com; style-src 'unsafe-inline' https://*.mtcaptcha.com; frame-src https://*.mtcaptcha.com; connect-src https://*.mtcaptcha.com; img-src data: https://*.mtcaptcha.com; base-uri 'none'; form-action 'none'">
+	<style>
+		body { margin: 0; }
+		#captcha-form { display: inline-block; }
+	</style>
+</head>
+<body>
+	<form id="captcha-form">
+		<div class="mtcaptcha"></div>
+	</form>
+	<script>
+		const form = document.getElementById('captcha-form');
+		let rendered = false;
+
+		function send(type, fields = {}) {
+			MtcaptchaResult.postMessage(JSON.stringify({type, ...fields}));
+		}
+
+		function reportSize() {
+			if (rendered && form.offsetWidth > 0 && form.offsetHeight > 0) {
+				send('size', {width: form.offsetWidth, height: form.offsetHeight});
+			}
+		}
+
+		window.onMtcaptchaRendered = function () {
+			rendered = true;
+			reportSize();
+		};
+		window.onMtcaptchaVerified = function (state) {
+			const input = form.elements.namedItem('mtcaptcha-verifiedtoken');
+			const token = state && state.verifiedToken || (input && input.value);
+			if (token) send('verified', {token});
+			else send('error');
+		};
+		window.onMtcaptchaError = function () {
+			send('error');
+		};
+		window.mtcaptchaConfig = {
+			sitekey: '__REPLACE_API_KEY__',
+			'rendered-callback': 'onMtcaptchaRendered',
+			'verified-callback': 'onMtcaptchaVerified',
+			'error-callback': 'onMtcaptchaError'
+		};
+
+		new ResizeObserver(reportSize).observe(form);
+		form.addEventListener('submit', event => event.preventDefault());
+
+		function load(host, fallback) {
+			const script = document.createElement('script');
+			script.src = 'https://' + host + '/mtcv1/client/mtcaptcha.min.js';
+			script.onerror = fallback;
+			document.head.append(script);
+		}
+
+		load('service.mtcaptcha.com', () => load('service2.mtcaptcha.com', window.onMtcaptchaError));
+	</script>
+</body>
+</html>

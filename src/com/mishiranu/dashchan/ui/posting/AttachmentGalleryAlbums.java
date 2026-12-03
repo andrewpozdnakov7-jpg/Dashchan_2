@@ -1,7 +1,6 @@
 package com.mishiranu.dashchan.ui.posting;
 
 import android.content.Context;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.text.TextUtils;
@@ -15,6 +14,7 @@ import android.widget.ListView;
 import android.widget.PopupWindow;
 import android.widget.TextView;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.FontManager;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import java.util.ArrayList;
@@ -83,6 +83,7 @@ final class AttachmentGalleryAlbums {
 		if (changeAccess != null) {
 			TextView access = new TextView(c);
 			access.setText(R.string.attachment_gallery_change_access);
+			access.setTypeface(FontManager.resolveTypeface(c, false));
 			access.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
 			access.setPadding(dp(c, 12), 0, dp(c, 12), 0);
 			access.setMinHeight(dp(c, 48));
@@ -101,7 +102,7 @@ final class AttachmentGalleryAlbums {
 				boolean current = Objects.equals(selected, e.id());
 				row.box.setSelected(current);
 				row.box.setBackground(current ? shape(c, androidx.core.graphics.ColorUtils.setAlphaComponent(theme.accent, 36), 8) : null);
-				row.title.setTypeface(null, current ? Typeface.BOLD : Typeface.NORMAL);
+				row.title.setTypeface(FontManager.resolveTypeface(c, current));
 				row.cover.setImageDrawable(null);
 				if (e.cover() != null) load.accept(row.cover, e.cover());
 				else cancel.accept(row.cover);
@@ -153,6 +154,7 @@ final class AttachmentGalleryAlbums {
 			title.setPadding(dp(c, 8), 0, dp(c, 4), 0);
 			box.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
 			total = new TextView(c);
+			total.setTypeface(FontManager.resolveTypeface(c, false));
 			ViewUtils.setTextSizeScaled(total, 13);
 			box.addView(total);
 		}

@@ -11,13 +11,14 @@ import android.widget.TextView;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.util.ViewUtils;
 
-/** Leaves creation, callbacks, cancellation and dismissal entirely with the platform. */
+/** Native dialogs with shared styling and opt-in predictive dismissal. */
 public final class MotionDialogBuilder extends AlertDialog.Builder {
 	private boolean standard;
 	private boolean page;
 	private CharSequence standardTitle;
 	private boolean customTitle;
 	private boolean destructive;
+	private boolean predictiveDismissal;
 	private View inputView;
 	private View explicitContent;
 	public MotionDialogBuilder(Context context) { super(context); }
@@ -33,6 +34,10 @@ public final class MotionDialogBuilder extends AlertDialog.Builder {
 	/** Native full-page WebView shell: standard actions, but no modal width/radius cap. */
 	public static MotionDialogBuilder standardPage(Context context) {
 		MotionDialogBuilder builder = standard(context); builder.page = true; return builder;
+	}
+	public MotionDialogBuilder withPredictiveDismissal() {
+		predictiveDismissal = true;
+		return this;
 	}
 	/** Single owner for the outside inset of a simple standard input. Legacy views stay untouched. */
 	public MotionDialogBuilder setInputView(View view) {
@@ -116,6 +121,7 @@ public final class MotionDialogBuilder extends AlertDialog.Builder {
 		if (page) InterfaceAppearance.configureStandardPageDialog(dialog);
 		else if (standard) InterfaceAppearance.configureStandardDialog(dialog);
 		else InterfaceAppearance.configureDialog(dialog);
+		if (predictiveDismissal) PredictiveBackMotion.installDialogDismissal(dialog);
 		if (com.mishiranu.dashchan.ui.posting.PostingFormDiagnostics.isRecording()) {
 			com.mishiranu.dashchan.util.ScreenDiagnostics.note(dialog.getWindow(), "builder_created",
 					"standardRequested=" + standard + " destructive=" + destructive

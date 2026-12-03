@@ -22,14 +22,27 @@ import android.text.style.CharacterStyle;
 import android.text.style.UpdateAppearance;
 
 import com.mishiranu.dashchan.graphics.ColorScheme;
+import com.mishiranu.dashchan.util.OpaqueColors;
 
 public class QuoteSpan extends CharacterStyle implements UpdateAppearance, ColorScheme.Span {
+	private final Integer preferredColor;
 	private int foregroundColor;
+
+	public QuoteSpan() {
+		this(null);
+	}
+
+	public QuoteSpan(Integer preferredColor) {
+		this.preferredColor = preferredColor;
+		if (preferredColor != null) foregroundColor = preferredColor;
+	}
 
 	@Override
 	public void applyColorScheme(ColorScheme colorScheme) {
 		if (colorScheme != null) {
-			foregroundColor = colorScheme.quoteColor;
+			foregroundColor = preferredColor == null ? colorScheme.quoteColor
+					: OpaqueColors.readable(preferredColor, colorScheme.windowBackgroundColor, 4.5,
+							OpaqueColors.Policy.INTERFACE_COMPATIBILITY);
 		}
 	}
 

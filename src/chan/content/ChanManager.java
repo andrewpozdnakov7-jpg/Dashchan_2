@@ -99,6 +99,7 @@ public class ChanManager {
 	private static final String BUILTIN_SOYJAK_NAME = "soyjak";
 	private static final String BUILTIN_AOBA_NAME = "aoba";
 	private static final String BUILTIN_ONECHAN_NAME = "onechan";
+	public static final String BUILTIN_ONECHAN_CA_NAME = "onechancaexp";
 	private static final String BUILTIN_ANCHORCHAN_NAME = "anchorchan";
 	private static final String BUILTIN_CHAN014_NAME = "chan014";
 	private static final String[] BUILTIN_REPLACED_PACKAGE_NAMES = {
@@ -518,15 +519,18 @@ public class ChanManager {
 		return new Extension(item.changeLoadError(result.error), result.chan);
 	}
 
-	private static Extension loadBuiltinOnechan(Fingerprints applicationFingerprints) {
+	private static Extension loadBuiltinOnechan(Fingerprints applicationFingerprints, boolean ca) {
 		MainApplication application = MainApplication.getInstance();
-		ExtensionItem item = new ExtensionItem(ExtensionItem.Type.CHAN, BUILTIN_ONECHAN_NAME, "1chan.ink",
+		String name = ca ? BUILTIN_ONECHAN_CA_NAME : BUILTIN_ONECHAN_NAME;
+		String title = ca ? "1chan.ca" : "1chan.ink";
+		ExtensionItem item = new ExtensionItem(ExtensionItem.Type.CHAN, name, title,
 				ExtensionItem.TrustState.TRUSTED, application.getPackageName(), BuildConfig.VERSION_NAME,
 				BuildConfig.VERSION_CODE, application.getApplicationInfo(), applicationFingerprints,
 				MAX_VERSION, true, R.drawable.ic_public, null, null,
 				"com.mishiranu.dashchan.chan.onechan.OnechanChanConfiguration",
 				"com.mishiranu.dashchan.chan.onechan.OnechanChanPerformer",
-				"com.mishiranu.dashchan.chan.onechan.OnechanChanLocator",
+				ca ? "com.mishiranu.dashchan.chan.onechan.OnechanCaLocator"
+						: "com.mishiranu.dashchan.chan.onechan.OnechanChanLocator",
 				"com.mishiranu.dashchan.chan.onechan.OnechanChanMarkup", true);
 		LoadChanResult result = loadChan(item, application.getPackageManager());
 		return new Extension(item.changeLoadError(result.error), result.chan);
@@ -610,9 +614,10 @@ public class ChanManager {
 			Extension builtInAoba = loadBuiltinAoba(applicationFingerprints);
 			extensions.add(builtInAoba);
 			usedExtensionNames.add(builtInAoba.item.name);
-			Extension builtInOnechan = loadBuiltinOnechan(applicationFingerprints);
-			extensions.add(builtInOnechan);
-			usedExtensionNames.add(builtInOnechan.item.name);
+			extensions.add(loadBuiltinOnechan(applicationFingerprints, false));
+			usedExtensionNames.add(BUILTIN_ONECHAN_NAME);
+			extensions.add(loadBuiltinOnechan(applicationFingerprints, true));
+			usedExtensionNames.add(BUILTIN_ONECHAN_CA_NAME);
 			extensions.add(loadBuiltinForum(applicationFingerprints, BUILTIN_ANCHORCHAN_NAME,
 					"Anchorchan", "Anchorchan"));
 			usedExtensionNames.add(BUILTIN_ANCHORCHAN_NAME);

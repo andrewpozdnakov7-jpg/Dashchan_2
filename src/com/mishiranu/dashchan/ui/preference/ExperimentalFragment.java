@@ -39,6 +39,8 @@ public class ExperimentalFragment extends PreferenceFragment {
 						.pushFragment(new AttachmentGallerySettingsFragment()));
 		addCheck(true, Preferences.KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX, Preferences.DEFAULT_S24_ULTRA_ONEUI9_TOOLBAR_FIX,
 				R.string.s24_ultra_oneui9_toolbar_fix, R.string.s24_ultra_oneui9_toolbar_fix_summary);
+		addExperimentalToggle(ExperimentalPreferenceDescriptors.lenovoTb375fcBackFix());
+		addExperimentalToggle(ExperimentalPreferenceDescriptors.playerPreviewSpeedTypography());
 		CheckPreference compactDialogs = addExperimentalToggle(ExperimentalPreferenceDescriptors.compactDialogs());
 		if (compactDialogs != null) compactDialogs.setOnAfterChangeListener(p -> requireActivity().recreate());
 	}

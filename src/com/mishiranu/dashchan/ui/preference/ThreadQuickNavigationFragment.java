@@ -20,7 +20,7 @@ public class ThreadQuickNavigationFragment extends PreferenceFragment {
 	public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState);
 		addList(Preferences.KEY_THREAD_QUICK_NAVIGATION, Arrays.asList("disabled", "right", "left"),
-				Preferences.DEFAULT_THREAD_QUICK_NAVIGATION, R.string.thread_quick_navigation,
+				Preferences.DEFAULT_THREAD_QUICK_NAVIGATION, R.string.scroll_arrows_position,
 				Arrays.asList(getString(R.string.thread_quick_navigation_disabled),
 						getString(R.string.thread_quick_navigation_right),
 						getString(R.string.thread_quick_navigation_left)));
@@ -32,6 +32,6 @@ public class ThreadQuickNavigationFragment extends PreferenceFragment {
 	@Override
 	public void onViewStateRestored(Bundle savedInstanceState) {
 		super.onViewStateRestored(savedInstanceState);
-		((FragmentHandler) requireActivity()).setTitleSubtitle(getString(R.string.thread_quick_navigation), null);
+		((FragmentHandler) requireActivity()).setTitleSubtitle(getString(R.string.scroll_arrows), null);
 	}
 }

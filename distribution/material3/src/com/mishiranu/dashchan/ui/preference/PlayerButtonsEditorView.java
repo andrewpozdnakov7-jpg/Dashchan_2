@@ -6,7 +6,6 @@ import android.graphics.Canvas;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.os.Bundle;
 import android.text.Layout;
 import android.text.StaticLayout;
@@ -24,9 +23,11 @@ import androidx.core.graphics.ColorUtils;
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 import androidx.recyclerview.widget.RecyclerView;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.FontManager;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.media.PlayerButtonsLayout;
 import com.mishiranu.dashchan.media.PlayerButtonsLayout.Button;
+import com.mishiranu.dashchan.ui.gallery.PlayerControlsStyle;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -287,7 +288,7 @@ final class PlayerButtonsEditorView extends FrameLayout {
 		TextView result = new TextView(getContext());
 		result.setTextSize(size); result.setTextColor(color);
 		result.setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NORMAL);
-		if (medium) result.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+		result.setTypeface(FontManager.resolveTypeface(getContext(), medium));
 		return result;
 	}
 	private void addText(LinearLayout parent, int res, int size, int color, boolean medium, int top) {
@@ -350,6 +351,7 @@ final class PlayerButtonsEditorView extends FrameLayout {
 		int cachedWidth = -1, cachedHeight;
 		ReservedStatus(Context context) {
 			super(context); setTextSize(12); setTextColor(colors.secondary); setLineHeight(sp(16));
+			setTypeface(FontManager.resolveTypeface(context, false));
 			variants.add(getResources().getString(R.string.player_buttons_note));
 			variants.add(getResources().getString(R.string.player_buttons_note) + "\n" + getResources().getString(R.string.player_buttons_order));
 			variants.add(getResources().getString(R.string.player_buttons_full));
@@ -403,7 +405,15 @@ final class PlayerButtonsEditorView extends FrameLayout {
 				FrameLayout cell = new FrameLayout(context);
 				cell.setBackground(colors.ripple(colors.cell, dp(12)));
 				if (button == Button.SPEED) {
-					TextView speed = text(14, colors.ink, true); speed.setText("×1");
+					TextView speed;
+					if (Preferences.isPlayerPreviewSpeedTypographyEnabled() && Preferences.isNewVideoPlayerEnabled()) {
+						speed = new TextView(context);
+						speed.setTextColor(colors.ink);
+						PlayerControlsStyle.applyTimeTypography(speed);
+					} else {
+						speed = text(14, colors.ink, true);
+					}
+					speed.setText("×1");
 					speed.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
 					cell.addView(speed, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
 				} else {

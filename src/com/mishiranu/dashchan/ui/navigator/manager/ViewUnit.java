@@ -26,6 +26,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewStub;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -36,6 +37,7 @@ import chan.content.Chan;
 import chan.content.ChanConfiguration;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.chan.onechan.OnechanChanConfiguration;
 import com.mishiranu.dashchan.chan.dvach.DvachChanConfiguration;
 import com.mishiranu.dashchan.content.ImageLoader;
 import com.mishiranu.dashchan.content.Preferences;
@@ -59,6 +61,8 @@ import com.mishiranu.dashchan.widget.AttachmentView;
 import com.mishiranu.dashchan.widget.CardView;
 import com.mishiranu.dashchan.widget.CommentTextView;
 import com.mishiranu.dashchan.widget.LinebreakLayout;
+import com.mishiranu.dashchan.util.OpaqueColors;
+import com.mishiranu.dashchan.widget.OnechanCardFooter;
 import com.mishiranu.dashchan.widget.PostLinearLayout;
 import com.mishiranu.dashchan.widget.PostMarksColorProvider;
 import com.mishiranu.dashchan.widget.ThemeEngine;
@@ -370,7 +374,7 @@ public class ViewUnit {
 			holder.description.appendPreserveCase(sourceLabel);
 		}
 		postItem.formatThreadCardDescription(context.getResources(), false, holder.description::append);
-		appendThreadRating(holder, postItem, chan);
+		bindThreadVoting(holder, postItem, chan, sourceLabel);
 		holder.bindAffiliation(chan);
 
 		List<AttachmentItem> attachmentItems = postItem.getAttachmentItems();
@@ -443,7 +447,7 @@ public class ViewUnit {
 			holder.description.appendPreserveCase(sourceLabel);
 		}
 		postItem.formatThreadCardDescription(context.getResources(), true, holder.description::append);
-		appendThreadRating(holder, postItem, chan);
+		bindThreadVoting(holder, postItem, chan, sourceLabel);
 		holder.bindAffiliation(chan);
 
 		if (attachmentItems != null && !hidden) {
@@ -465,10 +469,31 @@ public class ViewUnit {
 		holder.threadContent.getLayoutParams().height = contentHeight;
 	}
 
-	private void appendThreadRating(ThreadViewHolder holder, PostItem postItem, Chan chan) {
-		if (!postItem.isShowVotes() || postItem.getHideState().hidden) return;
-		ChanConfiguration.Voting voting = chan.configuration.safe().obtainVoting(postItem.getBoardName());
-		if (voting != null && voting.singleScore) {
+	private void bindThreadVoting(ThreadViewHolder holder, PostItem postItem, Chan chan, String sourceLabel) {
+		ChanConfiguration.Voting voting = postItem.isShowVotes() && !postItem.getHideState().hidden
+				? chan.configuration.safe().obtainVoting(postItem.getBoardName()) : null;
+		boolean singleScore = voting != null && voting.singleScore;
+		if (singleScore && chan.configuration instanceof OnechanChanConfiguration) {
+			if (holder.votingRow == null) {
+				ViewStub stub = holder.itemView.findViewById(R.id.thread_voting_stub);
+				View votingView = stub.inflate();
+				boolean onechanStyle = votingView instanceof OnechanCardFooter;
+				holder.votingRow = new VotingRow(votingView, holder, uiManager, onechanStyle);
+				if (!onechanStyle) ViewUtils.applyScaleSize(Preferences.getMetadataTextScale(), holder.votingRow.score);
+			}
+			if (holder.votingRow.view instanceof OnechanCardFooter) {
+				holder.bindCardFooter(postItem, sourceLabel, uiManager);
+				holder.showOriginalPost.setVisibility(View.GONE);
+			}
+			holder.votingRow.bindContent(postItem, true);
+			holder.votingRow.bindInteraction(postItem, voting, true);
+			return;
+		}
+		if (holder.votingRow != null) {
+			holder.votingRow.view.setVisibility(View.GONE);
+			if (holder.votingRow.view instanceof OnechanCardFooter) holder.showOriginalPost.setVisibility(View.VISIBLE);
+		}
+		if (singleScore) {
 			holder.description.append(holder.itemView.getContext().getString(R.string.onechan_rating_value,
 					postItem.getLikes() - postItem.getDislikes()));
 		}
@@ -612,25 +637,24 @@ public class ViewUnit {
 				makeHighlightedText(demandSet.highlightText, comment));
 		holder.comment.setVisibility(subject.length() > 0 || comment.length() > 0 ? View.VISIBLE : View.GONE);
 		holder.comment.bindSelectionPaddingView(demandSet.lastInList ? holder.textSelectionPadding : null);
+		VotingRow previousVotingRow = holder.activeVotingRow;
+		holder.activeVotingRow = null;
 		if (postItem.isShowVotes()
 				&& (!(chan.configuration instanceof DvachChanConfiguration dvach) || dvach.isPostVotingShown())) {
 			ChanConfiguration.Voting voting = chan.configuration.safe().obtainVoting(postItem.getBoardName());
 			boolean singleScore = voting != null && voting.singleScore;
-			holder.voteScore.setVisibility(singleScore ? View.VISIBLE : View.GONE);
-			if (singleScore) {
-				int score = postItem.getLikes() - postItem.getDislikes();
-				holder.voteScore.setText(Integer.toString(score));
-				holder.voteScore.setContentDescription(holder.itemView.getContext().getString(R.string.onechan_rating_value, score));
+			holder.activeVotingRow = holder.votingRow;
+			if (singleScore && chan.configuration instanceof OnechanChanConfiguration) {
+				if (holder.onechanVotingRow == null) {
+					ViewStub stub = holder.itemView.findViewById(R.id.onechan_post_voting_stub);
+					holder.onechanVotingRow = new VotingRow(stub.inflate(), holder, uiManager, true);
+				}
+				holder.activeVotingRow = holder.onechanVotingRow;
 			}
-			holder.voteLike.setText(singleScore ? null : Integer.toString(postItem.getLikes()));
-			holder.voteDislike.setText(singleScore ? null : Integer.toString(postItem.getDislikes()));
-			String likeLabel = holder.itemView.getContext().getString(R.string.vote_like);
-			String dislikeLabel = holder.itemView.getContext().getString(R.string.vote_dislike);
-			holder.voteLike.setContentDescription(singleScore ? likeLabel : likeLabel + ": " + postItem.getLikes());
-			holder.voteDislike.setContentDescription(singleScore ? dislikeLabel : dislikeLabel + ": " + postItem.getDislikes());
-			holder.voting.setVisibility(View.VISIBLE);
-		} else {
-			holder.voting.setVisibility(View.GONE);
+			holder.activeVotingRow.bindContent(postItem, singleScore);
+		}
+		if (previousVotingRow != null && previousVotingRow != holder.activeVotingRow) {
+			previousVotingRow.view.setVisibility(View.GONE);
 		}
 
 		handlePostViewIcons(holder);
@@ -684,20 +708,7 @@ public class ViewUnit {
 		boolean viewsEnabled = selection == UiManager.Selection.DISABLED;
 		ChanConfiguration.Voting voting = Chan.get(configurationSet.chanName).configuration.safe()
 				.obtainVoting(postItem.getBoardName());
-		boolean voteEnabled = viewsEnabled && !postItem.isDeleted() && voting != null
-				&& (!postItem.hasSubmittedVote() || voting.allowVoteChange);
-		holder.voteLike.setEnabled(voteEnabled);
-		holder.voteDislike.setEnabled(voteEnabled);
-		int inactiveVoteIconColor = ThemeEngine.getTheme(holder.itemView.getContext()).base
-				== ThemeEngine.Theme.Base.DARK ? VOTE_ICON_DARK_COLOR : VOTE_ICON_LIGHT_COLOR;
-		boolean submittedLike = postItem.hasSubmittedVote() && postItem.isSubmittedVoteLike();
-		boolean submittedDislike = postItem.hasSubmittedVote() && !postItem.isSubmittedVoteLike();
-		holder.voteLike.setCompoundDrawableTintList(ColorStateList.valueOf(submittedLike
-				? VOTE_LIKE_ACTIVE_COLOR : inactiveVoteIconColor));
-		holder.voteDislike.setCompoundDrawableTintList(ColorStateList.valueOf(submittedDislike
-				? VOTE_DISLIKE_COLOR : inactiveVoteIconColor));
-		holder.voteLike.setAlpha(1f);
-		holder.voteDislike.setAlpha(1f);
+		if (holder.activeVotingRow != null) holder.activeVotingRow.bindInteraction(postItem, voting, viewsEnabled);
 		holder.e444.setInteractionEnabled(viewsEnabled);
 		holder.thumbnail.setEnabled(viewsEnabled);
 		holder.comment.setEnabled(viewsEnabled);
@@ -1277,9 +1288,91 @@ public class ViewUnit {
 			return Objects.requireNonNull(configurationSet.get());
 		}
 
+		private void sendVote(UiManager uiManager, boolean like) {
+			PostItem item = postItem != null ? postItem.get() : null;
+			UiManager.ConfigurationSet configuration = configurationSet != null ? configurationSet.get() : null;
+			if (item != null && configuration != null) {
+				uiManager.dialog().performSendVotePost(configuration.fragmentManager,
+						item.getChanName(), item, like);
+			}
+		}
+
 		@Override
 		public final boolean onItemClick(BasePostViewHolder holder, int position, Void item, boolean longClick) {
 			return getConfigurationSet().clickCallback.onItemClick(holder, position, getPostItem(), longClick);
+		}
+	}
+
+	private static final class VotingRow {
+		final View view;
+		final TextView like;
+		final TextView score;
+		final TextView dislike;
+		final boolean onechanStyle;
+
+		VotingRow(View view, BasePostViewHolder holder, UiManager uiManager, boolean onechanStyle) {
+			this.view = view;
+			this.onechanStyle = onechanStyle;
+			like = view.findViewById(R.id.vote_like);
+			score = view.findViewById(R.id.vote_score);
+			dislike = view.findViewById(R.id.vote_dislike);
+			like.setTextColor(VOTE_LIKE_COUNT_COLOR);
+			dislike.setTextColor(VOTE_DISLIKE_COLOR);
+			if (onechanStyle) {
+				score.setTypeface(ResourceUtils.TYPEFACE_MEDIUM);
+				score.setTextColor(ThemeEngine.getTheme(view.getContext()).post);
+				ViewUtils.applyScaleSize(Preferences.getMetadataTextScale(), score);
+			}
+			like.setOnClickListener(v -> holder.sendVote(uiManager, true));
+			dislike.setOnClickListener(v -> holder.sendVote(uiManager, false));
+		}
+
+		void bindContent(PostItem postItem, boolean singleScore) {
+			Context context = view.getContext();
+			int likes = postItem.getLikes();
+			int dislikes = postItem.getDislikes();
+			score.setVisibility(singleScore ? View.VISIBLE : View.GONE);
+			if (singleScore) {
+				int rating = likes - dislikes;
+				String value = Integer.toString(rating);
+				score.setText(onechanStyle ? value.replace('-', '−') : value);
+				score.setContentDescription(context.getString(R.string.onechan_rating_value, rating));
+			}
+			like.setText(singleScore ? null : Integer.toString(likes));
+			dislike.setText(singleScore ? null : Integer.toString(dislikes));
+			String likeLabel = context.getString(R.string.vote_like);
+			String dislikeLabel = context.getString(R.string.vote_dislike);
+			like.setContentDescription(singleScore ? likeLabel : likeLabel + ": " + likes);
+			dislike.setContentDescription(singleScore ? dislikeLabel : dislikeLabel + ": " + dislikes);
+			view.setVisibility(View.VISIBLE);
+		}
+
+		void bindInteraction(PostItem postItem, ChanConfiguration.Voting voting, boolean viewsEnabled) {
+			boolean voteEnabled = viewsEnabled && !postItem.isDeleted() && voting != null
+					&& (!postItem.hasSubmittedVote() || voting.allowVoteChange);
+			like.setEnabled(voteEnabled);
+			dislike.setEnabled(voteEnabled);
+			int inactiveColor = ThemeEngine.getTheme(view.getContext()).base == ThemeEngine.Theme.Base.DARK
+					? VOTE_ICON_DARK_COLOR : VOTE_ICON_LIGHT_COLOR;
+			boolean submittedLike = postItem.hasSubmittedVote() && postItem.isSubmittedVoteLike();
+			boolean submittedDislike = postItem.hasSubmittedVote() && !postItem.isSubmittedVoteLike();
+			int upColor = VOTE_LIKE_ACTIVE_COLOR, downColor = VOTE_DISLIKE_COLOR;
+			if (onechanStyle) {
+				ThemeEngine.Theme theme = ThemeEngine.getTheme(view.getContext());
+				int surface = OpaqueColors.over(view instanceof OnechanCardFooter ? theme.card : theme.thread, theme.window);
+				boolean dark = theme.base == ThemeEngine.Theme.Base.DARK;
+				upColor = view.getContext().getColor(dark ? R.color.onechan_card_like_dark : R.color.onechan_card_like_light);
+				downColor = view.getContext().getColor(dark ? R.color.onechan_card_dislike_dark : R.color.onechan_card_dislike_light);
+				inactiveColor = OpaqueColors.readable(theme.meta, surface, 3, OpaqueColors.Policy.INTERFACE_COMPATIBILITY);
+				upColor = OpaqueColors.readable(upColor, surface, 3, OpaqueColors.Policy.INTERFACE_COMPATIBILITY);
+				downColor = OpaqueColors.readable(downColor, surface, 3, OpaqueColors.Policy.INTERFACE_COMPATIBILITY);
+				like.setSelected(submittedLike);
+				dislike.setSelected(submittedDislike);
+			}
+			like.setCompoundDrawableTintList(ColorStateList.valueOf(submittedLike ? upColor : inactiveColor));
+			dislike.setCompoundDrawableTintList(ColorStateList.valueOf(submittedDislike ? downColor : inactiveColor));
+			like.setAlpha(1f);
+			dislike.setAlpha(1f);
 		}
 	}
 
@@ -1294,6 +1387,10 @@ public class ViewUnit {
 		public final View threadContent;
 		public final View showOriginalPost;
 		private ImageLoader.Target affiliationTarget;
+		private ImageView[] footerStates;
+		private ViewGroup footerMeta;
+		private TextView footerReplies;
+		private VotingRow votingRow;
 
 		public final UiManager.ThumbnailClickListener thumbnailClickListener;
 		public final UiManager.ThumbnailLongClickListener thumbnailLongClickListener;
@@ -1383,10 +1480,47 @@ public class ViewUnit {
 			thumbnail.applyRoundedCorners(thumbnailBackground);
 		}
 
+		private void bindCardFooter(PostItem item, String sourceLabel, UiManager uiManager) {
+			Context c = itemView.getContext();
+			if (footerMeta == null) {
+				footerMeta = votingRow.view.findViewById(R.id.onechan_card_meta);
+				footerReplies = footerMeta.findViewById(R.id.onechan_card_replies);
+				footerReplies.setTypeface(ResourceUtils.TYPEFACE_MEDIUM);
+				ThemeEngine.Theme theme = ThemeEngine.getTheme(c);
+				footerReplies.setTextColor(theme.meta);
+				ViewUtils.applyScaleSize(Preferences.getMetadataTextScale(), footerReplies);
+				footerStates = new ImageView[stateImages.length];
+				fillStateImages(footerMeta, 1, footerStates, PostState.THREAD_ITEM_STATES, 0, 6, 0);
+				int size = Math.round(14 * ResourceUtils.obtainDensity(footerMeta));
+				for (ImageView icon : footerStates) {
+					ViewGroup.LayoutParams lp = icon.getLayoutParams();
+					lp.height = lp.width = size;
+					icon.setLayoutParams(lp);
+					icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+				}
+				footerMeta.setOnClickListener(uiManager.view().threadShowOriginalPostClickListener);
+			}
+			int count = item.getThreadPostsCount() - 1;
+			String replies = count >= 0 ? c.getResources().getQuantityString(R.plurals.number_replies__format, count, count)
+					: c.getString(R.string.no_information);
+			String prefix = StringUtils.isEmpty(sourceLabel) ? "" : sourceLabel + " · ";
+			footerReplies.setText(prefix + replies.toUpperCase(Locale.getDefault()));
+			StringBuilder accessible = new StringBuilder(prefix).append(replies);
+			for (int i = 0; i < footerStates.length; i++) {
+				int visible = stateImages[i].getVisibility();
+				footerStates[i].setVisibility(visible);
+				if (visible == View.VISIBLE) {
+					accessible.append(", ").append(PostState.THREAD_ITEM_STATES.get(i).titleProvider.get(c, item));
+				}
+			}
+			footerMeta.setContentDescription(accessible.toString());
+		}
+
 		private void bindAffiliation(Chan chan) {
 			PostItem item = getPostItem();
 			List<Post.Icon> icons = item.getIcons();
-			Post.Icon icon = "onechan".equals(chan.name) && Preferences.isDisplayIcons() && !icons.isEmpty()
+			Post.Icon icon = chan.configuration instanceof OnechanChanConfiguration
+					&& Preferences.isDisplayIcons() && !icons.isEmpty()
 					&& !item.getHideState().hidden && subject.getVisibility() == View.VISIBLE ? icons.get(0) : null;
 			Uri uri = icon != null ? icon.uri : null;
 			if (uri == null && affiliationTarget == null) return;
@@ -1490,10 +1624,9 @@ public class ViewUnit {
 		public final AttachmentView thumbnail;
 		public final TextView attachmentInfo;
 		public final CommentTextView comment;
-		public final LinebreakLayout voting;
-		public final TextView voteLike;
-		public final TextView voteScore;
-		public final TextView voteDislike;
+		public final VotingRow votingRow;
+		private VotingRow onechanVotingRow;
+		private VotingRow activeVotingRow;
 		public final View textSelectionPadding;
 		public final View textBarPadding;
 		public final com.mishiranu.dashchan.chan.e444.E444PostView e444;
@@ -1534,12 +1667,7 @@ public class ViewUnit {
 			thumbnail = itemView.findViewById(R.id.thumbnail);
 			attachmentInfo = itemView.findViewById(R.id.attachment_info);
 			comment = itemView.findViewById(R.id.comment);
-			voting = itemView.findViewById(R.id.voting);
-			voteLike = itemView.findViewById(R.id.vote_like);
-			voteScore = itemView.findViewById(R.id.vote_score);
-			voteDislike = itemView.findViewById(R.id.vote_dislike);
-			voteLike.setTextColor(VOTE_LIKE_COUNT_COLOR);
-			voteDislike.setTextColor(VOTE_DISLIKE_COLOR);
+			votingRow = new VotingRow(itemView.findViewById(R.id.voting), this, uiManager, false);
 			textSelectionPadding = itemView.findViewById(R.id.text_selection_padding);
 			textBarPadding = itemView.findViewById(R.id.text_bar_padding);
 			e444 = new com.mishiranu.dashchan.chan.e444.E444PostView(parent.getContext());
@@ -1567,8 +1695,6 @@ public class ViewUnit {
 			bottomBarReplies.setOnClickListener(uiManager.view().repliesBlockClickListener);
 			bottomBarExpand.setOnClickListener(this);
 			bottomBarOpenThread.setOnClickListener(uiManager.view().threadLinkBlockClickListener);
-			voteLike.setOnClickListener(v -> sendVote(uiManager, true));
-			voteDislike.setOnClickListener(v -> sendVote(uiManager, false));
 
 			index.setTypeface(ResourceUtils.TYPEFACE_MEDIUM);
 			bottomBarReplies.setTypeface(ResourceUtils.TYPEFACE_MEDIUM);
@@ -1579,7 +1705,7 @@ public class ViewUnit {
 			float textScale = Preferences.getMetadataTextScale();
 			if (textScale != 1f) {
 				ViewUtils.applyScaleSize(textScale, number, name, index, date, attachmentInfo,
-						voteLike, voteDislike, bottomBarReplies, bottomBarExpand, bottomBarOpenThread);
+						votingRow.like, votingRow.dislike, bottomBarReplies, bottomBarExpand, bottomBarOpenThread);
 				ViewUtils.applyScaleSize(textScale, stateImages);
 				head.setHorizontalSpacing((int) (head.getHorizontalSpacing() * textScale));
 			}
@@ -1594,15 +1720,6 @@ public class ViewUnit {
 				thumbnailLayoutParams.height = thumbnailLayoutParams.width;
 			} else {
 				thumbnailLayoutParams.width = this.dimensions.thumbnailWidth;
-			}
-		}
-
-		private void sendVote(UiManager uiManager, boolean like) {
-			PostItem postItem = getPostItem();
-			UiManager.ConfigurationSet configurationSet = getConfigurationSet();
-			if (postItem != null && configurationSet != null) {
-				uiManager.dialog().performSendVotePost(configurationSet.fragmentManager,
-						configurationSet.chanName, postItem, like);
 			}
 		}
 

@@ -123,6 +123,7 @@ public class ChanMarkup implements Chan.Linked {
 		public TagItem parentTagItem;
 
 		public int tag;
+		public Integer quoteColor;
 		public boolean colorable;
 
 		public boolean blockDefined;
@@ -241,6 +242,12 @@ public class ChanMarkup implements Chan.Linked {
 	@Public
 	public final void addTag(String tagName, String cssClass, int tag) {
 		obtainTagItem(tagName, true, cssClass, false, null, null).setTag(tag);
+	}
+
+	protected final void addColoredQuote(String tagName, String cssClass, int color) {
+		TagItem item = obtainTagItem(tagName, true, cssClass, false, null, null);
+		item.setTag(TAG_QUOTE);
+		item.quoteColor = color;
 	}
 
 	@Public
@@ -392,6 +399,7 @@ public class ChanMarkup implements Chan.Linked {
 			} else if (tagItem != null) {
 				if (tagItem.tag != 0) {
 					tag = tagItem.tag;
+					if (tag == TAG_QUOTE) extra = tagItem.quoteColor;
 				} else if (tagItem.colorable) {
 					extra = parser.getColorAttribute(attributes);
 					if (extra != null) {
@@ -722,7 +730,7 @@ public class ChanMarkup implements Chan.Linked {
 							break;
 						}
 						case TAG_QUOTE: {
-							span = new QuoteSpan();
+							span = new QuoteSpan((Integer) styledItem.extra);
 							break;
 						}
 						case TAG_SPOILER: {

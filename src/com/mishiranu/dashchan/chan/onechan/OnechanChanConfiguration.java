@@ -1,6 +1,7 @@
 package com.mishiranu.dashchan.chan.onechan;
 
 import android.net.Uri;
+import android.util.LruCache;
 import android.util.Pair;
 import chan.content.ChanConfiguration;
 import com.mishiranu.dashchan.R;
@@ -18,6 +19,7 @@ public class OnechanChanConfiguration extends ChanConfiguration {
 	private static final String AFFILIATIONS = "affiliations";
 	private static final String CATEGORIES = "categories";
 	private static final String SITE_CATEGORIES = "site_categories";
+	private final LruCache<String, Integer> confirmedVotes = new LruCache<>(512);
 	record Affiliation(String title, Uri icon) {}
 
 	public OnechanChanConfiguration() {
@@ -37,6 +39,9 @@ public class OnechanChanConfiguration extends ChanConfiguration {
 		if (APPROVED.equals(boardName)) return getResources().getString(R.string.onechan_approved);
 		if (BOARD.equals(boardName)) return getResources().getString(R.string.onechan_all);
 		if (HIDDEN.equals(boardName)) return getResources().getString(R.string.onechan_hidden);
+		if (((OnechanChanLocator) get().locator).isDiscussionBoard(boardName)) {
+			return getResources().getString("oo".equals(boardName) ? R.string.onechan_ca_oo : R.string.onechan_ca_rail);
+		}
 		return null;
 	}
 
@@ -62,6 +67,15 @@ public class OnechanChanConfiguration extends ChanConfiguration {
 		voting.singleScore = true;
 		voting.ratedPostsOnly = true;
 		return voting;
+	}
+
+	void rememberConfirmedVote(String threadNumber, int vote) {
+		confirmedVotes.put(threadNumber, vote);
+	}
+
+	public int getConfirmedVote(String threadNumber) {
+		Integer vote = confirmedVotes.get(threadNumber);
+		return vote != null ? vote : 0;
 	}
 
 	@Override
@@ -130,7 +144,7 @@ public class OnechanChanConfiguration extends ChanConfiguration {
 		if (!CAPTCHA_TYPE.equals(captchaType)) return null;
 		Captcha captcha = new Captcha();
 		captcha.title = getResources().getString(R.string.forum_image_captcha);
-		captcha.input = CAPTCHA_INPUT;
+		captcha.input = ((OnechanChanLocator) get().locator).hasDiscussionBoards ? Captcha.Input.ALL : CAPTCHA_INPUT;
 		captcha.validity = Captcha.Validity.SHORT_LIFETIME;
 		return captcha;
 	}

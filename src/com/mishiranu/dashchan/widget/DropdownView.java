@@ -29,6 +29,7 @@ import com.mishiranu.dashchan.util.ViewUtils;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 
 public class DropdownView extends FrameLayout {
 	private interface TextViewFactory {
@@ -180,10 +181,16 @@ public class DropdownView extends FrameLayout {
 				label.setText(getItem(position));
 				ImageView icon = (ImageView) row.getChildAt(0);
 				ImageLoader loader = ImageLoader.getInstance();
-				loader.cancel(icon);
-				icon.setImageDrawable(null);
 				Uri uri = icons.get(position);
-				if (uri != null) loader.loadImage(chan, uri, false, icon);
+				boolean changed = !Objects.equals(icon.getTag(), uri);
+				if (changed) {
+					icon.setTag(uri);
+					icon.setImageDrawable(null);
+					if (uri == null) loader.cancel(icon);
+				}
+				if (uri != null && (changed || icon.getDrawable() == null && !loader.hasRunningTask(icon))) {
+					loader.loadImage(chan, uri, false, icon);
+				}
 				return row;
 			}
 		};

@@ -110,6 +110,7 @@ import com.mishiranu.dashchan.util.FragmentAccessDiagnostics;
 import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.ClickableToast;
+import com.mishiranu.dashchan.widget.CompactToolbar;
 import com.mishiranu.dashchan.widget.CustomDrawerLayout;
 import com.mishiranu.dashchan.widget.DrawerMotionController;
 import com.mishiranu.dashchan.widget.ExpandedScreen;
@@ -1750,7 +1751,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 
 	private boolean handleThreadToolbarAction(PageFragment fragment) {
 		if (fragment.getPage().content != Page.Content.POSTS || fragment.isSearchMode()) return false;
-		switch (Preferences.getThreadToolbarAction()) {
+		switch (Preferences.getEffectiveThreadToolbarAction()) {
 			case BACK: return false;
 			case HIDDEN: return true;
 			case THREAD_LIST: {
@@ -2034,15 +2035,15 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	public void invalidateHomeUpState() {
 		ContentFragment currentFragment = getCurrentFragment("FragmentAccess/invalidateHomeUpState");
 		if (currentFragment != null && currentFragment.isSearchMode()) {
-			drawerToggle.setDrawerIndicatorMode(DrawerToggle.Mode.UP);
+			setDrawerIndicatorMode(DrawerToggle.Mode.UP);
 		} else {
 			boolean displayUp;
 			if (currentFragment instanceof PageFragment) {
 				Page page = ((PageFragment) currentFragment).getPage();
 				if (page.content == Page.Content.POSTS
-						&& Preferences.getThreadToolbarAction() == Preferences.ThreadToolbarAction.HIDDEN) {
+						&& Preferences.getEffectiveThreadToolbarAction() == Preferences.ThreadToolbarAction.HIDDEN) {
 					// Remove the navigation slot itself so the title can occupy the released space.
-					drawerToggle.setDrawerIndicatorMode(DrawerToggle.Mode.DISABLED);
+					setDrawerIndicatorMode(DrawerToggle.Mode.DISABLED);
 					return;
 				}
 				switch (page.content) {
@@ -2071,8 +2072,15 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			} else {
 				displayUp = getLastEnabledSavedPage() != null || !fragments.isEmpty();
 			}
-			drawerToggle.setDrawerIndicatorMode(displayUp ? DrawerToggle.Mode.UP : wideMode
+			setDrawerIndicatorMode(displayUp ? DrawerToggle.Mode.UP : wideMode
 					? DrawerToggle.Mode.DISABLED : DrawerToggle.Mode.DRAWER);
+		}
+	}
+
+	private void setDrawerIndicatorMode(DrawerToggle.Mode mode) {
+		drawerToggle.setDrawerIndicatorMode(mode);
+		if (toolbarHolder != null && toolbarHolder.toolbar instanceof CompactToolbar toolbar) {
+			toolbar.setBackButtonGestureProtection(mode == DrawerToggle.Mode.UP && Preferences.isLenovoTb375fcBackFixEnabled());
 		}
 	}
 
@@ -2568,6 +2576,9 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		replySwipeCancelledAt = SystemClock.uptimeMillis();
 		if (replySwipeOverlap != null) replySwipeOverlap.finish();
 		if (VideoDiagnostics.isExtendedRecording()) VideoDiagnostics.recordUi("system_back start predictive=" + isSystemPredictiveBackEnabled());
+		if (!wideMode && drawerLayout != null && Preferences.isLenovoTb375fcBackFixEnabled()) {
+			drawerLayout.cancelEdgePeekForSystemBack();
+		}
 		if (webBack != null && webBack.isHistoryBackCommitting()) return;
 		if (searchBack != null && searchBack.isCommitting()) return;
 		if (predictiveBack != null && predictiveBack.isCommitting()) return;
@@ -3036,6 +3047,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		appliedNavigationMode = next;
 		// Returning from the background in the same mode must keep predictive snapshots.
 		if (changed && drawerForm != null && toolbarHolder != null) {
+			invalidateHomeUpState();
 			refreshBackMotionPolicy();
 		} else updateSystemBackCallback();
 	}
@@ -3082,7 +3094,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			// Native menu widgets retain their construction theme. Recreate both enabling and
 			// disabling so the original policy returns without stale per-child overrides.
 			recreate();
-		} else if (Preferences.KEY_THREAD_TOOLBAR_ACTION.equals(key)) {
+		} else if (Preferences.KEY_THREAD_TOOLBAR_ACTION.equals(key) || Preferences.KEY_LENOVO_TB375FC_BACK_FIX.equals(key)) {
 			invalidateHomeUpState();
 		} else if (Preferences.KEY_ROUNDED_DIALOGS.equals(key) || Preferences.KEY_ROUNDED_DIALOGS_RADIUS.equals(key)) {
 			if (drawerMotion != null) drawerMotion.updatePolicy();

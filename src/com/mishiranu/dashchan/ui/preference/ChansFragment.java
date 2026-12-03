@@ -83,7 +83,9 @@ public class ChansFragment extends PreferenceFragment implements FragmentHandler
 		if (chan == null) {
 			return;
 		}
-		int titleResId = "dvach".equals(chan.name) ? R.string.forum_dvach
+		boolean onechanCa = ChanManager.BUILTIN_ONECHAN_CA_NAME.equals(chan.name);
+		int titleResId = onechanCa ? R.string.onechan_ca
+				: "dvach".equals(chan.name) ? R.string.forum_dvach
 				: "fourchan".equals(chan.name) ? R.string.forum_fourchan
 				: "ejchan".equals(chan.name) ? R.string.forum_ejchan
 				: "apachan".equals(chan.name) ? R.string.forum_apachan
@@ -91,7 +93,8 @@ public class ChansFragment extends PreferenceFragment implements FragmentHandler
 				: "pikabu".equals(chan.name) ? R.string.forum_pikabu
 				: "d3ru".equals(chan.name) ? R.string.forum_d3 : 0;
 		CharSequence title = titleResId != 0 ? getString(titleResId) : chan.configuration.getTitle();
-		CharSequence summary = "soyjak".equals(chan.name) ? getString(R.string.experimental_read_only)
+		CharSequence summary = onechanCa ? getString(R.string.onechan_ca_summary)
+				: "soyjak".equals(chan.name) ? getString(R.string.experimental_read_only)
 				: "fourchan".equals(chan.name) || "arhivach".equals(chan.name)
 				|| "d3ru".equals(chan.name)
 				? getString(R.string.read_only) : null;

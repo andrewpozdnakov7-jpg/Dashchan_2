@@ -70,4 +70,10 @@
 		android:paddingRight="10dp"
 		android:background="?android:attr/selectableItemBackground" />
 
+	<ViewStub
+		android:id="@+id/thread_voting_stub"
+		android:layout_width="match_parent"
+		android:layout_height="wrap_content"
+		android:layout="@layout/post_voting" />
+
 </com.mishiranu.dashchan.widget.PostLinearLayout>

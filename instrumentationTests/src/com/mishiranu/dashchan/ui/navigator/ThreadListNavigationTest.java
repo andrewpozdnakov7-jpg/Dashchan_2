@@ -29,10 +29,22 @@ public class ThreadListNavigationTest {
 	}
 
 	@Test public void defaultAndPersistedValuesAreStable() {
-		assertSame(Preferences.ThreadToolbarAction.BACK, Preferences.DEFAULT_THREAD_TOOLBAR_ACTION);
+		assertSame(Preferences.ThreadToolbarAction.AUTOMATIC, Preferences.DEFAULT_THREAD_TOOLBAR_ACTION);
+		assertEquals("automatic", Preferences.ThreadToolbarAction.AUTOMATIC.value);
 		assertEquals("back", Preferences.ThreadToolbarAction.BACK.value);
 		assertEquals("thread_list", Preferences.ThreadToolbarAction.THREAD_LIST.value);
 		assertEquals("hidden", Preferences.ThreadToolbarAction.HIDDEN.value);
+	}
+
+	@Test public void automaticFollowsPredictiveBackAndManualChoicesKeepTheirAction() {
+		assertSame(Preferences.ThreadToolbarAction.HIDDEN, Preferences.ThreadToolbarAction.AUTOMATIC.resolve(true));
+		assertSame(Preferences.ThreadToolbarAction.BACK, Preferences.ThreadToolbarAction.AUTOMATIC.resolve(false));
+		for (Preferences.ThreadToolbarAction action : Preferences.ThreadToolbarAction.values()) {
+			if (action != Preferences.ThreadToolbarAction.AUTOMATIC) {
+				assertSame(action, action.resolve(true));
+				assertSame(action, action.resolve(false));
+			}
+		}
 	}
 
 	@Test public void regularOriginRequiresBothForumAndBoard() {

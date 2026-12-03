@@ -1223,6 +1223,7 @@ public class ChanPerformer implements Chan.Linked {
 		@Public public final boolean isLike;
 		@Public public final boolean isDislike;
 		public final CaptchaData captchaData;
+		public final boolean refreshCaptcha;
 		public final HttpHolder holder;
 
 		public SendVotePostData(String boardName, String threadNumber, String postNumber, boolean isLike,
@@ -1238,6 +1239,11 @@ public class ChanPerformer implements Chan.Linked {
 
 		public SendVotePostData(String boardName, String threadNumber, String postNumber, int vote,
 				CaptchaData captchaData, HttpHolder holder) {
+			this(boardName, threadNumber, postNumber, vote, captchaData, false, holder);
+		}
+
+		public SendVotePostData(String boardName, String threadNumber, String postNumber, int vote,
+				CaptchaData captchaData, boolean refreshCaptcha, HttpHolder holder) {
 			if (vote < VOTE_DOWN || vote > VOTE_UP) throw new IllegalArgumentException("Invalid vote");
 			this.boardName = boardName;
 			this.threadNumber = threadNumber;
@@ -1246,6 +1252,7 @@ public class ChanPerformer implements Chan.Linked {
 			this.isLike = vote == VOTE_UP;
 			this.isDislike = vote == VOTE_DOWN;
 			this.captchaData = captchaData;
+			this.refreshCaptcha = refreshCaptcha;
 			this.holder = holder;
 		}
 

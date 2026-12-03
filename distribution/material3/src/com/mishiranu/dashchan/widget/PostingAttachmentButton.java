@@ -5,11 +5,11 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.util.TypedValue;
 import androidx.appcompat.widget.AppCompatImageButton;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.FontManager;
 import com.mishiranu.dashchan.ui.posting.PostingAttachmentState;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.InterfaceMotion;
@@ -32,7 +32,7 @@ final class PostingAttachmentButton extends AppCompatImageButton {
 		super(context, null, android.R.attr.borderlessButtonStyle);
 		clip = context.getDrawable(R.drawable.ic_attach_file_badge_clip).mutate();
 		plus = context.getDrawable(R.drawable.ic_attach_file_badge_plus).mutate();
-		text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+		text.setTypeface(FontManager.resolveTypeface(context, true));
 		text.setTextAlign(Paint.Align.CENTER);
 	}
 

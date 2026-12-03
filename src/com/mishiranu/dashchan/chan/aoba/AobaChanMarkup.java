@@ -12,6 +12,7 @@ public class AobaChanMarkup extends ChanMarkup {
 			| TAG_SPOILER | TAG_CODE;
 	private static final Pattern THREAD_LINK = Pattern.compile("(?:^|/)res/([1-9][0-9]*)\\.html(?:#(?:q|i)?([1-9][0-9]*))?$");
 	private static final String CUT_CONTENT = "slooop-cut-content";
+	private static final String SECOND_LEVEL_QUOTE = "unkfunc2";
 
 	public AobaChanMarkup() {
 		addTag("strong", TAG_BOLD);
@@ -25,6 +26,7 @@ public class AobaChanMarkup extends ChanMarkup {
 		addTag("span", "spoiler", TAG_SPOILER);
 		addTag("span", "quote", TAG_QUOTE);
 		addTag("span", "unkfunc", TAG_QUOTE);
+		addColoredQuote("span", SECOND_LEVEL_QUOTE, 0xff18a952);
 		addTag("span", "transcribed", TAG_TRANSCRIPTION);
 		addBlock("span", "transcribed", true, true);
 		addPreformatted("span", "transcribed", true);
@@ -45,6 +47,15 @@ public class AobaChanMarkup extends ChanMarkup {
 
 	@Override
 	protected void prepareCommentBody(Element body) {
+		for (Element quote : body.select("span.unkfunc2, span.unkfunc, span.quote")) {
+			String text = quote.ownText();
+			boolean textQuote = text.length() > 2 && text.startsWith(">>")
+					&& !Character.isDigit(text.charAt(2)) && text.charAt(2) != '/';
+			if (quote.hasClass(SECOND_LEVEL_QUOTE) || textQuote) {
+				// This quote style must take precedence even if the API includes both classes.
+				quote.removeClass("unkfunc").removeClass("quote").addClass(SECOND_LEVEL_QUOTE);
+			}
+		}
 		for (Element cut : body.select("div.cutspoiler, span.cutspoiler")) {
 			if (cut.childrenSize() != 2) continue;
 			Element label = cut.child(0);

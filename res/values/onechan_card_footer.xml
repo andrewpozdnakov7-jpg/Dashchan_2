@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<dimen name="onechan_card_score_text">14sp</dimen>
+	<dimen name="onechan_card_meta_text">12sp</dimen>
+	<color name="onechan_card_like_light">#a44306</color>
+	<color name="onechan_card_like_dark">#ff9f55</color>
+	<color name="onechan_card_dislike_light">#b93535</color>
+	<color name="onechan_card_dislike_dark">#ff8d8d</color>
+</resources>

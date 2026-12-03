@@ -11,6 +11,7 @@ import chan.http.HttpException;
 import chan.http.HttpHolder;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
+import com.mishiranu.dashchan.chan.aoba.AobaChanConfiguration;
 import com.mishiranu.dashchan.content.model.ErrorItem;
 import com.mishiranu.dashchan.content.net.RecaptchaReader;
 import com.mishiranu.dashchan.util.GraphicsUtils;
@@ -18,6 +19,7 @@ import java.util.List;
 
 public class ReadCaptchaTask extends ExecutorTask<Void, Pair<ErrorItem, ReadCaptchaTask.Result>> {
 	public static final String RECAPTCHA_SKIP_RESPONSE = "recaptcha_skip_response";
+	public static final String MTCAPTCHA_RESPONSE = "mtcaptcha_response";
 
 	private final HttpHolder chanHolder;
 	private final HttpHolder fallbackHolder = new HttpHolder(Chan.getFallback());
@@ -109,7 +111,7 @@ public class ReadCaptchaTask extends ExecutorTask<Void, Pair<ErrorItem, ReadCapt
 		}
 	}
 
-	private enum ForegroundCaptcha {RECAPTCHA_2, RECAPTCHA_2_INVISIBLE, HCAPTCHA}
+	private enum ForegroundCaptcha {RECAPTCHA_2, RECAPTCHA_2_INVISIBLE, HCAPTCHA, MTCAPTCHA}
 
 	public ReadCaptchaTask(Callback callback, CaptchaReader captchaReader,
 			String captchaType, String requirement, List<String> captchaPass, boolean mayShowLoadButton,
@@ -134,6 +136,7 @@ public class ReadCaptchaTask extends ExecutorTask<Void, Pair<ErrorItem, ReadCapt
 			case ChanConfiguration.CAPTCHA_TYPE_RECAPTCHA_2: return ForegroundCaptcha.RECAPTCHA_2;
 			case ChanConfiguration.CAPTCHA_TYPE_RECAPTCHA_2_INVISIBLE: return ForegroundCaptcha.RECAPTCHA_2_INVISIBLE;
 			case ChanConfiguration.CAPTCHA_TYPE_HCAPTCHA: return ForegroundCaptcha.HCAPTCHA;
+			case AobaChanConfiguration.MT_CAPTCHA_TYPE: return ForegroundCaptcha.MTCAPTCHA;
 			default: return null;
 		}
 	}
@@ -141,7 +144,7 @@ public class ReadCaptchaTask extends ExecutorTask<Void, Pair<ErrorItem, ReadCapt
 	public static String readForegroundCaptcha(HttpHolder holder,
 			ChanPerformer.CaptchaData captchaData, String captchaType) throws HttpException, InterruptedException {
 		ForegroundCaptcha foregroundCaptcha = checkForegroundCaptcha(captchaType);
-		if (foregroundCaptcha == null) {
+		if (foregroundCaptcha == null || foregroundCaptcha == ForegroundCaptcha.MTCAPTCHA) {
 			return null;
 		}
 		try {
@@ -160,7 +163,9 @@ public class ReadCaptchaTask extends ExecutorTask<Void, Pair<ErrorItem, ReadCapt
 		RecaptchaReader.ChallengeExtra recaptchaChallengeExtra = challengeExtra instanceof
 				RecaptchaReader.ChallengeExtra ? (RecaptchaReader.ChallengeExtra) challengeExtra : null;
 		if (recaptchaChallengeExtra == null) {
-			if (foregroundCaptcha == ForegroundCaptcha.HCAPTCHA) {
+			if (foregroundCaptcha == ForegroundCaptcha.MTCAPTCHA) {
+				recaptchaChallengeExtra = recaptchaReader.getChallengeMtcaptcha(apiKey, referer);
+			} else if (foregroundCaptcha == ForegroundCaptcha.HCAPTCHA) {
 				recaptchaChallengeExtra = recaptchaReader.getChallengeHcaptcha(apiKey, referer, false);
 			} else {
 				boolean invisible = foregroundCaptcha == ForegroundCaptcha.RECAPTCHA_2_INVISIBLE;
@@ -219,11 +224,12 @@ public class ReadCaptchaTask extends ExecutorTask<Void, Pair<ErrorItem, ReadCapt
 					? loadedCaptchaType : this.captchaType);
 			if (foregroundCaptcha != null) {
 				try (HttpHolder.Use ignore = fallbackHolder.use()) {
-					captchaState = CaptchaState.MAY_LOAD;
+					boolean mtcaptcha = foregroundCaptcha == ForegroundCaptcha.MTCAPTCHA;
+					captchaState = mtcaptcha ? CaptchaState.NEED_LOAD : CaptchaState.MAY_LOAD;
 					if (!mayShowLoadButton) {
 						String response = readForegroundCaptcha(fallbackHolder, captchaData, foregroundCaptcha,
 								result.challengeExtra);
-						captchaData.put(RECAPTCHA_SKIP_RESPONSE, response);
+						captchaData.put(mtcaptcha ? MTCAPTCHA_RESPONSE : RECAPTCHA_SKIP_RESPONSE, response);
 						captchaState = CaptchaState.SKIP;
 					}
 				} catch (RecaptchaReader.CancelException e) {

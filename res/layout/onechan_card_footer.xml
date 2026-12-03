@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.mishiranu.dashchan.widget.OnechanCardFooter
+	xmlns:android="http://schemas.android.com/apk/res/android"
+	android:layout_width="match_parent"
+	android:layout_height="wrap_content"
+	android:paddingStart="10dp">
+
+	<include layout="@layout/onechan_vote_controls" />
+
+	<LinearLayout
+		android:id="@+id/onechan_card_meta"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:minHeight="28dp"
+		android:gravity="end|center_vertical"
+		android:paddingEnd="10dp"
+		android:focusable="true"
+		android:background="?android:attr/selectableItemBackground">
+
+		<TextView
+			android:id="@+id/onechan_card_replies"
+			android:layout_width="0dp"
+			android:layout_weight="1"
+			android:layout_height="wrap_content"
+			android:gravity="end"
+			android:importantForAccessibility="no"
+			android:textSize="@dimen/onechan_card_meta_text"
+			android:textColor="?attr/colorTextMeta" />
+
+	</LinearLayout>
+</com.mishiranu.dashchan.widget.OnechanCardFooter>

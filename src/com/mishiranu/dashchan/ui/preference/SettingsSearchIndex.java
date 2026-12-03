@@ -46,7 +46,7 @@ public final class SettingsSearchIndex {
 		ATTACHMENT_GALLERY(R.string.experimental_features, R.string.attachment_gallery) {
 			@Override ContentFragment createFragment() { return new AttachmentGallerySettingsFragment(); }
 		},
-		THREAD_FAB(R.string.user_interface, R.string.posts_list, R.string.thread_fab_menu) {
+		THREAD_FAB(R.string.user_interface, R.string.thread_view_settings, R.string.thread_fab_menu) {
 			@Override ContentFragment createFragment() { return new ThreadFabSettingsFragment(); }
 		},
 		CRASH_REPORTS(R.string.about, R.string.settings_diagnostics, R.string.crash_reports_saved) {
@@ -93,7 +93,7 @@ public final class SettingsSearchIndex {
 		BACK_GESTURES(R.string.user_interface, R.string.gesture_controls) {
 			@Override ContentFragment createFragment() { return new PredictiveBackSettingsFragment(); }
 		},
-		POST_LIST(R.string.user_interface, R.string.posts_list) {
+		POST_LIST(R.string.user_interface, R.string.thread_view_settings) {
 			@Override ContentFragment createFragment() { return new PostsListSettingsFragment(); }
 		},
 		COMBINED_FEEDS(R.string.forums, R.string.combined_feeds) {
@@ -104,11 +104,11 @@ public final class SettingsSearchIndex {
 			@Override
 			ContentFragment createFragment() { return new GestureSettingsFragment(); }
 		},
-		THREAD_NAVIGATION(R.string.user_interface, R.string.posts_list, R.string.thread_quick_navigation) {
+		THREAD_NAVIGATION(R.string.user_interface, R.string.navigation, R.string.scroll_arrows) {
 			@Override
 			ContentFragment createFragment() { return new ThreadQuickNavigationFragment(); }
 		},
-		POST_MARKS(R.string.user_interface, R.string.posts_list, R.string.post_marks_colors) {
+		POST_MARKS(R.string.user_interface, R.string.thread_view_settings, R.string.post_marks_colors) {
 			@Override
 			ContentFragment createFragment() { return new PostMarksColorsFragment(); }
 		},
@@ -282,6 +282,13 @@ public final class SettingsSearchIndex {
 		entries.add(new Entry(context, screen, titleResId, summaryResId, preferenceKey));
 	}
 
+	private static void addWithAlias(Context context, List<Entry> entries, Screen screen, int titleResId,
+			int summaryResId, String preferenceKey, int aliasResId) {
+		String searchSummary = context.getString(summaryResId) + " " + context.getString(aliasResId);
+		entries.add(new Entry(screen, context.getString(titleResId), searchSummary, screen.getBreadcrumb(context),
+				null, preferenceKey));
+	}
+
 	private static void add(Context context, List<Entry> entries, Screen screen, int titleResId) {
 		add(context, entries, screen, titleResId, 0, null);
 	}
@@ -311,7 +318,9 @@ public final class SettingsSearchIndex {
 			}
 			String forumsBreadcrumb = Screen.FORUMS.getBreadcrumb(context);
 			String breadcrumb = forumsBreadcrumb + " \u203a " + chanTitle;
-			add(entries, Screen.FORUMS, chanTitle, null, forumsBreadcrumb, chan.name, null);
+			if (!ChanManager.BUILTIN_ONECHAN_CA_NAME.equals(chan.name)) {
+				add(entries, Screen.FORUMS, chanTitle, null, forumsBreadcrumb, chan.name, null);
+			}
 			ChanConfiguration.Board board = chan.configuration.safe().obtainBoard(null);
 			ChanConfiguration.Deleting deleting = board.allowDeleting
 					? chan.configuration.safe().obtainDeleting(null) : null;
@@ -409,6 +418,8 @@ public final class SettingsSearchIndex {
 			add(context, entries, Screen.SECURITY, R.string.security_guide);
 		}
 		add(context, entries, Screen.FORUMS, R.string.forums);
+		add(context, entries, Screen.FORUMS, R.string.onechan_ca, R.string.onechan_ca_summary,
+				Preferences.getChanEnabledKey(ChanManager.BUILTIN_ONECHAN_CA_NAME));
 		add(context, entries, Screen.FORUMS, R.string.automatic_domain_selection,
 				R.string.automatic_domain_selection__summary, Preferences.KEY_AUTOMATIC_DOMAIN_SELECTION);
 		add(context, entries, Screen.FORUMS, R.string.combined_feeds,
@@ -434,7 +445,8 @@ public final class SettingsSearchIndex {
 				R.string.show_original_post_title__summary, Preferences.KEY_SHOW_ORIGINAL_POST_TITLE);
 		add(context, entries, Screen.INTERFACE, R.string.user_interface);
 		add(context, entries, Screen.APPEARANCE, R.string.appearance, R.string.appearance_settings_summary, null);
-		add(context, entries, Screen.POST_LIST, R.string.posts_list, R.string.posts_list_settings_summary, null);
+		addWithAlias(context, entries, Screen.POST_LIST, R.string.thread_view_settings,
+				R.string.thread_view_settings_summary, null, R.string.posts_list);
 		add(context, entries, Screen.NAVIGATION_DRAWER, R.string.collapse_long_open_threads,
 				R.string.collapse_long_open_threads__summary, Preferences.KEY_COLLAPSE_LONG_OPEN_THREADS);
 		add(context, entries, Screen.CONTENTS, R.string.contents);
@@ -487,6 +499,8 @@ public final class SettingsSearchIndex {
 				R.string.hardware_video_acceleration__summary, Preferences.KEY_HARDWARE_VIDEO_ACCELERATION);
 		add(context, entries, Screen.EXPERIMENTAL, R.string.s24_ultra_oneui9_toolbar_fix,
 				R.string.s24_ultra_oneui9_toolbar_fix_summary, Preferences.KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX);
+		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.lenovoTb375fcBackFix());
+		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.playerPreviewSpeedTypography());
 		add(context, entries, Screen.DIAGNOSTICS, R.string.crash_report_prompt_enabled,
 				R.string.crash_report_prompt_summary, Preferences.KEY_CRASH_REPORT_PROMPTS);
 		add(context, entries, Screen.CRASH_REPORTS, R.string.crash_reports_saved, R.string.crash_reports_saved_summary, null);
@@ -578,19 +592,19 @@ public final class SettingsSearchIndex {
 				R.string.remove_hidden_threads__summary, Preferences.KEY_REMOVE_HIDDEN_THREADS);
 		add(context, entries, Screen.INTERFACE, R.string.hide_threads_with_swipe, 0,
 				Preferences.KEY_HIDE_THREADS_WITH_SWIPE);
-		add(context, entries, Screen.THREAD_NAVIGATION, R.string.thread_quick_navigation,
-				R.string.thread_quick_navigation__search_summary, Preferences.KEY_THREAD_QUICK_NAVIGATION);
+		addWithAlias(context, entries, Screen.THREAD_NAVIGATION, R.string.scroll_arrows_position,
+				R.string.scroll_arrows_summary, Preferences.KEY_THREAD_QUICK_NAVIGATION, R.string.thread_quick_navigation);
 		add(context, entries, Screen.THREAD_NAVIGATION, R.string.thread_quick_navigation_transparency,
 				0, Preferences.KEY_THREAD_QUICK_NAVIGATION_TRANSPARENCY);
 		add(context, entries, Screen.AUTOHIDE_SETTINGS, R.string.remove_hidden_posts, R.string.remove_hidden_posts__summary,
 				Preferences.KEY_REMOVE_HIDDEN_POSTS);
-		add(context, entries, Screen.POST_LIST, R.string.display_post_year, 0, Preferences.KEY_DISPLAY_POST_YEAR);
+		add(context, entries, Screen.APPEARANCE, R.string.display_post_year, 0, Preferences.KEY_DISPLAY_POST_YEAR);
 		add(context, entries, Screen.POST_LIST, R.string.hide_thread_title, R.string.hide_thread_title__summary,
 				Preferences.KEY_HIDE_THREAD_TITLE);
-		add(context, entries, Screen.POST_LIST, R.string.max_lines_count, R.string.max_lines_count__summary,
-				Preferences.KEY_POST_MAX_LINES);
-		add(context, entries, Screen.POST_LIST, R.string.all_attachments, R.string.all_attachments__summary,
-				Preferences.KEY_ALL_ATTACHMENTS);
+		addWithAlias(context, entries, Screen.POST_LIST, R.string.post_line_limit, R.string.post_line_limit_summary,
+				Preferences.KEY_POST_MAX_LINES, R.string.max_lines_count);
+		addWithAlias(context, entries, Screen.APPEARANCE, R.string.show_all_post_thumbnails,
+				R.string.show_all_post_thumbnails_summary, Preferences.KEY_ALL_ATTACHMENTS, R.string.all_attachments);
 		add(context, entries, Screen.POST_LIST, R.string.highlight_unread_posts, 0,
 				Preferences.KEY_HIGHLIGHT_UNREAD);
 		add(context, entries, Screen.POST_MARKS, R.string.post_marks_colors);
@@ -611,7 +625,7 @@ public final class SettingsSearchIndex {
 		add(context, entries, Screen.POPUP_APPEARANCE, R.string.popup_preview);
 		add(context, entries, Screen.POST_LIST, R.string.advanced_search, R.string.advanced_search__summary,
 				Preferences.KEY_ADVANCED_SEARCH);
-		add(context, entries, Screen.POST_LIST, R.string.display_post_icons, R.string.display_post_icons__summary,
+		add(context, entries, Screen.APPEARANCE, R.string.display_post_icons, R.string.display_post_icons__summary,
 				Preferences.KEY_DISPLAY_ICONS);
 		add(context, entries, Screen.POSTING_APPEARANCE, R.string.posting_appearance,
 				R.string.posting_appearance_summary, null);

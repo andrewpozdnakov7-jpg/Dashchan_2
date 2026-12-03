@@ -188,7 +188,7 @@ final class StandardAppearance {
 				root.setBackgroundTintList(null); root.setBackground(rowBackground(root, c));
 				styleSpinnerLabels(widgets, root.isEnabled(), c);
 				if (title != null) { title.setPadding(0, 0, 0, 0); title.setMinHeight(0); title.setMinimumHeight(0); }
-				if (end instanceof android.widget.CheckedTextView) ChoiceAppearance.apply(end, true, ChoiceAppearance.colors(c, c.surfaceContainer));
+				if (end != null) ChoiceAppearance.apply(end, true, ChoiceAppearance.colors(c, c.surfaceContainer));
 				return;
 			}
 			if (kind == Kind.MESSAGE) {

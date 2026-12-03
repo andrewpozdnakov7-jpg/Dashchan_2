@@ -6,6 +6,7 @@ import android.content.ServiceConnection;
 import android.view.View;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.TextView;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import chan.content.ChanConfiguration;
@@ -167,7 +168,7 @@ public class PostingSendCoordinatorTest {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			try {
 				PostingFragment fragment = new PostingFragment();
-				Method text = PostingFragment.class.getDeclaredMethod("getTextIfVisible", EditText.class);
+				Method text = PostingFragment.class.getDeclaredMethod("getTextIfVisible", TextView.class);
 				Method checked = PostingFragment.class.getDeclaredMethod("isCheckedIfVisible", CheckBox.class);
 				text.setAccessible(true); checked.setAccessible(true);
 				EditText input = new EditText(InstrumentationRegistry.getInstrumentation().getTargetContext());

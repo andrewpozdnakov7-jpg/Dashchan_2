@@ -24,6 +24,7 @@ import java.util.function.LongSupplier;
 /** Captcha state owner. The form stays in the Fragment; Host exists only for its view lifetime. */
 public final class PostingCaptchaController implements ReadCaptchaTask.Callback {
 	private static final long REUSABLE_RESULT_MAX_AGE_MS = 60000L;
+	private static final long MTCAPTCHA_SEND_WINDOW_MS = 50000L;
 	private static final Set<String> REUSABLE_ANSWER_FIELDS = Set.of(ChanPerformer.CaptchaData.CHALLENGE,
 			ChanPerformer.CaptchaData.INPUT, ReadCaptchaTask.RECAPTCHA_SKIP_RESPONSE);
 	interface Host {
@@ -88,6 +89,21 @@ public final class PostingCaptchaController implements ReadCaptchaTask.Callback 
 	}
 
 	long getLoadTime() { return captchaLoadTime; }
+
+	private boolean hasMtcaptchaResponse() {
+		return captchaData != null && captchaData.get(ReadCaptchaTask.MTCAPTCHA_RESPONSE) != null;
+	}
+
+	boolean isMtcaptchaExpired() {
+		return hasMtcaptchaResponse() && clock.getAsLong() - captchaLoadTime >= MTCAPTCHA_SEND_WINDOW_MS;
+	}
+
+	void consumeMtcaptchaResponse() {
+		if (hasMtcaptchaResponse()) {
+			captchaLoadTime = 0L;
+			showCaptcha(ReadCaptchaTask.CaptchaState.NEED_LOAD, null, null, null, null, null, false, false);
+		}
+	}
 
 	CaptchaSnapshot snapshot(String userInput) {
 		ChanPerformer.CaptchaData data = captchaData != null ? captchaData.copy() : null;
@@ -286,6 +302,7 @@ public final class PostingCaptchaController implements ReadCaptchaTask.Callback 
 		// PASS is authorization and must keep its existing presentation, not celebrate a solution.
 		return state == ReadCaptchaTask.CaptchaState.SKIP && data != null
 				&& (!chan.util.StringUtils.isEmpty(data.get(ReadCaptchaTask.RECAPTCHA_SKIP_RESPONSE))
+						|| !chan.util.StringUtils.isEmpty(data.get(ReadCaptchaTask.MTCAPTCHA_RESPONSE))
 						|| !chan.util.StringUtils.isEmpty(data.get(ChanPerformer.CaptchaData.CHALLENGE))
 						|| !chan.util.StringUtils.isEmpty(data.get(ChanPerformer.CaptchaData.INPUT)));
 	}

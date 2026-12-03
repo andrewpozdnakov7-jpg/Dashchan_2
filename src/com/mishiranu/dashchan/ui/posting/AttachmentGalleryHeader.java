@@ -7,7 +7,6 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Path;
 import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
@@ -64,7 +63,7 @@ final class AttachmentGalleryHeader extends LinearLayout {
 
 		title = new TextView(c);
 		title.setText(R.string.gallery);
-		title.setTypeface(Typeface.create(FontManager.resolveTypeface(c, true), Typeface.BOLD));
+		title.setTypeface(FontManager.resolveTypeface(c, true));
 		ViewUtils.setTextSizeScaled(title, 17);
 		title.setIncludeFontPadding(false);
 		title.setSingleLine(true);

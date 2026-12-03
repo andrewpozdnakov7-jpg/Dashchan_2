@@ -22,6 +22,7 @@ import androidx.core.view.OneShotPreDrawListener;
 import androidx.lifecycle.ViewModelProvider;
 import chan.content.Chan;
 import chan.content.ChanLocator;
+import chan.content.ChanManager;
 import chan.content.ChanPerformer;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.arhivach.ArhivachBrowserSession;
@@ -39,6 +40,7 @@ import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.navigator.manager.UiManager;
 import com.mishiranu.dashchan.ui.navigator.page.ListPage;
 import com.mishiranu.dashchan.util.AndroidUtils;
+import com.mishiranu.dashchan.util.NavigationUtils;
 import com.mishiranu.dashchan.widget.CustomSearchView;
 import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.widget.ExpandedLayout;
@@ -604,6 +606,18 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 	@Override
 	public void onCreateOptionsMenu(Menu menu, boolean primary) {
 		listPage.onCreateOptionsMenu(menu);
+		Page page = getPage();
+		if (ChanManager.BUILTIN_ONECHAN_CA_NAME.equals(page.chanName)
+				&& (page.content == Page.Content.THREADS || page.content == Page.Content.POSTS)) {
+			menu.add(R.string.soyjak_external_browser).setOnMenuItemClickListener(item -> {
+				ChanLocator locator = Chan.get(page.chanName).locator;
+				Uri uri = page.content == Page.Content.POSTS
+						? locator.safe(false).createThreadUri(page.boardName, page.threadNumber)
+						: locator.safe(false).createBoardUri(page.boardName, 0);
+				if (uri != null) NavigationUtils.openSystemBrowser(requireContext(), uri);
+				return true;
+			});
+		}
 		if (isSoyjakPage()) {
 			menu.add(0, R.id.menu_soyjak_open_page, 0, R.string.soyjak_open_page).setVisible(browserChallenge);
 			menu.add(0, R.id.menu_soyjak_retry, 0, R.string.retry).setVisible(browserChallenge);

@@ -22,31 +22,9 @@ public class PostsListSettingsFragment extends PreferenceFragment {
 	@Override protected SharedPreferences getPreferences() { return Preferences.PREFERENCES; }
 	@Override public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState);
-		addCheck(true, Preferences.KEY_THREAD_GALLERY_BUTTON, Preferences.DEFAULT_THREAD_GALLERY_BUTTON,
-				R.string.thread_gallery_button, R.string.thread_gallery_button__summary);
-		addCheck(true, Preferences.KEY_SHOW_ORIGINAL_POST_TITLE, Preferences.DEFAULT_SHOW_ORIGINAL_POST_TITLE,
-				R.string.show_original_post_title, R.string.show_original_post_title__summary)
-				.setOnAfterChangeListener(p -> requireActivity().recreate());
-		addButton(R.string.thread_quick_navigation, R.string.thread_quick_navigation__search_summary)
-				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
-						.pushFragment(new ThreadQuickNavigationFragment()));
-		addButton(R.string.thread_fab_menu, R.string.thread_fab_menu_summary)
-				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
-						.pushFragment(new ThreadFabSettingsFragment()));
-		addList(Preferences.KEY_THREAD_TOOLBAR_ACTION,
-				enumList(Preferences.ThreadToolbarAction.values(), a -> a.value),
-				Preferences.DEFAULT_THREAD_TOOLBAR_ACTION.value, R.string.thread_toolbar_action,
-				enumResList(Preferences.ThreadToolbarAction.values(), a -> a.titleResId));
-		addCheck(true, Preferences.KEY_SWIPE_REPLY, Preferences.DEFAULT_SWIPE_REPLY,
-				R.string.swipe_reply, R.string.swipe_reply__summary);
-		addCheck(true, Preferences.KEY_DISPLAY_POST_YEAR, Preferences.DEFAULT_DISPLAY_POST_YEAR,
-				R.string.display_post_year, 0).setOnAfterChangeListener(p -> requireActivity().recreate());
-		addCheck(true, Preferences.KEY_HIDE_THREAD_TITLE, Preferences.DEFAULT_HIDE_THREAD_TITLE,
-				R.string.hide_thread_title, R.string.hide_thread_title__summary);
+		addHeader(R.string.thread_settings_reading);
 		addEdit(Preferences.KEY_POST_MAX_LINES, Preferences.DEFAULT_POST_MAX_LINES,
-				R.string.max_lines_count, R.string.max_lines_count__summary, null, InputType.TYPE_CLASS_NUMBER);
-		addCheck(true, Preferences.KEY_ALL_ATTACHMENTS, Preferences.DEFAULT_ALL_ATTACHMENTS,
-				R.string.all_attachments, R.string.all_attachments__summary);
+				R.string.post_line_limit, R.string.post_line_limit_summary, null, InputType.TYPE_CLASS_NUMBER);
 		addList(Preferences.KEY_HIGHLIGHT_UNREAD, enumList(Preferences.HighlightUnreadMode.values(), o -> o.value),
 				Preferences.DEFAULT_HIGHLIGHT_UNREAD.value, R.string.highlight_unread_posts,
 				enumResList(Preferences.HighlightUnreadMode.values(), o -> o.titleResId));
@@ -60,14 +38,31 @@ public class PostsListSettingsFragment extends PreferenceFragment {
 						displayAdvancedSearchDialog(getChildFragmentManager());
 					}
 				});
-		addCheck(true, Preferences.KEY_DISPLAY_ICONS, Preferences.DEFAULT_DISPLAY_ICONS,
-				R.string.display_post_icons, R.string.display_post_icons__summary);
 
+		addHeader(R.string.thread_settings_toolbar);
+		addCheck(true, Preferences.KEY_HIDE_THREAD_TITLE, Preferences.DEFAULT_HIDE_THREAD_TITLE,
+				R.string.hide_thread_title, R.string.hide_thread_title__summary);
+		addCheck(true, Preferences.KEY_SHOW_ORIGINAL_POST_TITLE, Preferences.DEFAULT_SHOW_ORIGINAL_POST_TITLE,
+				R.string.show_original_post_title, R.string.show_original_post_title__summary)
+				.setOnAfterChangeListener(p -> requireActivity().recreate());
+		addList(Preferences.KEY_THREAD_TOOLBAR_ACTION,
+				enumList(Preferences.ThreadToolbarAction.values(), a -> a.value),
+				Preferences.DEFAULT_THREAD_TOOLBAR_ACTION.value, R.string.thread_toolbar_action,
+				enumResList(Preferences.ThreadToolbarAction.values(), a -> a.titleResId));
+		addCheck(true, Preferences.KEY_THREAD_GALLERY_BUTTON, Preferences.DEFAULT_THREAD_GALLERY_BUTTON,
+				R.string.thread_gallery_button, R.string.thread_gallery_button__summary);
+
+		addHeader(R.string.thread_settings_actions);
+		addCheck(true, Preferences.KEY_SWIPE_REPLY, Preferences.DEFAULT_SWIPE_REPLY,
+				R.string.swipe_reply, R.string.swipe_reply__summary);
+		addButton(R.string.thread_fab_menu, R.string.thread_fab_menu_summary)
+				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
+						.pushFragment(new ThreadFabSettingsFragment()));
 	}
 
 	@Override public void onViewStateRestored(Bundle savedInstanceState) {
 		super.onViewStateRestored(savedInstanceState);
-		((FragmentHandler) requireActivity()).setTitleSubtitle(getString(R.string.posts_list), null);
+		((FragmentHandler) requireActivity()).setTitleSubtitle(getString(R.string.thread_view_settings), null);
 	}
 
 	private static void displayAdvancedSearchDialog(FragmentManager fragmentManager) {

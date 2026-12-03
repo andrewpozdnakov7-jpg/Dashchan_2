@@ -258,21 +258,21 @@ public final class PostingFormAppearance {
 
 	private static final class Field {
 		final PostingFormAppearance owner;
-		final EditText input;
+		final TextView input;
 		final LinearLayout container;
 		final boolean editor;
 		boolean error;
-		Field(PostingFormAppearance owner, EditText input, LinearLayout container, boolean editor) {
+		Field(PostingFormAppearance owner, TextView input, LinearLayout container, boolean editor) {
 			this.owner = owner; this.input = input; this.container = container; this.editor = editor;
 		}
 	}
 
-	private Field configureField(EditText input, LinearLayout container, boolean editor) {
+	private Field configureField(TextView input, LinearLayout container, boolean editor) {
 		container.setOrientation(LinearLayout.VERTICAL);
 		container.setMinimumHeight(dp(root, editor ? 144 : 56));
 		container.setPadding(0, 0, 0, 0);
 		container.setAddStatesFromChildren(true);
-		// Keep the native hint inside every original EditText. Android hides it while text is
+		// Keep the native hint inside the field. Android hides it while text is
 		// present (including a restored draft), without an extra label row or a text watcher.
 		input.setPadding(dp(root, 16), dp(root, 16), dp(root, 16), dp(root, editor ? 8 : 16));
 		ViewUtils.setTextSizeScaled(input, 18);
@@ -461,8 +461,8 @@ public final class PostingFormAppearance {
 		}
 	}
 
-	public void decorateFields(EditText... inputs) {
-		for (EditText input : inputs) {
+	public void decorateFields(TextView... inputs) {
+		for (TextView input : inputs) {
 			if (input.getTag(R.id.posting_form_field) instanceof Field) continue;
 			ViewGroup parent = (ViewGroup) input.getParent();
 			int index = parent.indexOfChild(input);
@@ -491,7 +491,7 @@ public final class PostingFormAppearance {
 		field.input.setPadding(dp(root, 16), dp(root, 16), dp(root, 16), dp(root, field.editor ? 8 : 16));
 		field.input.setTextColor(palette.text);
 		field.input.setHintTextColor(field.error ? palette.error : palette.secondary);
-		TextInputAppearance.apply(field.input, palette.accent, palette.surface);
+		if (field.input instanceof EditText input) TextInputAppearance.apply(input, palette.accent, palette.surface);
 		StateListDrawable background = new StateListDrawable();
 		float radius = field.editor ? 20 : 16;
 		background.addState(new int[] {android.R.attr.state_focused},
@@ -511,8 +511,8 @@ public final class PostingFormAppearance {
 		return true;
 	}
 
-	public static void syncFieldVisibility(EditText... views) {
-		for (EditText view : views) {
+	public static void syncFieldVisibility(TextView... views) {
+		for (TextView view : views) {
 			Object tag = view.getTag(R.id.posting_form_field);
 			if (tag instanceof Field) ((Field) tag).container.setVisibility(view.getVisibility());
 		}
@@ -1005,6 +1005,8 @@ public final class PostingFormAppearance {
 		if (captchaDialog != null) {
 			Button done = captchaDialog.getButton(AlertDialog.BUTTON_POSITIVE);
 			if (done != null) done.setEnabled(!loading && !error && (bypass || image && captchaInput.length() > 0));
+			Button refresh = captchaDialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+			if (refresh != null) refresh.setEnabled(!loading && (image || error));
 		}
 		if (primaryChanged != null) primaryChanged.run();
 	}
@@ -1032,7 +1034,8 @@ public final class PostingFormAppearance {
 		captchaRoot.setVisibility(View.VISIBLE);
 		AlertDialog dialog = new MotionDialogBuilder(root.getContext())
 				.setTitle(R.string.confirmation).setView(captchaRoot)
-				.setPositiveButton(android.R.string.ok, null).setNegativeButton(android.R.string.cancel, null).create();
+				.setPositiveButton(android.R.string.ok, null).setNegativeButton(android.R.string.cancel, null)
+				.setNeutralButton(R.string.refresh, null).create();
 		captchaDialog = dialog;
 		captchaDialogImeVisible = Boolean.TRUE.equals(restoreKeyboard);
 		Window window = dialog.getWindow();
@@ -1058,6 +1061,12 @@ public final class PostingFormAppearance {
 		dialog.setOnShowListener(ignored -> {
 			if (captchaDialog != dialog) return;
 			dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> confirmCaptchaDialog());
+			Button refresh = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+			com.mishiranu.dashchan.ui.CaptchaForm.styleRefreshButton(refresh);
+			refresh.setOnClickListener(v -> {
+				View challenge = captchaRoot.findViewById(R.id.captcha_block_parent);
+				if (challenge != null) challenge.performLongClick(); // CaptchaForm's forced-refresh action.
+			});
 			updateCaptchaEntry();
 			captchaInput.requestFocus();
 			if (decor != null) decor.getViewTreeObserver().addOnPreDrawListener(imeObserver);
