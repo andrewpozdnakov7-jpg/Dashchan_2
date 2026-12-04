@@ -34,6 +34,10 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 		Target(View target, PhotoView photo, boolean crop, Predicate<View> bindingValid, boolean allowClipping) {
 			super(target, photo, crop, bindingValid, allowClipping);
 		}
+		Target(View target, PhotoView photo, boolean crop, Predicate<View> bindingValid, boolean allowClipping,
+				int bottomInset) {
+			super(target, photo, crop, bindingValid, allowClipping, bottomInset);
+		}
 	}
 	private final ViewGroup root;
 	private final PhotoView photo;

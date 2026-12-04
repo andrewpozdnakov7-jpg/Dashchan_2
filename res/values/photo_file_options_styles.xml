@@ -23,4 +23,17 @@
         <item name="paddingBottomSystemWindowInsets">false</item>
         <item name="paddingTopSystemWindowInsets">false</item>
     </style>
+    <color name="draft_photo_options_accent">#679ACA</color>
+    <style name="Theme.Slooop.PhotoFileOptions.Draft" parent="Theme.Slooop.PhotoFileOptions">
+        <item name="bottomSheetDialogTheme">@style/PhotoFileOptionsDraftDialogTheme</item>
+    </style>
+    <style name="PhotoFileOptionsDraftDialogTheme" parent="PhotoFileOptionsDialogTheme">
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+        <item name="bottomSheetStyle">@style/Widget.Slooop.DraftPhotoFileOptionsSheet</item>
+    </style>
+    <style name="Widget.Slooop.DraftPhotoFileOptionsSheet" parent="Widget.Slooop.PhotoFileOptionsSheet">
+        <item name="backgroundTint">@color/standard_media_surface</item>
+    </style>
 </resources>

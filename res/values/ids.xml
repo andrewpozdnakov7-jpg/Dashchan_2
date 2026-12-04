@@ -59,6 +59,7 @@
 	<item type="id" name="menu_my_posts" />
 	<item type="id" name="menu_new_rule" />
 	<item type="id" name="menu_autohide_settings" />
+	<item type="id" name="menu_draft_photo_options" />
 	<item type="id" name="autohide_mode" />
 	<item type="id" name="menu_new_thread" />
 	<item type="id" name="menu_quick_filter" />

@@ -79,6 +79,8 @@ import com.mishiranu.dashchan.widget.ExpandedLayout;
 import com.mishiranu.dashchan.widget.MotionDialogBuilder;
 import com.mishiranu.dashchan.widget.ProgressDialog;
 import com.mishiranu.dashchan.widget.PostingScrollView;
+import com.mishiranu.dashchan.ui.gallery.GalleryOverlay;
+import com.mishiranu.dashchan.ui.posting.photo.PhotoFileOptionsSheet;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import com.mishiranu.dashchan.widget.UriPasteEditText;
 import com.mishiranu.dashchan.widget.ViewFactory;
@@ -88,7 +90,22 @@ import java.util.Collections;
 import java.util.List;
 
 public class PostingFragment extends ContentFragment implements FragmentHandler.Callback, CaptchaForm.Callback,
-		PostingDialogCallback, UriPasteEditText.Callback {
+		PostingDialogCallback, UriPasteEditText.Callback, GalleryOverlay.DraftPhotoOrigin {
+	@Override
+	public ImageView findAttachmentThumbnail(String key) {
+		return attachmentController.findDraftPhotoThumbnail(key);
+	}
+
+	@Override
+	public int getDraftPhotoThumbnailBottomInset(String key) {
+		return attachmentController.getDraftPhotoThumbnailBottomInset(key);
+	}
+
+	@Override
+	public PhotoFileOptionsSheet createDraftPhotoOptions(Activity owner, String key, Runnable closed) {
+		return attachmentController.createDraftPhotoOptions(owner, key, closed);
+	}
+
 	private static final String EXTRA_CHAN_NAME = "chanName";
 	private static final String EXTRA_BOARD_NAME = "boardName";
 	private static final String EXTRA_THREAD_NUMBER = "threadNumber";

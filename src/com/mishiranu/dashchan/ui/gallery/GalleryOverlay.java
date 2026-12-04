@@ -55,6 +55,7 @@ import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.model.GalleryItem;
 import com.mishiranu.dashchan.content.service.DownloadService;
 import com.mishiranu.dashchan.graphics.GalleryBackgroundDrawable;
+import com.mishiranu.dashchan.ui.posting.photo.PhotoFileOptionsSheet;
 import com.mishiranu.dashchan.media.VideoDiagnostics;
 import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.MainActivity;
@@ -86,6 +87,15 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 		void finishVideoOpeningAnimation(String key);
 	}
 
+	public interface DraftPhotoOrigin extends AttachmentGalleryOrigin {
+		int getDraftPhotoThumbnailBottomInset(String key);
+		PhotoFileOptionsSheet createDraftPhotoOptions(android.app.Activity owner, String key, Runnable closed);
+
+		@Override default void finishVideoOpeningAnimation(String key) {}
+	}
+
+	private PhotoFileOptionsSheet draftPhotoOptions;
+
 	private static final String EXTRA_PIP_WINDOW_RETIRED = "pipWindowRetired";
 	public enum NavigatePostMode {DISABLED, MANUALLY, ENABLED}
 
@@ -93,6 +103,7 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 	private static final String EXTRA_FILE_NAME = "fileName";
 	private static final String EXTRA_ATTACHMENT_VIDEO_KEY = "attachmentVideoKey";
 	private static final String EXTRA_ATTACHMENT_IMAGE_KEY = "attachmentImageKey";
+	private static final String EXTRA_DRAFT_PHOTO = "draftPhoto";
 	private static final String EXTRA_CHAN_NAME = "chanName";
 	private static final String EXTRA_IMAGE_INDEX = "imageIndex";
 	private static final String EXTRA_THREAD_TITLE = "threadTitle";
@@ -329,12 +340,30 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 		return overlay;
 	}
 
+	public static GalleryOverlay forDraftPhoto(Uri uri, String fileName, String key) {
+		GalleryOverlay overlay = forAttachmentImage(uri, fileName, key);
+		overlay.requireArguments().putBoolean(EXTRA_DRAFT_PHOTO, true);
+		return overlay;
+	}
+
+	private boolean isDraftPhoto() {
+		return requireArguments().getBoolean(EXTRA_DRAFT_PHOTO);
+	}
+
+	private void showDraftPhotoOptions() {
+		if (draftPhotoOptions != null || isGalleryMotionBlocking() || getParentFragmentManager().isStateSaved()
+				|| !(getParentFragment() instanceof DraftPhotoOrigin origin)) return;
+		String key = requireArguments().getString(EXTRA_ATTACHMENT_IMAGE_KEY);
+		draftPhotoOptions = origin.createDraftPhotoOptions(requireActivity(), key, () -> draftPhotoOptions = null);
+		if (draftPhotoOptions != null) draftPhotoOptions.show();
+	}
+
 	private AttachmentGalleryOrigin getAttachmentGalleryOrigin(String key) {
 		return key != null && getParentFragment() instanceof AttachmentGalleryOrigin origin ? origin : null;
 	}
 
-	private Bitmap getAttachmentVideoThumbnail() {
-		String key = requireArguments().getString(EXTRA_ATTACHMENT_VIDEO_KEY);
+	private Bitmap getLocalAttachmentThumbnail(String argument) {
+		String key = requireArguments().getString(argument);
 		AttachmentGalleryOrigin origin = getAttachmentGalleryOrigin(key);
 		ImageView image = origin != null ? origin.findAttachmentThumbnail(key) : null;
 		return image != null && image.getDrawable() instanceof BitmapDrawable drawable ? drawable.getBitmap() : null;
@@ -485,6 +514,10 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 
 	@Override
 	public void onDestroyView() {
+		if (draftPhotoOptions != null) {
+			draftPhotoOptions.detach();
+			draftPhotoOptions = null;
+		}
 		predictiveSources = null;
 		if (previewMemory != null) { previewMemory.close(); previewMemory = null; }
 		if (listUnit != null) { listUnit.cancelPendingGridOpen(); listUnit.clearPredictiveGrid("gallery_closed"); }
@@ -685,13 +718,17 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 			rootView.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
 					ViewGroup.LayoutParams.MATCH_PARENT));
 			rootView.setBackground(new GalleryBackgroundDrawable(rootView,
-					modernPhotoOpening ? null : imageViewPosition, BACKGROUND_COLOR));
+					modernPhotoOpening ? null : imageViewPosition, isDraftPhoto() ? Color.BLACK : BACKGROUND_COLOR));
 			galleryMotion = new GalleryMotionController(rootView);
 		}
 		if (galleryMotion != null) {
 			if (attachmentOrigin != null) {
-				galleryMotion.setAttachmentSource(attachmentOrigin.findAttachmentThumbnail(attachmentImageKey),
-						attachmentImageKey);
+				ImageView thumbnail = attachmentOrigin.findAttachmentThumbnail(attachmentImageKey);
+				boolean crop = !(attachmentOrigin instanceof DraftPhotoOrigin) || thumbnail != null
+						&& thumbnail.getScaleType() == ImageView.ScaleType.CENTER_CROP;
+				int bottomInset = thumbnail != null && attachmentOrigin instanceof DraftPhotoOrigin draft
+						? draft.getDraftPhotoThumbnailBottomInset(attachmentImageKey) : 0;
+				galleryMotion.setAttachmentSource(thumbnail, attachmentImageKey, crop, bottomInset);
 			} else {
 				galleryMotion.setSource(restoring ? null : queuedFromView);
 			}
@@ -786,8 +823,11 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 				// Gallery has a separate dark overlay theme; refresh belongs to the underlying thread.
 				listUnit.setRefreshColor(ThemeEngine.getTheme(refreshSource != null && refreshSource.getView() != null
 						? refreshSource.getView().getContext() : requireActivity()).accent);
-				pagerUnit = new PagerUnit(instance, requireArguments().containsKey(EXTRA_ATTACHMENT_VIDEO_KEY)
-						? this::getAttachmentVideoThumbnail : null, requireArguments().containsKey(EXTRA_ATTACHMENT_IMAGE_KEY));
+				String localThumbnailArgument = isDraftPhoto() ? EXTRA_ATTACHMENT_IMAGE_KEY
+						: requireArguments().containsKey(EXTRA_ATTACHMENT_VIDEO_KEY) ? EXTRA_ATTACHMENT_VIDEO_KEY : null;
+				pagerUnit = new PagerUnit(instance, localThumbnailArgument != null
+						? () -> getLocalAttachmentThumbnail(localThumbnailArgument) : null,
+						requireArguments().containsKey(EXTRA_ATTACHMENT_IMAGE_KEY));
 				pagerUnit.restoreLifecycleState(galleryState, savedInstanceState);
 				rootView.addView(listUnit.getRecyclerView(), InsetsLayout.LayoutParams.MATCH_PARENT,
 						InsetsLayout.LayoutParams.MATCH_PARENT);
@@ -1197,8 +1237,13 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 				if (attachmentOrigin != null) {
 					ImageView thumbnail = attachmentOrigin.findAttachmentThumbnail(attachmentKey);
 					if (thumbnail != null) {
-						target = new PredictivePhotoPresentation.Target(thumbnail, photo, true,
-								view -> attachmentKey.equals(view.getTag(R.id.attachment_gallery_binding)), !videoItem);
+						boolean crop = !(attachmentOrigin instanceof DraftPhotoOrigin)
+								|| thumbnail.getScaleType() == ImageView.ScaleType.CENTER_CROP;
+						int bottomInset = attachmentOrigin instanceof DraftPhotoOrigin draft
+								? draft.getDraftPhotoThumbnailBottomInset(attachmentKey) : 0;
+						target = new PredictivePhotoPresentation.Target(thumbnail, photo, crop,
+								view -> attachmentKey.equals(view.getTag(R.id.attachment_gallery_binding)),
+								!videoItem, bottomInset);
 					}
 				}
 				String unavailable = target != null ? target.unavailableReason(photo) : attachmentOrigin != null
@@ -1427,6 +1472,12 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 		GalleryDialog dialog = getDialog();
 		Context context = dialog != null ? dialog.getContext()
 				: new ContextThemeWrapper(requireContext(), R.style.Theme_Gallery);
+		if (isDraftPhoto()) {
+			Drawable icon = context.getDrawable(R.drawable.ic_settings).mutate();
+			icon.setTint(ResourceUtils.getColor(context, android.R.attr.textColorPrimary));
+			menu.add(0, R.id.menu_draft_photo_options, 0, R.string.pe_file_options)
+					.setIcon(icon).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+		}
 		menu.add(0, R.id.menu_save, 0, R.string.save)
 				.setIcon(ResourceUtils.getActionBarIcon(context, R.attr.iconActionSave))
 				.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
@@ -1455,6 +1506,10 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 			menu.getItem(i).setVisible(false);
 		}
 		if (!isGalleryMenuReady()) {
+			return;
+		}
+		if (isDraftPhoto()) {
+			menu.findItem(R.id.menu_draft_photo_options).setVisible(pagerUnit.getCurrentGalleryItem() != null);
 			return;
 		}
 		GalleryItem currentItem = pagerUnit.getCurrentGalleryItem();
@@ -1499,6 +1554,10 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 		// Ignore stale menu actions during creation/teardown or in an empty gallery.
 		if (!isGalleryMenuReady()) {
 			return false;
+		}
+		if (item.getItemId() == R.id.menu_draft_photo_options && isDraftPhoto()) {
+			showDraftPhotoOptions();
+			return true;
 		}
 		PagerInstance.ViewHolder holder = pagerUnit.getCurrentHolder();
 		if (item.getItemId() == R.id.menu_soyjak_file_on_site) {

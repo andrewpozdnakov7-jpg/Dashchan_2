@@ -203,6 +203,10 @@ public class PhotoView extends View implements ScaleGestureDetector.OnScaleGestu
 			@Override
 			public void onLongPress(MotionEvent e) {
 				if (!isDragging && !isParentDragging && PhotoView.this.isAttachedToWindow()) {
+					if (com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording()) {
+						com.mishiranu.dashchan.util.InputGestureDiagnostics.event(PhotoView.this, "gallery_media_hold",
+								"gesture=" + e.getDownTime() + " source=photo_timer");
+					}
 					PhotoView.this.onLongPress(e);
 				}
 			}
@@ -593,6 +597,10 @@ public class PhotoView extends View implements ScaleGestureDetector.OnScaleGestu
 		if (listener != null && isAttachedToWindow()) {
 			listener.onLongClick(this, x, y);
 		}
+	}
+
+	void setTimedLongPressEnabled(boolean enabled) {
+		gestureDetector.setIsLongpressEnabled(enabled);
 	}
 
 	public void dispatchSpecialTouchEvent(MotionEvent event) {

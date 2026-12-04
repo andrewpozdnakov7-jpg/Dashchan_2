@@ -29,6 +29,7 @@ import com.mishiranu.dashchan.ui.SearchImageDialog;
 import com.mishiranu.dashchan.ui.gallery.GalleryOverlay;
 import com.mishiranu.dashchan.ui.posting.Replyable;
 import com.mishiranu.dashchan.ui.posting.RolloverThreadDialog;
+import com.mishiranu.dashchan.util.InputGestureDiagnostics;
 import com.mishiranu.dashchan.util.ListViewUtils;
 import com.mishiranu.dashchan.util.NavigationUtils;
 import com.mishiranu.dashchan.widget.AttachmentView;
@@ -197,6 +198,7 @@ public class InteractionUnit {
 
 		@Override
 		public void onClick(View v) {
+			InputGestureDiagnostics.event(v, "attachment_thumbnail_click", "action=open");
 			UiManager.Holder holder = ListViewUtils.getViewHolder(v, UiManager.Holder.class);
 			PostItem postItem = holder.getPostItem();
 			List<AttachmentItem> attachmentItems = postItem.getAttachmentItems();
@@ -231,6 +233,7 @@ public class InteractionUnit {
 
 		@Override
 		public boolean onLongClick(View v) {
+			InputGestureDiagnostics.event(v, "attachment_thumbnail_click", "action=context_menu");
 			UiManager.Holder holder = ListViewUtils.getViewHolder(v, UiManager.Holder.class);
 			showThumbnailLongClickDialogStatic(holder.getConfigurationSet(),
 					attachmentItem, (AttachmentView) v, holder.getGallerySet().getThreadTitle());

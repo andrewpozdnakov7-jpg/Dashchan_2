@@ -14,4 +14,7 @@
     <dimen name="pe_file_option_supporting_size">12sp</dimen>
     <dimen name="pe_file_output_controls_top">8dp</dimen>
     <dimen name="pe_file_footer_padding_vertical">12dp</dimen>
+    <dimen name="pe_draft_file_title_size">20sp</dimen>
+    <dimen name="pe_draft_file_supporting_size">14sp</dimen>
+    <dimen name="pe_draft_file_corner">24dp</dimen>
 </resources>

@@ -218,6 +218,11 @@ public final class PostingAttachmentsAppearance {
 	}
 	public void bindFile(AttachmentHolder holder, String details, boolean available, boolean image,
 			boolean video, boolean editable) {
+		bindFile(holder, details, available, image, video, editable, null);
+	}
+
+	public void bindFile(AttachmentHolder holder, String details, boolean available, boolean image,
+			boolean video, boolean editable, View.OnClickListener photoAction) {
 		Card card = cards.get(holder); if (card == null) return;
 		holder.video = video;
 		holder.videoPreviewAllowed = video && PostingAttachmentsController.videoPreviewAllowed(available);
@@ -227,7 +232,9 @@ public final class PostingAttachmentsAppearance {
 			if (holder.videoPreviewAllowed) bindClick(card.stage, holder, card.previewAction);
 			else { card.stage.setOnClickListener(null); card.stage.setClickable(false); }
 		} else {
-			bindClick(card.stage, holder, editable ? card.editAction : card.optionsAction); bindClick(card.name, holder, editable ? card.editAction : card.optionsAction);
+			View.OnClickListener action = editable ? card.editAction : photoAction != null ? photoAction : card.optionsAction;
+			bindClick(card.stage, holder, action);
+			bindClick(card.name, holder, action);
 			selectable(card.name);
 		}
 		card.marker.setVisibility(holder.videoPreviewAllowed ? View.VISIBLE : View.INVISIBLE);

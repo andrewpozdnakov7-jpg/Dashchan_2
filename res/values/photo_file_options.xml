@@ -13,4 +13,10 @@
     <string name="pe_file_format">Format</string>
     <string name="pe_file_discard_changes">Discard changes to the photo and file options?</string>
     <string name="pe_file_edit_named">Edit photo: %1$s</string>
+    <string name="pe_file_jpeg_summary">JPEG · %1$s</string>
+    <string name="pe_file_reencoding_off_short">Off</string>
+    <string name="pe_file_reencoding">Re-encoding</string>
+    <string name="pe_file_metadata_automatic_draft">Metadata will be removed automatically</string>
+    <string name="pe_file_options_collapsed">%1$s, collapsed</string>
+    <string name="pe_file_options_expanded">%1$s, expanded</string>
 </resources>

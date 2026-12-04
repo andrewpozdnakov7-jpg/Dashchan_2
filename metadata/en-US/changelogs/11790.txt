@@ -1,0 +1,6 @@
+- 1chan.ca. Experimental support for 1chan.ca is available under Forums. After you complete the Cloudflare check in the in-app browser, the app returns to browsing. News and the /oo/ and /rail/ boards are available.
+- Soyjak. Board lists, threads, and images load over HTTP/2.
+- Photos in drafts. With the photo editor disabled, tap an attached photo to view it full screen. Open file options with the gear icon. Changes take effect immediately, and the Back gesture returns the photo to its thumbnail.
+- Forum icons. Aoba, 1chan.ink, 1chan.ca, Anchorchan, and 014chan each have their own icon in the drawer.
+- Lenovo TB375FC. Improved the experimental fix for the Back arrow and short media taps that could open the context menu.
+- Diagnostics. The main report now captures tap and gesture events. Diagnostics for 1chan.ca and Soyjak can be saved as separate files.

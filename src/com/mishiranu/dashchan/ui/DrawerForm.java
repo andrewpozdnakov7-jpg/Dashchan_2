@@ -515,7 +515,17 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 			if (watcherServiceClient.isWatcherSupported(chan)) {
 				watcherSupportSet.add(chan.name);
 			}
-			chans.add(new ListItem(ListItem.Type.CHAN, 0, chan.name, null, null, chan.configuration.getTitle()));
+			int icon = switch (chan.name) {
+				case "aoba" -> R.drawable.ic_forum_aoba;
+				case "onechan" -> R.drawable.ic_forum_1chan_ink;
+				case ChanManager.BUILTIN_ONECHAN_CA_NAME -> R.drawable.ic_forum_1chan_ca;
+				case "anchorchan" -> R.drawable.ic_forum_anchorchan;
+				case "chan014" -> R.drawable.ic_forum_014chan;
+				default -> 0;
+			};
+			String title = chan.configuration.getTitle();
+			chans.add(icon != 0 ? new ListItem(ListItem.Type.CHAN, 0, icon, chan.name, null, null, title)
+					: new ListItem(ListItem.Type.CHAN, 0, chan.name, null, null, title));
 		}
 		if (Preferences.isRedditWebReaderEnabled()) {
 			availableChansCount++;

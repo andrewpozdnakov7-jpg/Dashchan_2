@@ -84,6 +84,7 @@ public final class InputGestureDiagnostics {
 			}
 			event(view, phase, "gesture=" + downTime + " eventMs=" + motion.getEventTime()
 					+ " ageMs=" + Math.max(0, motion.getEventTime() - downTime)
+					+ " dispatchDelayMs=" + Math.max(0, SystemClock.uptimeMillis() - motion.getEventTime())
 					+ " action=" + MotionEvent.actionToString(motion.getAction())
 					+ " pointers=" + pointers + " raw=" + Math.round(motion.getRawX()) + "," + Math.round(motion.getRawY())
 					+ " source=" + motion.getSource() + " buttons=" + motion.getButtonState()

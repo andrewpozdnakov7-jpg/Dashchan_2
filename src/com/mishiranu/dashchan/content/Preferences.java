@@ -2344,8 +2344,7 @@ public class Preferences {
 	public static final boolean DEFAULT_LENOVO_TB375FC_BACK_FIX = false;
 
 	public static boolean isLenovoTb375fcBackFixEnabled() {
-		return PREFERENCES.getBoolean(KEY_LENOVO_TB375FC_BACK_FIX, DEFAULT_LENOVO_TB375FC_BACK_FIX)
-				&& getEffectiveThreadToolbarAction() != ThreadToolbarAction.HIDDEN;
+		return PREFERENCES.getBoolean(KEY_LENOVO_TB375FC_BACK_FIX, DEFAULT_LENOVO_TB375FC_BACK_FIX);
 	}
 
 	public static final String KEY_ATTACHMENT_GALLERY = "experimental_attachment_gallery";

@@ -26,6 +26,7 @@ final class PhotoTransitionGeometry {
 		final RectF frame;
 		final boolean crop;
 		private final boolean allowClipping;
+		private final int bottomInset;
 		private final RectF animatedClip = new RectF();
 		final Matrix globalMatrix = new Matrix();
 		final float[] matrixValues = new float[9];
@@ -37,14 +38,23 @@ final class PhotoTransitionGeometry {
 			this(target, photo, crop, bindingValid, false);
 		}
 		Target(View target, PhotoView photo, boolean crop, Predicate<View> bindingValid, boolean allowClipping) {
+			this(target, photo, crop, bindingValid, allowClipping, 0);
+		}
+		Target(View target, PhotoView photo, boolean crop, Predicate<View> bindingValid, boolean allowClipping,
+				int bottomInset) {
 			view = new WeakReference<>(target); root = target.getRootView();
 			this.bindingValid = bindingValid;
 			this.allowClipping = allowClipping;
-			if (!target.getLocalVisibleRect(expected)) expected.setEmpty();
+			this.bottomInset = bottomInset;
+			if (!getVisibleThumbnail(target, expected)) expected.setEmpty();
 			target.getLocationOnScreen(location); photo.getLocationOnScreen(photoLocation);
 			frame = new RectF(location[0] - photoLocation[0], location[1] - photoLocation[1],
 					location[0] - photoLocation[0] + target.getWidth(), location[1] - photoLocation[1] + target.getHeight());
 			this.crop = crop;
+		}
+		private boolean getVisibleThumbnail(View thumbnail, Rect rect) {
+			return thumbnail.getLocalVisibleRect(rect) && (bottomInset == 0
+					|| rect.intersect(0, 0, thumbnail.getWidth(), thumbnail.getHeight() - bottomInset));
 		}
 		static Predicate<View> attachmentBinding(long generation, boolean crop) {
 			return view -> {
@@ -63,7 +73,7 @@ final class PhotoTransitionGeometry {
 			View target = view.get();
 			if (target == null || !target.isAttachedToWindow() || target.getRootView() != root) return "thumbnail_detached";
 			if (!bindingValid.test(target)) return "thumbnail_rebound";
-			if (!target.isShown() || !target.getLocalVisibleRect(visible)) return "thumbnail_hidden";
+			if (!target.isShown() || !getVisibleThumbnail(target, visible)) return "thumbnail_hidden";
 			if (!visible.equals(expected)) return "thumbnail_visibility_changed";
 			if (!allowClipping && (visible.width() != target.getWidth() || visible.height() != target.getHeight()))
 				return "thumbnail_clipped";
