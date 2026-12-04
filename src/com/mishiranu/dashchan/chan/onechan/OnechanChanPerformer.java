@@ -19,6 +19,7 @@ import chan.http.HttpValidator;
 import chan.http.UrlEncodedEntity;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.model.ErrorItem;
 import com.mishiranu.dashchan.ui.posting.PostingFormDiagnostics;
 import java.net.HttpURLConnection;
 import java.time.DateTimeException;
@@ -31,6 +32,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
@@ -51,7 +53,8 @@ public class OnechanChanPerformer extends ChanPerformer {
 	private static final String COMMENT = ".b-comment[id]";
 	private static final String VOTE_CAPTCHA_FORM = "form[method=post]:has(input[name=captcha])";
 	private static final String NUMBER = "[1-9][0-9]*";
-	private static final Pattern CA_POST_ID = Pattern.compile("(?:post|comment)_(?:[0-9]+_)?(" + NUMBER + ")");
+	private static final Pattern CA_POST_ID = Pattern.compile(
+			"(?:post|comment)_(?:(?:oo|rail|[0-9]+)_)?(" + NUMBER + ")");
 	private static final Pattern DISCUSSION_REPLY_COUNT = Pattern.compile("(?iu)ответить\\s*\\(([0-9]+)\\)");
 	private static final Pattern REPLY_COUNT = Pattern.compile("(?iu)обсуждение:\\s*([0-9]+)");
 	private static final Pattern DATE = Pattern.compile(
@@ -72,6 +75,65 @@ public class OnechanChanPerformer extends ChanPerformer {
 
 	private static Document readDocument(HttpResponse response, Uri page) throws HttpException {
 		return Jsoup.parse(response.readString(), page.toString());
+	}
+
+	/**
+	 * Performs a page request and writes one logcat line before and after it for the
+	 * 1chan.ca channel. The log shows whether the clearance cookie is present, which user
+	 * agent is used and what Cloudflare answered, so one device run is enough to diagnose
+	 * the bridge. The 1chan.ink channel keeps the silent request path.
+	 */
+	private HttpResponse perform(HttpRequest request, Uri uri) throws HttpException {
+		OnechanChanLocator locator = locator();
+		boolean bridge = locator.hasDiscussionBoards;
+		if (bridge) {
+			OnechanBrowserSession.log("native_request path=" + uri.getPath()
+					+ " " + OnechanBrowserSession.cookieStatus()
+					+ " " + OnechanBrowserSession.userAgentStatus());
+		}
+		try {
+			HttpResponse response = request.perform();
+			if (bridge) {
+				String status = "status=" + response.getResponseCode()
+						+ " cfMitigated=" + hasHeader(response, "cf-mitigated")
+						+ " type=" + header(response, "content-type");
+				OnechanDiagnostics.setLastResponse(status);
+				OnechanBrowserSession.log("native_response path=" + uri.getPath() + " " + status);
+			}
+			return response;
+		} catch (HttpException e) {
+			if (bridge) {
+				// The site no longer accepts the copy: drop it and let the user pass again.
+				OnechanBrowserSession.clearOnForbidden(e.getResponseCode());
+				String status = "status=failed error=" + errorName(e);
+				OnechanDiagnostics.setLastResponse(status);
+				OnechanBrowserSession.log("native_error path=" + uri.getPath()
+						+ " code=" + e.getResponseCode() + " type=" + errorName(e));
+			}
+			throw e;
+		}
+	}
+
+	private static boolean hasHeader(HttpResponse response, String name) {
+		for (String key : response.getHeaderFields().keySet()) {
+			if (key != null && key.equalsIgnoreCase(name)) return true;
+		}
+		return false;
+	}
+
+	private static String header(HttpResponse response, String name) {
+		for (Map.Entry<String, List<String>> entry : response.getHeaderFields().entrySet()) {
+			if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) {
+				List<String> values = entry.getValue();
+				return values != null && !values.isEmpty() ? values.get(0) : "none";
+			}
+		}
+		return "none";
+	}
+
+	private static String errorName(HttpException exception) {
+		ErrorItem item = exception.getErrorItemAndHandle();
+		return item != null && item.type != null ? item.type.name() : "UNKNOWN";
 	}
 
 	@Override
@@ -99,7 +161,7 @@ public class OnechanChanPerformer extends ChanPerformer {
 		NewsSession savedSession = bumpSession;
 		HttpRequest request = new HttpRequest(page, data);
 		if (savedSession != null) savedSession.addCookies(request).setValidator(data.validator);
-		HttpResponse response = request.perform();
+		HttpResponse response = perform(request, page);
 		HttpValidator validator = response.getValidator();
 		NewsSession session = NewsSession.read(response, savedSession);
 		Document document = readDocument(response, page);
@@ -113,7 +175,7 @@ public class OnechanChanPerformer extends ChanPerformer {
 			} finally {
 				response.cleanupAndDisconnect();
 			}
-			response = session.addCookies(new HttpRequest(page, data)).perform();
+			response = perform(session.addCookies(new HttpRequest(page, data)), page);
 			validator = response.getValidator();
 			session = NewsSession.read(response, session);
 			document = readDocument(response, page);
@@ -181,7 +243,7 @@ public class OnechanChanPerformer extends ChanPerformer {
 		NewsSession session = bumpSession;
 		HttpRequest request = new HttpRequest(page, data);
 		if (session != null) session.addCookies(request).setValidator(data.validator);
-		HttpResponse response = request.perform();
+		HttpResponse response = perform(request, page);
 		HttpValidator validator = response.getValidator();
 		bumpSession = NewsSession.read(response, session);
 		Document document = readDocument(response, page);

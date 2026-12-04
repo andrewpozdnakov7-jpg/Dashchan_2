@@ -19,6 +19,7 @@ import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
 import chan.content.Chan;
 import chan.content.ChanConfiguration;
+import chan.content.ChanManager;
 import chan.content.ChanPerformer;
 import chan.content.RedirectException;
 import chan.http.HttpValidator;
@@ -1385,7 +1386,9 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 			else showBrowserChallenge(errorItem);
 			return;
 		}
-		if (errorItem.type == ErrorItem.Type.FIREWALL_BLOCK && "arhivach".equals(getPage().chanName)) {
+		if (errorItem.type == ErrorItem.Type.FIREWALL_BLOCK
+				&& ("arhivach".equals(getPage().chanName)
+				|| ChanManager.BUILTIN_ONECHAN_CA_NAME.equals(getPage().chanName))) {
 			// Keep the requested page for the browser action when the error screen is restored.
 			ErrorItem pageError = new ErrorItem(errorItem.type, pageNumber);
 			getAdapter().setSecretAbuAllowed(false);

@@ -42,6 +42,7 @@ import chan.content.ChanLocator;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.arhivach.ArhivachBrowserSession;
+import com.mishiranu.dashchan.chan.onechan.OnechanBrowserSession;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakBrowserSession;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakChanLocator;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
@@ -70,6 +71,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	private static final String EXTRA_SOYJAK_SITE = "soyjak.site";
 	private static final String EXTRA_SOYJAK_REPLY = "soyjak.reply_form";
 	private static final String EXTRA_RECOVERY_TOKEN = "soyjak.recovery";
+	private static final String EXTRA_ONECHAN_SITE = "onechanca.site";
 	private static final String READ_VISIBLE_DOCUMENT = """
 			(() => {
 				if (!document.body || (location.origin !== 'https://soyjak.st'
@@ -83,6 +85,12 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	public static BrowserFragment forSoyjakPage(Uri uri) {
 		BrowserFragment fragment = new BrowserFragment(uri);
 		fragment.requireArguments().putBoolean(EXTRA_SOYJAK_SITE, true);
+		return fragment;
+	}
+
+	public static BrowserFragment forOnechanPage(Uri uri) {
+		BrowserFragment fragment = new BrowserFragment(uri);
+		fragment.requireArguments().putBoolean(EXTRA_ONECHAN_SITE, true);
 		return fragment;
 	}
 
@@ -124,6 +132,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	private String readyDocument;
 	private String loadingDocument;
 	private boolean mainFrameFailed;
+	private boolean onechanCloseScheduled;
 	private long documentRevision;
 	private long readRevision = -1;
 	private ValueCallback<Uri[]> replyFileCallback;
@@ -139,6 +148,11 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	private boolean isSoyjakSite() {
 		Bundle arguments = getArguments();
 		return arguments != null && arguments.getBoolean(EXTRA_SOYJAK_SITE);
+	}
+
+	private boolean isOnechanSite() {
+		Bundle arguments = getArguments();
+		return arguments != null && arguments.getBoolean(EXTRA_ONECHAN_SITE);
 	}
 
 	private boolean isSoyjakReply() {
@@ -270,6 +284,13 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 					+ ArhivachBrowserSession.fingerprint(settings.getUserAgentString())
 					+ " " + ArhivachBrowserSession.userAgentStatus());
 		}
+		if (initialUri != null && OnechanBrowserSession.isSite(initialUri)) {
+			String userAgent = AdvancedPreferences.getUserAgent(OnechanBrowserSession.CHAN_NAME);
+			if (!StringUtils.isEmpty(userAgent)) settings.setUserAgentString(userAgent);
+			OnechanBrowserSession.log("webview_ua fp="
+					+ OnechanBrowserSession.fingerprint(settings.getUserAgentString())
+					+ " " + OnechanBrowserSession.userAgentStatus());
+		}
 		settings.setBuiltInZoomControls(true);
 		settings.setDisplayZoomControls(false);
 		settings.setUseWideViewPort(true);
@@ -311,6 +332,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		finishReplyFileSelection(null);
 		documentRevision++;
 		readyDocument = null;
+		onechanCloseScheduled = false;
 
 		((FragmentHandler) requireActivity()).setNavigationAreaLocked(navigationDrawerLocker, false);
 		if (webView != null) {
@@ -542,6 +564,18 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 			}
 		}
 
+		private void maybeCloseOnechanBrowser(WebView view, String url) {
+			if (onechanCloseScheduled || !OnechanBrowserSession.hasClearance()) return;
+			onechanCloseScheduled = true;
+			OnechanBrowserSession.log("webview_auto_close host=" + Uri.parse(url).getHost());
+			OnechanBrowserSession.requestRetryAfterBrowser();
+			// Let the last page resources and the cookie store settle before leaving.
+			view.postDelayed(() -> {
+				if (!isAdded() || webView != view) return;
+				((FragmentHandler) requireActivity()).removeFragment();
+			}, 900L);
+		}
+
 		@Override
 		public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
 			mainFrameError(view, request);
@@ -564,6 +598,16 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 				ArhivachBrowserSession.log("webview_finished host=" + Uri.parse(url).getHost()
 						+ " challengeTitle=" + ("Just a moment...".equals(pageTitle)
 						|| "Attention Required! | Cloudflare".equals(pageTitle)));
+			}
+			OnechanBrowserSession.storeCookies(url);
+			if (OnechanBrowserSession.isSite(Uri.parse(url))) {
+				String pageTitle = view.getTitle();
+				boolean challengeTitle = OnechanBrowserSession.isChallengeTitle(pageTitle);
+				OnechanBrowserSession.log("webview_finished host=" + Uri.parse(url).getHost()
+						+ " challengeTitle=" + challengeTitle);
+				if (isOnechanSite() && !challengeTitle) {
+					maybeCloseOnechanBrowser(view, url);
+				}
 			}
 			if (isSoyjakSite()) {
 				String pageTitle = view.getTitle();

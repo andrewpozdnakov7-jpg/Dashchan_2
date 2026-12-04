@@ -26,6 +26,8 @@ import chan.content.ChanManager;
 import chan.content.ChanPerformer;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.arhivach.ArhivachBrowserSession;
+import com.mishiranu.dashchan.chan.onechan.OnechanBrowserSession;
+import com.mishiranu.dashchan.chan.onechan.OnechanDiagnostics;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakReadRecovery;
 import com.mishiranu.dashchan.content.Preferences;
@@ -144,6 +146,8 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 	private LinearLayout browserChallengeActions;
 	private View arhivachBrowserButton;
 	private Button arhivachVerificationButton;
+	private View onechanBrowserButton;
+	private Button onechanVerificationButton;
 	private boolean browserChallenge;
 	private PaddedRecyclerView recyclerView;
 	private ThreadQuickNavigation quickNavigation;
@@ -303,7 +307,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		progressView = ViewFactory.createProgressLayout(layout, standardService);
 		// The same bounded service-page registry owns loading, error and page appearance.
 		errorHolder = ViewFactory.createErrorLayout(layout, standardService);
-		if (isSoyjakPage() || isArhivachPage()) {
+		if (isSoyjakPage() || isArhivachPage() || isOnechanCaPage()) {
 			browserChallengeActions = new LinearLayout(layout.getContext());
 			browserChallengeActions.setOrientation(LinearLayout.VERTICAL);
 			browserChallengeActions.setVisibility(View.GONE);
@@ -312,7 +316,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 			if (isSoyjakPage()) {
 				addBrowserChallengeButton(R.string.soyjak_open_page, this::openSoyjakPage);
 				addBrowserChallengeButton(R.string.retry, this::retrySoyjakPage);
-			} else {
+			} else if (isArhivachPage()) {
 				addBrowserChallengeButton(R.string.arhivach_open_browser, this::openArhivachInBrowser);
 				arhivachBrowserButton = browserChallengeActions.getChildAt(browserChallengeActions.getChildCount() - 1);
 				arhivachVerificationButton = addBrowserChallengeButton(R.string.soyjak_open_page, () -> {
@@ -320,6 +324,16 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 				});
 				arhivachVerificationButton.setVisibility(View.GONE);
 				addBrowserChallengeButton(R.string.retry, this::retryArhivachPage);
+			} else {
+				addBrowserChallengeButton(R.string.onechan_open_browser, this::openOnechanInBrowser);
+				onechanBrowserButton = browserChallengeActions.getChildAt(browserChallengeActions.getChildCount() - 1);
+				onechanVerificationButton = addBrowserChallengeButton(R.string.soyjak_open_page, () -> {
+					if (initErrorItem != null) openOnechanInBrowser(initErrorItem.specialType);
+				});
+				onechanVerificationButton.setVisibility(View.GONE);
+				addBrowserChallengeButton(R.string.retry, this::retryOnechanPage);
+				addBrowserChallengeButton(R.string.onechan_diagnostics_title,
+						() -> OnechanDiagnostics.showReport(requireContext()));
 			}
 		}
 		if (standardService) com.mishiranu.dashchan.widget.InterfaceAppearance.standardPage(layout);
@@ -389,6 +403,8 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		localNetworkSettingsButton = null;
 		arhivachBrowserButton = null;
 		arhivachVerificationButton = null;
+		onechanBrowserButton = null;
+		onechanVerificationButton = null;
 		recyclerView = null;
 		quickNavigation = null;
 		threadFabMenu = null;
@@ -427,6 +443,9 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 
 		if (listPage == null) return;
 		listPage.resume();
+		if (isOnechanCaPage() && OnechanBrowserSession.consumeRetryAfterBrowser()) {
+			retryOnechanAfterBrowser();
+		}
 		if (quickNavigation != null) quickNavigation.refreshPreferences();
 		refreshThreadFabPreferences();
 		if (threadFabMenu != null) threadFabMenu.setActive(true);
@@ -617,12 +636,17 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 				if (uri != null) NavigationUtils.openSystemBrowser(requireContext(), uri);
 				return true;
 			});
+			menu.add(0, R.id.menu_onechan_open_browser, 0, R.string.onechan_open_browser);
+			menu.add(0, R.id.menu_onechan_reset_access, 0, R.string.onechan_reset_access);
+		}
+		if (ChanManager.BUILTIN_ONECHAN_CA_NAME.equals(page.chanName)) {
+			// Diagnostics is useful from the board/category list as well as the error screen.
+			menu.add(0, R.id.menu_onechan_diagnostics, 0, R.string.onechan_diagnostics_title);
 		}
 		if (isSoyjakPage()) {
 			menu.add(0, R.id.menu_soyjak_open_page, 0, R.string.soyjak_open_page).setVisible(browserChallenge);
 			menu.add(0, R.id.menu_soyjak_retry, 0, R.string.retry).setVisible(browserChallenge);
-			menu.add(0, R.id.menu_soyjak_diagnostics, 0, R.string.soyjak_diagnostics_title)
-					.setVisible(browserChallenge);
+			menu.add(0, R.id.menu_soyjak_diagnostics, 0, R.string.soyjak_diagnostics_title);
 		} else if (isArhivachPage()) {
 			menu.add(0, R.id.menu_arhivach_open_browser, 0, R.string.arhivach_open_browser);
 			menu.add(0, R.id.menu_arhivach_reset_access, 0, R.string.arhivach_reset_access);
@@ -669,7 +693,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 			boolean showActions = browserChallenge && errorHolder.layout.getVisibility() != View.VISIBLE;
 			menu.findItem(R.id.menu_soyjak_open_page).setVisible(showActions);
 			menu.findItem(R.id.menu_soyjak_retry).setVisible(showActions);
-			menu.findItem(R.id.menu_soyjak_diagnostics).setVisible(showActions);
+			menu.findItem(R.id.menu_soyjak_diagnostics).setVisible(true);
 		}
 		for (int i = 0; i < menu.size(); i++) {
 			MenuItem menuItem = menu.getItem(i);
@@ -690,6 +714,23 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 			ClickableToast.show(R.string.arhivach_access_reset);
 			return true;
 		}
+		if (item.getItemId() == R.id.menu_onechan_open_browser && isOnechanCaPage()) {
+			openOnechanInBrowser();
+			return true;
+		}
+		if (item.getItemId() == R.id.menu_onechan_reset_access && isOnechanCaPage()) {
+			OnechanBrowserSession.resetAccess();
+			ClickableToast.show(R.string.onechan_access_reset);
+			return true;
+		}
+		if (item.getItemId() == R.id.menu_onechan_diagnostics && isOnechanCaChan()) {
+			OnechanDiagnostics.showReport(requireContext());
+			return true;
+		}
+		if (item.getItemId() == R.id.menu_soyjak_diagnostics && isSoyjakPage()) {
+			SoyjakDiagnostics.showReport(requireContext());
+			return true;
+		}
 		if (isSoyjakPage() && browserChallenge) {
 			if (item.getItemId() == R.id.menu_soyjak_open_page) {
 				openSoyjakPage();
@@ -697,10 +738,6 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 			}
 			if (item.getItemId() == R.id.menu_soyjak_retry) {
 				retrySoyjakPage();
-				return true;
-			}
-			if (item.getItemId() == R.id.menu_soyjak_diagnostics) {
-				SoyjakDiagnostics.showReport(requireContext());
 				return true;
 			}
 		}
@@ -821,7 +858,8 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		progressView.setVisibility(View.GONE);
 		errorHolder.layout.setVisibility(View.VISIBLE);
 		boolean arhivachVerification = isArhivachFirewallError(errorItem);
-		errorHolder.text.setText(arhivachVerification
+		boolean onechanVerification = isOnechanCaFirewallError(errorItem);
+		errorHolder.text.setText(arhivachVerification || onechanVerification
 				? getString(R.string.soyjak_browser_challenge) : errorItem.toString());
 		boolean localNetworkError = errorItem.type == ErrorItem.Type.LOCAL_NETWORK_PERMISSION
 				&& getPage().chanName != null;
@@ -840,13 +878,18 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 			localNetworkSettingsButton.setVisibility(localNetworkError ? View.VISIBLE : View.GONE);
 		}
 		setBrowserChallenge(errorItem.type == ErrorItem.Type.BROWSER_CHALLENGE
-				|| (isArhivachPage() && errorItem.type == ErrorItem.Type.FIREWALL_BLOCK));
+				|| (isArhivachPage() && errorItem.type == ErrorItem.Type.FIREWALL_BLOCK)
+				|| (isOnechanCaPage() && errorItem.type == ErrorItem.Type.FIREWALL_BLOCK));
 		if (browserChallengeActions != null) {
 			browserChallengeActions.setVisibility(browserChallenge ? View.VISIBLE : View.GONE);
 		}
 		if (arhivachVerificationButton != null) {
 			arhivachBrowserButton.setVisibility(arhivachVerification ? View.GONE : View.VISIBLE);
 			arhivachVerificationButton.setVisibility(arhivachVerification ? View.VISIBLE : View.GONE);
+		}
+		if (onechanVerificationButton != null) {
+			onechanBrowserButton.setVisibility(onechanVerification ? View.GONE : View.VISIBLE);
+			onechanVerificationButton.setVisibility(onechanVerification ? View.VISIBLE : View.GONE);
 		}
 		if (motion != null) motion.commit();
 	}
@@ -857,6 +900,13 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 			ClickableToast.show(getString(R.string.soyjak_browser_challenge), null,
 					new ClickableToast.Button(R.string.soyjak_open_page, true,
 							() -> openArhivachInBrowser(errorItem.specialType)));
+			return true;
+		}
+		if (isOnechanCaFirewallError(errorItem)) {
+			setBrowserChallenge(true);
+			ClickableToast.show(getString(R.string.soyjak_browser_challenge), null,
+					new ClickableToast.Button(R.string.soyjak_open_page, true,
+							() -> openOnechanInBrowser(errorItem.specialType)));
 			return true;
 		}
 		if (!isSoyjakPage() || errorItem.type != ErrorItem.Type.BROWSER_CHALLENGE) return false;
@@ -907,6 +957,47 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 
 	private boolean isArhivachFirewallError(ErrorItem errorItem) {
 		return errorItem.type == ErrorItem.Type.FIREWALL_BLOCK && isArhivachPage();
+	}
+
+	private boolean isOnechanCaPage() {
+		Page page = getPage();
+		return ChanManager.BUILTIN_ONECHAN_CA_NAME.equals(page.chanName)
+				&& (page.content == Page.Content.THREADS || page.content == Page.Content.POSTS);
+	}
+
+	private boolean isOnechanCaChan() {
+		return ChanManager.BUILTIN_ONECHAN_CA_NAME.equals(getPage().chanName);
+	}
+
+	private void retryOnechanPage() {
+		if (isResumed() && listPage != null && listPage.isRunning()) listPage.retryBrowserChallenge();
+	}
+
+	private void retryOnechanAfterBrowser() {
+		if (listPage != null) listPage.retryBrowserChallenge();
+	}
+
+	private void openOnechanInBrowser() {
+		openOnechanInBrowser(0);
+	}
+
+	private void openOnechanInBrowser(int pageNumber) {
+		if (!isResumed() || !isOnechanCaPage()) return;
+		Page page = getPage();
+		ChanLocator locator = Chan.get(page.chanName).locator;
+		Uri uri = page.content == Page.Content.POSTS
+				? locator.safe(false).createThreadUri(page.boardName, page.threadNumber)
+				: locator.safe(false).createBoardUri(page.boardName, pageNumber);
+		if (uri != null) {
+			OnechanBrowserSession.log("ui_open_browser path=" + uri.getPath());
+			((FragmentHandler) requireActivity()).pushFragment(BrowserFragment.forOnechanPage(uri));
+		} else {
+			ClickableToast.show(R.string.unknown_address);
+		}
+	}
+
+	private boolean isOnechanCaFirewallError(ErrorItem errorItem) {
+		return errorItem.type == ErrorItem.Type.FIREWALL_BLOCK && isOnechanCaPage();
 	}
 
 	private void setBrowserChallenge(boolean value) {

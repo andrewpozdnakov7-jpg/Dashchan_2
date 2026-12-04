@@ -27,10 +27,19 @@ public final class SoyjakBrowserSession {
 		if (!SoyjakReaderPage.isSite(uri)) return false;
 		String clearance = findCookie(CookieManager.getInstance().getCookie(url), SoyjakDiagnostics.CLEARANCE_COOKIE);
 		SoyjakDiagnostics.event("webview_page", "route=" + SoyjakDiagnostics.route(uri)
+				+ " host=" + uri.getHost()
 				+ " clearance=" + (StringUtils.isEmpty(clearance) ? "none" : "present"));
 		if (StringUtils.isEmpty(clearance)) return false;
 		Chan chan = Chan.get(SoyjakDiagnostics.CHAN_NAME);
 		if (chan == null || !SoyjakDiagnostics.CHAN_NAME.equals(chan.name)) return false;
+		// Use the exact host that passed the check in the WebView. A clearance issued for
+		// www.* is not necessarily accepted on the bare host, and vice versa. Do this even
+		// when the cookie value is unchanged, because the host may have changed.
+		String host = uri.getHost();
+		if (chan.locator.isConvertableChanHost(host) && !host.equals(chan.locator.getPreferredHost())) {
+			chan.locator.setPreferredHost(host);
+			SoyjakDiagnostics.event("preferred_host", "host=" + host);
+		}
 		String stored = chan.configuration.getCookie(SoyjakDiagnostics.CLEARANCE_COOKIE);
 		if (clearance.equals(stored)) {
 			SoyjakDiagnostics.event("clearance_same", "len=" + clearance.length()
