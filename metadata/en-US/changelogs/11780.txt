@@ -1,0 +1,7 @@
+- The attachment gallery is enabled by default. Choose its starting album, preview selected photos and videos full screen, and deselect files before posting.
+- Added HEIC/HEIF, AVIF, and TIFF viewing. The photo editor opens animated GIF, WebP, and PNG files and can save the selected frame.
+- Added experimental support for Aoba Channel, 1chan.ink, Anchorchan, and 014chan. Restored Arhivach browsing.
+- 1chan.ink has news feeds, an expanded posting form, and voting from the thread list. On Aoba, MTCaptcha opens in the app. Post formatting was improved for the new forums.
+- Short and long presses on the floating thread button can run different actions. Individual hide rules can choose their own behavior.
+- Thread settings are grouped under Thread View. Predictive Back follows system gesture navigation, and the thread back arrow can hide automatically.
+- Added TinEye image search. The video converter moved to Media. The video player has an audio focus setting.
