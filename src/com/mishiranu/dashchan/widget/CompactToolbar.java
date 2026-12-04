@@ -16,7 +16,6 @@ import android.widget.Toolbar;
 import android.view.Menu;
 import android.view.MenuItem;
 import com.mishiranu.dashchan.content.Preferences;
-import com.mishiranu.dashchan.util.InputGestureDiagnostics;
 import java.util.List;
 
 /** Keeps navigation compact without shrinking its touch target below 48 dp. */
@@ -26,6 +25,7 @@ public class CompactToolbar extends Toolbar {
 	private int originalMenuMinimum;
 	private final float[] iconCenter = new float[2];
 	private final Rect backButtonBounds = new Rect();
+	private final int[] backButtonLocation = new int[2];
 	private boolean protectBackButtonGestures;
 
 	public CompactToolbar(Context context, AttributeSet attrs) {
@@ -59,14 +59,28 @@ public class CompactToolbar extends Toolbar {
 		setSystemGestureExclusionRects(backButtonBounds.isEmpty() ? List.of() : List.of(new Rect(backButtonBounds)));
 	}
 
+	boolean isProtectedBackButtonTouch(MotionEvent event) {
+		if (!protectBackButtonGestures || backButtonBounds.isEmpty() || !isShown() || isMotionBlockingTouch()) return false;
+		View button = findNavigationButton();
+		if (button == null || !button.isShown() || !button.isEnabled()) return false;
+		getLocationOnScreen(backButtonLocation);
+		float x = event.getRawX() - backButtonLocation[0];
+		float y = event.getRawY() - backButtonLocation[1];
+		return x >= backButtonBounds.left && x < backButtonBounds.right
+				&& y >= backButtonBounds.top && y < backButtonBounds.bottom;
+	}
+
+	public String describeBackButtonGestureProtection() {
+		return "toolbarProtected=" + protectBackButtonGestures + " toolbarShown=" + isShown()
+				+ " exclusion=" + backButtonBounds.toShortString();
+	}
+
+	private boolean isMotionBlockingTouch() {
+		return getTag(R.id.screen_motion_owner) != null || getTag(R.id.toolbar_search_motion_owner) != null;
+	}
+
 	@Override public boolean dispatchTouchEvent(MotionEvent event) {
-		if (getTag(R.id.screen_motion_owner) != null || getTag(R.id.toolbar_search_motion_owner) != null) return true;
-		if (protectBackButtonGestures && event.getActionMasked() == MotionEvent.ACTION_DOWN
-				&& backButtonBounds.contains((int) event.getX(), (int) event.getY()) && getParent() != null) {
-			getParent().requestDisallowInterceptTouchEvent(true);
-			InputGestureDiagnostics.event(this, "toolbar_back_touch_protected", "gesture=" + event.getDownTime());
-		}
-		return super.dispatchTouchEvent(event);
+		return isMotionBlockingTouch() || super.dispatchTouchEvent(event);
 	}
 
 	@Override protected void onDetachedFromWindow() {
@@ -93,10 +107,14 @@ public class CompactToolbar extends Toolbar {
 	}
 
 	private View findNavigationButton() {
-		Drawable navigationIcon = getNavigationIcon();
+		return findNavigationButton(this);
+	}
+
+	public static View findNavigationButton(Toolbar toolbar) {
+		Drawable navigationIcon = toolbar.getNavigationIcon();
 		if (navigationIcon != null) {
-			for (int i = 0; i < getChildCount(); i++) {
-				View child = getChildAt(i);
+			for (int i = 0; i < toolbar.getChildCount(); i++) {
+				View child = toolbar.getChildAt(i);
 				// Only the actual navigation button: leave menu, search and custom views alone.
 				if (child instanceof ImageButton && ((ImageButton) child).getDrawable() == navigationIcon) {
 					return child;

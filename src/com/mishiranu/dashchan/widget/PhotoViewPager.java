@@ -13,6 +13,7 @@ import android.view.ViewGroup;
 import android.widget.EdgeEffect;
 import android.widget.OverScroller;
 import com.mishiranu.dashchan.media.VideoDiagnostics;
+import com.mishiranu.dashchan.util.InputGestureDiagnostics;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import java.util.ArrayList;
 
@@ -80,6 +81,8 @@ public class PhotoViewPager extends ViewGroup {
 			public void onLongPress(MotionEvent event) {
 				if (canDispatchVerticalTap()) {
 					longTapConfirmed = true;
+					if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(PhotoViewPager.this,
+							"gallery_media_hold", "gesture=" + event.getDownTime() + " source=vertical_timer");
 					photoViews.get(slot(currentIndex)).dispatchDirectLongClick(event.getX(), event.getY());
 				}
 			}
@@ -140,12 +143,16 @@ public class PhotoViewPager extends ViewGroup {
 
 	public void setActive(boolean active) {
 		this.active = active;
-		if (!active) cancelVerticalTapGesture();
+		if (!active) {
+			touchHold.disqualify();
+			cancelVerticalTapGesture();
+		}
 	}
 
 	public void setVerticalPagingMode(boolean verticalPagingMode, boolean photoGestures) {
 		photoGestures &= verticalPagingMode;
 		if (this.verticalPagingMode != verticalPagingMode || verticalPhotoGestures != photoGestures) {
+			touchHold.disqualify();
 			cancelVerticalTapGesture();
 			this.verticalPagingMode = verticalPagingMode;
 			verticalPhotoGestures = photoGestures;
@@ -261,10 +268,15 @@ public class PhotoViewPager extends ViewGroup {
 	private float lastX;
 	private int startScrollX;
 	private boolean longTapConfirmed;
+	private final MediaTouchHold touchHold = new MediaTouchHold();
+	private final InputGestureDiagnostics.Trace touchTrace = new InputGestureDiagnostics.Trace();
+	private int touchHoldIndex;
 
 	private VelocityTracker velocityTracker;
 
 	private final Runnable longTapRunnable = () -> {
+		if (InputGestureDiagnostics.isRecording()) touchTrace.state(this, "gallery_media_hold",
+				"source=placeholder_timer index=" + currentIndex);
 		longTapConfirmed = true;
 		PhotoView photoView = photoViews.get(slot(currentIndex));
 		photoView.dispatchSimpleClick(true, startX, startY);
@@ -302,6 +314,7 @@ public class PhotoViewPager extends ViewGroup {
 
 	@Override
 	protected void onDetachedFromWindow() {
+		touchHold.clear();
 		cancelVerticalTapGesture();
 		removeCallbacks(longTapRunnable);
 		super.onDetachedFromWindow();
@@ -320,10 +333,28 @@ public class PhotoViewPager extends ViewGroup {
 		}
 		int action = event.getActionMasked();
 		// Finish a pending page selection before routing the first touch to its media type.
-		if (action == MotionEvent.ACTION_DOWN) updateCurrentScrollIndex(false);
+		if (action == MotionEvent.ACTION_DOWN) {
+			updateCurrentScrollIndex(false);
+			touchHold.start(event);
+			if (touchHold.isTracking()) removeCallbacks(longTapRunnable);
+			touchHoldIndex = currentIndex;
+			verticalTapDetector.setIsLongpressEnabled(!touchHold.isTracking());
+		}
 		PhotoView photoView = photoViews.get(slot(currentIndex));
 		boolean photoTouch = !verticalPagingMode || verticalPhotoGestures;
-		if (verticalPagingMode && !verticalPhotoGestures) dispatchVerticalTapEvent(event);
+		boolean confirmOnRelease = touchHold.isTracking();
+		boolean longPressOnRelease = touchHold.update(event, touchSlop) && touchHoldIndex == currentIndex
+				&& !allowMove && !verticalGesture && !multiplePointers;
+		if (InputGestureDiagnostics.isRecording()) touchTrace.motion(this, "gallery_media_touch", event,
+				"index=" + currentIndex + " hasImage=" + photoView.hasImage() + " vertical=" + verticalPagingMode
+						+ " moved=" + allowMove + " confirmOnRelease=" + confirmOnRelease
+						+ " longPressOnRelease=" + longPressOnRelease
+						+ " holdThresholdMs=" + ViewConfiguration.getLongPressTimeout());
+		if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touchHold.clear();
+		if (verticalPagingMode && !verticalPhotoGestures) {
+			if (longPressOnRelease) cancelVerticalTapGesture();
+			else dispatchVerticalTapEvent(event);
+		}
 		if (verticalPhotoGestures && event.getPointerCount() > 1) {
 			photoGestureClaimed = true;
 			multiplePointers = true;
@@ -334,6 +365,7 @@ public class PhotoViewPager extends ViewGroup {
 				photoGestureClaimed = verticalPhotoGestures && photoView.isZoomed();
 				multiplePointers = false;
 				if (photoTouch) {
+					photoView.setTimedLongPressEnabled(!confirmOnRelease);
 					photoView.dispatchSpecialTouchEvent(event);
 				}
 				allowMove = false;
@@ -346,7 +378,7 @@ public class PhotoViewPager extends ViewGroup {
 				longTapConfirmed = false;
 				velocityTracker = VelocityTracker.obtain();
 				velocityTracker.addMovement(event);
-				if (photoTouch) {
+				if (photoTouch && !confirmOnRelease) {
 					postDelayed(longTapRunnable, ViewConfiguration.getDoubleTapTimeout());
 				}
 				return true;
@@ -490,7 +522,7 @@ public class PhotoViewPager extends ViewGroup {
 					edgeEffect.onRelease();
 					return true;
 				}
-				if (photoTouch && (lastEventToPhotoView || action == MotionEvent.ACTION_CANCEL)) {
+				if (photoTouch && !longPressOnRelease && (lastEventToPhotoView || action == MotionEvent.ACTION_CANCEL)) {
 					photoView.dispatchSpecialTouchEvent(event);
 				} else if (photoTouch) {
 					MotionEvent fakeEvent = MotionEvent.obtain(event);
@@ -507,10 +539,13 @@ public class PhotoViewPager extends ViewGroup {
 					if (!verticalPagingMode) {
 						index = determineTargetIndex(velocity, deltaX);
 					}
-					if (!allowMove && !longTapConfirmed) {
-						if (photoTouch && !multiplePointers) {
-							photoView.dispatchSimpleClick(false, event.getX(), event.getY());
-						}
+					if (longPressOnRelease) {
+						if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(this, "gallery_media_hold",
+								"gesture=" + event.getDownTime() + " source=release durationMs="
+										+ (event.getEventTime() - event.getDownTime()));
+						photoView.dispatchDirectLongClick(startX, startY);
+					} else if (!allowMove && !longTapConfirmed && photoTouch && !multiplePointers) {
+						photoView.dispatchSimpleClick(false, event.getX(), event.getY());
 					}
 				}
 				velocityTracker.recycle();

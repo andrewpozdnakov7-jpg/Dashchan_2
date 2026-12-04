@@ -26,6 +26,8 @@ public class CustomDrawerLayout extends DrawerLayout {
 	private boolean handle;
 	private boolean ignoreTouch;
 	private boolean editorGestureOwned;
+	private CompactToolbar toolbar;
+	private boolean toolbarBackGestureOwned;
 	private boolean closedAtDown;
 	private long gestureDownTime;
 	private final InputGestureDiagnostics.Trace gestureTrace = new InputGestureDiagnostics.Trace();
@@ -55,7 +57,8 @@ public class CustomDrawerLayout extends DrawerLayout {
 	}
 
 	private String gestureState() {
-		return "editorOwned=" + editorGestureOwned + " anywhere=" + expandableFromAnyPoint
+		return "editorOwned=" + editorGestureOwned + " toolbarBackOwned=" + toolbarBackGestureOwned
+				+ " anywhere=" + expandableFromAnyPoint
 				+ " handle=" + handle + " ignore=" + ignoreTouch
 				+ " visible=" + isDrawerVisible(GravityCompat.START) + "," + isDrawerVisible(GravityCompat.END)
 				+ " locks=" + getDrawerLockMode(GravityCompat.START) + "," + getDrawerLockMode(GravityCompat.END);
@@ -77,6 +80,13 @@ public class CustomDrawerLayout extends DrawerLayout {
 			releaseEditorGesture("next_down");
 			gestureDownTime = event.getDownTime();
 			closedAtDown = !isDrawerVisible(GravityCompat.START) && !isDrawerVisible(GravityCompat.END);
+			toolbarBackGestureOwned = closedAtDown && toolbar != null && toolbar.isProtectedBackButtonTouch(event);
+			if (toolbarBackGestureOwned) {
+				handle = false;
+				ignoreTouch = false;
+				if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(this, "toolbar_back_touch_protected",
+						"gesture=" + gestureDownTime + " " + toolbar.describeBackButtonGestureProtection());
+			}
 		}
 		try {
 			boolean handled = super.dispatchTouchEvent(event);
@@ -87,6 +97,7 @@ public class CustomDrawerLayout extends DrawerLayout {
 			if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
 				releaseEditorGesture(action == MotionEvent.ACTION_UP ? "up" : "cancel");
 				closedAtDown = false;
+				toolbarBackGestureOwned = false;
 			}
 		}
 	}
@@ -102,10 +113,12 @@ public class CustomDrawerLayout extends DrawerLayout {
 		super.onWindowFocusChanged(focused);
 		if (!focused) {
 			releaseEditorGesture("window_focus_lost"); closedAtDown = false; handle = false;
+			toolbarBackGestureOwned = false;
 		}
 	}
 	@Override protected void onDetachedFromWindow() {
 		releaseEditorGesture("detach"); closedAtDown = false; handle = false;
+		toolbarBackGestureOwned = false;
 		super.onDetachedFromWindow();
 	}
 
@@ -115,6 +128,10 @@ public class CustomDrawerLayout extends DrawerLayout {
 		float density = ResourceUtils.obtainDensity(context);
 		touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
 		edgeSize = (int) (DRAWER_EDGE_SIZE_DP * density);
+	}
+
+	public void setToolbar(CompactToolbar toolbar) {
+		this.toolbar = toolbar;
 	}
 
 	public void setExpandableFromAnyPoint(boolean expandableFromAnyPoint) {
@@ -128,7 +145,8 @@ public class CustomDrawerLayout extends DrawerLayout {
 		super.requestDisallowInterceptTouchEvent(true);
 		handle = false;
 		ignoreTouch = false;
-		InputGestureDiagnostics.event(this, "drawer_edge_peek_cancelled", "reason=system_back");
+		if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(this, "drawer_edge_peek_cancelled",
+				"reason=system_back gesture=" + gestureDownTime + " " + gestureState());
 	}
 
 	/** Keep predictive pixels in window coordinates while the native content avoids the IME. */
@@ -149,6 +167,8 @@ public class CustomDrawerLayout extends DrawerLayout {
 
 	@Override
 	public boolean onInterceptTouchEvent(MotionEvent ev) {
+		// DrawerLayout can queue an edge peek on DOWN before the toolbar receives the event.
+		if (toolbarBackGestureOwned) return false;
 		int action = ev.getActionMasked();
 		if (action == MotionEvent.ACTION_DOWN) {
 			startX = ev.getX();
@@ -201,6 +221,7 @@ public class CustomDrawerLayout extends DrawerLayout {
 	@SuppressLint("ClickableViewAccessibility")
 	@Override
 	public boolean onTouchEvent(MotionEvent ev) {
+		if (toolbarBackGestureOwned) return true;
 		int action = ev.getActionMasked();
 		if (ignoreTouch && Math.abs(ev.getX() - startX) > touchSlop) {
 			ignoreTouch = false;

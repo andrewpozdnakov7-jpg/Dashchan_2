@@ -390,7 +390,9 @@ public class ImageUnit {
 			Object owner = holder.photoView.getTag(com.mishiranu.dashchan.R.id.gallery_motion_owner);
 			boolean waitingForFirstFrame = owner instanceof PhotoView.GalleryImageReplacementOwner opening
 					&& opening.isPreparingImage() && !holder.photoView.hasImage();
-			boolean preserved = (still || owner instanceof PredictivePhotoPresentation || waitingForFirstFrame)
+			boolean replacingAttachmentThumbnail = attachmentPhotoPreview && holder.photoViewThumbnail;
+			boolean preserved = (still || owner instanceof PredictivePhotoPresentation
+					|| waitingForFirstFrame || replacingAttachmentThumbnail)
 					&& holder.photoView.replaceGalleryOpeningImage(holder.galleryItem,
 					drawable, hasAlpha, false, holder.photoViewThumbnail);
 			if (!preserved) {

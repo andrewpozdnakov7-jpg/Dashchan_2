@@ -371,6 +371,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		FrameLayout drawerInterlayer = findViewById(R.id.drawer_interlayer);
 		getLayoutInflater().inflate(R.layout.widget_toolbar, drawerInterlayer);
 		Toolbar toolbar = drawerInterlayer.findViewById(R.id.toolbar);
+		if (toolbar instanceof CompactToolbar compactToolbar) drawerLayout.setToolbar(compactToolbar);
 		setActionBar(toolbar);
 		setTitle(null);
 		// Allow CustomSearchView to ignore content inset
@@ -2576,7 +2577,18 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		replySwipeCancelledAt = SystemClock.uptimeMillis();
 		if (replySwipeOverlap != null) replySwipeOverlap.finish();
 		if (VideoDiagnostics.isExtendedRecording()) VideoDiagnostics.recordUi("system_back start predictive=" + isSystemPredictiveBackEnabled());
-		if (!wideMode && drawerLayout != null && Preferences.isLenovoTb375fcBackFixEnabled()) {
+		boolean lenovoBackFix = Preferences.isLenovoTb375fcBackFixEnabled();
+		if (com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording()) {
+			ContentFragment screen = getCurrentFragment("FragmentAccess/toolbarBackDiagnostics");
+			String toolbarState = toolbarHolder != null && toolbarHolder.toolbar instanceof CompactToolbar toolbar
+					? toolbar.describeBackButtonGestureProtection() : "toolbar=none";
+			com.mishiranu.dashchan.util.InputGestureDiagnostics.event(drawerLayout, "toolbar_back_system_start",
+					"screen=" + (screen != null ? screen.getClass().getSimpleName() : "none")
+							+ " fixEnabled=" + lenovoBackFix + " threadAction=" + Preferences.getThreadToolbarAction()
+							+ " effectiveThreadAction=" + Preferences.getEffectiveThreadToolbarAction()
+							+ " edge=" + backEvent.getSwipeEdge() + " wide=" + wideMode + " " + toolbarState);
+		}
+		if (!wideMode && drawerLayout != null && lenovoBackFix) {
 			drawerLayout.cancelEdgePeekForSystemBack();
 		}
 		if (webBack != null && webBack.isHistoryBackCommitting()) return;
@@ -2921,6 +2933,10 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		}
 		ContentFragment currentFragment = getCurrentFragment("FragmentAccess/onOptionsItemSelected");
 		if (item.getItemId() == android.R.id.home) {
+			if (com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording()) {
+				com.mishiranu.dashchan.util.InputGestureDiagnostics.event(drawerLayout, "toolbar_back_click",
+						"screen=" + (currentFragment != null ? currentFragment.getClass().getSimpleName() : "none"));
+			}
 			if (currentFragment instanceof PageFragment
 					&& handleThreadToolbarAction((PageFragment) currentFragment)) return true;
 			// Match system Back: restore the previous screen, including its cached list and scroll position.

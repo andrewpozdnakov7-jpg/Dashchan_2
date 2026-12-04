@@ -425,7 +425,7 @@
 	<string name="s24_ultra_oneui9_toolbar_fix">Фикс для S24 Ultra OneUI 9</string>
 	<string name="s24_ultra_oneui9_toolbar_fix_summary">Одинаковые размеры и отступы кнопок обновления и меню в верхней панели.</string>
 	<string name="lenovo_tb375fc_back_fix">Фикс для Lenovo TB375FC</string>
-	<string name="lenovo_tb375fc_back_fix_summary">Защищает стрелку «Назад» от бокового меню при видимой кнопке возврата в треде.</string>
+	<string name="lenovo_tb375fc_back_fix_summary">Защищает нажатие на стрелку «Назад» и не даёт короткому нажатию открыть меню медиафайла.</string>
 	<string name="player_preview_speed_typography">Шрифт скорости в предпросмотре</string>
 	<string name="player_preview_speed_typography_summary">Показывает «×1» в настройках кнопок со шрифтом и размером нового плеера.</string>
 	<string name="video_diagnostics_begin">Начать</string>

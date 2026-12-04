@@ -16,6 +16,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import chan.content.ChanConfiguration;
 import chan.content.ChanPerformer;
 import com.mishiranu.dashchan.C;
+import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.model.FileHolder;
 import com.mishiranu.dashchan.content.storage.DraftsStorage;
 import com.mishiranu.dashchan.util.GraphicsUtils;
@@ -152,6 +153,21 @@ public class PostingAttachmentsControllerTest {
 				for (int i = 0; i < expected.size(); i++) sameDraft(expected.get(i), actual.get(i));
 				assertContainerOrder(second);
 			} finally { first.controller.detachView(); second.controller.detachView(); }
+		});
+	}
+
+	@Test public void restoredDraftThumbnailKeepsItsAttachmentBindingForDuplicateFiles() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			Fixture f = new Fixture(1, hash -> null);
+			try {
+				DraftsStorage.AttachmentDraft first = draft(1, null, 0, null);
+				DraftsStorage.AttachmentDraft second = draft(1, null, 2, null);
+				f.restore(first, second);
+				assertEquals(first.attachmentId + ":" + first.hash,
+						f.controller.getAttachmentHolder(0).imageView.getTag(R.id.attachment_gallery_binding));
+				assertEquals(second.attachmentId + ":" + second.hash,
+						f.controller.getAttachmentHolder(1).imageView.getTag(R.id.attachment_gallery_binding));
+			} finally { f.controller.detachView(); }
 		});
 	}
 

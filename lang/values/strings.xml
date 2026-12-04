@@ -421,7 +421,7 @@
 	<string name="s24_ultra_oneui9_toolbar_fix">Fix for S24 Ultra OneUI 9</string>
 	<string name="s24_ultra_oneui9_toolbar_fix_summary">Use consistent sizes and spacing for refresh and menu buttons in the top bar.</string>
 	<string name="lenovo_tb375fc_back_fix">Fix for Lenovo TB375FC</string>
-	<string name="lenovo_tb375fc_back_fix_summary">Prevent the sidebar from intercepting the Back arrow when the thread back button is shown.</string>
+	<string name="lenovo_tb375fc_back_fix_summary">Keeps the Back arrow responsive and prevents short taps from opening the media context menu.</string>
 	<string name="player_preview_speed_typography">Playback speed font in preview</string>
 	<string name="player_preview_speed_typography_summary">Show ×1 in the button editor with the new player’s font and text size.</string>
 	<string name="video_diagnostics_begin">Start</string>

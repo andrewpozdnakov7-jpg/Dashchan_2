@@ -3,6 +3,7 @@ package com.mishiranu.dashchan.ui.gallery;
 import android.app.ActionBar;
 import android.app.Dialog;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.media.AudioManager;
 import android.os.Build;
 import android.view.ActionMode;
@@ -11,6 +12,7 @@ import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -20,9 +22,12 @@ import androidx.annotation.RequiresApi;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.util.InterfaceMotion;
+import com.mishiranu.dashchan.util.InputGestureDiagnostics;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.util.SharedPreferences;
+import com.mishiranu.dashchan.widget.CompactToolbar;
 import com.mishiranu.dashchan.widget.ViewFactory;
+import java.util.List;
 
 public class GalleryDialog extends com.mishiranu.dashchan.content.security.SecureDialog {
 	public interface Callback {
@@ -43,10 +48,20 @@ public class GalleryDialog extends com.mishiranu.dashchan.content.security.Secur
 	private Object predictiveBackCallback;
 	private ActionMode currentActionMode;
 	private boolean backInvocationHandled;
+	private View protectedBackButton;
+	private final Rect backButtonExclusion = new Rect();
+	private final ViewTreeObserver.OnGlobalLayoutListener backButtonLayout = this::updateBackButtonExclusion;
+	private final InputGestureDiagnostics.Trace touchTrace = new InputGestureDiagnostics.Trace();
+	private final int[] diagnosticsLocation = new int[2];
+	private final Rect diagnosticsBackBounds = new Rect();
+	private long lastTouchDownTime = -1;
+	private long deliveredTouchDownTime = -1;
+	private boolean backProtectionActive;
 	private final SharedPreferences.Listener motionPreferencesListener = this::onMotionPreferenceChanged;
 	private final Runnable navigationModeChanged = this::refreshPredictiveBack;
 	private void onMotionPreferenceChanged(String key) {
 		if (Preferences.KEY_NEW_INTERFACE_MOTION.equals(key)) refreshPredictiveBack();
+		if (Preferences.KEY_LENOVO_TB375FC_BACK_FIX.equals(key)) updateBackButtonProtection();
 	}
 
 	private void refreshPredictiveBack() {
@@ -108,14 +123,83 @@ public class GalleryDialog extends com.mishiranu.dashchan.content.security.Secur
 		}
 	}
 
+	private View findBackButton() {
+		if (getActionBarView() instanceof Toolbar toolbar && toolbar.isShown()) {
+			View button = CompactToolbar.findNavigationButton(toolbar);
+			if (button != null && button.isShown() && button.isEnabled()
+					&& button.getWidth() > 0 && button.getHeight() > 0) return button;
+		}
+		return null;
+	}
+
+	private void updateBackButtonProtection() {
+		boolean enabled = Preferences.isLenovoTb375fcBackFixEnabled();
+		if (enabled != backProtectionActive) {
+			backProtectionActive = enabled;
+			ViewTreeObserver observer = getWindow().getDecorView().getViewTreeObserver();
+			if (enabled) observer.addOnGlobalLayoutListener(backButtonLayout);
+			else observer.removeOnGlobalLayoutListener(backButtonLayout);
+		}
+		updateBackButtonExclusion();
+	}
+
+	private void updateBackButtonExclusion() {
+		View button = backProtectionActive ? findBackButton() : null;
+		if (protectedBackButton != button) {
+			if (protectedBackButton != null) protectedBackButton.setSystemGestureExclusionRects(List.of());
+			protectedBackButton = button;
+			backButtonExclusion.setEmpty();
+		}
+		if (button != null && (backButtonExclusion.right != button.getWidth()
+				|| backButtonExclusion.bottom != button.getHeight())) {
+			backButtonExclusion.set(0, 0, button.getWidth(), button.getHeight());
+			button.setSystemGestureExclusionRects(List.of(new Rect(backButtonExclusion)));
+		}
+	}
+
+	private boolean recordBackButtonBounds(float x, float y) {
+		diagnosticsBackBounds.setEmpty();
+		View button = findBackButton();
+		if (button == null) return false;
+		button.getLocationOnScreen(diagnosticsLocation);
+		diagnosticsBackBounds.set(diagnosticsLocation[0], diagnosticsLocation[1],
+				diagnosticsLocation[0] + button.getWidth(), diagnosticsLocation[1] + button.getHeight());
+		return diagnosticsBackBounds.contains((int) x, (int) y);
+	}
+
 	@Override public boolean dispatchTouchEvent(MotionEvent event) {
-		// System Back cancels the existing touch stream after starting its preview.
-		// Let that cancellation reach the children even while the preview blocks input,
-		// otherwise their pending long press can open a menu and cancel Back itself.
-		if (event.getActionMasked() != MotionEvent.ACTION_CANCEL && fragment.isGalleryMotionBlocking()) {
+		int action = event.getActionMasked();
+		boolean motionBlocked = action != MotionEvent.ACTION_CANCEL && fragment.isGalleryMotionBlocking();
+		boolean hasTouchTarget = deliveredTouchDownTime == event.getDownTime();
+		boolean orphaned = backProtectionActive && action != MotionEvent.ACTION_DOWN
+				&& action != MotionEvent.ACTION_CANCEL && !hasTouchTarget;
+		boolean cancelBlockedRelease = backProtectionActive && motionBlocked && action == MotionEvent.ACTION_UP
+				&& hasTouchTarget;
+		if (action == MotionEvent.ACTION_DOWN) {
+			lastTouchDownTime = event.getDownTime();
+			deliveredTouchDownTime = motionBlocked ? -1 : event.getDownTime();
+		} else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+			deliveredTouchDownTime = -1;
+		}
+		if (InputGestureDiagnostics.isRecording()) {
+			boolean onBack = recordBackButtonBounds(event.getRawX(), event.getRawY());
+			touchTrace.motion(getWindow().getDecorView(), "gallery_window_touch", event, "onBack=" + onBack
+					+ " backBounds=" + diagnosticsBackBounds.toShortString() + " protected=" + backProtectionActive
+					+ " motionBlocked=" + motionBlocked + " orphaned=" + orphaned
+					+ " cancelBlockedRelease=" + cancelBlockedRelease);
+		}
+		// Let existing cancellation reach children even when predictive motion blocks input.
+		if (cancelBlockedRelease) {
+			MotionEvent cancel = MotionEvent.obtain(event);
+			try {
+				cancel.setAction(MotionEvent.ACTION_CANCEL);
+				super.dispatchTouchEvent(cancel);
+			} finally {
+				cancel.recycle();
+			}
 			return true;
 		}
-		return super.dispatchTouchEvent(event);
+		return motionBlocked || orphaned || super.dispatchTouchEvent(event);
 	}
 
 	private boolean actionBarAnimationsFixed = false;
@@ -125,12 +209,19 @@ public class GalleryDialog extends com.mishiranu.dashchan.content.security.Secur
 		super.onStart();
 		backInvocationHandled = false;
 		registerPredictiveBackCallback();
+		updateBackButtonProtection();
 		Preferences.PREFERENCES.register(motionPreferencesListener);
 		com.mishiranu.dashchan.util.SystemNavigationMode.addListener(navigationModeChanged);
 	}
 
 	@Override
 	protected void onStop() {
+		if (backProtectionActive) {
+			backProtectionActive = false;
+			getWindow().getDecorView().getViewTreeObserver().removeOnGlobalLayoutListener(backButtonLayout);
+			updateBackButtonExclusion();
+		}
+		deliveredTouchDownTime = lastTouchDownTime = -1;
 		Preferences.PREFERENCES.unregister(motionPreferencesListener);
 		com.mishiranu.dashchan.util.SystemNavigationMode.removeListener(navigationModeChanged);
 		fragment.finishPredictiveBack();
@@ -167,12 +258,17 @@ public class GalleryDialog extends com.mishiranu.dashchan.content.security.Secur
 	}
 
 	private void dispatchPredictiveBackCancelled() {
+		if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(getWindow().getDecorView(),
+				"gallery_window_back_cancel", "lastTouch=" + lastTouchDownTime + " protected=" + backProtectionActive);
 		if (fragment instanceof Callback) {
 			((Callback) fragment).onPredictiveBackCancelled();
 		}
 	}
 
 	private void dispatchPredictiveBackPressed() {
+		if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(getWindow().getDecorView(),
+				"gallery_window_back_invoke", "lastTouch=" + lastTouchDownTime + " duplicate=" + backInvocationHandled
+						+ " localAction=" + localBackAction());
 		if (backInvocationHandled) return;
 		backInvocationHandled = true; getWindow().getDecorView().postOnAnimation(() -> backInvocationHandled = false);
 		if (fragment instanceof Callback && fragment.isAdded()) {
@@ -209,6 +305,15 @@ public class GalleryDialog extends com.mishiranu.dashchan.content.security.Secur
 			android.window.OnBackAnimationCallback callback = new android.window.OnBackAnimationCallback() {
 				@Override
 				public void onBackStarted(android.window.BackEvent backEvent) {
+					if (InputGestureDiagnostics.isRecording()) {
+						boolean onBack = dialog.recordBackButtonBounds(backEvent.getTouchX(), backEvent.getTouchY());
+						InputGestureDiagnostics.event(dialog.getWindow().getDecorView(), "gallery_window_back_start",
+								"lastTouch=" + dialog.lastTouchDownTime + " edge=" + backEvent.getSwipeEdge()
+										+ " raw=" + Math.round(backEvent.getTouchX()) + "," + Math.round(backEvent.getTouchY())
+										+ " onBack=" + onBack + " backBounds=" + dialog.diagnosticsBackBounds.toShortString()
+										+ " protected=" + dialog.backProtectionActive
+										+ " exclusion=" + dialog.backButtonExclusion.toShortString());
+					}
 					dialog.dispatchPredictiveBackStarted(
 							backEvent.getSwipeEdge() == android.window.BackEvent.EDGE_LEFT);
 				}
@@ -326,7 +431,12 @@ public class GalleryDialog extends com.mishiranu.dashchan.content.security.Secur
 
 	@Override
 	public boolean onOptionsItemSelected(@NonNull MenuItem item) {
-		return fragment.isAdded() && fragment.onMenuItemSelected(item);
+		boolean handled = fragment.isAdded() && fragment.onMenuItemSelected(item);
+		if (item.getItemId() == android.R.id.home && InputGestureDiagnostics.isRecording()) {
+			InputGestureDiagnostics.event(getWindow().getDecorView(), "gallery_toolbar_back_click",
+					"lastTouch=" + lastTouchDownTime + " handled=" + handled + " protected=" + backProtectionActive);
+		}
+		return handled;
 	}
 
 	@Override

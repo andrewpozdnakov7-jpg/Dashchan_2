@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
@@ -57,6 +58,7 @@ import com.mishiranu.dashchan.ui.posting.dialog.AttachmentOptionsDialog;
 import com.mishiranu.dashchan.ui.posting.dialog.AttachmentRatingDialog;
 import com.mishiranu.dashchan.ui.posting.dialog.AttachmentWarningDialog;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions;
+import com.mishiranu.dashchan.ui.posting.photo.PhotoFileOptionsSheet;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.GraphicsUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
@@ -656,12 +658,10 @@ public final class PostingAttachmentsController {
 	public void restoreAttachmentDrafts(ArrayList<DraftsStorage.AttachmentDraft> attachmentDrafts) {
 		if (attachmentDrafts != null && !attachmentDrafts.isEmpty()) {
 			for (DraftsStorage.AttachmentDraft attachmentDraft : attachmentDrafts) {
-				addAttachment(attachmentDraft.hash, attachmentDraft.name, attachmentDraft.rating,
+				AttachmentHolder holder = addAttachment(attachmentDraft.hash, attachmentDraft.name, attachmentDraft.rating,
 						attachmentDraft.optionUniqueHash, attachmentDraft.optionRemoveMetadata,
 						attachmentDraft.optionRemoveFileName, attachmentDraft.optionSpoiler,
-						attachmentDraft.reencoding);
-				AttachmentHolder holder = attachments.get(attachments.size() - 1);
-				holder.attachmentId = attachmentDraft.attachmentId;
+						attachmentDraft.reencoding, attachmentDraft.attachmentId);
                 holder.photoEditorRequest = attachmentDraft.photoEditorRequest;
                 holder.photoOptions = attachmentDraft.photoOptions;
                 holder.reencoding = attachmentDraft.reencoding;
@@ -1015,9 +1015,9 @@ public final class PostingAttachmentsController {
 			} else {
 				options = options.withFlags(options.uniqueHash, options.removeMetadata, options.removeFileName,
 						options.spoiler && postingConfiguration.attachmentSpoiler);
-				addAttachment(attachment.first, attachment.second, null, options.uniqueHash, options.removeMetadata,
-						options.removeFileName, options.spoiler, options.pending(attachment.first));
-				attachments.get(attachments.size() - 1).photoOptions = options;
+				AttachmentHolder holder = addAttachment(attachment.first, attachment.second, null, options.uniqueHash,
+						options.removeMetadata, options.removeFileName, options.spoiler, options.pending(attachment.first), null);
+				holder.photoOptions = options;
 			}
 			if (gallery != null && attachmentImportViewModel != null) {
 				String id = attachments.get(attachments.size()-1).attachmentId;
@@ -1316,6 +1316,82 @@ public final class PostingAttachmentsController {
 		attachmentContainer.post(clearAttachmentDialogOpening);
 	};
 
+	private static String draftPhotoKey(AttachmentHolder holder) {
+		return holder.attachmentId + ":" + holder.hash;
+	}
+
+	private AttachmentHolder findDraftPhoto(String key) {
+		if (key != null && host != null && attachmentContainer != null) {
+			for (AttachmentHolder holder : attachments) {
+				if (!holder.video && key.equals(draftPhotoKey(holder))) return holder;
+			}
+		}
+		return null;
+	}
+
+	ImageView findDraftPhotoThumbnail(String key) {
+		AttachmentHolder holder = findDraftPhoto(key);
+		if (holder == null || !holder.imageView.isAttachedToWindow()
+				|| !(holder.imageView.getDrawable() instanceof BitmapDrawable)
+				|| !key.equals(holder.imageView.getTag(R.id.attachment_gallery_binding))) return null;
+		return holder.imageView;
+	}
+
+	// The classic card draws its action bar over the bottom of the thumbnail.
+	int getDraftPhotoThumbnailBottomInset(String key) {
+		AttachmentHolder holder = attachmentAppearance == null ? findDraftPhoto(key) : null;
+		return holder != null && holder.fileName.getParent().getParent() instanceof View controls
+				? controls.getHeight() : 0;
+	}
+
+	private static PhotoAttachmentOptions photoOptions(AttachmentHolder holder, FileHolder file) {
+		return holder.photoOptions != null ? holder.photoOptions.withFlags(holder.optionUniqueHash,
+				holder.optionRemoveMetadata, holder.optionRemoveFileName, holder.optionSpoiler)
+				: PhotoAttachmentOptions.legacy(holder.optionUniqueHash, holder.optionRemoveMetadata,
+						holder.optionRemoveFileName, holder.optionSpoiler, holder.reencoding,
+						file.getImageWidth(), file.getImageHeight(), ExperimentalImageEditorActivity.prefersPng(file));
+	}
+
+	PhotoFileOptionsSheet createDraftPhotoOptions(Activity activity, String key, Runnable closed) {
+		AttachmentHolder holder = findDraftPhoto(key);
+		FileHolder file = holder != null ? resolveAttachmentFile(holder.hash) : null;
+		if (file == null || postingConfiguration == null) return null;
+		return PhotoFileOptionsSheet.forDraft(activity, photoOptions(holder, file),
+				file.getImageWidth(), file.getImageHeight(), GraphicsUtils.canRemoveMetadata(file),
+				GraphicsUtils.canReencode(file), postingConfiguration.attachmentSpoiler, options -> {
+					if (findDraftPhoto(key) != holder
+							|| DraftsStorage.getInstance().getAttachmentDraftFile(holder.hash) == null) return;
+					holder.photoOptions = options;
+					holder.optionUniqueHash = options.uniqueHash;
+					holder.optionRemoveMetadata = options.removeMetadata;
+					holder.optionRemoveFileName = options.removeFileName;
+					holder.optionSpoiler = options.spoiler;
+					holder.reencoding = options.pending(holder.hash);
+					host.saveDraftAfterAttachmentChange();
+				}, closed);
+	}
+
+	private final View.OnClickListener attachmentPhotoListener = v -> {
+		if (host == null || openingPhotoEditor || openingAttachmentDialog) return;
+		AttachmentHolder holder = (AttachmentHolder) v.getTag();
+		if (holder == null || !attachments.contains(holder)) return;
+		FileHolder file = !holder.video && !Preferences.isImageEditorEnabled() ? resolveAttachmentFile(holder.hash) : null;
+		java.io.File stored = file != null && file.isImage() && file.getImageWidth() > 0 && file.getImageHeight() > 0
+				&& Chan.getFallback().locator.isImageExtension(holder.name)
+				? DraftsStorage.getInstance().getAttachmentDraftFile(holder.hash) : null;
+		if (stored == null || !stored.isFile() || !stored.canRead()) {
+			attachmentOptionsListener.onClick(v);
+			return;
+		}
+		var manager = host.getChildFragmentManager();
+		String tag = GalleryOverlay.class.getName();
+		if (manager.isDestroyed() || manager.isStateSaved() || manager.findFragmentByTag(tag) != null
+				|| manager.findFragmentByTag(AttachmentOptionsDialog.TAG) != null) return;
+		openingAttachmentDialog = true;
+		GalleryOverlay.forDraftPhoto(Uri.fromFile(stored), holder.name, draftPhotoKey(holder)).show(manager, tag);
+		attachmentContainer.post(clearAttachmentDialogOpening);
+	};
+
 	private final View.OnClickListener attachmentWarningListener = v -> {
 		AttachmentHolder holder = (AttachmentHolder) v.getTag();
 		int attachmentIndex = attachments.indexOf(holder);
@@ -1368,11 +1444,7 @@ public final class PostingAttachmentsController {
         if (file == null || !Preferences.isImageEditorEnabled() || !isEditableImage(file,holder.name)) {
             attachmentOptionsListener.onClick(v); return;
         }
-        com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions options = holder.photoOptions != null
-                ? holder.photoOptions.withFlags(holder.optionUniqueHash,holder.optionRemoveMetadata,holder.optionRemoveFileName,holder.optionSpoiler)
-                : com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions.legacy(holder.optionUniqueHash,holder.optionRemoveMetadata,
-                        holder.optionRemoveFileName,holder.optionSpoiler,holder.reencoding,file.getImageWidth(),file.getImageHeight(),
-                        ExperimentalImageEditorActivity.prefersPng(file));
+        PhotoAttachmentOptions options = photoOptions(holder, file);
         holder.photoEditorRequest = java.util.UUID.randomUUID().toString();
         Intent intent = com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract.input(
                 ExperimentalImageEditorActivity.createIntent(requireContext(),holder.hash,holder.name,attachmentIndex),options,
@@ -1748,14 +1820,15 @@ public final class PostingAttachmentsController {
 				? new GraphicsUtils.Reencoding(GraphicsUtils.Reencoding.FORMAT_JPEG, 90, 1) : null;
 		addAttachment(hash, name, null, Preferences.isDefaultAttachmentUniqueHash(),
 				Preferences.isDefaultAttachmentRemoveMetadata(), Preferences.isDefaultAttachmentRemoveFileName(),
-				false, reencoding);
+				false, reencoding, null);
 	}
 
-	private void addAttachment(String hash, String name, String rating, boolean optionUniqueHash,
+	private AttachmentHolder addAttachment(String hash, String name, String rating, boolean optionUniqueHash,
 			boolean optionRemoveMetadata, boolean optionRemoveFileName, boolean optionSpoiler,
-			GraphicsUtils.Reencoding reencoding) {
+			GraphicsUtils.Reencoding reencoding, String attachmentId) {
 		FileHolder fileHolder = resolveAttachmentFile(hash);
 		AttachmentHolder holder = addNewAttachment();
+		if (attachmentId != null) holder.attachmentId = attachmentId;
 		holder.hash = hash;
 		holder.name = name;
 		holder.rating = rating;
@@ -1766,6 +1839,7 @@ public final class PostingAttachmentsController {
 		holder.reencoding = reencoding;
 		bindAttachmentFile(holder, fileHolder);
 		updateAttachmentConfiguration(holder);
+		return holder;
 	}
 
 	private void bindAttachmentFile(AttachmentHolder holder, FileHolder fileHolder) {
@@ -1787,6 +1861,7 @@ public final class PostingAttachmentsController {
 		int targetImageSize = attachmentAppearance != null ? attachmentAppearance.thumbnailSize()
 				: Math.max(metrics.widthPixels, metrics.heightPixels);
 		boolean video = Chan.getFallback().locator.isVideoExtension(holder.name);
+		holder.imageView.setTag(R.id.attachment_gallery_binding, draftPhotoKey(holder));
 		holder.imageView.setImageDrawable(null);
 		holder.imageView.setVisibility(View.GONE);
 		holder.videoMarker.setVisibility(View.INVISIBLE);
@@ -1830,7 +1905,8 @@ public final class PostingAttachmentsController {
 		if (attachmentAppearance != null) {
 			boolean image = fileHolder != null && fileHolder.isImage();
 			boolean editable = fileHolder != null && Preferences.isImageEditorEnabled() && isEditableImage(fileHolder, holder.name);
-			attachmentAppearance.bindFile(holder, fileSize, fileHolder != null, image, video, editable);
+			attachmentAppearance.bindFile(holder, fileSize, fileHolder != null, image, video, editable,
+					image ? attachmentPhotoListener : null);
 			if (image && !video) {
 				VideoThumbnailTask task = new VideoThumbnailTask(holder, holder.hash, targetImageSize, fileHolder);
 				videoThumbnailTasks.put(holder, task); task.execute(VIDEO_THUMBNAIL_EXECUTOR);
@@ -1841,9 +1917,10 @@ public final class PostingAttachmentsController {
 	private void bindLegacyActions(AttachmentHolder holder, boolean available, boolean editable) {
 		boolean video = holder.video;
 		View surface = holder.previewSurface;
-		surface.setOnClickListener(video ? holder.videoPreviewAllowed ? attachmentPreviewListener : null : editable ? attachmentEditListener : attachmentOptionsListener);
+		View.OnClickListener photoAction = editable ? attachmentEditListener : attachmentPhotoListener;
+		surface.setOnClickListener(video ? holder.videoPreviewAllowed ? attachmentPreviewListener : null : photoAction);
 		holder.fileName.setTag(holder); holder.fileName.setClickable(!video);
-		holder.fileName.setOnClickListener(video ? null : editable ? attachmentEditListener : attachmentOptionsListener);
+		holder.fileName.setOnClickListener(video ? null : photoAction);
 		surface.setClickable(!video || holder.videoPreviewAllowed);
 		surface.setContentDescription(holder.videoPreviewAllowed
 				? requireContext().getString(R.string.attachment_open_video_named, holder.name)

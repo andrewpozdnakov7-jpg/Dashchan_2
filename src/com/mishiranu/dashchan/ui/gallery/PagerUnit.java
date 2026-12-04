@@ -62,7 +62,7 @@ import java.util.function.Supplier;
 public class PagerUnit implements PagerInstance.Callback {
 	private final GalleryInstance galleryInstance;
 	private final PagerInstance pagerInstance;
-	private final Supplier<Bitmap> localVideoThumbnail;
+	private final Supplier<Bitmap> localAttachmentThumbnail;
 
 	private final ImageUnit imageUnit;
 	private final VideoUnit videoUnit;
@@ -96,9 +96,9 @@ public class PagerUnit implements PagerInstance.Callback {
 	private boolean tikTokTransitionRunning;
 	private int tikTokTransitionGeneration;
 
-	PagerUnit(GalleryInstance instance, Supplier<Bitmap> localVideoThumbnail, boolean attachmentPhotoPreview) {
+	PagerUnit(GalleryInstance instance, Supplier<Bitmap> localAttachmentThumbnail, boolean attachmentPhotoPreview) {
 		galleryInstance = instance;
-		this.localVideoThumbnail = localVideoThumbnail;
+		this.localAttachmentThumbnail = localAttachmentThumbnail;
 		pagerInstance = new PagerInstance(instance, this);
 		imageUnit = new ImageUnit(pagerInstance, attachmentPhotoPreview);
 		AudioManager audioManager = (AudioManager) instance.context.getSystemService(Context.AUDIO_SERVICE);
@@ -128,7 +128,7 @@ public class PagerUnit implements PagerInstance.Callback {
 		float density = ResourceUtils.obtainDensity(instance.context);
 		viewPagerParent = new FrameLayout(instance.context);
 		pagerAdapter = new PagerAdapter(instance.galleryItems);
-		if (localVideoThumbnail == null) {
+		if (localAttachmentThumbnail == null) {
 			pagerAdapter.setWaitBeforeNextVideo((InterfaceMotion.isEnabled()
 					? InterfaceMotion.duration(InterfaceMotion.GALLERY_DURATION) : PhotoView.INITIAL_SCALE_TRANSITION_TIME) + 100);
 		}
@@ -1014,7 +1014,7 @@ public class PagerUnit implements PagerInstance.Callback {
 	private boolean presetThumbnail(PagerInstance.ViewHolder holder, boolean keepScale) {
 		if (presetVideoPageFrame(holder)) return true;
 		if (holder.videoPageFrame != null) holder.recyclePhotoView();
-		Bitmap localThumbnail = localVideoThumbnail != null ? localVideoThumbnail.get() : null;
+		Bitmap localThumbnail = localAttachmentThumbnail != null ? localAttachmentThumbnail.get() : null;
 		if (localThumbnail != null && !localThumbnail.isRecycled()) {
 			holder.recyclePhotoView();
 			holder.simpleBitmapDrawable = new SimpleBitmapDrawable(localThumbnail, false);

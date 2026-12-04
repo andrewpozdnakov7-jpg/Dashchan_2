@@ -23,6 +23,7 @@ import com.mishiranu.dashchan.graphics.RoundedCornersDrawable;
 import com.mishiranu.dashchan.graphics.TransparentTileDrawable;
 import com.mishiranu.dashchan.util.AnimationUtils;
 import com.mishiranu.dashchan.util.InterfaceMotion;
+import com.mishiranu.dashchan.util.InputGestureDiagnostics;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
 
@@ -46,6 +47,8 @@ public class AttachmentView extends View {
 	private final float videoBadgeInset, videoBadgeWidth, videoBadgeHeight;
 
 	private long lastClickTime;
+	private final MediaTouchHold touchHold = new MediaTouchHold();
+	private InputGestureDiagnostics.Trace touchTrace;
 
 	private final float[] workColorMatrix;
 	private final ColorMatrix colorMatrix1;
@@ -105,6 +108,7 @@ public class AttachmentView extends View {
 			VideoThumbnailPreview.unbind(this);
 			mediaResource = resource;
 			imageBindingGeneration++;
+			touchHold.disqualify();
 		}
 	}
 	public boolean isCropEnabled() { return cropEnabled; }
@@ -157,6 +161,7 @@ public class AttachmentView extends View {
 
 	@Override
 	protected void onDetachedFromWindow() {
+		touchHold.clear();
 		finishVideoThumbnailTransition();
 		super.onDetachedFromWindow();
 	}
@@ -175,6 +180,7 @@ public class AttachmentView extends View {
 			VideoThumbnailPreview.unbind(this);
 			this.key = key;
 			imageBindingGeneration++;
+			touchHold.disqualify();
 			if (bitmap != null || error) {
 				bitmap = null;
 				error = false;
@@ -238,9 +244,37 @@ public class AttachmentView extends View {
 	@SuppressLint("ClickableViewAccessibility")
 	@Override
 	public boolean onTouchEvent(MotionEvent event) {
+		int action = event.getActionMasked();
+		if (action == MotionEvent.ACTION_DOWN) {
+			if (isEnabled() && isClickable() && isLongClickable()) touchHold.start(event);
+			else touchHold.clear();
+		}
+		boolean confirmOnRelease = touchHold.isTracking();
+		boolean longPressOnRelease = confirmOnRelease && touchHold.update(event,
+				ViewConfiguration.get(getContext()).getScaledTouchSlop());
+		if (InputGestureDiagnostics.isRecording()) {
+			if (touchTrace == null) touchTrace = new InputGestureDiagnostics.Trace();
+			touchTrace.motion(this, "attachment_thumbnail_touch", event, "confirmOnRelease=" + confirmOnRelease
+					+ " longPressOnRelease=" + longPressOnRelease + " longClickable=" + isLongClickable()
+					+ " holdThresholdMs=" + ViewConfiguration.getLongPressTimeout());
+		}
+		if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touchHold.clear();
+		if (longPressOnRelease && isEnabled() && isLongClickable() && isAttachedToWindow()) {
+			lastClickTime = SystemClock.elapsedRealtime();
+			MotionEvent cancel = MotionEvent.obtain(event);
+			try {
+				cancel.setAction(MotionEvent.ACTION_CANCEL);
+				super.onTouchEvent(cancel);
+			} finally {
+				cancel.recycle();
+			}
+			performLongClick();
+			return true;
+		}
 		switch (event.getAction()) {
 			case MotionEvent.ACTION_DOWN: {
 				if (SystemClock.elapsedRealtime() - lastClickTime <= ViewConfiguration.getDoubleTapTimeout()) {
+					touchHold.clear();
 					event.setAction(MotionEvent.ACTION_CANCEL);
 					return false;
 				}
@@ -253,6 +287,14 @@ public class AttachmentView extends View {
 			}
 		}
 		return super.onTouchEvent(event);
+	}
+
+	@Override public boolean performLongClick() {
+		return !touchHold.isTracking() && super.performLongClick();
+	}
+
+	@Override public boolean performLongClick(float x, float y) {
+		return !touchHold.isTracking() && super.performLongClick(x, y);
 	}
 
 	@Override

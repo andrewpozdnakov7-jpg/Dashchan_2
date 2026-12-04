@@ -42,6 +42,7 @@ import com.mishiranu.dashchan.ui.SearchImageDialog;
 import com.mishiranu.dashchan.util.AnimationUtils;
 import com.mishiranu.dashchan.util.ListViewUtils;
 import com.mishiranu.dashchan.util.NavigationUtils;
+import com.mishiranu.dashchan.util.InputGestureDiagnostics;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.AttachmentView;
@@ -657,6 +658,8 @@ public class ListUnit implements ActionMode.Callback {
 	}
 
 	private void onItemClick(View view, int position) {
+		if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(view, "gallery_grid_click",
+				"index=" + position + " selection=" + (selectionMode != null));
 		instance.logNavigation("grid_click index=" + position + " selection=" + (selectionMode != null));
 		if (selectionMode != null) {
 			int index = selected.indexOfKey(position);
@@ -674,6 +677,8 @@ public class ListUnit implements ActionMode.Callback {
 	}
 
 	private boolean onItemLongClick(int position) {
+		if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(recyclerView, "gallery_grid_long_click",
+				"index=" + position + " selection=" + (selectionMode != null));
 		if (selectionMode != null) {
 			return false;
 		}

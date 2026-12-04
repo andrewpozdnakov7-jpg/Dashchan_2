@@ -28,6 +28,7 @@ public final class GalleryMotionController {
 	private Predicate<View> sourceBinding;
 	private boolean sourceCrop;
 	private boolean sourceAllowClipping;
+	private int sourceBottomInset;
 	private Object sourceItem;
 	private Scene scene;
 	private View[] mediaChrome = new View[0];
@@ -48,19 +49,20 @@ public final class GalleryMotionController {
 		if (view instanceof AttachmentView attachment) {
 			boolean crop = attachment.isCropEnabled();
 			setSource(attachment, crop, PhotoTransitionGeometry.Target.attachmentBinding(
-					attachment.getImageBindingGeneration(), crop), false);
+					attachment.getImageBindingGeneration(), crop), false, 0);
 		} else {
-			setSource(null, false, null, false);
+			setSource(null, false, null, false, 0);
 		}
 	}
-	void setAttachmentSource(View view, String key) {
-		setSource(view, true, target -> key.equals(target.getTag(R.id.attachment_gallery_binding)), true);
+	void setAttachmentSource(View view, String key, boolean crop, int bottomInset) {
+		setSource(view, crop, target -> key.equals(target.getTag(R.id.attachment_gallery_binding)), true, bottomInset);
 	}
-	private void setSource(View view, boolean crop, Predicate<View> binding, boolean allowClipping) {
+	private void setSource(View view, boolean crop, Predicate<View> binding, boolean allowClipping, int bottomInset) {
 		source = view != null ? new WeakReference<>(view) : null;
 		sourceCrop = crop;
 		sourceBinding = binding;
 		sourceAllowClipping = allowClipping;
+		sourceBottomInset = bottomInset;
 		sourceItem = null;
 	}
 	public void setMediaChrome(View[] views) { mediaChrome = views != null ? views.clone() : new View[0]; }
@@ -110,7 +112,7 @@ public final class GalleryMotionController {
 		if (view == null || item != sourceItem || !sourceBinding.test(view) ||
 				!view.isAttachedToWindow() || !view.isShown() || view.getWidth() == 0 || view.getHeight() == 0) return null;
 		PhotoTransitionGeometry.Target target = new PhotoTransitionGeometry.Target(view, photo, sourceCrop,
-				sourceBinding, sourceAllowClipping);
+				sourceBinding, sourceAllowClipping, sourceBottomInset);
 		return target.valid(photo) ? target : null;
 	}
 
