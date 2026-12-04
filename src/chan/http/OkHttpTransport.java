@@ -1,0 +1,241 @@
+package chan.http;
+
+import android.net.Uri;
+import android.util.Pair;
+import chan.content.Chan;
+import chan.util.StringUtils;
+import com.mishiranu.dashchan.content.AdvancedPreferences;
+import com.mishiranu.dashchan.content.model.ErrorItem;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+/**
+ * HTTP/2-capable transport backed by OkHttp.
+ *
+ * <p>The platform {@code HttpURLConnection} used by {@link HttpClient} stays on HTTP/1.1 on
+ * Android. Cloudflare on Soyjak rejects HTTP/1.1 even with a valid clearance cookie, so this
+ * transport is selected per chan from {@link HttpTransports}. It deliberately handles only
+ * idempotent GET/HEAD requests: reads, threads, thumbnails and attachments. Mutating requests
+ * keep the legacy path until they are moved over deliberately.</p>
+ */
+final class OkHttpTransport implements HttpTransport {
+	private static final long TIMEOUT_SECONDS = 15L;
+
+	private final String chanName;
+	private final String clearanceCookie;
+	private final Diagnostics diagnostics;
+	private final OkHttpClient client;
+	private final OkHttpClient noRedirectClient;
+
+	OkHttpTransport(String chanName, String clearanceCookie, Diagnostics diagnostics) {
+		this.chanName = chanName;
+		this.clearanceCookie = clearanceCookie;
+		this.diagnostics = diagnostics;
+		client = new OkHttpClient.Builder()
+				.connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+				.readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+				.build();
+		noRedirectClient = client.newBuilder()
+				.followRedirects(false)
+				.followSslRedirects(false)
+				.build();
+	}
+
+	@Override
+	public HttpResponse perform(HttpRequest request) throws HttpException {
+		boolean getLike = request.requestMethod == HttpRequest.RequestMethod.GET
+				|| request.requestMethod == HttpRequest.RequestMethod.HEAD;
+		if (getLike) {
+			if (request.requestEntity != null) return null;
+		} else if (request.requestMethod != HttpRequest.RequestMethod.POST
+				&& request.requestMethod != HttpRequest.RequestMethod.PUT
+				&& request.requestMethod != HttpRequest.RequestMethod.DELETE) {
+			return null;
+		}
+		HttpHolder holder = request.getHolder();
+		holder.checkThread();
+		if (holder.isInterrupted()) {
+			throw new HttpException(ErrorItem.Type.DOWNLOAD, false, false);
+		}
+		Chan chan = holder.chan;
+		// A configured proxy keeps the legacy path: it may terminate or inspect TLS, and
+		// forwarding that traffic through OkHttp would silently bypass the user's choice.
+		if (HttpClient.getInstance().getProxy(chan) != null) {
+			return null;
+		}
+		Uri uri = request.uri;
+		Request.Builder builder = new Request.Builder().url(uri.toString());
+		RequestBody requestBody = null;
+		if (request.requestEntity != null) {
+			ByteArrayOutputStream output = new ByteArrayOutputStream();
+			try {
+				request.requestEntity.write(output);
+			} catch (IOException e) {
+				throw new HttpException(ErrorItem.Type.DOWNLOAD, false, false, e);
+			}
+			byte[] content = output.toByteArray();
+			String contentType = request.requestEntity.getContentType();
+			MediaType mediaType = contentType != null ? MediaType.parse(contentType) : null;
+			requestBody = RequestBody.create(mediaType, content);
+		}
+		switch (request.requestMethod) {
+			case GET: builder.get(); break;
+			case HEAD: builder.head(); break;
+			case POST: builder.post(requestBody != null ? requestBody
+					: RequestBody.create(null, new byte[0])); break;
+			case PUT: builder.put(requestBody != null ? requestBody
+					: RequestBody.create(null, new byte[0])); break;
+			case DELETE: builder.method("DELETE", requestBody); break;
+			default: return null;
+		}
+		Set<String> headerNames = new HashSet<>();
+		String userAgent = null;
+		if (request.headers != null) {
+			for (Pair<String, String> header : request.headers) {
+				if (header.first == null || header.second == null) {
+					continue;
+				}
+				if ("Connection".equalsIgnoreCase(header.first)
+						|| "Accept-Encoding".equalsIgnoreCase(header.first)
+						|| "Content-Length".equalsIgnoreCase(header.first)
+						|| "Host".equalsIgnoreCase(header.first)) {
+					continue;
+				}
+				builder.header(header.first, header.second);
+				headerNames.add(header.first.toLowerCase(Locale.ROOT));
+				if ("User-Agent".equalsIgnoreCase(header.first)) {
+					userAgent = header.second;
+				}
+			}
+		}
+		if (userAgent == null) {
+			userAgent = AdvancedPreferences.getUserAgent(chanName);
+			builder.header("User-Agent", userAgent);
+			headerNames.add("user-agent");
+		}
+		applyBrowserHeaders(builder, uri, headerNames);
+		String cookies = buildCookies(request, chan);
+		if (!cookies.isEmpty()) {
+			builder.header("Cookie", cookies);
+		}
+		if (request.rangeStart >= 0 || request.rangeEnd >= 0) {
+			builder.header("Range", "bytes=" + (request.rangeStart >= 0 ? request.rangeStart : "")
+					+ "-" + (request.rangeEnd >= 0 ? request.rangeEnd : ""));
+		}
+		if (diagnostics != null) {
+			diagnostics.event("native_transport", "transport=okhttp proxy=no");
+			diagnostics.event("native_request", "transport=okhttp path=" + uri.getPath()
+					+ " cookie=" + (cookies.isEmpty() ? "none" : "present")
+					+ " cookieLen=" + cookies.length());
+		}
+		OkHttpClient httpClient = request.redirectHandler == HttpRequest.RedirectHandler.NONE
+				? noRedirectClient : client;
+		Response response;
+		try {
+			response = httpClient.newCall(builder.build()).execute();
+		} catch (IOException e) {
+			throw HttpClient.transformConnectionIOException(e, null, uri.getHost());
+		}
+		int code = response.code();
+		String message = response.message();
+		String contentType = response.header("Content-Type");
+		if (diagnostics != null) {
+			diagnostics.event("native_response", "transport=okhttp status=" + code
+					+ " cfMitigated=" + (response.header("CF-Mitigated") != null)
+					+ " type=" + (contentType != null ? contentType : "none"));
+		}
+		if (code == 304) {
+			response.close();
+			throw new HttpException(304, message);
+		}
+		if (code >= 400 && request.successOnly) {
+			response.close();
+			if (code == 403) {
+				throw new HttpException(ErrorItem.Type.BROWSER_CHALLENGE, true, false);
+			}
+			throw new HttpException(code, message);
+		}
+		ResponseBody body = response.body();
+		InputStream input = body != null ? body.byteStream() : new ByteArrayInputStream(new byte[0]);
+		return new HttpResponse(code, response.headers().toMultimap(), input, response::close);
+	}
+
+	private String buildCookies(HttpRequest request, Chan chan) {
+		String cookies = request.cookieBuilder != null ? request.cookieBuilder.build() : "";
+		String clearance = chan != null && chan.configuration != null
+				? chan.configuration.getCookie(clearanceCookie) : null;
+		if (!StringUtils.isEmpty(clearance) && !containsCookie(cookies, clearanceCookie)) {
+			if (!cookies.isEmpty()) {
+				cookies += "; ";
+			}
+			cookies += clearanceCookie + "=" + clearance;
+		}
+		return cookies;
+	}
+
+	private static boolean containsCookie(String cookies, String name) {
+		if (StringUtils.isEmpty(cookies)) {
+			return false;
+		}
+		String prefix = name + "=";
+		for (String part : cookies.split(";\\s*")) {
+			if (part.startsWith(prefix)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static void applyBrowserHeaders(Request.Builder builder, Uri uri, Set<String> headerNames) {
+		String path = uri.getPath();
+		path = path != null ? path.toLowerCase(Locale.ROOT) : "";
+		boolean json = path.endsWith(".json");
+		boolean image = path.contains("/thumb/") || path.contains("/src/")
+				|| path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg")
+				|| path.endsWith(".gif") || path.endsWith(".webp") || path.endsWith(".avif");
+		if (!headerNames.contains("accept")) {
+			builder.header("Accept", json ? "application/json, text/plain, */*"
+					: image ? "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+					: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+		}
+		if (!headerNames.contains("accept-language")) {
+			Locale locale = Locale.getDefault();
+			String tag = locale.toLanguageTag();
+			String language = locale.getLanguage();
+			builder.header("Accept-Language", tag.isEmpty() || "und".equals(tag)
+					? "en-US,en;q=0.9" : tag + "," + language + ";q=0.9");
+		}
+		if (!headerNames.contains("referer") && uri.getAuthority() != null) {
+			builder.header("Referer", "https://" + uri.getAuthority() + "/");
+		}
+		if (!headerNames.contains("sec-fetch-site")) {
+			builder.header("Sec-Fetch-Site", "same-origin");
+		}
+		if (!headerNames.contains("sec-fetch-mode")) {
+			builder.header("Sec-Fetch-Mode", json ? "cors" : image ? "no-cors" : "navigate");
+		}
+		if (!headerNames.contains("sec-fetch-dest")) {
+			builder.header("Sec-Fetch-Dest", json ? "empty" : image ? "image" : "document");
+		}
+		if (!json && !image) {
+			if (!headerNames.contains("sec-fetch-user")) {
+				builder.header("Sec-Fetch-User", "?1");
+			}
+			if (!headerNames.contains("upgrade-insecure-requests")) {
+				builder.header("Upgrade-Insecure-Requests", "1");
+			}
+		}
+	}
+}

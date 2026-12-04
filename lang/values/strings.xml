@@ -1044,6 +1044,12 @@
 	<string name="arhivach_open_browser">Open in browser</string>
 	<string name="arhivach_reset_access">Reset site access</string>
 	<string name="arhivach_access_reset">Site access reset</string>
+	<string name="onechan_open_browser">Open in browser</string>
+	<string name="onechan_reset_access">Reset site access</string>
+	<string name="onechan_access_reset">Site access reset</string>
+	<string name="onechan_diagnostics_title">1chan.ca diagnostics</string>
+	<string name="onechan_probe">Probe</string>
+	<string name="onechan_unavailable">1chan.ca is not available</string>
 	<string name="soyjak_external_browser">Open in external browser</string>
 	<string name="soyjak_diagnostics_title">Soyjak diagnostics</string>
 	<string name="soyjak_diagnostics_report">Show diagnostics report</string>

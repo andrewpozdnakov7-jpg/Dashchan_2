@@ -411,6 +411,10 @@ public class HttpClient {
 				session.proxy.equals(authData.getProxy()) ? authData : null);
 		Uri requestedUri = session.getCurrentRequestedUri();
 		boolean soyjakDiagnostics = "soyjak".equals(session.holder.chan.name);
+		if (soyjakDiagnostics) {
+			SoyjakDiagnostics.event("native_transport",
+					"proxy=" + (session.proxy != null ? "yes" : "no") + " connectionHeader=skipped");
+		}
 		try {
 			if (authData != null && authData.authInvalid) {
 				throw new HttpException(ErrorItem.Type.DOWNLOAD, false, false);
@@ -423,7 +427,9 @@ public class HttpClient {
 					? url.openConnection(session.proxy) : url.openConnection());
 			if (connection instanceof HttpsURLConnection) {
 				HttpsURLConnection secureConnection = (HttpsURLConnection) connection;
-				secureConnection.setSSLSocketFactory(getSSLSocketFactory(session.verifyCertificate));
+				if (!soyjakDiagnostics) {
+					secureConnection.setSSLSocketFactory(getSSLSocketFactory(session.verifyCertificate));
+				}
 				secureConnection.setHostnameVerifier(getHostnameVerifier(session.verifyCertificate));
 			}
 			try {
@@ -437,7 +443,9 @@ public class HttpClient {
 			connection.setConnectTimeout(request.connectTimeout);
 			connection.setReadTimeout(request.readTimeout);
 			connection.setInstanceFollowRedirects(false);
-			connection.setRequestProperty("Connection", request.keepAlive ? "keep-alive" : "close");
+			if (!soyjakDiagnostics) {
+				connection.setRequestProperty("Connection", request.keepAlive ? "keep-alive" : "close");
+			}
 			String userAgent = null;
 			boolean userAgentSet = false;
 			boolean acceptEncodingSet = false;
@@ -471,6 +479,11 @@ public class HttpClient {
 					}
 				}
 				connection.setRequestProperty("Accept-Encoding", acceptEncoding.toString());
+			}
+			if ("soyjak".equals(session.holder.chan.name)) {
+				// The native stack sends a much barer request than the visible WebView.
+				// Under Cloudflare this is enough to reject a valid clearance cookie.
+				applySoyjakBrowserHeaders(connection, requestedUri);
 			}
 			FirewallResolver.Identifier resolverIdentifier = new FirewallResolver
 					.Identifier(userAgent, !userAgentSet);
@@ -792,6 +805,42 @@ public class HttpClient {
 				response.session.diagnostics.failure("body_open_failed", e);
 			}
 			throw transformIOException(e);
+		}
+	}
+
+	private static void applySoyjakBrowserHeaders(HttpURLConnection connection, Uri uri) {
+		String path = uri.getPath();
+		path = path != null ? path.toLowerCase(Locale.ROOT) : "";
+		boolean json = path.endsWith(".json");
+		boolean image = path.contains("/thumb/") || path.contains("/src/")
+				|| path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg")
+				|| path.endsWith(".gif") || path.endsWith(".webp") || path.endsWith(".avif");
+		setRequestHeaderIfAbsent(connection, "Accept", json
+				? "application/json, text/plain, */*"
+				: image ? "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+				: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+		Locale locale = Locale.getDefault();
+		String tag = locale.toLanguageTag();
+		String language = locale.getLanguage();
+		setRequestHeaderIfAbsent(connection, "Accept-Language", tag.isEmpty() || "und".equals(tag)
+				? "en-US,en;q=0.9" : tag + "," + language + ";q=0.9");
+		if (uri.getAuthority() != null) {
+			setRequestHeaderIfAbsent(connection, "Referer", "https://" + uri.getAuthority() + "/");
+		}
+		setRequestHeaderIfAbsent(connection, "Sec-Fetch-Site", "same-origin");
+		setRequestHeaderIfAbsent(connection, "Sec-Fetch-Mode",
+				json ? "cors" : image ? "no-cors" : "navigate");
+		setRequestHeaderIfAbsent(connection, "Sec-Fetch-Dest",
+				json ? "empty" : image ? "image" : "document");
+		if (!json && !image) {
+			setRequestHeaderIfAbsent(connection, "Sec-Fetch-User", "?1");
+			setRequestHeaderIfAbsent(connection, "Upgrade-Insecure-Requests", "1");
+		}
+	}
+
+	private static void setRequestHeaderIfAbsent(HttpURLConnection connection, String name, String value) {
+		if (connection.getRequestProperty(name) == null) {
+			connection.setRequestProperty(name, value);
 		}
 	}
 

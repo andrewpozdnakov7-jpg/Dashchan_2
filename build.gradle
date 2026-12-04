@@ -737,6 +737,8 @@ dependencies {
 	implementation 'androidx.media3:media3-transformer:1.11.1'
 	implementation 'androidx.media3:media3-effect:1.11.1'
 	implementation 'org.jsoup:jsoup:1.23.2'
+	// HTTP/2-capable transport for chans whose firewall requires it (Soyjak).
+	implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 	testImplementation 'junit:junit:4.13.2'
 	androidTestImplementation 'androidx.test:core:1.7.0'
 	androidTestImplementation 'androidx.test:runner:1.7.0'

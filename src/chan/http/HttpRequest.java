@@ -172,6 +172,10 @@ public final class HttpRequest {
 		this(uri, null, preset);
 	}
 
+	HttpHolder getHolder() {
+		return holder;
+	}
+
 	private HttpRequest setMethod(RequestMethod method, RequestEntity entity) {
 		requestMethod = method;
 		requestEntity = entity;
@@ -338,6 +342,13 @@ public final class HttpRequest {
 
 	@Public
 	public HttpResponse perform() throws HttpException {
+		HttpTransport transport = HttpTransports.get(holder.chan.name);
+		if (transport != null) {
+			HttpResponse response = transport.perform(this);
+			if (response != null) {
+				return response;
+			}
+		}
 		boolean verifyCertificate = holder.chan.locator.isUseHttps() && Preferences.isVerifyCertificate();
 		HttpSession session = holder.createSession(client, uri, client.getProxy(holder.chan),
 				verifyCertificate, delay, 10);

@@ -8,6 +8,8 @@ import java.net.InetAddress;
 import java.net.SocketAddress;
 import java.net.SocketException;
 import java.nio.channels.SocketChannel;
+import java.util.List;
+import java.util.function.BiFunction;
 import javax.net.ssl.HandshakeCompletedListener;
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSession;
@@ -313,6 +315,30 @@ public class SSLSocketWrapper extends SSLSocket {
 	@Override
 	public void setSSLParameters(SSLParameters p) {
 		wrapped.setSSLParameters(p);
+	}
+
+	// ALPN must be forwarded to the real socket. Without it the platform HTTP client
+	// cannot negotiate HTTP/2 and falls back to HTTP/1.1, which Cloudflare challenges
+	// even when a valid browser clearance cookie is present.
+	@Override
+	public String getApplicationProtocol() {
+		return wrapped.getApplicationProtocol();
+	}
+
+	@Override
+	public String getHandshakeApplicationProtocol() {
+		return wrapped.getHandshakeApplicationProtocol();
+	}
+
+	@Override
+	public void setHandshakeApplicationProtocolSelector(
+			BiFunction<SSLSocket, List<String>, String> selector) {
+		wrapped.setHandshakeApplicationProtocolSelector(selector);
+	}
+
+	@Override
+	public BiFunction<SSLSocket, List<String>, String> getHandshakeApplicationProtocolSelector() {
+		return wrapped.getHandshakeApplicationProtocolSelector();
 	}
 
 	@Override

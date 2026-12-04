@@ -20,11 +20,18 @@ import com.mishiranu.dashchan.content.model.ErrorItem;
 import com.mishiranu.dashchan.content.net.UserAgentProvider;
 import com.mishiranu.dashchan.ui.posting.PostingFormDiagnostics;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
+import com.mishiranu.dashchan.util.NavigationUtils;
+import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.widget.MessageDialog;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -189,6 +196,7 @@ public final class SoyjakDiagnostics {
 				.append("chanInstalled=").append(chan != null && CHAN_NAME.equals(chan.name)).append('\n')
 				.append(cookieReport()).append('\n')
 				.append(userAgentReport()).append('\n')
+				.append("preferredHost=").append(chan != null ? chan.locator.getPreferredHost() : "none").append('\n')
 				.append("headlessEnabled=").append(SoyjakHeadlessChallenge.ENABLED)
 				.append(" headlessSuppressed=").append(SoyjakHeadlessChallenge.isSuppressed()).append('\n')
 				.append("lastProbe=").append(lastProbe).append('\n');
@@ -251,10 +259,30 @@ public final class SoyjakDiagnostics {
 					+ " type=" + contentType(type)
 					+ " bytes=" + bytes
 					+ " durMs=" + (SystemClock.elapsedRealtime() - started)
-					+ problem;
+					+ problem
+					+ traceReport(holder);
 		} catch (HttpException e) {
 			return "status=failed error=" + errorName(e)
-					+ " durMs=" + (SystemClock.elapsedRealtime() - started);
+					+ " durMs=" + (SystemClock.elapsedRealtime() - started)
+					+ traceReport(holder);
+		}
+	}
+
+	private static String traceReport(HttpHolder holder) {
+		try {
+			HttpResponse response = new HttpRequest(Uri.parse("https://soyjak.st/cdn-cgi/trace"), holder).perform();
+			String text = response.readString();
+			StringBuilder builder = new StringBuilder();
+			for (String line : text.split("\n")) {
+				if (line.startsWith("http=") || line.startsWith("tls=") || line.startsWith("kex=")) {
+					builder.append(' ').append(line.trim());
+				}
+			}
+			return builder.toString();
+		} catch (HttpException e) {
+			return " trace_error=" + errorName(e);
+		} catch (RuntimeException e) {
+			return " trace_error=" + e.getClass().getSimpleName();
 		}
 	}
 
@@ -290,17 +318,35 @@ public final class SoyjakDiagnostics {
 		return "other";
 	}
 
-	/** Screen entry point: full report with copy and an immediate native probe. */
+	/** Screen entry point: full report with share, copy and an immediate native probe. */
 	public static void showReport(Context context) {
 		if (!isUsable(context)) return;
 		String report = snapshot();
 		new MessageDialog.Builder(context)
 				.setTitle(R.string.soyjak_diagnostics_title)
 				.setMessage(report)
-				.setPositiveButton(R.string.copy, (dialog, which) -> StringUtils.copyToClipboard(context, report))
+				.setPositiveButton(R.string.share_file, (dialog, which) -> shareReport(context))
 				.setNeutralButton(R.string.soyjak_probe, (dialog, which) -> probeAndShow(context))
-				.setNegativeButton(android.R.string.cancel, null)
+				.setNegativeButton(R.string.copy, (dialog, which) -> StringUtils.copyToClipboard(context, report))
 				.show();
+	}
+
+	/** Writes the report to a .txt file and opens the system share sheet. */
+	public static void shareReport(Context context) {
+		if (!(context instanceof Activity activity) || !isUsable(activity)) return;
+		File file = null;
+		try {
+			String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+			file = new File(activity.getCacheDir(), "soyjak-diagnostics-" + stamp + ".txt");
+			try (FileOutputStream output = new FileOutputStream(file)) {
+				output.write(snapshot().getBytes(StandardCharsets.UTF_8));
+			}
+			NavigationUtils.shareFile(activity, file, file.getName());
+		} catch (IOException | RuntimeException e) {
+			ClickableToast.show(R.string.unknown_error);
+		} finally {
+			if (file != null) file.delete();
+		}
 	}
 
 	/** Screen entry point: run the probe and reopen the report with its result. */

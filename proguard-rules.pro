@@ -1,5 +1,7 @@
 -dontobfuscate
 -dontwarn javax.annotation.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
 # chan.* is the binary API used by separately installed extensions. Retain it
 # rather than narrowing it based only on callers visible in this APK.
 -keep class chan.** { *; }

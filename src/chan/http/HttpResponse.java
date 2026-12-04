@@ -12,6 +12,7 @@ import com.mishiranu.dashchan.util.IOUtils;
 import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -40,6 +41,9 @@ public final class HttpResponse {
 	private InputStream input;
 	private byte[] bytes;
 	private String string;
+	private int transportResponseCode;
+	private Map<String, List<String>> transportHeaderFields;
+	private Closeable transportCloseable;
 
 	HttpResponse(HttpSession session, HttpValidator validator, String charsetName) {
 		this.session = session;
@@ -74,6 +78,17 @@ public final class HttpResponse {
 		this.bytes = bytes;
 	}
 
+	HttpResponse(int responseCode, Map<String, List<String>> headerFields,
+			InputStream input, Closeable closeable) {
+		this(null, null, null);
+		this.transportResponseCode = responseCode;
+		this.transportHeaderFields = headerFields;
+		this.input = input;
+		this.transportCloseable = closeable;
+		// JSON and most modern chan endpoints are UTF-8; the legacy default is Latin-1.
+		this.charsetName = "UTF-8";
+	}
+
 	@Public
 	public void setEncoding(String charsetName) {
 		this.string = null;
@@ -98,7 +113,8 @@ public final class HttpResponse {
 
 	@Public
 	public int getResponseCode() {
-		return session != null ? session.getResponseCode() : HttpURLConnection.HTTP_OK;
+		return session != null ? session.getResponseCode()
+				: transportResponseCode != 0 ? transportResponseCode : HttpURLConnection.HTTP_OK;
 	}
 
 	@Public
@@ -137,7 +153,8 @@ public final class HttpResponse {
 
 	@Public
 	public Map<String, List<String>> getHeaderFields() {
-		return session != null ? session.getHeaderFields() : Collections.emptyMap();
+		return session != null ? session.getHeaderFields()
+				: transportHeaderFields != null ? transportHeaderFields : Collections.emptyMap();
 	}
 
 	@Public
@@ -415,6 +432,10 @@ public final class HttpResponse {
 		}
 		IOUtils.close(input);
 		input = null;
+		if (transportCloseable != null) {
+			IOUtils.close(transportCloseable);
+			transportCloseable = null;
+		}
 		if (session != null && session.connection != null) {
 			session.disconnectAndClear();
 		}
