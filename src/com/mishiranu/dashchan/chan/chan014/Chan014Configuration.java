@@ -20,7 +20,16 @@ public class Chan014Configuration extends ChanConfiguration {
 		Board board = new Board();
 		board.allowCatalog = true;
 		board.allowPosting = boardName != null;
+		board.allowDeleting = true;
 		return board;
+	}
+
+	@Override
+	public Deleting obtainDeletingConfiguration(String boardName) {
+		Deleting deleting = new Deleting();
+		deleting.password = true;
+		deleting.optionFilesOnly = true;
+		return deleting;
 	}
 
 	@Override

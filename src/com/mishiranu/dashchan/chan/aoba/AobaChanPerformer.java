@@ -17,6 +17,7 @@ import chan.http.HttpRequest;
 import chan.http.HttpResponse;
 import chan.http.HttpValidator;
 import chan.http.MultipartEntity;
+import chan.http.UrlEncodedEntity;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.async.ReadCaptchaTask;
@@ -379,5 +380,38 @@ public class AobaChanPerformer extends ChanPerformer {
 			throw invalidResponse(httpResponse, "post_result");
 		}
 		return new SendPostResult(thread, Long.toString(number));
+	}
+
+	@Override
+	public SendDeletePostsResult onSendDeletePosts(SendDeletePostsData data)
+			throws HttpException, ApiException, InvalidResponseException {
+		if (StringUtils.isEmpty(data.password)) throw new ApiException(ApiException.DELETE_ERROR_PASSWORD);
+		if (data.postNumbers.size() != 1) throw new InvalidResponseException();
+
+		AobaChanLocator locator = locator();
+		Uri page = locator.createThreadUri(data.boardName, data.threadNumber);
+		UrlEncodedEntity body = new UrlEncodedEntity("board", data.boardName, "post[]", data.postNumbers.get(0),
+				"postpassword", data.password, "deletepost", "1", "through_js", "1");
+		if (data.optionFilesOnly) body.add("fileonly", "on");
+		data.getHolder().setMayResolveFirewallBlock(false);
+		HttpResponse httpResponse = new HttpRequest(locator.createSendUri(), data)
+				.addHeader("Referer", page.toString()).setPostMethod(body)
+				.setRedirectHandler(HttpRequest.RedirectHandler.NONE).perform();
+		JSONObject response = json(httpResponse);
+		String error = Jsoup.parse(response.optString("error")).text();
+		if (!error.isEmpty()) {
+			String lower = error.toLowerCase(Locale.ROOT);
+			if (lower.contains("incorrect password") || lower.contains("неверный пароль")
+					|| lower.contains("неправильный пароль") || lower.contains("пустой пароль")) {
+				throw new ApiException(ApiException.DELETE_ERROR_PASSWORD);
+			}
+			throw new ApiException(error);
+		}
+		Uri target = Uri.parse(response.optString("redirect_to"));
+		if (!data.boardName.equals(locator.getBoardName(target))
+				|| (locator.isThreadUri(target) && !data.threadNumber.equals(locator.getThreadNumber(target)))) {
+			throw invalidResponse(httpResponse, "delete_result");
+		}
+		return new SendDeletePostsResult();
 	}
 }

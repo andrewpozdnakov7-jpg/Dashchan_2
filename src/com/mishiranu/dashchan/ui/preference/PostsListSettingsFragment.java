@@ -55,6 +55,9 @@ public class PostsListSettingsFragment extends PreferenceFragment {
 		addHeader(R.string.thread_settings_actions);
 		addCheck(true, Preferences.KEY_SWIPE_REPLY, Preferences.DEFAULT_SWIPE_REPLY,
 				R.string.swipe_reply, R.string.swipe_reply__summary);
+		addCheck(true, Preferences.KEY_SWIPE_REPLY_IN_REPLIES, Preferences.DEFAULT_SWIPE_REPLY_IN_REPLIES,
+				R.string.swipe_reply_in_replies, 0);
+		addDependency(Preferences.KEY_SWIPE_REPLY_IN_REPLIES, Preferences.KEY_SWIPE_REPLY, true);
 		addButton(R.string.thread_fab_menu, R.string.thread_fab_menu_summary)
 				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
 						.pushFragment(new ThreadFabSettingsFragment()));

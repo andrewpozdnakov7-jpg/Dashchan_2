@@ -809,6 +809,12 @@
 			"name": "3.2.99",
 			"date": "04.12.2026",
 			"changelog": true
+		},
+		{
+			"code": 11800,
+			"name": "3.2.100",
+			"date": "08.12.2026",
+			"changelog": true
 		}
 	]
 }

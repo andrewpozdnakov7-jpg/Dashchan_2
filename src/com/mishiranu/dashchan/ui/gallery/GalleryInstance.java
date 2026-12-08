@@ -2,6 +2,7 @@ package com.mishiranu.dashchan.ui.gallery;
 
 import android.content.Context;
 import android.util.Log;
+import android.view.View;
 import android.view.Window;
 import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.ViewModelStoreOwner;
@@ -47,6 +48,7 @@ public class GalleryInstance {
 
 	public interface Callback extends ViewModelStoreOwner {
 		Window getWindow();
+		default View getGalleryToolbar() { return null; }
 		FragmentManager getChildFragmentManager();
 
 		void downloadGalleryItem(GalleryItem galleryItem);

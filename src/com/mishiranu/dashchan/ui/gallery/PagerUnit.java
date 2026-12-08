@@ -5,9 +5,11 @@ import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
@@ -24,6 +26,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.TextView;
@@ -40,6 +43,7 @@ import com.mishiranu.dashchan.content.NetworkObserver;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.model.GalleryItem;
 import com.mishiranu.dashchan.graphics.SimpleBitmapDrawable;
+import com.mishiranu.dashchan.media.PlaybackSpeed;
 import com.mishiranu.dashchan.media.VideoDiagnostics;
 import com.mishiranu.dashchan.ui.DialogMenu;
 import com.mishiranu.dashchan.ui.InstanceDialog;
@@ -72,6 +76,9 @@ public class PagerUnit implements PagerInstance.Callback {
 	private final PagerAdapter pagerAdapter;
 	private final TextView volumeGestureView;
 	private final TextView seekGestureView;
+	private final TextView playbackSpeedHoldView;
+	private final RectF playbackSpeedHoldFrame = new RectF();
+	private final int[] playbackSpeedHoldLocation = new int[2];
 	private final ImageButton imageTikTokButton;
 	private final Runnable hideVolumeGesture;
 	private final Runnable hideSeekGesture;
@@ -124,7 +131,7 @@ public class PagerUnit implements PagerInstance.Callback {
 				return index >= 0 && index < galleryInstance.galleryItems.size() ? galleryInstance.galleryItems.get(index) : null;
 			}
 			@Override public void onPageFrameAvailable() { refreshSideVideoFrames(); }
-		});
+		}, this::showPlaybackSpeedHold);
 		float density = ResourceUtils.obtainDensity(instance.context);
 		viewPagerParent = new FrameLayout(instance.context);
 		pagerAdapter = new PagerAdapter(instance.galleryItems);
@@ -138,33 +145,11 @@ public class PagerUnit implements PagerInstance.Callback {
 				FrameLayout.LayoutParams.MATCH_PARENT));
 		viewPagerParent.addView(viewPager, FrameLayout.LayoutParams.MATCH_PARENT,
 				FrameLayout.LayoutParams.MATCH_PARENT);
-		volumeGestureView = new TextView(instance.context);
-		ThemeEngine.applyStyle(volumeGestureView);
-		volumeGestureView.setTextColor(Color.WHITE);
-		volumeGestureView.setTextSize(22f);
-		volumeGestureView.setGravity(Gravity.CENTER);
-		int horizontalPadding = (int) (20f * density);
-		int verticalPadding = (int) (12f * density);
-		volumeGestureView.setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding);
-		GradientDrawable volumeBackground = new GradientDrawable();
-		volumeBackground.setColor(0xcc202020);
-		volumeBackground.setCornerRadius(4f * density);
-		volumeGestureView.setBackground(volumeBackground);
-		volumeGestureView.setVisibility(View.GONE);
+		volumeGestureView = createGestureBadge(22f, 20, 12);
 		hideVolumeGesture = () -> volumeGestureView.setVisibility(View.GONE);
 		viewPagerParent.addView(volumeGestureView, new FrameLayout.LayoutParams(
 				FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-		seekGestureView = new TextView(instance.context);
-		ThemeEngine.applyStyle(seekGestureView);
-		seekGestureView.setTextColor(Color.WHITE);
-		seekGestureView.setTextSize(20f);
-		seekGestureView.setGravity(Gravity.CENTER);
-		seekGestureView.setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding);
-		GradientDrawable seekBackground = new GradientDrawable();
-		seekBackground.setColor(0xcc202020);
-		seekBackground.setCornerRadius(4f * density);
-		seekGestureView.setBackground(seekBackground);
-		seekGestureView.setVisibility(View.GONE);
+		seekGestureView = createGestureBadge(20f, 20, 12);
 		hideSeekGesture = () -> {
 			seekGestureView.setVisibility(View.GONE);
 			seekGestureDirection = 0;
@@ -176,6 +161,15 @@ public class PagerUnit implements PagerInstance.Callback {
 		seekLayoutParams.setMarginStart((int) (32f * density));
 		seekLayoutParams.setMarginEnd((int) (32f * density));
 		viewPagerParent.addView(seekGestureView, seekLayoutParams);
+		playbackSpeedHoldView = createGestureBadge(18f, 12, 6);
+		playbackSpeedHoldView.setSingleLine(true);
+		playbackSpeedHoldView.setIncludeFontPadding(false);
+		playbackSpeedHoldView.setClickable(false);
+		playbackSpeedHoldView.setFocusable(false);
+		viewPagerParent.addView(playbackSpeedHoldView, new FrameLayout.LayoutParams(
+				FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+				Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+		viewPagerParent.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> positionPlaybackSpeedHold());
 		imageTikTokButton = new ImageButton(instance.context, null, android.R.attr.borderlessButtonStyle);
 		imageTikTokButton.setImageResource(R.drawable.ic_tiktok_mode);
 		imageTikTokButton.setImageTintList(ColorStateList.valueOf(Color.WHITE));
@@ -285,7 +279,10 @@ public class PagerUnit implements PagerInstance.Callback {
 	boolean finishPendingPageSelection() {
 		return viewPager.finishPendingPageSelection();
 	}
-	void beginPredictiveVideoBack() { videoUnit.beginPredictiveBack(); }
+	void beginPredictiveVideoBack() {
+		viewPager.cancelPlaybackSpeedHold();
+		videoUnit.beginPredictiveBack();
+	}
 	void endPredictiveVideoBack() { videoUnit.endPredictiveBack(); }
 	View[] getPredictiveMediaControls() {
 		PagerInstance.ViewHolder holder = getCurrentHolder();
@@ -362,6 +359,7 @@ public class PagerUnit implements PagerInstance.Callback {
 	}
 
 	public void onPause(boolean changingConfigurations) {
+		viewPager.cancelPlaybackSpeedHold();
 		finishPhotoMotion();
 		resumed = false;
 		imageUnit.setResumed(false);
@@ -699,6 +697,7 @@ public class PagerUnit implements PagerInstance.Callback {
 
 	public void onApplyWindowInsets(InsetsLayout.Insets insets) {
 		videoUnit.onApplyWindowInsets(insets.left, insets.right, insets.bottom);
+		positionPlaybackSpeedHold();
 		int padding = (int) (16f * ResourceUtils.obtainDensity(imageTikTokButton));
 		FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) imageTikTokButton.getLayoutParams();
 		params.rightMargin = insets.right + padding;
@@ -1203,6 +1202,7 @@ public class PagerUnit implements PagerInstance.Callback {
 		public void onTransformChanged(PhotoView photoView, float left, float top, float right, float bottom) {
 			if (!tikTokPagingActive) {
 				videoUnit.applyVideoTransform(photoView, left, top, right, bottom);
+				positionPlaybackSpeedHold();
 			}
 		}
 
@@ -1313,6 +1313,88 @@ public class PagerUnit implements PagerInstance.Callback {
 		}
 	}
 
+	private TextView createGestureBadge(float textSize, int horizontalDp, int verticalDp) {
+		Context context = galleryInstance.context;
+		float density = ResourceUtils.obtainDensity(context);
+		TextView badge = new TextView(context);
+		ThemeEngine.applyStyle(badge);
+		badge.setTextColor(Color.WHITE);
+		badge.setTextSize(textSize);
+		badge.setGravity(Gravity.CENTER);
+		int horizontal = (int) (horizontalDp * density);
+		int vertical = (int) (verticalDp * density);
+		badge.setPadding(horizontal, vertical, horizontal, vertical);
+		GradientDrawable background = new GradientDrawable();
+		background.setColor(0xcc202020);
+		background.setCornerRadius(4f * density);
+		badge.setBackground(background);
+		badge.setVisibility(View.GONE);
+		return badge;
+	}
+
+	private void showPlaybackSpeedHold(int speed) {
+		if (speed == 0) {
+			viewPager.disqualifyPlaybackSpeedHold();
+			if (playbackSpeedHoldView.getText().length() > 0) {
+				playbackSpeedHoldView.setText(null);
+				playbackSpeedHoldView.setVisibility(View.GONE);
+			}
+		} else {
+			playbackSpeedHoldView.setText(PlaybackSpeed.formatHoldSpeed(speed, galleryInstance.context
+					.getResources().getConfiguration().getLocales().get(0)));
+			positionPlaybackSpeedHold();
+		}
+	}
+
+	private void positionPlaybackSpeedHold() {
+		if (playbackSpeedHoldView.getText().length() == 0) return;
+		RectF frame = playbackSpeedHoldFrame;
+		if (!videoUnit.getVisibleVideoFrame(frame)) {
+			playbackSpeedHoldView.setVisibility(View.INVISIBLE);
+			return;
+		}
+		frame.offset(viewPager.getLeft(), viewPager.getTop());
+		viewPagerParent.getLocationInWindow(playbackSpeedHoldLocation);
+		int parentLeft = playbackSpeedHoldLocation[0];
+		int parentTop = playbackSpeedHoldLocation[1];
+		WindowInsets insets = viewPagerParent.getRootWindowInsets();
+		Insets safe = insets != null ? insets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()
+				| WindowInsets.Type.displayCutout()) : Insets.NONE;
+		View root = viewPagerParent.getRootView();
+		if (!frame.intersect(Math.max(0, safe.left - parentLeft), Math.max(0, safe.top - parentTop),
+				Math.min(viewPagerParent.getWidth(), root.getWidth() - safe.right - parentLeft),
+				Math.min(viewPagerParent.getHeight(), root.getHeight() - safe.bottom - parentTop))) {
+			playbackSpeedHoldView.setVisibility(View.INVISIBLE);
+			return;
+		}
+		View toolbar = galleryInstance.callback.getGalleryToolbar();
+		int toolbarHeight = toolbar != null ? Math.max(toolbar.getHeight(), toolbar.getMeasuredHeight()) : 0;
+		if (toolbarHeight == 0) {
+			TypedArray attributes = galleryInstance.context.obtainStyledAttributes(new int[] {android.R.attr.actionBarSize});
+			toolbarHeight = attributes.getDimensionPixelSize(0, 0);
+			attributes.recycle();
+		} else {
+			toolbarHeight = Math.max(0, toolbarHeight - toolbar.getPaddingTop());
+		}
+		int toolbarBottom = safe.top + toolbarHeight - parentTop;
+		if (toolbar != null && toolbar.isShown() && toolbar.getHeight() > 0) {
+			toolbar.getLocationInWindow(playbackSpeedHoldLocation);
+			toolbarBottom = Math.max(toolbarBottom, playbackSpeedHoldLocation[1] + toolbar.getHeight() - parentTop);
+		}
+		int maxWidth = Math.max(1, (int) frame.width());
+		int maxHeight = Math.max(1, (int) frame.height());
+		if (playbackSpeedHoldView.getMaxWidth() != maxWidth) playbackSpeedHoldView.setMaxWidth(maxWidth);
+		if (playbackSpeedHoldView.getMaxHeight() != maxHeight) playbackSpeedHoldView.setMaxHeight(maxHeight);
+		playbackSpeedHoldView.measure(View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
+				View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST));
+		float gap = 12f * ResourceUtils.obtainDensity(playbackSpeedHoldView);
+		float preferredTop = Math.max(frame.top, toolbarBottom) + gap;
+		playbackSpeedHoldView.setTranslationX(frame.centerX() - viewPagerParent.getWidth() * .5f);
+		playbackSpeedHoldView.setTranslationY(Math.max(frame.top,
+				Math.min(preferredTop, frame.bottom - playbackSpeedHoldView.getMeasuredHeight())));
+		playbackSpeedHoldView.setVisibility(View.VISIBLE);
+	}
+
 	private class PagerAdapter implements PhotoViewPager.Adapter {
 		private final List<GalleryItem> galleryItems;
 
@@ -1346,6 +1428,27 @@ public class PagerUnit implements PagerInstance.Callback {
 		@Override
 		public PhotoView getPhotoView(View view) {
 			return ((PagerInstance.ViewHolder) view.getTag()).photoView;
+		}
+
+		@Override
+		public Object getPlaybackSpeedHoldTarget(PhotoViewPager view, float x, float y) {
+			if (!Preferences.isVideoHoldSpeedEnabled() || !resumed || finished || tikTokTransitionRunning
+					|| galleryInstance.callback.isGalleryMode()) return null;
+			PagerInstance.ViewHolder holder = pagerInstance.currentHolder;
+			if (holder == null || holder.galleryItem == null || holder.photoView.getParent() != view.getCurrentView()
+					|| !holder.galleryItem.isVideo(Chan.get(galleryInstance.chanName))) return null;
+			return videoUnit.getVisibleVideoFrame(playbackSpeedHoldFrame) && playbackSpeedHoldFrame.contains(x, y)
+					? videoUnit.getPlaybackSpeedHoldTarget() : null;
+		}
+
+		@Override
+		public boolean onStartPlaybackSpeedHold() {
+			return videoUnit.startPlaybackSpeedHold();
+		}
+
+		@Override
+		public void onEndPlaybackSpeedHold() {
+			videoUnit.endPlaybackSpeedHold();
 		}
 
 		private void applySideViewData(PagerInstance.ViewHolder holder, int index, boolean active) {
