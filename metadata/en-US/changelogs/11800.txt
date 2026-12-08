@@ -1,0 +1,7 @@
+- Video player. Touch and hold a video to temporarily change playback speed. Release to restore the previous speed. This gesture is enabled by default at 2×, and its speed can be changed in the playback settings.
+- Video replay. Fixed a bug that skipped the first frames of some videos when replaying.
+- Swipe to reply now also works in the Replies dialog and has its own toggle.
+- Aoba and 014chan. Posts can now be deleted by password. You can also delete just the attachment and keep the text.
+- 1chan.ca. Sort news by the latest bump or creation date. Smileys appear inline, and hidden images can be revealed with one tap and opened with the next.
+- App name. Added Boards in place of Slopchan_1 and Slopchan_2.
+- Startup. Removed early WebView initialization that could cause Slooop to hang when launching.

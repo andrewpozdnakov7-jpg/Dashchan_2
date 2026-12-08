@@ -28,10 +28,17 @@ public abstract class AttachmentItem {
 	}
 
 	private final Master master;
+	private HiddenImageKey hiddenImageKey;
+
+	public record HiddenImageKey(String board, String thread, PostNumber post, Uri file, int occurrence) {}
+
+	public HiddenImageKey getHiddenImageKey() { return hiddenImageKey; }
 
 	public abstract Uri getFileUri(Chan chan);
 	/** Some display-only attachments fall back to a thumbnail when the original is missing. */
 	public boolean hasOriginalFile() { return false; }
+	/** Source attachment metadata only; reveal state belongs to the active view session. */
+	public boolean isMarkedSpoiler() { return false; }
 	public abstract Uri getThumbnailUri(Chan chan);
 	public abstract String getThumbnailKey(Chan chan);
 	public abstract String getDialogTitle(Chan chan);
@@ -72,11 +79,13 @@ public abstract class AttachmentItem {
 		private String thumbnailKey;
 
 		private final boolean originalFileAvailable;
+		private final boolean markedSpoiler;
 		private final boolean previewOnly;
 
 		public FileAttachmentItem(Master master, ChanLocator locator, Uri fileUri, Uri thumbnailUri,
-				String originalName, int size, int width, int height) {
+				String originalName, int size, int width, int height, boolean markedSpoiler) {
 			super(master);
+			this.markedSpoiler = markedSpoiler;
 			originalFileAvailable = fileUri != null;
 			previewOnly = !originalFileAvailable && locator instanceof SoyjakChanLocator;
 			if (fileUri == null) {
@@ -109,6 +118,7 @@ public abstract class AttachmentItem {
 		}
 
 		@Override public boolean hasOriginalFile() { return originalFileAvailable; }
+		@Override public boolean isMarkedSpoiler() { return markedSpoiler; }
 
 		@Override
 		public Uri getThumbnailUri(Chan chan) {
@@ -349,6 +359,16 @@ public abstract class AttachmentItem {
 			addCommentAttachmentItems(attachmentItems, master, locator, post.comment, embeddedType);
 		}
 		if (attachmentItems.size() > 0) {
+			if (locator instanceof com.mishiranu.dashchan.chan.onechan.OnechanCaLocator) {
+				java.util.HashMap<Uri, Integer> occurrences = new java.util.HashMap<>();
+				for (AttachmentItem item : attachmentItems) {
+					if (item instanceof FileAttachmentItem file && file.getType() == Type.IMAGE && file.isMarkedSpoiler()) {
+						int occurrence = occurrences.merge(file.fileUri, 1, Integer::sum);
+						item.hiddenImageKey = new HiddenImageKey(item.getBoardName(), item.getThreadNumber(),
+								item.getPostNumber(), file.fileUri, occurrence);
+					}
+				}
+			}
 			attachmentItems.trimToSize();
 			return attachmentItems;
 		}
@@ -368,7 +388,7 @@ public abstract class AttachmentItem {
 			return null;
 		}
 		return new FileAttachmentItem(master, locator, fileUri, thumbnailUri, file.originalName,
-				file.size, file.width, file.height);
+				file.size, file.width, file.height, file.spoiler);
 	}
 
 	private static EmbeddedAttachmentItem obtainEmbeddedAttachmentItem(Master master,

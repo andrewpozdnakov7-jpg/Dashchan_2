@@ -26,12 +26,13 @@ import com.mishiranu.dashchan.widget.PaddedRecyclerView;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-/** Page-local reply presentation. ItemTouchHelper still owns gesture recognition. */
+/** Reply presentation for a post list. ItemTouchHelper owns gesture recognition. */
 public final class ReplySwipeController implements AutoCloseable, View.OnAttachStateChangeListener {
 	public interface Host {
 		PostNumber post(RecyclerView.ViewHolder holder);
 		boolean canReply();
 		void reply(PostNumber post, ReplySwipeOverlap.Request request);
+		default boolean supportsOverlap() { return true; }
 	}
 	private final PaddedRecyclerView list;
 	private final RecyclerView.Adapter<?> adapter;
@@ -203,7 +204,7 @@ public final class ReplySwipeController implements AutoCloseable, View.OnAttachS
 		if (returning != motion || motion.clock == null) return;
 		float time = motion.clock.time();
 		if (time >= ReplySwipeOverlapSpec.RETURN_MS) postComplete(motion);
-		else if (time >= ReplySwipeOverlapSpec.OPEN_MS && !motion.openingPosted) {
+		else if (host.supportsOverlap() && time >= ReplySwipeOverlapSpec.OPEN_MS && !motion.openingPosted) {
 			motion.openingPosted = true;
 			list.post(motion.open);
 		}

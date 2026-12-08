@@ -60,6 +60,8 @@ import com.mishiranu.dashchan.content.service.AudioPlayerService;
 import com.mishiranu.dashchan.content.storage.FavoritesStorage;
 import com.mishiranu.dashchan.content.translation.TranslationController;
 import com.mishiranu.dashchan.ui.InstanceDialog;
+import com.mishiranu.dashchan.ui.ReplySwipeController;
+import com.mishiranu.dashchan.ui.ReplySwipeOverlap;
 import com.mishiranu.dashchan.ui.gallery.GalleryOverlay;
 import com.mishiranu.dashchan.ui.gallery.AttachmentGridDialog;
 import com.mishiranu.dashchan.util.InterfaceMotion;
@@ -99,14 +101,12 @@ public class DialogUnit {
 	public static class StackInstance {
 		private static class AttachmentDialog {
 			public final List<AttachmentItem> attachmentItems;
-			public final int startImageIndex;
 			public final GalleryOverlay.NavigatePostMode navigatePostMode;
 			public final GalleryItem.Set gallerySet;
 
-			private AttachmentDialog(List<AttachmentItem> attachmentItems, int startImageIndex,
+			private AttachmentDialog(List<AttachmentItem> attachmentItems,
 					GalleryOverlay.NavigatePostMode navigatePostMode, GalleryItem.Set gallerySet) {
 				this.attachmentItems = attachmentItems;
-				this.startImageIndex = startImageIndex;
 				this.navigatePostMode = navigatePostMode;
 				this.gallerySet = gallerySet;
 			}
@@ -116,12 +116,14 @@ public class DialogUnit {
 			private final List<DialogProvider.Factory<?>> factories;
 			private final AttachmentDialog attachmentDialog;
 			private final PostNumber postContextMenu;
+			private final Set<AttachmentItem.HiddenImageKey> revealedImages;
 
 			public State(List<DialogProvider.Factory<?>> factories, AttachmentDialog attachmentDialog,
-					PostNumber postContextMenu) {
+					PostNumber postContextMenu, Set<AttachmentItem.HiddenImageKey> revealedImages) {
 				this.factories = factories;
 				this.attachmentDialog = attachmentDialog;
 				this.postContextMenu = postContextMenu;
+				this.revealedImages = revealedImages;
 			}
 
 			public void dropState() {
@@ -134,12 +136,17 @@ public class DialogUnit {
 		private final DialogStack<DialogFactory> dialogStack;
 		private Pair<AttachmentDialog, Dialog> attachmentDialog;
 		private Pair<PostNumber, Dialog> postContextMenu;
+		private final Set<AttachmentItem.HiddenImageKey> revealedImages = new HashSet<>();
 
 		private StackInstance(DialogStack<DialogFactory> dialogStack) {
 			this.dialogStack = dialogStack;
 		}
 
 		public State collectState() {
+			return collectState(false);
+		}
+
+		public State collectState(boolean keepRevealedImages) {
 			ArrayList<DialogProvider.Factory<?>> factories = new ArrayList<>();
 			for (Pair<DialogFactory, View> pair : dialogStack) {
 				if (pair.second != null) {
@@ -149,7 +156,46 @@ public class DialogUnit {
 				pair.first.delegate.factory.use();
 			}
 			return new State(factories, attachmentDialog != null ? attachmentDialog.first : null,
-					postContextMenu != null ? postContextMenu.first : null);
+					postContextMenu != null ? postContextMenu.first : null,
+					keepRevealedImages ? new HashSet<>(revealedImages) : Collections.emptySet());
+		}
+
+		public GalleryItem.Set visibleGallery(GalleryItem.Set gallery) {
+			return gallery.withRevealedImages(Preferences.isSfwMode() ? Collections.emptySet() : revealedImages);
+		}
+
+		boolean isImageConcealed(AttachmentItem item) {
+			AttachmentItem.HiddenImageKey key = item.getHiddenImageKey();
+			return key != null && (Preferences.isSfwMode() || !revealedImages.contains(key));
+		}
+
+		void bindAttachment(AttachmentItem item, AttachmentView view, Chan chan, boolean group, boolean force,
+				boolean cacheOnly) {
+			if (isImageConcealed(item)) {
+				ImageLoader.getInstance().cancel(view);
+				view.resetImage(null, group ? AttachmentView.Overlay.MULTIPLE : AttachmentView.Overlay.NONE);
+				view.setMediaResource(null);
+			} else {
+				item.configureAndLoad(view, chan, group, force, cacheOnly);
+			}
+			if (item.getHiddenImageKey() != null) {
+				view.setSfwMode(Preferences.isSfwMode());
+				view.setHiddenImagePreview(item.getDialogTitle(chan), group);
+			}
+		}
+
+		boolean consumeImageTap(AttachmentItem item, AttachmentView view, Chan chan, boolean cacheOnly) {
+			AttachmentItem.HiddenImageKey key = item.getHiddenImageKey();
+			if (key == null) return false;
+			if (Preferences.isSfwMode()) return true;
+			boolean newlyRevealed = revealedImages.add(key);
+			if (newlyRevealed || !view.hasImage()) {
+				if (newlyRevealed || !ImageLoader.getInstance().hasRunningTask(view)) {
+					bindAttachment(item, view, chan, false, false, cacheOnly);
+				}
+				return true;
+			}
+			return false;
 		}
 	}
 
@@ -240,6 +286,9 @@ public class DialogUnit {
 			recyclerView.addItemDecoration(new DividerItemDecoration(recyclerView.getContext(),
 					(c, position) -> c.need(true).horizontal(dividerPadding, dividerPadding)));
 			DialogHolder<T> holder = new DialogHolder<>(adapter, provider, recyclerView, progress);
+			if (provider instanceof RepliesDialogProvider) {
+				holder.enableReplySwipe(dialogStack, content);
+			}
 			provider.uiManager.observable().register(holder);
 			content.setTag(holder);
 			if (factory.listPosition != null) {
@@ -313,6 +362,7 @@ public class DialogUnit {
 
 		public final PaddedRecyclerView recyclerView;
 		public final View progress;
+		private ReplySwipeController replySwipe;
 
 		public DialogHolder(DialogPostsAdapter<T> adapter, DialogProvider<T> dialogProvider,
 				PaddedRecyclerView recyclerView, View progress) {
@@ -320,6 +370,35 @@ public class DialogUnit {
 			this.dialogProvider = dialogProvider;
 			this.recyclerView = recyclerView;
 			this.progress = progress;
+		}
+
+		public void enableReplySwipe(DialogStack<DialogFactory> dialogStack, View content) {
+			Replyable replyable = dialogProvider.configurationSet.replyable;
+			if (replyable == null) return;
+			replySwipe = new ReplySwipeController(recyclerView, adapter, new ReplySwipeController.Host() {
+				@Override public PostNumber post(RecyclerView.ViewHolder holder) {
+					int position = holder.getBindingAdapterPosition();
+					if (position == RecyclerView.NO_POSITION || position >= adapter.getItemCount()
+							|| !(holder instanceof CommentTextView.RecyclerKeeper.Holder)) return null;
+					CommentTextView comment = ((CommentTextView.RecyclerKeeper.Holder) holder).getCommentTextView();
+					return !comment.isSelectionMode() ? adapter.getItem(position).getPostNumber() : null;
+				}
+
+				@Override public boolean canReply() {
+					return !cancelled && Preferences.isSwipeReplyInRepliesEnabled()
+							&& dialogStack.canInteractWith(content) && replyable.onRequestReply(false);
+				}
+
+				// The dialog has its own window. Finish the row animation before opening the composer.
+				@Override public boolean supportsOverlap() { return false; }
+
+				@Override public void reply(PostNumber post, ReplySwipeOverlap.Request request) {
+					if (request.getAsBoolean()) {
+						replyable.onRequestReply(true, new Replyable.ReplyData(post, null));
+					}
+				}
+			});
+			replySwipe.resume();
 		}
 
 		public boolean cancelled = false;
@@ -386,6 +465,7 @@ public class DialogUnit {
 			if (cancelled) {
 				return;
 			}
+			if (replySwipe != null) replySwipe.close();
 			dialogProvider.onCancel();
 			cancelled = true;
 		}
@@ -1108,6 +1188,7 @@ public class DialogUnit {
 	}
 
 	public void restoreState(UiManager.ConfigurationSet configurationSet, StackInstance.State state) {
+		configurationSet.stackInstance.revealedImages.addAll(state.revealedImages);
 		if (!state.factories.isEmpty()) {
 			ArrayList<DialogFactory> dialogFactories = new ArrayList<>();
 			for (DialogProvider.Factory<?> factory : state.factories) {
@@ -1120,7 +1201,7 @@ public class DialogUnit {
 		}
 		if (state.attachmentDialog != null) {
 			showAttachmentsGrid(configurationSet,
-					state.attachmentDialog.attachmentItems, state.attachmentDialog.startImageIndex,
+					state.attachmentDialog.attachmentItems,
 					state.attachmentDialog.navigatePostMode, state.attachmentDialog.gallerySet);
 		}
 		if (state.postContextMenu != null && configurationSet.postsProvider != null) {
@@ -1280,18 +1361,18 @@ public class DialogUnit {
 	}
 
 	private void showAttachmentsGrid(UiManager.ConfigurationSet configurationSet, List<AttachmentItem> attachmentItems,
-			int startImageIndex, GalleryOverlay.NavigatePostMode navigatePostMode, GalleryItem.Set gallerySet) {
-		showAttachmentsGrid(configurationSet, attachmentItems, startImageIndex, navigatePostMode, gallerySet, null);
+			GalleryOverlay.NavigatePostMode navigatePostMode, GalleryItem.Set gallerySet) {
+		showAttachmentsGrid(configurationSet, attachmentItems, navigatePostMode, gallerySet, null);
 	}
 
 	private void showAttachmentsGrid(UiManager.ConfigurationSet configurationSet, List<AttachmentItem> attachmentItems,
-			int startImageIndex, GalleryOverlay.NavigatePostMode navigatePostMode, GalleryItem.Set gallerySet,
+			GalleryOverlay.NavigatePostMode navigatePostMode, GalleryItem.Set gallerySet,
 			View sourceImageView) {
 		Context context = uiManager.getContext();
 		AttachmentGridDialog dialog = new AttachmentGridDialog(context, R.style.Theme_Gallery);
 		Context styledContext = dialog.getContext();
 		Pair<StackInstance.AttachmentDialog, Dialog> attachmentDialog = new Pair<>(new StackInstance
-				.AttachmentDialog(attachmentItems, startImageIndex, navigatePostMode, gallerySet), dialog);
+				.AttachmentDialog(attachmentItems, navigatePostMode, gallerySet), dialog);
 		dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 		dialog.setOnKeyListener((d, keyCode, event) -> {
 			if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_DOWN && event.isLongPress()) {
@@ -1322,20 +1403,25 @@ public class DialogUnit {
 		container.setMotionEventSplittingEnabled(false);
 		container.setOnClickListener(closeListener);
 		scrollView.addView(container, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		Chan chan = Chan.get(configurationSet.chanName);
 		View.OnClickListener clickListener = v -> {
 			int index = (int) v.getTag();
-			int imageIndex = startImageIndex;
+			AttachmentItem item = attachmentItems.get(index);
+			AttachmentView thumbnail = v.getParent() instanceof View
+					? ((View) v.getParent()).findViewById(R.id.thumbnail) : null;
+			if (thumbnail != null && configurationSet.stackInstance.consumeImageTap(item, thumbnail, chan,
+					configurationSet.contextCacheOnly)) return;
+			GalleryItem.Set visibleGallery = configurationSet.stackInstance.visibleGallery(gallerySet);
+			int imageIndex = visibleGallery.findIndex(item.getPostNumber());
 			for (int i = 0; i < index; i++) {
-				if (attachmentItems.get(i).isShowInGallery()) {
+				if (visibleGallery.includes(attachmentItems.get(i))) {
 					imageIndex++;
 				}
 			}
 			// The click overlay is not the image; pass the actual sibling thumbnail for geometry.
-			View thumbnail = v.getParent() instanceof View ? ((View) v.getParent()).findViewById(R.id.thumbnail) : null;
 			openAttachment(thumbnail != null ? thumbnail : v, configurationSet.chanName,
-					attachmentItems, index, imageIndex, navigatePostMode, gallerySet);
+					attachmentItems, index, imageIndex, navigatePostMode, visibleGallery);
 		};
-		Chan chan = Chan.get(configurationSet.chanName);
 		Configuration configuration = context.getResources().getConfiguration();
 		boolean tablet = ResourceUtils.isTablet(configuration);
 		boolean tabletLarge = ResourceUtils.isTabletLarge(configuration);
@@ -1375,7 +1461,8 @@ public class DialogUnit {
 			textView.setBackgroundColor(0xcc222222);
 			textView.setTypeface(ResourceUtils.TYPEFACE_MEDIUM);
 			com.mishiranu.dashchan.widget.InterfaceAppearance.mediaCaption(textView);
-			attachmentItem.configureAndLoad(attachmentView, chan, false, true);
+			configurationSet.stackInstance.bindAttachment(attachmentItem, attachmentView, chan, false,
+					attachmentItem.getHiddenImageKey() == null, configurationSet.contextCacheOnly);
 			// This standalone attachment picker keeps its existing style and cache binding.
 			Uri mediaUri = attachmentItem.getFileUri(chan);
 			com.mishiranu.dashchan.widget.VideoThumbnailPreview.bind(attachmentView,
@@ -1383,8 +1470,19 @@ public class DialogUnit {
 							? mediaUri.toString() : null);
 			textView.setText(attachmentItem.getDescription(AttachmentItem.FormatMode.TWO_LINES));
 			View clickView = view.findViewById(R.id.attachment_click);
+			if (attachmentItem.getHiddenImageKey() != null) {
+				attachmentView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+				clickView.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+					@Override public void onInitializeAccessibilityNodeInfo(View host,
+							android.view.accessibility.AccessibilityNodeInfo info) {
+						super.onInitializeAccessibilityNodeInfo(host, info);
+						info.setContentDescription(attachmentView.getContentDescription());
+					}
+				});
+			}
 			clickView.setOnClickListener(clickListener);
 			clickView.setOnLongClickListener(v -> {
+				if (configurationSet.stackInstance.isImageConcealed(attachmentItem)) return true;
 				uiManager.interaction().showThumbnailLongClickDialog(configurationSet,
 						attachmentItem, attachmentView, gallerySet.getThreadTitle());
 				return true;
@@ -1425,7 +1523,8 @@ public class DialogUnit {
 			public void onReloadAttachmentItem(AttachmentItem attachmentItem) {
 				AttachmentView attachmentView = attachmentViews.get(attachmentItem);
 				if (attachmentView != null) {
-					attachmentItem.configureAndLoad(attachmentView, Chan.get(configurationSet.chanName), false, true);
+					configurationSet.stackInstance.bindAttachment(attachmentItem, attachmentView, chan, false,
+							attachmentItem.getHiddenImageKey() == null, configurationSet.contextCacheOnly);
 				}
 			}
 		};
@@ -1448,7 +1547,7 @@ public class DialogUnit {
 			List<AttachmentItem> attachmentItems, int imageIndex,
 			GalleryOverlay.NavigatePostMode navigatePostMode, GalleryItem.Set gallerySet) {
 		if (attachmentItems.size() > 1) {
-			showAttachmentsGrid(configurationSet, attachmentItems, imageIndex, navigatePostMode, gallerySet, imageView);
+			showAttachmentsGrid(configurationSet, attachmentItems, navigatePostMode, gallerySet, imageView);
 		} else {
 			openAttachment(imageView, configurationSet.chanName,
 					attachmentItems, 0, imageIndex, navigatePostMode, gallerySet);
@@ -1459,6 +1558,7 @@ public class DialogUnit {
 			int imageIndex, GalleryOverlay.NavigatePostMode navigatePostMode, GalleryItem.Set gallerySet) {
 		Context context = uiManager.getContext();
 		AttachmentItem attachmentItem = attachmentItems.get(index);
+		if (attachmentItem.getHiddenImageKey() != null && !gallerySet.includes(attachmentItem)) return;
 		if ("soyjak".equals(chanName) && attachmentItem.getGeneralType() == AttachmentItem.GeneralType.FILE
 				&& !attachmentItem.hasOriginalFile()) return;
 		boolean canDownload = attachmentItem.canDownloadToStorage();

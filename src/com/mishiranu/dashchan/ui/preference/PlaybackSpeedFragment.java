@@ -5,6 +5,7 @@ import android.view.View;
 import androidx.annotation.NonNull;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.media.PlaybackSpeed;
 import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.preference.core.CheckPreference;
 import com.mishiranu.dashchan.ui.preference.core.Preference;
@@ -47,6 +48,21 @@ public class PlaybackSpeedFragment extends PreferenceFragment {
 							&& Preferences.isPersistVideoPlaybackSpeed()) {
 						Preferences.setSavedVideoPlaybackSpeed(playbackSpeed);
 					}
+					p.invalidate();
+				}));
+		CheckPreference holdSpeedEnabled = addCheck(true, Preferences.KEY_VIDEO_HOLD_SPEED_ENABLED,
+				Preferences.DEFAULT_VIDEO_HOLD_SPEED_ENABLED, R.string.video_hold_speed_enabled,
+				R.string.video_hold_speed_enabled__summary);
+		Preference<Void> holdSpeedValue = addButton(getString(R.string.video_hold_speed), p -> {
+			int speed = Preferences.getVideoHoldSpeed();
+			return getString(R.string.playback_speed_percent__format, speed / PlaybackSpeed.ONE_PERCENT,
+					PlaybackSpeed.formatHoldSpeed(speed, getResources().getConfiguration().getLocales().get(0)));
+		});
+		holdSpeedValue.setEnabled(holdSpeedEnabled.getValue());
+		holdSpeedEnabled.setOnAfterChangeListener(p -> holdSpeedValue.setEnabled(holdSpeedEnabled.getValue()));
+		holdSpeedValue.setOnClickListener(p -> PlaybackSpeedDialog.showHoldSpeed(getChildFragmentManager(),
+				Preferences.getVideoHoldSpeed(), speed -> {
+					Preferences.setVideoHoldSpeed(speed);
 					p.invalidate();
 				}));
 		addCheck(true, Preferences.KEY_REMEMBER_VIDEO_PLAYBACK_SPEED,

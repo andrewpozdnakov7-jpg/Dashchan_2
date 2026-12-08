@@ -335,6 +335,11 @@ public class DialogStack<T extends DialogStack.ViewFactory<T>> implements Iterab
 		return popInternal();
 	}
 
+	public boolean canInteractWith(View content) {
+		return !visibleViews.isEmpty() && visibleViews.getLast().second.getContent() == content
+				&& !predictiveStarted && !predictiveMotion.isBusy() && !providerBusy();
+	}
+
 	public void clear() {
 		motion.finish();
 		clearing = true;

@@ -1,5 +1,6 @@
 package com.mishiranu.dashchan.media;
 
+import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.Locale;
 
@@ -38,6 +39,13 @@ public final class PlaybackSpeed {
 			return String.format(Locale.US, "%.1fx", speed / (float) NORMAL);
 		}
 		return String.format(Locale.US, "%.2fx", speed / (float) NORMAL);
+	}
+
+	public static String formatHoldSpeed(int speed, Locale locale) {
+		NumberFormat format = NumberFormat.getNumberInstance(locale);
+		format.setGroupingUsed(false);
+		format.setMaximumFractionDigits(2);
+		return format.format(speed / (double) NORMAL) + "\u00d7";
 	}
 
 	/** Read legacy stored values without rounding: keep order, skip invalid values and duplicates. */

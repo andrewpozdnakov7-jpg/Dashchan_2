@@ -23,6 +23,14 @@ public class PlaybackSpeedTest {
 		}
 	}
 
+	@Test public void holdLabelsUseTheDisplayLocaleAndMultiplicationSign() {
+		Locale ru = Locale.forLanguageTag("ru");
+		assertEquals("2×", PlaybackSpeed.formatHoldSpeed(2000, ru));
+		assertEquals("1,37×", PlaybackSpeed.formatHoldSpeed(1370, ru));
+		assertEquals("0.01×", PlaybackSpeed.formatHoldSpeed(10, Locale.US));
+		assertEquals("10×", PlaybackSpeed.formatHoldSpeed(10000, ru));
+	}
+
 	@Test public void customValuesRoundToOnePercentThenClamp() {
 		assertEquals(1230, PlaybackSpeed.normalizeCustom(1234));
 		assertEquals(1240, PlaybackSpeed.normalizeCustom(1235));

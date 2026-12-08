@@ -15,6 +15,7 @@ import chan.http.HttpRequest;
 import chan.http.HttpResponse;
 import chan.http.HttpValidator;
 import chan.http.MultipartEntity;
+import chan.http.UrlEncodedEntity;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.content.model.PostNumber;
 import java.time.LocalDateTime;
@@ -207,6 +208,38 @@ public class Chan014Performer extends ChanPerformer {
 		HttpResponse response = postingRequest(endpoint, data, page, captcha).setSuccessOnly(false)
 				.setPostMethod(body).perform();
 		return readPostResult(response, endpoint, data);
+	}
+
+	@Override
+	public SendDeletePostsResult onSendDeletePosts(SendDeletePostsData data)
+			throws HttpException, ApiException, InvalidResponseException {
+		if (StringUtils.isEmpty(data.password)) throw new ApiException(ApiException.DELETE_ERROR_PASSWORD);
+		if (data.postNumbers.size() != 1) throw new InvalidResponseException();
+
+		Chan014Locator locator = locator();
+		Uri endpoint = locator.buildPath("board.php");
+		Uri page = locator.createThreadUri(data.boardName, data.threadNumber);
+		UrlEncodedEntity body = new UrlEncodedEntity("board", data.boardName, "delete[]", data.postNumbers.get(0),
+				"postpassword", data.password, "deletepost", "1");
+		if (data.optionFilesOnly) body.add("fileonly", "on");
+		data.getHolder().setMayResolveFirewallBlock(false);
+		HttpResponse response = new HttpRequest(endpoint, data).addHeader("Referer", page.toString())
+				.setPostMethod(body).setRedirectHandler(HttpRequest.RedirectHandler.NONE).perform();
+		Document result = readDocument(response, endpoint);
+		// Flower Bus Engine adds a board refresh only when deletion succeeds.
+		Element refresh = result.selectFirst("meta[http-equiv=refresh]");
+		if (refresh != null && ("1;url=" + data.boardName).equals(refresh.attr("content"))) {
+			return new SendDeletePostsResult();
+		}
+		String message = result.body().text().toLowerCase(Locale.ROOT);
+		if (message.contains("incorrect password") || message.contains("неверный пароль")
+				|| message.contains("неправильный пароль")) {
+			throw new ApiException(ApiException.DELETE_ERROR_PASSWORD);
+		}
+		if (message.contains("already doesn't have an image")) {
+			throw new ApiException(ApiException.DELETE_ERROR_NOT_FOUND);
+		}
+		throw new InvalidResponseException();
 	}
 
 	private Element findPostingForm(Document document, String boardName, String threadNumber)

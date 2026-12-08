@@ -15,6 +15,7 @@ import com.mishiranu.dashchan.text.style.AIGeneratedSpan;
 import com.mishiranu.dashchan.text.style.CutSpan;
 import com.mishiranu.dashchan.text.style.GainedColorSpan;
 import com.mishiranu.dashchan.text.style.HeadingSpan;
+import com.mishiranu.dashchan.text.style.InlineSmileySpan;
 import com.mishiranu.dashchan.text.style.HorizontalRuleSpan;
 import com.mishiranu.dashchan.text.style.ItalicSpan;
 import com.mishiranu.dashchan.text.style.LinkSpan;
@@ -90,6 +91,11 @@ public class ChanMarkup implements Chan.Linked {
 	public static final int TAG_SPECIAL_LINK = 0x01000001;
 	public static final int TAG_SPECIAL_COLOR = 0x01000002;
 	public static final int TAG_SPECIAL_LINK_SUFFIX = 0x01000003;
+	private static final int TAG_SPECIAL_INLINE_SMILEY = 0x01000004;
+
+	protected InlineSmileySpan obtainInlineSmiley(Attributes attributes) {
+		return null;
+	}
 
 	@Extendable
 	protected CommentEditor obtainCommentEditor(String boardName) {
@@ -389,6 +395,15 @@ public class ChanMarkup implements Chan.Linked {
 		public void onTagStart(HtmlParser<MarkupExtra, TagItem, ChanSpanProvider> parser,
 				StringBuilder builder, String tagName, Attributes attributes, TagItem tagItem) {
 			ChanSpanProvider provider = parser.getSpanProvider();
+			if (tagName.equals("img") && parser.isSpanifyMode()) {
+				InlineSmileySpan smiley = obtainInlineSmiley(attributes);
+				if (smiley != null) {
+					int start = builder.length();
+					builder.append('\u263a');
+					provider.add(TAG_SPECIAL_INLINE_SMILEY, smiley, start).close(builder.length());
+					return;
+				}
+			}
 			int tag = 0;
 			Object extra = null;
 			if (tagName.equals("a")) {
@@ -777,6 +792,10 @@ public class ChanMarkup implements Chan.Linked {
 						case TAG_SPECIAL_LINK_SUFFIX: {
 							LinkSuffixHolder linkSuffixHolder = (LinkSuffixHolder) styledItem.extra;
 							span = new LinkSuffixSpan(linkSuffixHolder.suffix, linkSuffixHolder.postNumber);
+							break;
+						}
+						case TAG_SPECIAL_INLINE_SMILEY: {
+							span = styledItem.extra;
 							break;
 						}
 						case TAG_AI: {

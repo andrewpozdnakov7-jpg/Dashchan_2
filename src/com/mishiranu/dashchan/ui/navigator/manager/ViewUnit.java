@@ -60,6 +60,7 @@ import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.AttachmentView;
 import com.mishiranu.dashchan.widget.CardView;
 import com.mishiranu.dashchan.widget.CommentTextView;
+import com.mishiranu.dashchan.widget.InlineSmileys;
 import com.mishiranu.dashchan.widget.LinebreakLayout;
 import com.mishiranu.dashchan.util.OpaqueColors;
 import com.mishiranu.dashchan.widget.OnechanCardFooter;
@@ -366,7 +367,7 @@ public class ViewUnit {
 			// Avoid 0 height
 			comment = " ";
 		}
-		holder.comment.setText(comment);
+		InlineSmileys.setText(holder.comment, comment, configurationSet.contextCacheOnly);
 		holder.comment.setVisibility(holder.comment.getText().length() > 0 ? View.VISIBLE : View.GONE);
 		holder.description.clear();
 		holder.description.setToEnd(StringUtils.isEmpty(sourceLabel) && holder.descriptionToEnd);
@@ -381,7 +382,8 @@ public class ViewUnit {
 		if (attachmentItems != null) {
 			AttachmentItem attachmentItem = attachmentItems.get(0);
 			boolean needShowMultipleIcon = attachmentItems.size() > 1;
-			attachmentItem.configureAndLoad(holder.thumbnail, chan, needShowMultipleIcon, false);
+			configurationSet.stackInstance.bindAttachment(attachmentItem, holder.thumbnail, chan, needShowMultipleIcon,
+					false, configurationSet.contextCacheOnly);
 			holder.thumbnailClickListener.update(0, true, GalleryOverlay.NavigatePostMode.DISABLED);
 			holder.thumbnailLongClickListener.update(attachmentItem);
 			holder.thumbnail.setSfwMode(Preferences.isSfwMode());
@@ -439,7 +441,7 @@ public class ViewUnit {
 					holder.comment.getTextSize(), attachmentItems != null ? 4 : 12, translated);
 			colorScheme.apply(postItem.getThreadCommentShortSpans(translated));
 		}
-		holder.comment.setText(comment);
+		InlineSmileys.setText(holder.comment, comment, configurationSet.contextCacheOnly);
 		holder.comment.setVisibility(StringUtils.isEmpty(comment) ? View.GONE : View.VISIBLE);
 		holder.description.clear();
 		holder.description.setToEnd(StringUtils.isEmpty(sourceLabel) && holder.descriptionToEnd);
@@ -453,7 +455,8 @@ public class ViewUnit {
 		if (attachmentItems != null && !hidden) {
 			AttachmentItem attachmentItem = attachmentItems.get(0);
 			boolean needShowMultipleIcon = attachmentItems.size() > 1;
-			attachmentItem.configureAndLoad(holder.thumbnail, chan, needShowMultipleIcon, false);
+			configurationSet.stackInstance.bindAttachment(attachmentItem, holder.thumbnail, chan, needShowMultipleIcon,
+					false, configurationSet.contextCacheOnly);
 			holder.thumbnailClickListener.update(0, true, GalleryOverlay.NavigatePostMode.DISABLED);
 			holder.thumbnailLongClickListener.update(attachmentItem);
 			holder.thumbnail.setSfwMode(Preferences.isSfwMode());
@@ -503,8 +506,14 @@ public class ViewUnit {
 		ThreadViewHolder holder = (ThreadViewHolder) viewHolder;
 		List<AttachmentItem> attachmentItems = holder.getPostItem().getAttachmentItems();
 		if (attachmentItems != null && !attachmentItems.isEmpty() && attachmentItems.get(0) == attachmentItem) {
-			Chan chan = Chan.get(holder.getConfigurationSet().chanName);
-			attachmentItem.startLoad(holder.thumbnail, chan, true);
+			UiManager.ConfigurationSet configurationSet = holder.getConfigurationSet();
+			Chan chan = Chan.get(configurationSet.chanName);
+			if (attachmentItem.getHiddenImageKey() == null) {
+				attachmentItem.startLoad(holder.thumbnail, chan, true);
+			} else {
+				configurationSet.stackInstance.bindAttachment(attachmentItem, holder.thumbnail, chan,
+						attachmentItems.size() > 1, false, configurationSet.contextCacheOnly);
+			}
 		}
 	}
 
@@ -633,6 +642,7 @@ public class ViewUnit {
 				&& !StringUtils.isEmpty(subject) && subject.equals(configurationSet.openedThreadTitle.get())) {
 			subject = "";
 		}
+		holder.comment.setInlineSmileysCacheOnly(configurationSet.contextCacheOnly);
 		holder.comment.setSubjectAndComment(makeHighlightedText(demandSet.highlightText, subject),
 				makeHighlightedText(demandSet.highlightText, comment));
 		holder.comment.setVisibility(subject.length() > 0 || comment.length() > 0 ? View.VISIBLE : View.GONE);
@@ -742,8 +752,15 @@ public class ViewUnit {
 			}
 		}
 		if (attachmentView != null) {
-			Chan chan = Chan.get(holder.getConfigurationSet().chanName);
-			attachmentItem.startLoad(attachmentView, chan, true);
+			UiManager.ConfigurationSet configurationSet = holder.getConfigurationSet();
+			Chan chan = Chan.get(configurationSet.chanName);
+			if (attachmentItem.getHiddenImageKey() == null) {
+				attachmentItem.startLoad(attachmentView, chan, true);
+			} else {
+				configurationSet.stackInstance.bindAttachment(attachmentItem, attachmentView, chan,
+						holder.attachmentViewCount == 1 && attachmentItems.size() > 1, false,
+						configurationSet.contextCacheOnly);
+			}
 		}
 	}
 
@@ -822,7 +839,8 @@ public class ViewUnit {
 				for (int i = 0; i < size; i++) {
 					AttachmentHolder attachmentHolder = attachmentHolders.get(i);
 					AttachmentItem attachmentItem = attachmentItems.get(i);
-					attachmentItem.configureAndLoad(attachmentHolder.thumbnail, chan, false, false, configurationSet.contextCacheOnly);
+					configurationSet.stackInstance.bindAttachment(attachmentItem, attachmentHolder.thumbnail, chan,
+							false, false, configurationSet.contextCacheOnly);
 					attachmentHolder.thumbnailClickListener.update(i, false, configurationSet.isDialog
 							? GalleryOverlay.NavigatePostMode.MANUALLY : GalleryOverlay.NavigatePostMode.ENABLED);
 					attachmentHolder.thumbnailLongClickListener.update(attachmentItem);
@@ -841,7 +859,8 @@ public class ViewUnit {
 				holder.attachmentViewCount = size;
 			} else {
 				AttachmentItem attachmentItem = attachmentItems.get(0);
-				attachmentItem.configureAndLoad(holder.thumbnail, chan, size > 1, false, configurationSet.contextCacheOnly);
+				configurationSet.stackInstance.bindAttachment(attachmentItem, holder.thumbnail, chan, size > 1,
+						false, configurationSet.contextCacheOnly);
 				holder.thumbnailClickListener.update(0, true, configurationSet.isDialog
 						? GalleryOverlay.NavigatePostMode.MANUALLY : GalleryOverlay.NavigatePostMode.ENABLED);
 				holder.thumbnailLongClickListener.update(attachmentItem);

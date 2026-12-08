@@ -26,6 +26,7 @@ import chan.http.HttpValidator;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.chan.onechan.OnechanChanConfiguration;
 import com.mishiranu.dashchan.content.HidePerformer;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.async.ReadThreadsTask;
@@ -77,6 +78,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		public boolean challengedAppend;
 		public int boardSpeed;
 		public HttpValidator validator;
+		public Preferences.OnechanCaNewsSort onechanCaNewsSort;
 		public Boolean translationEnabled;
 		public int visibleThreadsTarget;
 		public int autoFillPages;
@@ -356,6 +358,9 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 
 		InitRequest initRequest = getInitRequest();
 		ReadViewModel readViewModel = getViewModel(ReadViewModel.class);
+		if (retainableExtra.onechanCaNewsSort == null) {
+			retainableExtra.onechanCaNewsSort = getOnechanCaNewsSort();
+		}
 		ListPosition listPosition = takeListPosition();
 		boolean restoredCachedItems = false;
 		if (initRequest.openCatalog) {
@@ -480,6 +485,21 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		if (hideSwipe != null) hideSwipe.resume();
 		RetainableExtra retainableExtra = getRetainableExtra(RetainableExtra.FACTORY);
 		ThreadsAdapter adapter = getAdapter();
+		Preferences.OnechanCaNewsSort newsSort = getOnechanCaNewsSort();
+		if (newsSort != null && newsSort != retainableExtra.onechanCaNewsSort) {
+			retainableExtra.onechanCaNewsSort = newsSort;
+			cancelPagePrefetch(true);
+			cancelHiddenThreadsAutoFill();
+			getViewModel(ReadViewModel.class).attach(null);
+			retainableExtra.cachedPostItems.clear();
+			retainableExtra.publishedPostItems.clear();
+			retainableExtra.startPageNumber = 0;
+			retainableExtra.validator = null;
+			retainableExtra.pendingThreadsUpdate = false;
+			retainableExtra.pendingThreadsReset = false;
+			adapter.setItems(retainableExtra.cachedPostItems, false);
+			loadThreadsPage(0, false, false, false);
+		}
 		if (!retainableExtra.cachedPostItems.isEmpty() && adapter.hasHideFilterChanged()) {
 			adapter.setItems(retainableExtra.pendingThreadsUpdate
 					? retainableExtra.publishedPostItems : retainableExtra.cachedPostItems,
@@ -493,6 +513,12 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 			retainableExtra.dialogsState.dropState();
 			retainableExtra.dialogsState = null;
 		}
+	}
+
+	private Preferences.OnechanCaNewsSort getOnechanCaNewsSort() {
+		Page page = getPage();
+		return ChanManager.BUILTIN_ONECHAN_CA_NAME.equals(page.chanName)
+				&& OnechanChanConfiguration.isFeed(page.boardName) ? Preferences.getOnechanCaNewsSort() : null;
 	}
 
 	@Override

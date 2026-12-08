@@ -286,7 +286,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		}
 		@Override public Set<PostNumber> galleryPostNumbers() { return getGalleryPostNumbers(); }
 		@Override public PostItem findPost(PostNumber number) { return getAdapter().findPostItem(number); }
-		@Override public List<GalleryItem> galleryItems() { return getAdapter().getGallerySet().createList(); }
+		@Override public List<GalleryItem> galleryItems() { return getVisibleGallerySet().createList(); }
 	});
 
 	public boolean canRefreshGallery() {
@@ -913,7 +913,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		if (retainableExtra.dialogsState != null) {
 			retainableExtra.dialogsState.dropState();
 		}
-		retainableExtra.dialogsState = adapter.getConfigurationSet().stackInstance.collectState();
+		retainableExtra.dialogsState = adapter.getConfigurationSet().stackInstance.collectState(!saveToStack);
 		ParcelableExtra parcelableExtra = getParcelableExtra(ParcelableExtra.FACTORY);
 		parcelableExtra.selectedPosts = null;
 		if (selectionMode != null && !saveToStack) {
@@ -1307,7 +1307,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		int imageIndex = -1;
 		PaddedRecyclerView recyclerView = getRecyclerView();
 		View child = recyclerView.getChildAt(0);
-		GalleryItem.Set gallerySet = adapter.getGallerySet();
+		GalleryItem.Set gallerySet = getVisibleGallerySet();
 		if (child != null) {
 			int position = recyclerView.getChildAdapterPosition(child);
 			OUTER: for (int v = 0; v <= 1; v++) {
@@ -1319,6 +1319,11 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		}
 		getUiManager().navigator().navigateGallery(getPage().chanName, gallerySet, imageIndex,
 				null, GalleryOverlay.NavigatePostMode.ENABLED, true);
+	}
+
+	private GalleryItem.Set getVisibleGallerySet() {
+		PostsAdapter adapter = getAdapter();
+		return adapter.getConfigurationSet().stackInstance.visibleGallery(adapter.getGallerySet());
 	}
 
 	@Override

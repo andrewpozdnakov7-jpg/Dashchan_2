@@ -1398,6 +1398,16 @@ public class VideoPlayer implements AutoCloseable {
 		}
 	}
 
+	public boolean trySetPlaybackSpeed(int speed) {
+		synchronized (this) {
+			if (!isInitialized() || !playbackSpeedSupported) return false;
+			int previousSpeed = playbackSpeed;
+			setPlaybackSpeed(speed);
+			if (!playbackSpeedSupported) playbackSpeed = previousSpeed;
+			return playbackSpeedSupported;
+		}
+	}
+
 	public boolean setVolume(int volume, int boostDb) {
 		synchronized (this) {
 			if (isInitialized()) {

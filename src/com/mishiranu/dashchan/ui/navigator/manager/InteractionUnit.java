@@ -203,6 +203,10 @@ public class InteractionUnit {
 			PostItem postItem = holder.getPostItem();
 			List<AttachmentItem> attachmentItems = postItem.getAttachmentItems();
 			if (attachmentItems != null && !attachmentItems.isEmpty()) {
+				UiManager.ConfigurationSet configurationSet = holder.getConfigurationSet();
+				if ((!mayShowDialog || attachmentItems.size() == 1) && v instanceof AttachmentView thumbnail
+						&& configurationSet.stackInstance.consumeImageTap(attachmentItems.get(index), thumbnail,
+						Chan.get(configurationSet.chanName), configurationSet.contextCacheOnly)) return;
 				GalleryItem.Set gallerySet = holder.getGallerySet();
 				int startImageIndex = gallerySet.findIndex(postItem);
 				if (mayShowDialog) {
@@ -212,7 +216,7 @@ public class InteractionUnit {
 					int index = this.index;
 					int imageIndex = startImageIndex;
 					for (int i = 0; i < index; i++) {
-						if (attachmentItems.get(i).isShowInGallery()) {
+						if (gallerySet.includes(attachmentItems.get(i))) {
 							imageIndex++;
 						}
 					}
@@ -235,6 +239,7 @@ public class InteractionUnit {
 		public boolean onLongClick(View v) {
 			InputGestureDiagnostics.event(v, "attachment_thumbnail_click", "action=context_menu");
 			UiManager.Holder holder = ListViewUtils.getViewHolder(v, UiManager.Holder.class);
+			if (holder.getConfigurationSet().stackInstance.isImageConcealed(attachmentItem)) return true;
 			showThumbnailLongClickDialogStatic(holder.getConfigurationSet(),
 					attachmentItem, (AttachmentView) v, holder.getGallerySet().getThreadTitle());
 			return true;
