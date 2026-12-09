@@ -255,6 +255,9 @@ jobs:
         if: steps.validation.outputs.build_required != 'true'
         run: echo 'Only documentation, update metadata, or the protected signing workflow changed; APK compilation is not required.'
 
+      - name: Verify Soyjak posting remains enabled
+        run: python3 tools/check_soyjak_posting.py
+
       - name: Set up Java
         if: steps.validation.outputs.build_required == 'true'
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0

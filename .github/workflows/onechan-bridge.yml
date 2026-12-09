@@ -14,3 +14,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check the 1chan.ca bridge and Soyjak read transport
         run: python3 tools/check_onechan_bridge.py
+      - name: Check Soyjak posting remains enabled
+        run: python3 tools/check_soyjak_posting.py

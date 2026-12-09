@@ -13,7 +13,10 @@ public class SoyjakChanConfiguration extends ChanConfiguration {
 
 	public SoyjakChanConfiguration() {
 		setDefaultName("Anonymous");
-		addCustomPreference(KEY_WEBSITE_REPLIES, false);
+		// Protected feature: Soyjak posting is enabled by default. The guard in
+		// tools/check_soyjak_posting.py and the required Android CI job reject changes
+		// that silently disable it.
+		addCustomPreference(KEY_WEBSITE_REPLIES, true);
 		addCustomPreference(KEY_MANUAL_WEBVIEW_TEST, false);
 		addCustomPreference(KEY_NATIVE_POST, false);
 		addCustomPreference(KEY_EXTRA_RECEIPT_PROBE, true);
@@ -63,7 +66,7 @@ public class SoyjakChanConfiguration extends ChanConfiguration {
 	}
 
 	public boolean isWebsiteReplyEnabled() {
-		return get(null, KEY_WEBSITE_REPLIES, false);
+		return get(null, KEY_WEBSITE_REPLIES, true);
 	}
 
 	public boolean isManualWebViewControlEnabled() {
@@ -91,7 +94,7 @@ public class SoyjakChanConfiguration extends ChanConfiguration {
 		Board board = new Board();
 		board.allowCatalog = true;
 		board.allowSearch = false;
-		board.allowPosting = true;
+		board.allowPosting = isWebsiteReplyEnabled();
 		board.allowDeleting = false;
 		board.allowReporting = false;
 		return board;
@@ -99,8 +102,8 @@ public class SoyjakChanConfiguration extends ChanConfiguration {
 
 	@Override
 	protected Posting obtainPostingConfiguration(String boardName, boolean newThread) {
+		if (newThread || !isWebsiteReplyEnabled()) return null;
 		Posting posting = new Posting();
-		posting.allowSubject = newThread;
 		posting.allowEmail = true;
 		posting.optionSage = true;
 		posting.maxCommentLength = 4096;

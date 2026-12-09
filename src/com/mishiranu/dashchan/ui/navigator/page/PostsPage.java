@@ -1097,6 +1097,17 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 				&& configuration.isWebsiteReplyEnabled();
 	}
 
+	private void openSoyjakReplyPage() {
+		Page page = getPage();
+		Chan chan = getChan();
+		Uri uri = chan.locator.safe(false).createThreadUri(page.boardName, page.threadNumber);
+		if (SoyjakReaderPage.isSite(uri) && chan.locator.safe(false).isThreadUri(uri)) {
+			((FragmentHandler) getContext()).pushFragment(BrowserFragment.forSoyjakReply(uri));
+		} else {
+			ClickableToast.show(R.string.unknown_address);
+		}
+	}
+
 	private boolean isThreadFabActionAvailable(ThreadFabAction action) {
 		switch (action) {
 			case REPLY: return canOpenSoyjakReply() || replyable != null && replyable.onRequestReply(false);
@@ -1198,14 +1209,10 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 			if (replyable != null && replyable.onRequestReply(false)) {
 				getUiManager().navigator().navigatePosting(page.chanName, page.boardName, page.threadNumber);
 			} else if (canOpenSoyjakReply()) {
-				Chan chan = getChan();
-				Uri uri = chan.locator.safe(false).createThreadUri(page.boardName, page.threadNumber);
-				if (SoyjakReaderPage.isSite(uri) && chan.locator.safe(false).isThreadUri(uri)) {
-					((FragmentHandler) getContext()).pushFragment(BrowserFragment.forSoyjakReply(uri));
-				} else {
-					ClickableToast.show(R.string.unknown_address);
-				}
+				openSoyjakReplyPage();
 			}
+		} else if (id == R.id.menu_soyjak_reply_with_file) {
+			if (canOpenSoyjakReply()) openSoyjakReplyPage();
 		} else if (id == R.id.menu_refresh || id == R.id.menu_reload) {
 			if (!hasReachableThreadFabAction(ThreadFabAction.REFRESH) || !hasReadTask() && !hasExtractTask()) {
 				refreshPosts(id == R.id.menu_reload);
@@ -1247,6 +1254,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		menu.add(0, R.id.menu_add_post, 0, R.string.reply)
 				.setIcon(getActionBarIcon(R.attr.iconActionAddPost))
 				.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+		menu.add(0, R.id.menu_soyjak_reply_with_file, 0, R.string.soyjak_reply_with_file);
 		menu.add(0, R.id.menu_search, 0, R.string.search)
 				.setShowAsAction(MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW);
 		menu.add(0, R.id.menu_gallery, 0, R.string.gallery);
@@ -1291,6 +1299,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		RetainableExtra retainableExtra = getRetainableExtra(RetainableExtra.FACTORY);
 		menu.findItem(R.id.menu_add_post).setVisible(isThreadFabActionAvailable(ThreadFabAction.REPLY)
 				&& !hasReachableThreadFabAction(ThreadFabAction.REPLY));
+		menu.findItem(R.id.menu_soyjak_reply_with_file).setVisible(canOpenSoyjakReply());
 		menu.findItem(R.id.menu_search).setVisible(!windowedMode);
 		menu.findItem(R.id.menu_thread_title).setChecked(Preferences.isShowOriginalPostTitle());
 		boolean floatingGallery = hasReachableThreadFabAction(ThreadFabAction.GALLERY);

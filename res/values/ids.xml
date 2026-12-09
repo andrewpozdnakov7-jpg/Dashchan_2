@@ -30,6 +30,7 @@
 	<item type="id" name="menu_onechan_reset_access" />
 	<item type="id" name="menu_onechan_diagnostics" />
 	<item type="id" name="menu_soyjak_external_browser" />
+	<item type="id" name="menu_soyjak_reply_with_file" />
 	<item type="id" name="menu_soyjak_read_catalog" />
 	<item type="id" name="menu_soyjak_show_site" />
 	<item type="id" name="menu_soyjak_file_on_site" />
