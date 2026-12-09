@@ -814,7 +814,7 @@
 			"code": 11800,
 			"name": "3.2.100",
 			"date": "08.12.2026",
-			"changelog": false
+			"changelog": true
 		}
 	]
 }
