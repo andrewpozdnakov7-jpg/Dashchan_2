@@ -493,6 +493,11 @@
 	<string name="keep_all">Save copies</string>
 	<string name="keep_current_version">Keep current version</string>
 	<string name="language">Language</string>
+	<string name="date_format">Date format</string>
+	<string name="date_format_system">System</string>
+	<string name="date_format_day_first">Day / month / year (08/12/26)</string>
+	<string name="date_format_month_first">Month / day / year (12/08/26)</string>
+	<string name="date_format_year_first">Year-month-day (2026-12-08)</string>
 	<string name="later">Later</string>
 	<string name="large_grid">Large grid</string>
 	<string name="links_attachments__genitive">Links-attachments</string>
@@ -1148,6 +1153,7 @@
 	<string name="forum_fourchan">4chan</string>
 	<string name="forum_ejchan">Ejchan</string>
 	<string name="forum_apachan">Apachan</string>
+	<string name="forum_alphachan">Alphachan</string>
 	<string name="forum_arhivach">Arhivach</string>
 	<string name="forum_pikabu">Kekabu</string>
 	<string name="forum_d3">d3.ru</string>

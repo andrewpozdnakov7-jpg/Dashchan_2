@@ -25,9 +25,11 @@ import com.mishiranu.dashchan.util.Logger;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -36,12 +38,15 @@ import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.jsoup.Jsoup;
+import org.jsoup.nodes.Element;
 
 public class EjchanChanPerformer extends ChanPerformer {
 	private static final String COOKIE_EPASS = "epass";
 	private static final String CAPTCHA_DATA_EPASS = "ejchanEpass";
 	private static final String BOARD_AI = "ai";
 	private static final String BOARD_AI_TITLE = "Искусственный интеллект";
+	private static final Pattern HOME_BOARD_PATH = Pattern.compile("/([-\\w]+)/?");
 	private static final Pattern CAPTCHA_IMAGE = Pattern.compile("base64,([^\\\"]+)");
 	private static final int API_READ_TIMEOUT = 60000;
 
@@ -119,9 +124,25 @@ public class EjchanChanPerformer extends ChanPerformer {
 	@Override
 	public ReadBoardsResult onReadBoards(ReadBoardsData data) throws HttpException, InvalidResponseException {
 		EjchanChanLocator locator = EjchanChanLocator.get(this);
+		Uri apiUri = locator.createBoardsApiUri();
+		HttpResponse response;
 		try {
-			JSONArray array = new JSONArray(readJsonString(
-					createJsonRequest(locator.createBoardsApiUri(), data).perform(), JSON_ARRAY));
+			response = createJsonRequest(apiUri, data).perform();
+		} catch (HttpException e) {
+			if (e.getResponseCode() != HttpURLConnection.HTTP_NOT_FOUND) throw e;
+			response = null;
+		}
+		ArrayList<Board> boards = response != null ? readJsonBoards(response)
+				: readHomeBoards(apiUri.buildUpon().path("/").build(), data);
+		Collections.sort(boards);
+		String category = EjchanChanConfiguration.get(this).getResources()
+				.getString(com.mishiranu.dashchan.R.string.ejchan_boards);
+		return new ReadBoardsResult(new BoardCategory(category, boards));
+	}
+
+	private ArrayList<Board> readJsonBoards(HttpResponse response) throws HttpException, InvalidResponseException {
+		try {
+			JSONArray array = new JSONArray(readJsonString(response, JSON_ARRAY));
 			ArrayList<Board> boards = new ArrayList<>();
 			boolean hasAi = false;
 			for (int i = 0; i < array.length(); i++) {
@@ -137,13 +158,27 @@ public class EjchanChanPerformer extends ChanPerformer {
 			}
 			// Ejchan exposes /ai/ through the regular JSON API, but currently omits it from boards.json.
 			if (!hasAi) boards.add(new Board(BOARD_AI, BOARD_AI_TITLE));
-			Collections.sort(boards);
-			String category = EjchanChanConfiguration.get(this).getResources()
-					.getString(com.mishiranu.dashchan.R.string.ejchan_boards);
-			return new ReadBoardsResult(new BoardCategory(category, boards));
+			return boards;
 		} catch (JSONException e) {
 			throw new InvalidResponseException(e);
 		}
+	}
+
+	private ArrayList<Board> readHomeBoards(Uri uri, ReadBoardsData data) throws HttpException,
+			InvalidResponseException {
+		String html = new HttpRequest(uri, data).addHeader("Accept", "text/html")
+				.addHeader("Accept-Encoding", "identity").perform().readString();
+		ArrayList<Board> boards = new ArrayList<>();
+		HashSet<String> boardNames = new HashSet<>();
+		for (Element link : Jsoup.parse(html).select("ul.mainpage__boards a[href]")) {
+			Matcher matcher = HOME_BOARD_PATH.matcher(link.attr("href"));
+			String title = link.text();
+			if (matcher.matches() && !title.isEmpty() && boardNames.add(matcher.group(1))) {
+				boards.add(new Board(matcher.group(1), title));
+			}
+		}
+		if (boards.isEmpty()) throw new InvalidResponseException();
+		return boards;
 	}
 
 	@Override

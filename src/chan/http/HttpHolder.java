@@ -4,6 +4,7 @@ import android.net.Uri;
 import chan.annotation.Public;
 import chan.content.Chan;
 import com.mishiranu.dashchan.content.model.ErrorItem;
+import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import java.io.Closeable;
 import java.net.Proxy;
 import java.util.ArrayList;
@@ -24,6 +25,8 @@ public final class HttpHolder {
 	private HttpSession session;
 	private ArrayList<HttpSession> sessions;
 	private boolean requestBodyStarted;
+	NetworkDiagnostics.Origin requestOrigin = NetworkDiagnostics.Origin.UNSPECIFIED;
+	NetworkDiagnostics.PostTrace postTrace;
 
 	final Chan chan;
 
@@ -31,6 +34,12 @@ public final class HttpHolder {
 
 	public HttpHolder(Chan chan) {
 		this.chan = chan;
+	}
+
+	public void setNetworkDiagnostics(NetworkDiagnostics.Origin origin, NetworkDiagnostics.PostTrace post) {
+		checkThread();
+		requestOrigin = origin;
+		postTrace = post;
 	}
 
 	void checkThread() {

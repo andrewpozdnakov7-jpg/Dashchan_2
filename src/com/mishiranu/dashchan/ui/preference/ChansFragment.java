@@ -67,6 +67,7 @@ public class ChansFragment extends PreferenceFragment implements FragmentHandler
 		addChanPreference(chans.remove("soyjak"));
 		addChanPreference(chans.remove("ejchan"));
 		addChanPreference(chans.remove("apachan"));
+		addChanPreference(chans.remove("alphachan"));
 		addChanPreference(chans.remove("arhivach"));
 		addChanPreference(chans.remove("pikabu"));
 		addChanPreference(chans.remove("d3ru"));

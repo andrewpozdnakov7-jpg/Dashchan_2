@@ -34,6 +34,7 @@ import com.mishiranu.dashchan.content.storage.FavoritesStorage;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.Logger;
+import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -370,7 +371,8 @@ public class BackgroundWatcherWorker extends Worker {
 			ReadPostsTask.Callback callback = new Callback(context, target, notificationColor,
 					latch, acceptResults, stats);
 			ReadPostsTask task = new ReadPostsTask(callback, Chan.get(target.chanName),
-					target.boardName, target.threadNumber, false, pendingUserPosts);
+					target.boardName, target.threadNumber, false, pendingUserPosts, null,
+					NetworkDiagnostics.watcherOrigin(target.favoriteItem != null, target.tracked), null);
 			tasks.add(task);
 			try {
 				task.execute(executor);

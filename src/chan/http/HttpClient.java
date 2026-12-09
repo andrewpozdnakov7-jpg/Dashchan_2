@@ -329,7 +329,7 @@ public class HttpClient {
 	}
 
 	HttpResponse execute(HttpSession session, HttpRequest request) throws HttpException {
-		handshakeSessions.set(new HandshakeSSLSocket.Session(request.connectTimeout));
+		handshakeSessions.set(new HandshakeSSLSocket.Session(request.connectTimeout, session.diagnostics));
 		try {
 			while (true) {
 				try {
@@ -539,14 +539,20 @@ public class HttpClient {
 			}
 			RequestEntity entity = forceGet ? null : request.requestEntity;
 			connection.setRequestMethod(requestMethod.name());
+			NetworkDiagnostics trace = session.diagnostics;
+			if (trace != null) trace.event("request_attempt method=" + requestMethod.name()
+					+ " body=" + (entity != null));
 			if (entity != null) {
+				if (trace != null) trace.event("body_prepare_start");
 				connection.setDoOutput(true);
 				connection.setRequestProperty("Content-Type", entity.getContentType());
 				long contentLength = entity.getContentLength();
 				if (contentLength > 0) {
 					connection.setFixedLengthStreamingMode(contentLength);
 				}
+				if (trace != null) trace.event("body_stream_open_start");
 				OutputStream connectionOutput = connection.getOutputStream();
+				if (trace != null) trace.event("body_stream_opened");
 				// From this point a failed mutating request has an ambiguous result: opening the stream may already
 				// have sent request headers, and a following write may be only partially acknowledged by the peer.
 				session.holder.markRequestBodyStarted();
@@ -555,9 +561,11 @@ public class HttpClient {
 					entity.write(output);
 					output.flush();
 				}
+				if (trace != null) trace.event("body_write_finished");
 			}
 
 			int responseCode;
+			if (trace != null) trace.event("response_headers_wait_start");
 			try {
 				responseCode = connection.getResponseCode();
 			} catch (NullPointerException e) {
@@ -1343,10 +1351,12 @@ public class HttpClient {
 	private static class HandshakeSSLSocket extends SSLSocketWrapper {
 		public static class Session {
 			public final int timeout;
+			public final NetworkDiagnostics diagnostics;
 			public long totalTime;
 
-			public Session(int timeout) {
+			public Session(int timeout, NetworkDiagnostics diagnostics) {
 				this.timeout = timeout;
+				this.diagnostics = diagnostics;
 			}
 
 			public boolean exceeded() {
@@ -1367,10 +1377,14 @@ public class HttpClient {
 				throw new HandshakeTimeoutException();
 			}
 			long start = SystemClock.elapsedRealtime();
+			NetworkDiagnostics trace = session != null ? session.diagnostics : null;
+			if (trace != null) trace.event("tls_handshake_start");
 			try {
 				super.startHandshake();
+				if (trace != null) trace.event("tls_handshake_finished");
 			} catch (IOException e) {
 				long end = SystemClock.elapsedRealtime();
+				if (trace != null) trace.event("tls_handshake_failed");
 				if (session != null) {
 					session.totalTime += end - start;
 					if (session.exceeded()) {

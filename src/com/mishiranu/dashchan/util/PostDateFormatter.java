@@ -1,7 +1,8 @@
 package com.mishiranu.dashchan.util;
 
 import android.content.Context;
-import chan.util.StringUtils;
+import androidx.core.app.LocaleManagerCompat;
+import com.mishiranu.dashchan.content.Preferences;
 import java.text.DateFormat;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
@@ -19,22 +20,32 @@ public class PostDateFormatter {
 	}
 
 	public PostDateFormatter(Context context, boolean alwaysShowYear) {
-		SimpleDateFormat systemFormat = (SimpleDateFormat) android.text.format.DateFormat.getDateFormat(context);
-		String systemPattern = systemFormat.toPattern();
-		String dayFormat = systemPattern.contains("dd") ? "dd" : "d";
-		String monthFormat = systemPattern.contains("MM") ? "MM" : "M";
-		int index = StringUtils.nearestIndexOf(systemPattern, 0, '.', '/', '-');
-		char divider = index >= 0 ? systemPattern.charAt(index) : '.';
-		String shortDateFormat = systemPattern.indexOf('d') > systemPattern.indexOf('M')
-				? monthFormat + divider + dayFormat : dayFormat + divider + monthFormat;
-		String longDateFormat = systemPattern.indexOf('d') > systemPattern.indexOf('y')
-				? "yy" + divider + shortDateFormat : shortDateFormat + divider + "yy";
+		Preferences.DisplayDateFormat format = Preferences.getDisplayDateFormat();
+		Locale locale = getDateLocale(context, format);
+		String shortDateFormat = format == Preferences.DisplayDateFormat.SYSTEM
+				? android.text.format.DateFormat.getBestDateTimePattern(locale, "Md") : format.shortPattern;
 		String timeFormat = android.text.format.DateFormat.is24HourFormat(context) ? "HH:mm:ss" : "hh:mm:ss aa";
-		this.instance = longDateFormat + timeFormat + Locale.getDefault().toString() + alwaysShowYear;
-		this.dateFormat = new SimpleDateFormat(shortDateFormat, Locale.getDefault());
-		this.dateFormatLong = new SimpleDateFormat(longDateFormat, Locale.getDefault());
+		this.instance = format.value + ":" + locale.toLanguageTag() + ":" + timeFormat + ":" + alwaysShowYear;
+		this.dateFormat = new SimpleDateFormat(shortDateFormat, locale);
+		this.dateFormatLong = createDateFormat(format, locale);
 		this.timeFormat = new SimpleDateFormat(timeFormat, Locale.US);
 		this.alwaysShowYear = alwaysShowYear;
+	}
+
+	public static DateFormat createDateFormat(Context context) {
+		Preferences.DisplayDateFormat format = Preferences.getDisplayDateFormat();
+		return createDateFormat(format, getDateLocale(context, format));
+	}
+
+	private static Locale getDateLocale(Context context, Preferences.DisplayDateFormat format) {
+		if (format != Preferences.DisplayDateFormat.SYSTEM) return Locale.US;
+		Locale locale = LocaleManagerCompat.getSystemLocales(context).get(0);
+		return locale != null ? locale : Locale.getDefault();
+	}
+
+	private static DateFormat createDateFormat(Preferences.DisplayDateFormat format, Locale locale) {
+		return format == Preferences.DisplayDateFormat.SYSTEM ? DateFormat.getDateInstance(DateFormat.SHORT, locale)
+				: new SimpleDateFormat(format.pattern, locale);
 	}
 
 	public String formatDate(long timestamp) {

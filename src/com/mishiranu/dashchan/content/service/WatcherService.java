@@ -25,6 +25,7 @@ import com.mishiranu.dashchan.content.push.ReplyPushManager;
 import com.mishiranu.dashchan.content.storage.FavoritesStorage;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
+import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import java.util.ArrayList;
@@ -88,7 +89,7 @@ public class WatcherService extends BaseService {
 			void onReadPostsFail(ErrorItem errorItem);
 		}
 
-		boolean refresh(boolean reload, int checkInterval);
+		boolean refresh(boolean reload, int checkInterval, NetworkDiagnostics.PostTrace postTrace);
 		void recover(ChanPerformer.ReadPostsResult recovered);
 		void notifyExtracted();
 		void notifyEraseStarted();
@@ -292,10 +293,12 @@ public class WatcherService extends BaseService {
 		}
 
 		private ChanPerformer.ReadPostsResult pendingRecovery;
+		private NetworkDiagnostics.PostTrace pendingPostTrace;
 
 		@Override
 		public void recover(ChanPerformer.ReadPostsResult recovered) {
 			running = Running.REFRESH;
+			pendingPostTrace = null;
 			WatcherService service = viewModel.getService();
 			if (service != null) {
 				service.refreshForeground(threadKey, false, recovered);
@@ -305,7 +308,7 @@ public class WatcherService extends BaseService {
 		}
 
 		@Override
-		public boolean refresh(boolean reload, int checkInterval) {
+		public boolean refresh(boolean reload, int checkInterval, NetworkDiagnostics.PostTrace postTrace) {
 			WatcherService service = viewModel.getService();
 			if (service != null) {
 				boolean shouldStart = checkInterval <= 0 || reload;
@@ -318,7 +321,9 @@ public class WatcherService extends BaseService {
 				if (shouldStart) {
 					running = reload ? Running.RELOAD : Running.REFRESH;
 					if (!hasTask || reload) {
-						service.refreshForeground(threadKey, reload);
+						service.refreshForeground(threadKey, reload, null, postTrace);
+					} else if (postTrace != null) {
+						postTrace.event("thread_refresh_joined_existing");
 					}
 					return true;
 				} else {
@@ -326,6 +331,7 @@ public class WatcherService extends BaseService {
 				}
 			} else {
 				running = reload ? Running.RELOAD : Running.REFRESH;
+				pendingPostTrace = postTrace;
 				return true;
 			}
 		}
@@ -365,6 +371,7 @@ public class WatcherService extends BaseService {
 		@Override
 		public void destroy() {
 			pendingRecovery = null;
+			pendingPostTrace = null;
 			viewModel.destroySession(this);
 		}
 
@@ -400,6 +407,8 @@ public class WatcherService extends BaseService {
 
 		public void handleRegister(WatcherService service, boolean immediate) {
 			service.registerSession(this, threadKey);
+			NetworkDiagnostics.PostTrace postTrace = pendingPostTrace;
+			pendingPostTrace = null;
 			if (pendingRecovery != null) {
 				ChanPerformer.ReadPostsResult recovered = pendingRecovery;
 				pendingRecovery = null;
@@ -412,7 +421,9 @@ public class WatcherService extends BaseService {
 				if (running != Running.NONE) {
 					boolean reload = running == Running.RELOAD;
 					if (!service.hasTask(threadKey) || reload) {
-						service.refreshForeground(threadKey, reload);
+						service.refreshForeground(threadKey, reload, null, postTrace);
+					} else if (postTrace != null) {
+						postTrace.event("thread_refresh_joined_existing");
 					}
 				}
 				if (notifyExtracted) {
@@ -596,17 +607,15 @@ public class WatcherService extends BaseService {
 			}
 		}
 
-		public void createAndExecuteTask(Worker worker, boolean reload, boolean notifyBeforeStart) {
-			createAndExecuteTask(worker, reload, notifyBeforeStart, null);
-		}
-
 		private void createAndExecuteTask(Worker worker, boolean reload, boolean notifyBeforeStart,
-				ChanPerformer.ReadPostsResult recovered) {
+				ChanPerformer.ReadPostsResult recovered, NetworkDiagnostics.Origin origin,
+				NetworkDiagnostics.PostTrace postTrace) {
 			cancel();
 			Set<PendingUserPost> pendingUserPosts = PostingService.getPendingUserPosts(threadKey.chanName,
 					threadKey.boardName, threadKey.threadNumber);
 			ReadPostsTask task = new ReadPostsTask(this, Chan.get(threadKey.chanName),
-					threadKey.boardName, threadKey.threadNumber, reload, recovered == null ? pendingUserPosts : null, recovered);
+					threadKey.boardName, threadKey.threadNumber, reload, recovered == null ? pendingUserPosts : null,
+					recovered, origin, postTrace);
 			task.execute(worker.executor);
 			if (notifyBeforeStart) {
 				for (InternalSession session : getSessionConcurrentIterable(threadKey)) {
@@ -917,7 +926,12 @@ public class WatcherService extends BaseService {
 							worker = null;
 						}
 						if (worker != null && worker.isAvailable()) {
-							watcherItem.createAndExecuteTask(worker, false, true);
+							NetworkDiagnostics.Origin origin = NetworkDiagnostics.watcherOrigin(
+									isFavoriteEnabled(watcherItem.threadKey), isTracked(watcherItem.threadKey));
+							if (origin == NetworkDiagnostics.Origin.UNSPECIFIED && worker == WORKER_FOREGROUND) {
+								origin = NetworkDiagnostics.Origin.THREAD_SCREEN;
+							}
+							watcherItem.createAndExecuteTask(worker, false, true, null, origin, null);
 						}
 					} else {
 						watcherItem.state = WatcherState.IDLE;
@@ -1124,14 +1138,17 @@ public class WatcherService extends BaseService {
 		startNext();
 	}
 
-	private void refreshForeground(ThreadKey threadKey, boolean reload) {
-		refreshForeground(threadKey, reload, null);
+	private void refreshForeground(ThreadKey threadKey, boolean reload, ChanPerformer.ReadPostsResult recovered) {
+		refreshForeground(threadKey, reload, recovered, null);
 	}
 
-	private void refreshForeground(ThreadKey threadKey, boolean reload, ChanPerformer.ReadPostsResult recovered) {
+	private void refreshForeground(ThreadKey threadKey, boolean reload, ChanPerformer.ReadPostsResult recovered,
+			NetworkDiagnostics.PostTrace postTrace) {
 		WatcherItem watcherItem = watcherItems.get(threadKey);
 		if (watcherItem != null) {
-			watcherItem.createAndExecuteTask(WORKER_FOREGROUND, reload, false, recovered);
+			NetworkDiagnostics.Origin origin = postTrace != null
+					? NetworkDiagnostics.Origin.AFTER_POST : NetworkDiagnostics.Origin.THREAD_SCREEN;
+			watcherItem.createAndExecuteTask(WORKER_FOREGROUND, reload, false, recovered, origin, postTrace);
 		}
 	}
 

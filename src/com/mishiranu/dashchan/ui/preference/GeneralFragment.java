@@ -24,6 +24,11 @@ public class GeneralFragment extends PreferenceFragment {
 		addList(Preferences.KEY_LOCALE, LocaleManager.VALUES_LOCALE, LocaleManager.DEFAULT_LOCALE,
 				R.string.language, LocaleManager.ENTRIES_LOCALE)
 				.setOnAfterChangeListener(p -> requireActivity().recreate());
+		Preferences.DisplayDateFormat[] dateFormats = Preferences.DisplayDateFormat.values();
+		addList(Preferences.KEY_DISPLAY_DATE_FORMAT, enumList(dateFormats, format -> format.value),
+				Preferences.DEFAULT_DISPLAY_DATE_FORMAT.value, R.string.date_format,
+				enumResList(dateFormats, format -> format.titleResId))
+				.setOnAfterChangeListener(p -> requireActivity().recreate());
 
 		addHeader(R.string.navigation);
 		addCheck(true, Preferences.KEY_CLOSE_ON_BACK, Preferences.DEFAULT_CLOSE_ON_BACK,

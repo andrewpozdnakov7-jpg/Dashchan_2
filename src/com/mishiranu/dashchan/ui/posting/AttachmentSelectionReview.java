@@ -199,11 +199,21 @@ public final class AttachmentSelectionReview extends DialogFragment implements P
 		final PhotoView image; final TextView status;
 		String uri; boolean detailed; int generation;
 		Future<?> task; CancellationSignal signal; DecoderDrawable region;
-		Page(Context c,int ink){super(c);image=new PhotoView(c,null);image.setSwipeToCloseEnabled(false);addView(image,-1,-1);
-			status=new TextView(c);InterfaceAppearance.mediaCaption(status);status.setTextColor(ink);
-			status.setGravity(Gravity.CENTER);addView(status,new LayoutParams(-1,-2,Gravity.CENTER));}
+		Page(Context context, int ink) {
+			super(context);
+			image = new PhotoView(context, null);
+			image.setSwipeToCloseEnabled(false);
+			addView(image, -1, -1);
+			status = new TextView(context);
+			InterfaceAppearance.mediaCaption(status);
+			status.setTextColor(ink);
+			status.setGravity(Gravity.CENTER);
+			status.setText(R.string.attachment_gallery_preview_unavailable);
+			status.setVisibility(View.GONE);
+			addView(status, new LayoutParams(-1, -2, Gravity.CENTER));
+		}
 		void cancel(){generation++;if(signal!=null)signal.cancel();if(task!=null)task.cancel(true);task=null;signal=null;}
-		void clear(){cancel();image.recycle();if(region!=null)region.recycle();region=null;uri=null;detailed=false;status.setText(null);}
+		void clear(){cancel();image.recycle();if(region!=null)region.recycle();region=null;uri=null;detailed=false;status.setVisibility(View.GONE);}
 	}
 	@Override public View onCreateView(ViewGroup parent){return new Page(parent.getContext(),colors.onSurface);}
 	@Override public PhotoView getPhotoView(View page){return ((Page)page).image;}
@@ -236,6 +246,7 @@ public final class AttachmentSelectionReview extends DialogFragment implements P
 		} else {
 			page.clear();
 		}
+		page.status.setVisibility(View.GONE);
 		page.uri = key;
 		page.detailed = detailed;
 		Context app = page.getContext().getApplicationContext();
@@ -276,7 +287,7 @@ public final class AttachmentSelectionReview extends DialogFragment implements P
 				}
 				page.task=null;
 				if(result==null){
-					if(!page.image.hasImage()&&!video)page.status.setText(R.string.attachment_gallery_preview_unavailable);
+					if (!page.image.hasImage() && !video) page.status.setVisibility(View.VISIBLE);
 					return;
 				}
 				page.image.recycle();
@@ -285,7 +296,7 @@ public final class AttachmentSelectionReview extends DialogFragment implements P
 				if (page.region != null) page.region.setEnabled(index == i);
 				boolean hasAlpha = page.region != null ? page.region.hasAlpha()
 						: result instanceof BitmapDrawable bitmap && bitmap.getBitmap().hasAlpha();
-				page.status.setText(null);
+				page.status.setVisibility(View.GONE);
 				page.image.setImage(result, hasAlpha, false, false);
 			});
 		});

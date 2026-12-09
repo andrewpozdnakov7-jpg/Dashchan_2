@@ -1,6 +1,7 @@
 package chan.http;
 
 import android.net.Uri;
+import android.os.SystemClock;
 import com.mishiranu.dashchan.util.IOUtils;
 import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import java.io.IOException;
@@ -38,7 +39,7 @@ public final class HttpSession {
 			boolean verifyCertificate, boolean mayCheckFirewallBlock, int delay, int maxAttempts) {
 		this.holder = holder;
 		this.client = client;
-		diagnostics = NetworkDiagnostics.start(holder.chan, uri);
+		diagnostics = NetworkDiagnostics.start(holder.chan, uri, holder.requestOrigin, holder.postTrace);
 		this.proxy = proxy;
 		this.verifyCertificate = verifyCertificate;
 		this.mayCheckFirewallBlock = mayCheckFirewallBlock;
@@ -84,7 +85,11 @@ public final class HttpSession {
 			throw new HttpClient.InterruptedHttpException();
 		}
 		if (connection != null) {
+			long started = diagnostics != null ? SystemClock.elapsedRealtime() : 0L;
 			client.onConnect(holder.chan, connection, delay);
+			if (diagnostics != null) {
+				diagnostics.event("connection_slot_ready waitMs=" + (SystemClock.elapsedRealtime() - started));
+			}
 		}
 	}
 

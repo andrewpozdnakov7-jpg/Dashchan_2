@@ -494,6 +494,11 @@
 	<string name="keep_all">Сохранить копии</string>
 	<string name="keep_current_version">Без обновления</string>
 	<string name="language">Язык</string>
+	<string name="date_format">Формат даты</string>
+	<string name="date_format_system">Системный</string>
+	<string name="date_format_day_first">День / месяц / год (08/12/26)</string>
+	<string name="date_format_month_first">Месяц / день / год (12/08/26)</string>
+	<string name="date_format_year_first">Год-месяц-день (2026-12-08)</string>
 	<string name="later">Позже</string>
 	<string name="large_grid">Крупная сетка</string>
 	<string name="links_attachments__genitive">Вложений-ссылок</string>
@@ -1168,6 +1173,7 @@
 	<string name="forum_fourchan">4chan</string>
 	<string name="forum_ejchan">Ежчан</string>
 	<string name="forum_apachan">Апачан</string>
+	<string name="forum_alphachan">Альфачан</string>
 	<string name="forum_arhivach">Архивач</string>
 	<string name="forum_pikabu">Кекабу</string>
 	<string name="forum_d3">d3.ru</string>

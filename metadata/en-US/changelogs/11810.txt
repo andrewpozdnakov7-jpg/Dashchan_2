@@ -1,0 +1,7 @@
+- Alphachan. Added boards, threads, new threads, and replies with an image.
+- Ejchan. Restored the board list for browsing and adding boards to a feed.
+- 1chan.ca and 1chan.ink. Fixed inline smileys and their animations in posts.
+- Swipe to reply now works on a single post opened via a post reference.
+- The date format can be selected in text settings. The system format is the default.
+- Removed a strip across the center of the selected attachment preview.
+- Diagnostics show the stages and timings of post submission and what started each request.
