@@ -6,7 +6,6 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.net.Uri;
 import android.os.Bundle;
-import android.text.format.DateFormat;
 import android.view.View;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.DialogFragment;
@@ -29,6 +28,7 @@ import com.mishiranu.dashchan.ui.preference.core.PreferenceFragment;
 import com.mishiranu.dashchan.util.NavigationUtils;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.IOUtils;
+import com.mishiranu.dashchan.util.PostDateFormatter;
 import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.util.WebViewUtils;
 import com.mishiranu.dashchan.widget.ClickableToast;
@@ -128,7 +128,7 @@ public class AboutFragment extends PreferenceFragment implements FragmentHandler
 				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
 						.pushFragment(new TextFragment(TextFragment.Type.LICENSES)));
 		String versionDate = TextFragment.formatChangelogDate
-				(DateFormat.getDateFormat(requireContext()), BuildConfig.VERSION_DATE);
+				(PostDateFormatter.createDateFormat(requireContext()), BuildConfig.VERSION_DATE);
 		addButton(getString(R.string.version), BuildConfig.VERSION_NAME +
 				(versionDate != null ? " " + versionDate : ""));
 		String webViewProvider = WebViewUtils.getProviderSummary(requireContext());

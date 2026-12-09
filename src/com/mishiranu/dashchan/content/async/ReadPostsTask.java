@@ -29,6 +29,7 @@ import com.mishiranu.dashchan.content.model.PostNumber;
 import com.mishiranu.dashchan.content.push.ReplyPushManager;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
 import com.mishiranu.dashchan.util.Logger;
+import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
@@ -103,6 +104,8 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 	}
 
 	private final ChanPerformer.ReadPostsResult recovered;
+	private final NetworkDiagnostics.Origin requestOrigin;
+	private final NetworkDiagnostics.PostTrace postTrace;
 
 	public ReadPostsTask(Callback callback, Chan chan, String boardName, String threadNumber,
 			boolean loadFullThread, Collection<PendingUserPost> pendingUserPosts) {
@@ -111,6 +114,13 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 
 	public ReadPostsTask(Callback callback, Chan chan, String boardName, String threadNumber,
 			boolean loadFullThread, Collection<PendingUserPost> pendingUserPosts, ChanPerformer.ReadPostsResult recovered) {
+		this(callback, chan, boardName, threadNumber, loadFullThread, pendingUserPosts, recovered,
+				NetworkDiagnostics.Origin.UNSPECIFIED, null);
+	}
+
+	public ReadPostsTask(Callback callback, Chan chan, String boardName, String threadNumber,
+			boolean loadFullThread, Collection<PendingUserPost> pendingUserPosts, ChanPerformer.ReadPostsResult recovered,
+			NetworkDiagnostics.Origin requestOrigin, NetworkDiagnostics.PostTrace postTrace) {
 		super(chan);
 		this.callback = callback;
 		this.chan = chan;
@@ -118,6 +128,8 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		this.threadNumber = threadNumber;
 		this.loadFullThread = loadFullThread;
 		this.recovered = recovered;
+		this.requestOrigin = requestOrigin;
+		this.postTrace = postTrace;
 		this.pendingUserPosts = pendingUserPosts != null ? new HashSet<>(pendingUserPosts) : null;
 	}
 
@@ -196,6 +208,8 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 
 	@Override
 	protected Result run(HttpHolder holder) {
+		holder.setNetworkDiagnostics(requestOrigin, postTrace);
+		if (postTrace != null) postTrace.event("thread_refresh_started");
 		boolean temporary = chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE);
 		PagesDatabase.ThreadKey threadKey = new PagesDatabase.ThreadKey(chan.name, boardName, threadNumber);
 		PagesDatabase.Meta meta = PagesDatabase.getInstance().getMeta(threadKey, temporary);
@@ -410,6 +424,8 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 
 	@Override
 	protected void onComplete(Result result) {
+		if (postTrace != null) postTrace.event(result instanceof Result.Fail
+				? "thread_refresh_failed" : "thread_refresh_completed");
 		if (result instanceof Result.Success) {
 			Result.Success success = (Result.Success) result;
 			if (success.removedPendingUserPosts != null) {

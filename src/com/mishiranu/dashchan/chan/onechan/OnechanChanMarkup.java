@@ -68,7 +68,7 @@ public class OnechanChanMarkup extends ChanMarkup {
 	protected InlineSmileySpan obtainInlineSmiley(Attributes attributes) {
 		String classes = attributes.getValue("", "class");
 		String source = attributes.getValue("", "src");
-		if (classes == null || source == null || !(get().locator instanceof OnechanCaLocator)) {
+		if (classes == null || source == null) {
 			return null;
 		}
 		if (!java.util.Arrays.asList(classes.split("\\s+")).contains("smiley")) return null;

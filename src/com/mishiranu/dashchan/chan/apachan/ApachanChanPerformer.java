@@ -2,6 +2,7 @@ package com.mishiranu.dashchan.chan.apachan;
 
 import android.net.Uri;
 import chan.content.ApiException;
+import chan.content.ChanConfiguration;
 import chan.content.ChanPerformer;
 import chan.content.InvalidResponseException;
 import chan.content.model.BoardCategory;
@@ -97,9 +98,13 @@ public class ApachanChanPerformer extends ChanPerformer {
 	public ReadBoardsResult onReadBoards(ReadBoardsData data) throws HttpException, InvalidResponseException {
 		ApachanChanLocator locator = ApachanChanLocator.get(this);
 		String html = new HttpRequest(locator.buildPath(), data).perform().readString();
-		BoardCategory category = ApachanHtmlParser.parseBoards(html);
+		BoardCategory category = parseBoards(html);
 		if (category == null) throw new InvalidResponseException();
 		return new ReadBoardsResult(category);
+	}
+
+	protected BoardCategory parseBoards(String html) {
+		return ApachanHtmlParser.parseBoards(html);
 	}
 
 	@Override
@@ -110,7 +115,7 @@ public class ApachanChanPerformer extends ChanPerformer {
 				.setValidator(data.validator).perform();
 		ApachanHtmlParser.ParsedThreads parsed = ApachanHtmlParser.parseThreads(response.readString(), locator);
 		if (!parsed.validBoardPage) throw new InvalidResponseException();
-		ApachanChanConfiguration.get(this).storePagesCount(data.boardName, parsed.pagesCount);
+		ChanConfiguration.get(this).storePagesCount(data.boardName, parsed.pagesCount);
 		return new ReadThreadsResult(parsed.threads).setValidator(response.getValidator());
 	}
 

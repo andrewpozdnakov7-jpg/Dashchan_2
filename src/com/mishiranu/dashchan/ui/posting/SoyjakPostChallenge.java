@@ -7,6 +7,7 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.Gravity;
@@ -35,18 +36,30 @@ import androidx.fragment.app.FragmentManager;
 import chan.content.Chan;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
 import com.mishiranu.dashchan.content.AdvancedPreferences;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.WebViewUtils;
 import com.mishiranu.dashchan.widget.ClickableToast;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import okhttp3.MultipartBody;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -86,11 +99,13 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		Bundle args = new Bundle();
 		args.putString(EXTRA_BOARD, board);
 		args.putString(EXTRA_THREAD, thread);
-		args.putString(EXTRA_SUBJECT, subject);
-		args.putString(EXTRA_COMMENT, comment);
-		args.putString(EXTRA_EMAIL, email);
-		args.putString(EXTRA_PASSWORD, password);
-		args.putBoolean(EXTRA_SAGE, sage);
+		if (!isManualWebViewControl()) {
+			args.putString(EXTRA_SUBJECT, subject);
+			args.putString(EXTRA_COMMENT, comment);
+			args.putString(EXTRA_EMAIL, email);
+			args.putString(EXTRA_PASSWORD, password);
+			args.putBoolean(EXTRA_SAGE, sage);
+		}
 		dialog.setArguments(args);
 		dialog.show(manager, "soyjak-post-challenge");
 	}
@@ -131,10 +146,156 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		}
 	}
 
+	// Manual stock-WebView test, controlled by the Soyjak forum setting.
+	// Never report success to the native composer.
+	private static boolean isManualWebViewControl() {
+		Chan chan = Chan.get(SoyjakDiagnostics.CHAN_NAME);
+		return chan != null && chan.configuration instanceof SoyjakChanConfiguration
+				&& ((SoyjakChanConfiguration) chan.configuration).isManualWebViewControlEnabled();
+	}
+
+	private static boolean isNativePostEnabled() {
+		Chan chan = Chan.get(SoyjakDiagnostics.CHAN_NAME);
+		return chan != null && chan.configuration instanceof SoyjakChanConfiguration
+				&& ((SoyjakChanConfiguration) chan.configuration).isNativePostEnabled();
+	}
+
+	private static boolean isExtraReceiptProbeEnabled() {
+		Chan chan = Chan.get(SoyjakDiagnostics.CHAN_NAME);
+		return chan != null && chan.configuration instanceof SoyjakChanConfiguration
+				&& ((SoyjakChanConfiguration) chan.configuration).isExtraReceiptProbeEnabled();
+	}
+
+	private static boolean isNativeIntegrityEnabled() {
+		Chan chan = Chan.get(SoyjakDiagnostics.CHAN_NAME);
+		return chan != null && chan.configuration instanceof SoyjakChanConfiguration
+				&& ((SoyjakChanConfiguration) chan.configuration).isNativeIntegrityEnabled();
+	}
+
+	private static boolean isQuietPostEnabled() {
+		Chan chan = Chan.get(SoyjakDiagnostics.CHAN_NAME);
+		return chan != null && chan.configuration instanceof SoyjakChanConfiguration
+				&& ((SoyjakChanConfiguration) chan.configuration).isQuietPostEnabled();
+	}
+
+	private static final OkHttpClient INTEGRITY_CLIENT = new OkHttpClient.Builder()
+			.connectTimeout(15, TimeUnit.SECONDS)
+			.readTimeout(30, TimeUnit.SECONDS)
+			.writeTimeout(30, TimeUnit.SECONDS)
+			.build();
+
+	private WebView manualView;
+
+	private static boolean isManualOrigin(Uri uri) {
+		return uri != null && "https".equalsIgnoreCase(uri.getScheme())
+				&& "soyjak.st".equalsIgnoreCase(uri.getHost())
+				&& (uri.getPort() == -1 || uri.getPort() == 443);
+	}
+
+	private static boolean isManualPost(WebResourceRequest request) {
+		Uri uri = request.getUrl();
+		return "POST".equalsIgnoreCase(request.getMethod()) && isManualOrigin(uri)
+				&& "/post.php".equals(uri.getPath());
+	}
+
+	private Dialog createManualDialog(Context context) {
+		Bundle args = requireArguments();
+		String board = args.getString(EXTRA_BOARD);
+		String thread = args.getString(EXTRA_THREAD);
+		Uri.Builder url = new Uri.Builder().scheme("https").authority("soyjak.st")
+				.appendPath(StringUtils.isEmpty(board) ? "soy" : board);
+		if (StringUtils.isEmpty(thread)) url.appendPath("");
+		else url.appendPath("thread").appendPath(thread + ".html");
+
+		Dialog dialog = new Dialog(context);
+		dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+		dialog.setCanceledOnTouchOutside(false);
+		LinearLayout root = new LinearLayout(context);
+		root.setOrientation(LinearLayout.VERTICAL);
+		LinearLayout bar = new LinearLayout(context);
+		bar.setGravity(Gravity.CENTER_VERTICAL);
+		TextView label = new TextView(context);
+		int pad = (int) (12 * context.getResources().getDisplayMetrics().density);
+		label.setPadding(pad, 0, pad, 0);
+		label.setText(context.getString(R.string.soyjak_manual_webview_title));
+		bar.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+		android.widget.Button close = new android.widget.Button(context);
+		close.setText(context.getString(R.string.soyjak_manual_webview_close));
+		close.setOnClickListener(v -> dismissAllowingStateLoss());
+		bar.addView(close);
+		root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT));
+
+		WebView view = new WebView(context);
+		manualView = view;
+		WebSettings settings = view.getSettings();
+		// configureCommonSettings also overrides the UA. Use the provider default here.
+		settings.setAllowFileAccess(false);
+		settings.setAllowContentAccess(false);
+		settings.setJavaScriptEnabled(true);
+		settings.setDomStorageEnabled(true);
+		view.setWebChromeClient(new android.webkit.WebChromeClient());
+		view.setWebViewClient(new WebViewClient() {
+			@Override
+			public boolean shouldOverrideUrlLoading(WebView webView, WebResourceRequest request) {
+				if (!request.isForMainFrame() || isManualOrigin(request.getUrl())) return false;
+				label.setText(context.getString(R.string.soyjak_manual_webview_external_blocked));
+				SoyjakDiagnostics.event("manual_external_blocked", "main=true");
+				return true;
+			}
+
+			@Override
+			public WebResourceResponse shouldInterceptRequest(WebView webView, WebResourceRequest request) {
+				if (isManualPost(request)) SoyjakDiagnostics.event("manual_post_seen", "method=POST");
+				return null;
+			}
+
+			@Override
+			public void onReceivedHttpError(WebView webView, WebResourceRequest request,
+					WebResourceResponse response) {
+				if (request.isForMainFrame() || isManualPost(request)) {
+					SoyjakDiagnostics.event("manual_http_error", "post=" + isManualPost(request)
+							+ " status=" + response.getStatusCode());
+				}
+			}
+
+			@Override
+			public void onReceivedError(WebView webView, WebResourceRequest request,
+					android.webkit.WebResourceError error) {
+				if (request.isForMainFrame() || isManualPost(request)) {
+					SoyjakDiagnostics.event("manual_load_error", "post=" + isManualPost(request)
+							+ " code=" + error.getErrorCode());
+				}
+			}
+		});
+		root.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+		dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.MATCH_PARENT));
+		SoyjakDiagnostics.event("manual_open", "mode=stock_webview thread=" + !StringUtils.isEmpty(thread));
+		view.loadUrl(url.build().toString());
+		return dialog;
+	}
+
+	@Override
+	public void onDestroyView() {
+		WebView view = manualView;
+		manualView = null;
+		if (view != null) {
+			view.stopLoading();
+			view.setWebChromeClient(null);
+			view.setWebViewClient(new WebViewClient());
+			if (view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
+			view.destroy();
+			SoyjakDiagnostics.event("manual_closed", "result=unverified");
+		}
+		super.onDestroyView();
+	}
+
 	@NonNull
 	@Override
 	public Dialog onCreateDialog(Bundle savedInstanceState) {
 		Context context = requireContext();
+		if (isManualWebViewControl()) return createManualDialog(context);
 
 		try {
 			PackageInfo webViewPackage = WebView.getCurrentWebViewPackage();
@@ -189,9 +350,11 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			progressCard.setVisibility(View.GONE);
 		}), "SoyjakPost");
 		if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-			String wasmHook = BRAVE_SHIM + "\n" + WASM_HOOK
+			String androidVersion = JSONObject.quote(Build.VERSION.RELEASE);
+			String wasmHook = (BRAVE_SHIM + "\n" + WASM_HOOK)
 					.replace("__DESKTOP_ENV__", "null")
-					.replace("__DESKTOP_PROBES__", "{}");
+					.replace("__DESKTOP_PROBES__", "{}")
+					.replace("__ANDROID_VERSION__", androidVersion);
 			WebViewCompat.addDocumentStartJavaScript(webView, wasmHook, Collections.singleton("*"));
 			SoyjakDiagnostics.event("post_wasm_hook", "enabled=true");
 			SoyjakDiagnostics.event("post_brave_shim", "enabled=true");
@@ -215,7 +378,15 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					String path = uri.getPath();
 					boolean post = host != null && host.endsWith("soyjak.st") && "/post.php".equals(path);
 					boolean probe = host != null && (host.equals("4.p.soyjak.st") || host.equals("6.p.soyjak.st"));
-					if (post || probe) {
+					boolean integrity = host != null && host.endsWith("soyjak.st")
+							&& path != null && path.startsWith("/_integrity/");
+					if (integrity && "GET".equalsIgnoreCase(request.getMethod())
+							&& isNativeIntegrityEnabled()) {
+						WebResourceResponse response = fetchIntegrity(request.getUrl().toString(),
+								request.getRequestHeaders(), userAgent);
+						if (response != null) return response;
+					}
+					if (post || probe || integrity) {
 						Map<String, String> headers = request.getRequestHeaders();
 						StringBuilder builder = new StringBuilder();
 						builder.append("method=").append(request.getMethod())
@@ -323,7 +494,10 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			throw new RuntimeException(e);
 		}
 		String json = draft.toString().replace("</", "<\\/");
-		return SCRIPT.replace("__DRAFT__", json);
+		return SCRIPT.replace("__DRAFT__", json)
+				.replace("__NATIVE_POST__", Boolean.toString(isNativePostEnabled()))
+				.replace("__EXTRA_PROBE__", Boolean.toString(isExtraReceiptProbeEnabled()))
+				.replace("__QUIET_POST__", Boolean.toString(isQuietPostEnabled()));
 	}
 
 
@@ -339,6 +513,74 @@ public final class SoyjakPostChallenge extends DialogFragment {
 	private static void appendHeader(StringBuilder builder, Map<String, String> headers, String name) {
 		String value = headerValue(headers, name);
 		builder.append(' ').append(name).append('=').append(value != null ? value : "none");
+	}
+
+	private static String braveBrands(String userAgent) {
+		String major = "160";
+		if (!StringUtils.isEmpty(userAgent)) {
+			Matcher matcher = Pattern.compile("Chrome/(\\d+)").matcher(userAgent);
+			if (matcher.find()) {
+				major = matcher.group(1);
+			}
+		}
+		return "\"Chromium\";v=\"" + major + "\", \"Not.A/Brand\";v=\"24\", \"Brave\";v=\"" + major + "\"";
+	}
+
+	private WebResourceResponse fetchIntegrity(String url, Map<String, String> requestHeaders,
+			String userAgent) {
+		try {
+			Request.Builder builder = new Request.Builder()
+					.url(url)
+					.header("Accept", "*/*")
+					.header("Sec-CH-UA", braveBrands(userAgent))
+					.header("Sec-CH-UA-Mobile", "?1")
+					.header("Sec-CH-UA-Platform", "\"Android\"");
+			if (!StringUtils.isEmpty(userAgent)) {
+				builder.header("User-Agent", userAgent);
+			}
+			String referer = headerValue(requestHeaders, "Referer");
+			if (!StringUtils.isEmpty(referer)) {
+				builder.header("Referer", referer);
+			}
+			String origin = headerValue(requestHeaders, "Origin");
+			if (!StringUtils.isEmpty(origin)) {
+				builder.header("Origin", origin);
+			}
+			String cookie = CookieManager.getInstance().getCookie("https://soyjak.st/");
+			if (!StringUtils.isEmpty(cookie)) {
+				builder.header("Cookie", cookie);
+			}
+			String kind = url.contains("integrity.wasm") ? "wasm"
+					: url.contains("integrity.module.js") ? "module" : "script";
+			SoyjakDiagnostics.event("post_integrity_request", "kind=" + kind
+					+ " ua=" + (userAgent != null ? userAgent.length() : 0)
+					+ " cookie=" + (cookie != null ? cookie.length() : 0)
+					+ " brands=" + braveBrands(userAgent));
+			try (Response response = INTEGRITY_CLIENT.newCall(builder.build()).execute()) {
+				ResponseBody responseBody = response.body();
+				if (!response.isSuccessful() || responseBody == null) {
+					SoyjakDiagnostics.event("post_integrity_fetch", "status=" + response.code() + " skipped=true");
+					return null;
+				}
+				byte[] bytes = responseBody.bytes();
+				for (String setCookie : response.headers("Set-Cookie")) {
+					CookieManager.getInstance().setCookie("https://soyjak.st/", setCookie);
+				}
+				CookieManager.getInstance().flush();
+				boolean wasm = url.endsWith(".wasm");
+				String mime = wasm ? "application/wasm" : "application/javascript";
+				Map<String, String> headers = new HashMap<>();
+				headers.put("Cache-Control", "no-store");
+				headers.put("Content-Length", Integer.toString(bytes.length));
+				SoyjakDiagnostics.event("post_integrity_fetch", "status=" + response.code()
+						+ " len=" + bytes.length + " wasm=" + wasm);
+				return new WebResourceResponse(mime, wasm ? null : "UTF-8", 200, "OK",
+						headers, new ByteArrayInputStream(bytes));
+			}
+		} catch (Exception e) {
+			SoyjakDiagnostics.event("post_integrity_fetch", "error=" + e.getClass().getSimpleName());
+			return null;
+		}
 	}
 
 	private void dispatchActivationTap(WebView webView, double cssX, double cssY, double viewportWidth) {
@@ -377,6 +619,11 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		}
 
 		@JavascriptInterface
+		public void interaction() {
+			ConcurrentUtils.HANDLER.post(ready);
+		}
+
+		@JavascriptInterface
 		public void tap(double cssX, double cssY, double viewportWidth) {
 			ConcurrentUtils.HANDLER.post(() -> dispatchActivationTap(webView, cssX, cssY, viewportWidth));
 		}
@@ -384,6 +631,109 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		@JavascriptInterface
 		public void event(String name, String details) {
 			SoyjakDiagnostics.event("post_" + name, details);
+		}
+
+		@JavascriptInterface
+		public void post(String payloadJson) {
+			SoyjakDiagnostics.event("post_native_payload", "len="
+					+ (payloadJson != null ? payloadJson.length() : -1));
+			ConcurrentUtils.SEPARATE_EXECUTOR.execute(() -> {
+				String error = null;
+				String id = null;
+				String redirect = null;
+				try {
+					JSONObject payload = new JSONObject(payloadJson != null ? payloadJson : "{}");
+					JSONArray fields = payload.optJSONArray("fields");
+					String referer = payload.optString("referer", "https://soyjak.st/");
+					String userAgent = payload.optString("ua", "")
+							.replace("; wv)", ")").replace(" Version/4.0", "");
+					String languages = payload.optString("languages", "");
+					MultipartBody.Builder body = new MultipartBody.Builder().setType(MultipartBody.FORM);
+					if (fields != null) {
+						for (int i = 0; i < fields.length(); i++) {
+							JSONArray pair = fields.optJSONArray(i);
+							if (pair == null || pair.length() < 2) continue;
+							body.addFormDataPart(pair.getString(0), pair.getString(1));
+						}
+					}
+					Request.Builder builder = new Request.Builder()
+							.url("https://soyjak.st/post.php")
+							.post(body.build())
+							.header("Accept", "*/*")
+							.header("X-Requested-With", "XMLHttpRequest")
+							.header("Origin", "https://soyjak.st")
+							.header("Referer", StringUtils.isEmpty(referer) ? "https://soyjak.st/" : referer)
+							.header("Sec-CH-UA", braveBrands(userAgent))
+							.header("Sec-CH-UA-Mobile", "?1")
+							.header("Sec-CH-UA-Platform", "\"Android\"")
+							.header("Sec-Fetch-Site", "same-origin")
+							.header("Sec-Fetch-Mode", "cors")
+							.header("Sec-Fetch-Dest", "empty");
+					if (!StringUtils.isEmpty(userAgent)) {
+						builder.header("User-Agent", userAgent);
+					}
+					if (!StringUtils.isEmpty(languages)) {
+						builder.header("Accept-Language", languages);
+					}
+					String cookie = CookieManager.getInstance().getCookie("https://soyjak.st/");
+					if (!StringUtils.isEmpty(cookie)) {
+						builder.header("Cookie", cookie);
+					}
+					SoyjakDiagnostics.event("post_native_request", "fields="
+							+ (fields != null ? fields.length() : -1)
+							+ " ua=" + (userAgent != null ? userAgent.length() : 0)
+							+ " cookie=" + (cookie != null ? cookie.length() : 0)
+							+ " brands=" + braveBrands(userAgent));
+					try (Response response = new OkHttpClient.Builder()
+							.connectTimeout(30, TimeUnit.SECONDS)
+							.readTimeout(90, TimeUnit.SECONDS)
+							.writeTimeout(90, TimeUnit.SECONDS)
+							.build()
+							.newCall(builder.build()).execute()) {
+						int status = response.code();
+						String cf = response.header("cf-mitigated");
+						ResponseBody responseBody = response.body();
+						String text = responseBody != null ? responseBody.string() : "";
+						for (String setCookie : response.headers("Set-Cookie")) {
+							CookieManager.getInstance().setCookie("https://soyjak.st/", setCookie);
+						}
+						CookieManager.getInstance().flush();
+						SoyjakDiagnostics.event("post_native_response", "status=" + status
+								+ " cf=" + (StringUtils.isEmpty(cf) ? "none" : "challenge")
+								+ " len=" + text.length());
+						if (status == 403 || "challenge".equalsIgnoreCase(cf)) {
+							error = "Cloudflare challenge";
+						} else {
+							try {
+								JSONObject json = new JSONObject(text);
+								String jsonError = json.optString("error", "");
+								if (!StringUtils.isEmpty(jsonError)) {
+									error = jsonError;
+								} else {
+									id = json.optString("id", "");
+									redirect = json.optString("redirect", "");
+									if (StringUtils.isEmpty(id)) {
+										error = "Unexpected response";
+									}
+								}
+							} catch (JSONException e) {
+								error = "HTTP " + status + ": " + text.substring(0, Math.min(120, text.length()));
+							}
+						}
+					}
+				} catch (Exception e) {
+					String message = e.getMessage();
+					error = message != null ? message : e.getClass().getSimpleName();
+				}
+				final String finalError = error;
+				final String finalId = id;
+				final String finalRedirect = redirect;
+				if (!StringUtils.isEmpty(finalId)) {
+					complete(finalId, finalRedirect != null ? finalRedirect : "");
+				} else {
+					fail(finalError != null ? finalError : "Native POST failed");
+				}
+			});
 		}
 
 		@JavascriptInterface
@@ -485,6 +835,9 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			(function(){
 				try{if(!(location.hostname==='soyjak.st'||location.hostname.endsWith('.soyjak.st')))return;}catch(e){return;}
 
+				// Real Android release passed from Java: 16 on the first phone, 17 on the second.
+				// WebView high-entropy values are empty, so the shim must not hardcode 16.0.0.
+				const ANDROID_VERSION=__ANDROID_VERSION__;
 				let nativeUAData=null,nativeGetHEV=null;
 				try{
 					nativeUAData=navigator.userAgentData;
@@ -526,7 +879,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 
 						getHighEntropyValues:function(hints){
 							const fallback={brands:brands,fullVersionList:full,mobile:true,platform:'Android',
-								platformVersion:'16.0.0',architecture:'',bitness:'',model:'',
+								platformVersion:ANDROID_VERSION+'.0.0',architecture:'',bitness:'',model:'',
 								uaFullVersion:major+'.0.0.0',wow64:false,formFactors:['Mobile']};
 							if(!nativeGetHEV)return Promise.resolve(fallback);
 							try{
@@ -610,7 +963,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					const brandsDiag=[{brand:'Chromium',version:major},{brand:'Not.A/Brand',version:'24'},{brand:'Brave',version:major}];
 					const fullDiag=[{brand:'Chromium',version:major+'.0.0.0'},{brand:'Not.A/Brand',version:'24.0.0.0'},{brand:'Brave',version:major+'.0.0.0'}];
 					const staticHEV={brands:brandsDiag,fullVersionList:fullDiag,mobile:true,platform:'Android',
-						platformVersion:'16.0.0',architecture:'',bitness:'',model:'',
+						platformVersion:ANDROID_VERSION+'.0.0',architecture:'',bitness:'',model:'',
 						uaFullVersion:major+'.0.0.0',wow64:false,formFactors:['Mobile']};
 					const env={};
 					env.userAgent=navigator.userAgent;
@@ -737,43 +1090,10 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					try{const obj=JSON.parse(text);summary+=' keys='+Object.keys(obj).length;}catch(e){}
 					log(summary);
 				}
+				let wrappersLogged=false;
 				function wrapImports(imports){
-					if(!imports||!imports.env){log('hook imports none');return;}
-					let matched=0;
-					for(const name of Object.keys(imports.env)){
-						if(!/run_script|asyncjs/.test(name))continue;
-						matched++;
-						const orig=imports.env[name];
-						if(typeof orig!=='function'||orig.__soyjakWrapped)continue;
-						const wrapped=function(ptr){
-							let script='';
-							try{script=readCString(ptr);}catch(e){}
-							const replacement=replacementFor(script);
-							if(replacement!==null){
-								const out=writeCString(replacement);
-								if(out){
-									log('replaced '+replacementLabel(script)+' len='+replacement.length);
-									if(name.indexOf('asyncjs')>=0)return Promise.resolve(out);
-									return out;
-								}
-								log('replace_failed');
-							}
-							const result=orig.apply(this,arguments);
-							if(result&&typeof result.then==='function'){
-								return result.then(function(out){
-									try{report(readCString(out));}catch(e){}
-									return out;
-								});
-							}
-							if(typeof result==='number'&&result){
-								try{const t=readCString(result);if(t&&t.charAt(0)==='{')report(t);}catch(e){}
-							}
-							return result;
-						};
-						wrapped.__soyjakWrapped=true;
-						imports.env[name]=wrapped;
-					}
-					log('hook imports env='+Object.keys(imports.env).length+' matched='+matched);
+					// Diagnostic wrappers only: they slow down the integrity proof on slow devices.
+					if(!wrappersLogged){wrappersLogged=true;log('hook wrappers=off');}
 				}
 				const origInstantiate=WebAssembly.instantiate;
 				WebAssembly.instantiate=function(buffer,imports){
@@ -818,6 +1138,12 @@ public final class SoyjakPostChallenge extends DialogFragment {
 				if(window.__soyjakPostStarted)return;
 				window.__soyjakPostStarted=true;
 				const DRAFT=__DRAFT__;
+				// A/B switch, controlled by the Soyjak forum setting. Default is on.
+				const RUN_EXTRA_RECEIPT_PROBE=__EXTRA_PROBE__;
+				// Native POST test: the WebView only computes the integrity token, the app sends the POST.
+				const NATIVE_POST=__NATIVE_POST__;
+				// Quiet mode: keep the WebView invisible and show the native progress card.
+				const QUIET_POST=__QUIET_POST__;
 				let overlay=null,statusEl=null,widgetEl=null,goBtn=null,widget=null,turnstileToken=null;
 				let posting=false,activated=false;
 				function event(name,details){try{SoyjakPost.event(name,details||'');}catch(e){}}
@@ -866,7 +1192,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 						event('activation','source=button hasBeen='+hasBeenActive());
 						onActivated('button');
 					};
-					SoyjakPost.ready();
+					if(!QUIET_POST){try{SoyjakPost.ready();}catch(e){}}
 				}
 				function onActivated(source){
 					if(activated)return;
@@ -888,6 +1214,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					document.head.appendChild(s);
 				}
 				function showTurnstile(){
+					try{SoyjakPost.interaction();}catch(e){}
 					setStatus('\u041f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 Cloudflare\u2026');
 					if(widget){
 						try{window.turnstile.reset(widget);}catch(e){}
@@ -918,16 +1245,36 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					startPost();
 				}
 				async function integrityToken(){
-					let last='',failures=0;
-					event('integrity_start','');
+					let last='',failures=0,moduleLogged=false;
+					const started=Date.now();
+					event('integrity_start','extraProbe='+RUN_EXTRA_RECEIPT_PROBE
+						+' activeNow='+(navigator.userActivation?.isActive??'unknown')
+						+' hasBeen='+hasBeenActive());
 					for(let i=0;i<150;i++){
-						try{return await window.Integrity.check();}
-						catch(e){
-							last=String(e&&e.message?e.message:e);
+						const wrapper=window.Integrity;
+						if(!wrapper||typeof wrapper.check!=='function'){
+							last='integrity wrapper missing';
 							failures++;
-							if(failures<=3||failures%20===0)event('integrity_retry','try='+failures+' message='+last.slice(0,120));
-							await new Promise(r=>setTimeout(r,200));
+						}else if(!wrapper.module){
+							last='integrity module not loaded';
+							failures++;
+						}else{
+							if(!moduleLogged){
+								moduleLogged=true;
+								event('integrity_module_ready','wait_ms='+(Date.now()-started));
+							}
+							const t0=Date.now();
+							try{
+								const token=await wrapper.check();
+								event('integrity_check','ms='+(Date.now()-t0)+' len='+String(token).length);
+								return token;
+							}catch(e){
+								last=String(e&&e.message?e.message:e);
+								failures++;
+							}
 						}
+						if(failures<=3||failures%20===0)event('integrity_retry','try='+failures+' message='+last.slice(0,120));
+						await new Promise(r=>setTimeout(r,200));
 					}
 					event('integrity_failed','tries='+failures+' message='+last.slice(0,120));
 					throw new Error(last||'integrity');
@@ -1013,20 +1360,49 @@ public final class SoyjakPostChallenge extends DialogFragment {
 						setStatus('\u041e\u0442\u043f\u0440\u0430\u0432\u043a\u0430\u2026');
 						event('page_env','vis='+document.visibilityState+' focus='+document.hasFocus()
 							+' size='+window.innerWidth+'x'+window.innerHeight+' dpr='+window.devicePixelRatio);
-						await receiptProbe('4.p.soyjak.st');
+						const probePromise=RUN_EXTRA_RECEIPT_PROBE?receiptProbe('4.p.soyjak.st'):Promise.resolve();
 						const token=await integrityToken();
+						if(RUN_EXTRA_RECEIPT_PROBE){
+							const probeWait=Date.now();
+							await probePromise.catch(function(){});
+							event('probe_wait','ms='+(Date.now()-probeWait));
+						}
 						event('integrity_ready','len='+token.length+' hasBeen='+hasBeenActive());
 						const fd=new FormData(form);
 						fd.append('json_response','1');
 						fd.append('post','Post');
 						fd.append('integrity-v3',token);
 						if(turnstileToken)fd.append('cf-turnstile-response',turnstileToken);
-						event('request','');
+						event('request','integrityFields='+fd.getAll('integrity-v3').length
+							+' activeNow='+(navigator.userActivation?.isActive??'unknown'));
+						if(NATIVE_POST){
+							const fields=[];
+							try{
+								fd.forEach(function(value,name){
+									if(typeof value==='string')fields.push([name,value]);
+								});
+							}catch(e){}
+							if(fields.length){
+								const languages=(navigator.languages&&navigator.languages.length)
+									?navigator.languages.join(','):(navigator.language||'');
+								try{
+									SoyjakPost.post(JSON.stringify({fields:fields,referer:location.href,
+										ua:navigator.userAgent||'',languages:languages}));
+									event('native_post','fields='+fields.length+' token='+token.length);
+									return;
+								}catch(e){
+									event('native_post','bridge_error='+String(e&&e.message?e.message:e).slice(0,120));
+								}
+							}else{
+								event('native_post','no_fields');
+							}
+						}
 						const r=await fetch('/post.php',{method:'POST',body:fd,credentials:'same-origin',headers:{'Accept':'*/*','X-Requested-With':'XMLHttpRequest'}});
 						const mitigated=r.headers.get('cf-mitigated');
 						event('response','status='+r.status+' cf='+(mitigated||'none'));
 						if(r.status===403||mitigated==='challenge'){
 							posting=false;
+							try{SoyjakPost.interaction();}catch(e){}
 							const retried=location.search.indexOf('cf=')>=0;
 							event('cf_retry','retried='+retried);
 							if(!retried){
@@ -1129,6 +1505,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 							if(has){
 								onActivated('auto');
 							}else if(goBtn){
+								try{SoyjakPost.interaction();}catch(e){}
 								goBtn.style.display='inline-block';
 								setStatus('\u041d\u0430\u0436\u043c\u0438\u0442\u0435 \u00ab\u041e\u0442\u043f\u0440\u0430\u0432\u0438\u0442\u044c\u00bb, \u0447\u0442\u043e\u0431\u044b \u043f\u0440\u043e\u0434\u043e\u043b\u0436\u0438\u0442\u044c');
 								event('activation_manual','');

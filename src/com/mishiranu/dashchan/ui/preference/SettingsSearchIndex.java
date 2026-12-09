@@ -461,6 +461,7 @@ public final class SettingsSearchIndex {
 		add(context, entries, Screen.ACCESSIBILITY, R.string.accessibility);
 
 		add(context, entries, Screen.GENERAL, R.string.language, 0, Preferences.KEY_LOCALE);
+		add(context, entries, Screen.GENERAL, R.string.date_format, 0, Preferences.KEY_DISPLAY_DATE_FORMAT);
 		add(context, entries, Screen.GENERAL, R.string.close_pages, R.string.close_pages__summary,
 				Preferences.KEY_CLOSE_ON_BACK);
 		add(context, entries, Screen.GENERAL, R.string.restore_pages, R.string.restore_pages__summary,

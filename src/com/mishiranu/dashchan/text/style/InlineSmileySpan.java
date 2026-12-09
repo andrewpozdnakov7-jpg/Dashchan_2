@@ -59,7 +59,7 @@ public final class InlineSmileySpan extends ReplacementSpan {
 			int h = Math.max(1, Math.round(height * scale));
 			int saved = canvas.save();
 			canvas.translate(x, baseline + paint.getFontMetricsInt().descent - h);
-			drawable.setBounds(0, 0, w, h);
+			canvas.scale((float) w / drawable.getBounds().width(), (float) h / drawable.getBounds().height());
 			drawable.draw(canvas);
 			canvas.restoreToCount(saved);
 		} else {

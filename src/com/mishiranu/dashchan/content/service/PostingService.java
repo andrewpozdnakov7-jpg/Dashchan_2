@@ -23,6 +23,7 @@ import chan.content.ChanPerformer;
 import chan.text.CommentEditor;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
+import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import com.mishiranu.dashchan.ui.MainNavigationIntent;
 import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.R;
@@ -130,6 +131,7 @@ public class PostingService extends BaseService implements SendPostTask.Callback
 		public final Key key;
 		public final String chanName;
 		public final ChanPerformer.SendPostData data;
+		public final NetworkDiagnostics.PostTrace postTrace;
 		public final DraftsStorage.PostDraft postDraft;
 		public final ArrayList<String> attachmentHashes;
 		// The selected payload hashes stay ordered; draft recovery also owns its originals.
@@ -143,6 +145,7 @@ public class PostingService extends BaseService implements SendPostTask.Callback
 			this.key = new Key(chanName, data.boardName, data.threadNumber);
 			this.chanName = chanName;
 			this.data = data;
+			this.postTrace = NetworkDiagnostics.startPost(data.threadNumber == null);
 			this.postDraft = postDraft;
 			this.attachmentHashes = new ArrayList<>(attachmentHashes);
 			this.retainedAttachmentHashes = new HashSet<>(attachmentHashes);
@@ -531,7 +534,7 @@ public class PostingService extends BaseService implements SendPostTask.Callback
 				OutboxStorage.getInstance().accepted(queueItem.outboxId, threadNumber,
 						postNumber != null ? postNumber.toString() : null);
 			}
-		});
+		}, queueItem.postTrace);
 		TaskState taskState = this.taskState;
 		if (taskState == null || taskState.queueItem != queueItem) {
 			taskState = new TaskState(queueItem, task, this, chan);
@@ -724,7 +727,7 @@ public class PostingService extends BaseService implements SendPostTask.Callback
 					pendingUserPosts.add(pendingUserPost);
 				}
 
-				NewPostData newPostData = new NewPostData(arrayKey, postNumber, comment, newThread);
+				NewPostData newPostData = new NewPostData(arrayKey, postNumber, comment, newThread, queueItem.postTrace);
 				ArrayList<NewPostData> newPostDataList = NEW_POST_DATA_MAP.get(arrayKey);
 				if (newPostDataList == null) {
 					newPostDataList = new ArrayList<>(1);
@@ -933,10 +936,13 @@ public class PostingService extends BaseService implements SendPostTask.Callback
 
 	public static class NewPostData {
 		public final Key key;
+		public final NetworkDiagnostics.PostTrace postTrace;
 		private final String tag;
 
-		private NewPostData(Key key, PostNumber postNumber, String comment, boolean newThread) {
+		private NewPostData(Key key, PostNumber postNumber, String comment, boolean newThread,
+				NetworkDiagnostics.PostTrace postTrace) {
 			this.key = key;
+			this.postTrace = postTrace;
 			this.tag = "posting:" + StringUtils.formatHex(Hasher.getInstanceSha256().calculate(key.chanName + "/" +
 					key.boardName + "/" + key.threadNumber + "/" + postNumber + "/" + comment + "/" + newThread));
 		}
@@ -963,7 +969,8 @@ public class PostingService extends BaseService implements SendPostTask.Callback
 
 	private static final HashMap<Key, ArrayList<NewPostData>> NEW_POST_DATA_MAP = new HashMap<>();
 
-	public static boolean consumeNewPostData(Context context, String chanName, String boardName, String threadNumber) {
+	public static NewPostData consumeNewPostData(Context context, String chanName, String boardName,
+			String threadNumber) {
 		ArrayList<NewPostData> newPostDataList = NEW_POST_DATA_MAP
 				.remove(new Key(chanName, boardName, threadNumber));
 		if (newPostDataList != null) {
@@ -972,10 +979,9 @@ public class PostingService extends BaseService implements SendPostTask.Callback
 			for (NewPostData newPostData : newPostDataList) {
 				notificationManager.cancel(newPostData.tag, 0);
 			}
-			return !newPostDataList.isEmpty();
-		} else {
-			return false;
+			if (!newPostDataList.isEmpty()) return newPostDataList.get(newPostDataList.size() - 1);
 		}
+		return null;
 	}
 
 	private static Pair<Key, NewPostData> newThreadData;

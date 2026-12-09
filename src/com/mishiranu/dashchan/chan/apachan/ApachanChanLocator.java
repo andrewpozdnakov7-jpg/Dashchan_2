@@ -13,11 +13,15 @@ public class ApachanChanLocator extends ChanLocator {
 	private static final Pattern ATTACHMENT_PATH = Pattern.compile("/(?:img|randoms)/.+");
 
 	public ApachanChanLocator() {
-		addChanHost("apachan.space");
+		this("apachan.space");
 		addChanHost("apachan.icu");
 		addConvertableChanHost("www.apachan.space");
 		addConvertableChanHost("www.apachan.icu");
 		setAutomaticDomainHosts("apachan.space", "apachan.icu");
+	}
+
+	protected ApachanChanLocator(String host) {
+		addChanHost(host);
 		setHttpsMode(HttpsMode.HTTPS_ONLY);
 	}
 

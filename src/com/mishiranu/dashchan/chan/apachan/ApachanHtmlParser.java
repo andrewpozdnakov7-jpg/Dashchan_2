@@ -16,13 +16,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 
-final class ApachanHtmlParser {
+public final class ApachanHtmlParser {
 	private static final Pattern NUMBER = Pattern.compile("\\d+");
 	private static final Pattern DATE = Pattern.compile("(\\d{1,2})\\s+([\\p{L}]+),\\s*(\\d{4})\\s+"
 			+ "(\\d{1,2}):(\\d{2})", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
@@ -78,12 +79,16 @@ final class ApachanHtmlParser {
 	}
 
 	public static BoardCategory parseBoards(String html) {
+		return parseBoards(html, "#header nav ul a[href]", uri -> "01".equals(uri.getQueryParameter("v")));
+	}
+
+	public static BoardCategory parseBoards(String html, String selector, Predicate<Uri> isBoard) {
 		Document document = Jsoup.parse(html);
 		LinkedHashMap<String, Board> boards = new LinkedHashMap<>();
-		for (Element link : document.select("#header nav ul a[href]")) {
+		for (Element link : document.select(selector)) {
 			Uri uri = Uri.parse(link.attr("href"));
 			String path = uri.getPath();
-			if (!"01".equals(uri.getQueryParameter("v")) || path == null || !path.endsWith(".php")) continue;
+			if (path == null || !path.endsWith(".php") || !isBoard.test(uri)) continue;
 			String segment = path.substring(path.lastIndexOf('/') + 1);
 			String boardName = segment.substring(0, segment.length() - 4);
 			if (!boardName.matches("[A-Za-z0-9_-]+")) continue;
@@ -193,6 +198,7 @@ final class ApachanHtmlParser {
 		if (!attachments.isEmpty()) post.setAttachments(attachments);
 
 		Element info = directChild(element, "span", "info");
+		if (info == null) info = directChild(element, "div", "info");
 		if (info != null) post.setTimestamp(parseTimestamp(info.text()));
 		return post;
 	}

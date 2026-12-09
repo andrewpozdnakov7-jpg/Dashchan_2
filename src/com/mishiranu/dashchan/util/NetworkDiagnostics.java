@@ -12,7 +12,12 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** Opt-in network events. Never record URLs, headers, session data, or response contents. */
 public final class NetworkDiagnostics {
+	public enum Origin {
+		UNSPECIFIED, THREAD_SCREEN, WATCH_FAVORITE, WATCH_OWN_POST, WATCH_BOTH, SEND_POST, AFTER_POST
+	}
+
 	private static final AtomicLong NEXT_REQUEST = new AtomicLong();
+	private static final AtomicLong NEXT_POST = new AtomicLong();
 	private final long capture;
 	private final long requestId = NEXT_REQUEST.incrementAndGet();
 	private final long started = SystemClock.elapsedRealtime();
@@ -21,22 +26,24 @@ public final class NetworkDiagnostics {
 		this.capture = capture;
 	}
 
-	public static NetworkDiagnostics start(Chan chan, Uri uri) {
+	public static NetworkDiagnostics start(Chan chan, Uri uri, Origin origin, PostTrace post) {
 		if (!PostingFormDiagnostics.isRecording()) return null;
 		String source = chan.name == null ? "app"
 				: ChanManager.getInstance().isBuiltInChan(chan.name) ? chan.name : "extension";
-		return start(source, route(uri));
+		return start(source, route(uri), origin, post);
 	}
 
 	/** The source label is a fixed name for an app component, never an address. */
 	public static NetworkDiagnostics startApp(String component) {
-		return PostingFormDiagnostics.isRecording() ? start(component, "app") : null;
+		return PostingFormDiagnostics.isRecording() ? start(component, "app", Origin.UNSPECIFIED, null) : null;
 	}
 
-	private static NetworkDiagnostics start(String source, String route) {
+	private static NetworkDiagnostics start(String source, String route, Origin origin, PostTrace post) {
 		NetworkDiagnostics trace = new NetworkDiagnostics(PostingFormDiagnostics.captureId());
 		NetworkObserver.Snapshot network = NetworkObserver.getInstance().getSnapshot();
-		trace.event("request_start source=" + source + " route=" + route + " available=" + network.available
+		trace.event("request_start source=" + source + " route=" + route + " origin=" + origin
+				+ (post != null && post.capture == trace.capture ? " postOperation=" + post.id : "")
+				+ " available=" + network.available
 				+ " wifi=" + network.wifi + " cellular=" + network.cellular + " vpn=" + network.vpn
 				+ " validated=" + network.validated);
 		return trace;
@@ -48,6 +55,9 @@ public final class NetworkDiagnostics {
 		if (path.isEmpty()) return "root";
 		String endpoint = path.get(path.size() - 1);
 		if ("catalog.json".equals(endpoint) || "catalog.html".equals(endpoint)) return "catalog";
+		if ("post.php".equals(endpoint) && uri.getQueryParameter("id") != null) return "thread";
+		if ("new_post.php".equals(endpoint)) return "send_reply";
+		if ("new_thread.php".equals(endpoint)) return "send_thread";
 		if (path.size() >= 2) {
 			switch (path.get(path.size() - 2)) {
 				case "thread": case "res": return "thread";
@@ -57,6 +67,34 @@ public final class NetworkDiagnostics {
 			}
 		}
 		return endpoint.endsWith(".json") ? "json" : "other";
+	}
+
+	public static Origin watcherOrigin(boolean favorite, boolean ownPost) {
+		if (favorite) return ownPost ? Origin.WATCH_BOTH : Origin.WATCH_FAVORITE;
+		return ownPost ? Origin.WATCH_OWN_POST : Origin.UNSPECIFIED;
+	}
+
+	public static PostTrace startPost(boolean newThread) {
+		if (!PostingFormDiagnostics.isRecording()) return null;
+		PostTrace trace = new PostTrace(PostingFormDiagnostics.captureId());
+		trace.event(newThread ? "queued_new_thread" : "queued_reply");
+		return trace;
+	}
+
+	public static final class PostTrace {
+		private final long capture;
+		private final long id = NEXT_POST.incrementAndGet();
+		private final long started = SystemClock.elapsedRealtime();
+
+		private PostTrace(long capture) {
+			this.capture = capture;
+		}
+
+		/** Record fixed stage names only. */
+		public void event(String stage) {
+			PostingFormDiagnostics.recordNetwork(capture, "postOperation=" + id
+					+ " elapsedMs=" + (SystemClock.elapsedRealtime() - started) + " event=" + stage);
+		}
 	}
 
 	public static String contentType(String value) {

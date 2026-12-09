@@ -22,6 +22,7 @@ import com.mishiranu.dashchan.content.model.PostNumber;
 import com.mishiranu.dashchan.text.HtmlParser;
 import com.mishiranu.dashchan.text.SimilarTextEstimator;
 import com.mishiranu.dashchan.util.Logger;
+import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -93,12 +94,20 @@ public class SendPostTask<Key> extends ExecutorTask<long[], Boolean> {
 	}
 
 	public SendPostTask(Key key, Callback<Key> callback, Chan chan, ChanPerformer.SendPostData data, Journal journal) {
+		this(key, callback, chan, data, journal, null);
+	}
+
+	private final NetworkDiagnostics.PostTrace postTrace;
+
+	public SendPostTask(Key key, Callback<Key> callback, Chan chan, ChanPerformer.SendPostData data, Journal journal,
+			NetworkDiagnostics.PostTrace postTrace) {
 		chanHolder = new HttpHolder(chan);
 		this.key = key;
 		this.callback = callback;
 		this.chan = chan;
 		this.data = data;
 		this.journal = journal;
+		this.postTrace = postTrace;
 		progressMode = data.attachments != null;
 		if (progressMode) {
 			for (ChanPerformer.SendPostData.Attachment attachment : data.attachments) {
@@ -138,6 +147,7 @@ public class SendPostTask<Key> extends ExecutorTask<long[], Boolean> {
 
 	@Override
 	protected Boolean run() {
+		if (postTrace != null) postTrace.event("send_task_started");
 		if (journal != null) {
 			try {
 				journal.prepare();
@@ -149,6 +159,7 @@ public class SendPostTask<Key> extends ExecutorTask<long[], Boolean> {
 			}
 		}
 		try (HttpHolder.Use ignore1 = chanHolder.use()) {
+			chanHolder.setNetworkDiagnostics(NetworkDiagnostics.Origin.SEND_POST, postTrace);
 			ChanPerformer.SendPostData data = this.data;
 			if (data.captchaNeedLoad) {
 				boolean success = false;
@@ -206,7 +217,9 @@ public class SendPostTask<Key> extends ExecutorTask<long[], Boolean> {
 			}
 			if (isCancelled()) return false;
 			long started = System.currentTimeMillis();
+			if (postTrace != null) postTrace.event("performer_started");
 			ChanPerformer.SendPostResult result = chan.performer.safe().onSendPost(data);
+			if (postTrace != null) postTrace.event("performer_accepted");
 			serverAccepted = true;
 			this.result = result;
 			if (replyKey != null && (result == null || result.postNumber == null)
@@ -294,6 +307,7 @@ public class SendPostTask<Key> extends ExecutorTask<long[], Boolean> {
 
 	@Override
 	protected void onComplete(Boolean success) {
+		if (postTrace != null) postTrace.event(success ? "send_completed" : "send_failed");
 		if (callback != null) {
 			if (success) {
 				callback.onSendPostSuccess(key, data, chan.name,

@@ -44,6 +44,8 @@ import chan.util.CommonUtils;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.pikabu.PikabuChanConfiguration;
+import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
+import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
 import com.mishiranu.dashchan.chan.zchan.ZchanChanConfiguration;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.async.HttpHolderTask;
@@ -118,6 +120,33 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 		warning.setSpan(new ForegroundColorSpan(ResourceUtils.getColor(requireContext(), R.attr.colorTextError)),
 				0, warning.length(), SpannableStringBuilder.SPAN_EXCLUSIVE_EXCLUSIVE);
 		return warning;
+	}
+
+	private void resetSoyjakSession() {
+		CookieManager cookieManager = CookieManager.getInstance();
+		String[] urls = {"https://soyjak.st/", "https://4.p.soyjak.st/", "https://6.p.soyjak.st/"};
+		for (String url : urls) {
+			String cookies = cookieManager.getCookie(url);
+			if (StringUtils.isEmpty(cookies)) continue;
+			for (String part : cookies.split("; *")) {
+				int equals = part.indexOf('=');
+				if (equals <= 0) continue;
+				String name = part.substring(0, equals).trim();
+				if (name.isEmpty()) continue;
+				String expired = name + "=; Max-Age=0; Path=/; Secure";
+				cookieManager.setCookie(url, expired);
+				cookieManager.setCookie(url, expired + "; Domain=.soyjak.st");
+			}
+		}
+		cookieManager.flush();
+		Chan chan = Chan.get(getChanName());
+		if (chan != null && chan.configuration instanceof SoyjakChanConfiguration) {
+			SoyjakChanConfiguration configuration = (SoyjakChanConfiguration) chan.configuration;
+			configuration.storeCookie(SoyjakDiagnostics.CLEARANCE_COOKIE, null, null);
+			configuration.commit();
+		}
+		SoyjakDiagnostics.event("session_reset", "cookies=cleared");
+		ClickableToast.show(R.string.soyjak_reset_session_done);
 	}
 
 	@Override
@@ -255,6 +284,10 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 					});
 				}
 			}
+		}
+		if ("soyjak".equals(chanName)) {
+			addButton(R.string.soyjak_reset_session, R.string.soyjak_reset_session_summary)
+					.setOnClickListener(p -> resetSoyjakSession());
 		}
 		if (chan.configuration instanceof ZchanChanConfiguration) {
 			addZchanIdentityPreferences((ZchanChanConfiguration) chan.configuration);
