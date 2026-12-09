@@ -767,7 +767,7 @@
 	<string name="quote__verb">Quote</string>
 	<string name="rating">Rating</string>
 	<string name="read_only">Read only</string>
-	<string name="soyjak_read_only_summary">Read-only. The site administrators have disabled posting from mobile devices.</string>
+	<string name="soyjak_experimental_summary">Experimental reading and posting.</string>
 	<string name="read_timeout_expired">Read timeout expired</string>
 	<string name="reason">Reason</string>
 	<string name="quick_filter">Quick filter</string>
@@ -1062,6 +1062,7 @@
 	<string name="onechan_probe">Probe</string>
 	<string name="onechan_unavailable">1chan.ca is not available</string>
 	<string name="soyjak_external_browser">Open in external browser</string>
+	<string name="soyjak_reply_with_file">Reply with a file on the website</string>
 	<string name="soyjak_manual_webview_test">Manual WebView test</string>
 	<string name="soyjak_manual_webview_test_summary">Open soyjak.st in a stock WebView without the shim. Post manually; the result is not returned to the form. Diagnostics only.</string>
 	<string name="soyjak_manual_webview_title">Manual soyjak.st test</string>

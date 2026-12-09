@@ -786,7 +786,7 @@
 	<string name="quote__verb">Цитировать</string>
 	<string name="rating">Рейтинг</string>
 	<string name="read_only">Только чтение</string>
-	<string name="soyjak_read_only_summary">Только чтение. Администрация сайта запретила публикацию с мобильных устройств.</string>
+	<string name="soyjak_experimental_summary">Чтение и отправка постов в экспериментальном режиме.</string>
 	<string name="read_timeout_expired">Время ожидания приёма истекло</string>
 	<string name="reason">Причина</string>
 	<string name="quick_filter">Быстрый фильтр</string>
@@ -1083,6 +1083,7 @@
 	<string name="onechan_probe">Проверить</string>
 	<string name="onechan_unavailable">1chan.ca недоступен</string>
 	<string name="soyjak_external_browser">Открыть во внешнем браузере</string>
+	<string name="soyjak_reply_with_file">Ответить с файлом на сайте</string>
 	<string name="soyjak_manual_webview_test">Ручной тест WebView</string>
 	<string name="soyjak_manual_webview_test_summary">Открыть soyjak.st в обычном WebView без шима. Пост отправить вручную; результат в форму не возвращается. Только для диагностики.</string>
 	<string name="soyjak_manual_webview_title">Ручной тест soyjak.st</string>

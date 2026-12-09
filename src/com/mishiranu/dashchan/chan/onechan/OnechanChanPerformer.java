@@ -528,6 +528,10 @@ public class OnechanChanPerformer extends ChanPerformer {
 		}
 		for (Element image : comment.select("img[src]")) {
 			Uri src = Uri.parse(image.absUrl("src"));
+			// The site's :lips: easter egg omits the normal smiley class.
+			if ("/img/lips.png".equals(src.getEncodedPath()) && OnechanChanMarkup.isSmileySource(locator(), src)) {
+				image.addClass("smiley").attr("alt", ":lips:");
+			}
 			if (image.hasClass("smiley")) {
 				if (OnechanChanMarkup.isSmileySource(locator(), src)) image.attr("src", src.toString());
 				else image.removeAttr("src");

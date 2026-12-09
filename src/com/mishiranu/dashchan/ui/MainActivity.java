@@ -68,6 +68,8 @@ import com.mishiranu.dashchan.content.FontCatalogManager;
 import com.mishiranu.dashchan.content.LocaleManager;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.database.ChanDatabase;
+import com.mishiranu.dashchan.content.database.CommonDatabase;
+import com.mishiranu.dashchan.content.database.PagesDatabase;
 import com.mishiranu.dashchan.content.model.GalleryItem;
 import com.mishiranu.dashchan.content.model.PostNumber;
 import com.mishiranu.dashchan.content.service.AudioPlayerService;
@@ -3835,15 +3837,18 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	}
 
 	public void onSoyjakPostSent(String chanName, String boardName, String threadNumber, String postNumber) {
+		PostNumber parsedPostNumber = PostNumber.parseNullable(postNumber);
+		if (threadNumber == null || parsedPostNumber == null) return;
+		if (Preferences.isShowMyPosts()) {
+			CommonDatabase.getInstance().getPosts().registerOwnPost(true,
+					new PagesDatabase.ThreadKey(chanName, boardName, threadNumber), parsedPostNumber);
+		}
 		ConcurrentUtils.HANDLER.postDelayed(() -> {
 			ContentFragment currentFragment = getCurrentFragment("FragmentAccess/soyjakPostSent");
 			if (currentFragment instanceof PageFragment pageFragment) {
 				Page page = pageFragment.getPage();
 				if (page.is(Page.Content.POSTS, chanName, boardName, threadNumber)) {
-					PostNumber parsedPostNumber = PostNumber.parseNullable(postNumber);
-					if (parsedPostNumber != null) {
-						pageFragment.scheduleSoyjakRefresh(parsedPostNumber);
-					}
+					pageFragment.scheduleSoyjakRefresh(parsedPostNumber);
 				}
 			}
 		}, 500L);

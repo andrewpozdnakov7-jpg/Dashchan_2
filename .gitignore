@@ -52,6 +52,7 @@
 !/tools/design/audit.py
 !/tools/check_arhivach_bridge.py
 !/tools/check_onechan_bridge.py
+!/tools/check_soyjak_posting.py
 !/third_party
 /third_party/*
 !/third_party/mozilla-translations
