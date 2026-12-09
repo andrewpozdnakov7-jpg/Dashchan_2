@@ -5,8 +5,11 @@ import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.SystemClock;
+import android.text.NoCopySpan;
+import android.text.Spannable;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.style.UpdateAppearance;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.widget.TextView;
@@ -56,10 +59,30 @@ public final class InlineSmileys {
 		view.setText(text);
 	}
 
+	private static final class RedrawSpan implements UpdateAppearance, NoCopySpan {}
+
 	private static final class Image {
 		final ArrayList<InlineSmileySpan> spans = new ArrayList<>();
+		final RedrawSpan redrawSpan = new RedrawSpan();
 		ExecutorTask<?, ?> task;
 		Drawable drawable;
+
+		void redraw(TextView view) {
+			// Selectable TextViews cache rendered text separately from the view itself.
+			if (view.getText() instanceof Spannable text) {
+				int start = text.length();
+				int end = 0;
+				for (InlineSmileySpan span : spans) {
+					int spanStart = text.getSpanStart(span);
+					if (spanStart >= 0) {
+						start = Math.min(start, spanStart);
+						end = Math.max(end, text.getSpanEnd(span));
+					}
+				}
+				if (start < end) text.setSpan(redrawSpan, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+			}
+			view.invalidate();
+		}
 	}
 
 	private static final class Binding implements View.OnAttachStateChangeListener, Drawable.Callback {
@@ -118,11 +141,13 @@ public final class InlineSmileys {
 				@Override protected void onComplete(Drawable drawable) {
 					image.task = null;
 					if (drawable == null || !attached) return;
+					drawable.setBounds(0, 0, Math.max(1, drawable.getIntrinsicWidth()),
+							Math.max(1, drawable.getIntrinsicHeight()));
 					image.drawable = drawable;
 					drawable.setCallback(Binding.this);
 					for (InlineSmileySpan span : image.spans) span.setDrawable(drawable);
 					updateAnimation(drawable);
-					view.invalidate();
+					image.redraw(view);
 				}
 			};
 			image.task = task;
@@ -164,7 +189,15 @@ public final class InlineSmileys {
 			view.setTag(R.id.inline_smiley_binding, null);
 		}
 
-		@Override public void invalidateDrawable(Drawable drawable) { view.invalidate(); }
+		@Override public void invalidateDrawable(Drawable drawable) {
+			if (!attached) return;
+			for (Image image : images.values()) {
+				if (image.drawable == drawable) {
+					image.redraw(view);
+					break;
+				}
+			}
+		}
 		@Override public void scheduleDrawable(Drawable drawable, Runnable action, long when) {
 			if (attached) view.postDelayed(action, Math.max(0, when - SystemClock.uptimeMillis()));
 		}

@@ -1611,6 +1611,33 @@ public class Preferences {
 		return PREFERENCES.getString(KEY_LOCALE, LocaleManager.DEFAULT_LOCALE);
 	}
 
+	public enum DisplayDateFormat {
+		SYSTEM("system", R.string.date_format_system, null, null),
+		DAY_FIRST("day_first", R.string.date_format_day_first, "dd/MM/yy", "dd/MM"),
+		MONTH_FIRST("month_first", R.string.date_format_month_first, "MM/dd/yy", "MM/dd"),
+		YEAR_FIRST("year_first", R.string.date_format_year_first, "yyyy-MM-dd", "MM-dd");
+
+		public final String value;
+		public final int titleResId;
+		public final String pattern;
+		public final String shortPattern;
+
+		DisplayDateFormat(String value, int titleResId, String pattern, String shortPattern) {
+			this.value = value;
+			this.titleResId = titleResId;
+			this.pattern = pattern;
+			this.shortPattern = shortPattern;
+		}
+	}
+
+	public static final String KEY_DISPLAY_DATE_FORMAT = "display_date_format";
+	public static final DisplayDateFormat DEFAULT_DISPLAY_DATE_FORMAT = DisplayDateFormat.SYSTEM;
+
+	public static DisplayDateFormat getDisplayDateFormat() {
+		return getEnumValue(KEY_DISPLAY_DATE_FORMAT, DisplayDateFormat.values(),
+				DEFAULT_DISPLAY_DATE_FORMAT, format -> format.value);
+	}
+
 	public static final String KEY_LOCK_DRAWER = "lock_drawer";
 	private static final String KEY_FAVORITE_THREADS_COLLAPSED = "favorite_threads_collapsed";
 

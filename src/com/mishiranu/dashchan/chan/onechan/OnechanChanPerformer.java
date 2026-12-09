@@ -528,7 +528,7 @@ public class OnechanChanPerformer extends ChanPerformer {
 		}
 		for (Element image : comment.select("img[src]")) {
 			Uri src = Uri.parse(image.absUrl("src"));
-			if (onechanCa && image.hasClass("smiley")) {
+			if (image.hasClass("smiley")) {
 				if (OnechanChanMarkup.isSmileySource(locator(), src)) image.attr("src", src.toString());
 				else image.removeAttr("src");
 				continue;

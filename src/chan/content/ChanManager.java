@@ -89,6 +89,7 @@ public class ChanManager {
 	private static final String BUILTIN_FOURCHAN_NAME = "fourchan";
 	private static final String BUILTIN_EJCHAN_NAME = "ejchan";
 	private static final String BUILTIN_APACHAN_NAME = "apachan";
+	private static final String BUILTIN_ALPHACHAN_NAME = "alphachan";
 	private static final String BUILTIN_ARHIVACH_NAME = "arhivach";
 	private static final String BUILTIN_ZCHAN_NAME = "zchan";
 	private static final String BUILTIN_ENDCHAN_NAME = "endchan";
@@ -393,6 +394,20 @@ public class ChanManager {
 		return new Extension(extensionItem.changeLoadError(result.error), result.chan);
 	}
 
+	private static Extension loadBuiltinAlphachan(Fingerprints applicationFingerprints) {
+		MainApplication application = MainApplication.getInstance();
+		ExtensionItem extensionItem = new ExtensionItem(ExtensionItem.Type.CHAN, BUILTIN_ALPHACHAN_NAME, "Alphachan",
+				ExtensionItem.TrustState.TRUSTED, application.getPackageName(), BuildConfig.VERSION_NAME,
+				BuildConfig.VERSION_CODE, application.getApplicationInfo(), applicationFingerprints,
+				MAX_VERSION, true, R.drawable.ic_public, null, null,
+				"com.mishiranu.dashchan.chan.alphachan.AlphachanChanConfiguration",
+				"com.mishiranu.dashchan.chan.alphachan.AlphachanChanPerformer",
+				"com.mishiranu.dashchan.chan.alphachan.AlphachanChanLocator",
+				"com.mishiranu.dashchan.chan.apachan.ApachanChanMarkup", true);
+		LoadChanResult result = loadChan(extensionItem, application.getPackageManager());
+		return new Extension(extensionItem.changeLoadError(result.error), result.chan);
+	}
+
 	private static Extension loadBuiltinArhivach(Fingerprints applicationFingerprints) {
 		MainApplication application = MainApplication.getInstance();
 		ExtensionItem extensionItem = new ExtensionItem(ExtensionItem.Type.CHAN, BUILTIN_ARHIVACH_NAME, "Arhivach",
@@ -587,6 +602,9 @@ public class ChanManager {
 			Extension builtInApachan = loadBuiltinApachan(applicationFingerprints);
 			extensions.add(builtInApachan);
 			usedExtensionNames.add(builtInApachan.item.name);
+			Extension builtInAlphachan = loadBuiltinAlphachan(applicationFingerprints);
+			extensions.add(builtInAlphachan);
+			usedExtensionNames.add(builtInAlphachan.item.name);
 			Extension builtInArhivach = loadBuiltinArhivach(applicationFingerprints);
 			extensions.add(builtInArhivach);
 			usedExtensionNames.add(builtInArhivach.item.name);

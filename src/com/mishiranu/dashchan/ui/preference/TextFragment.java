@@ -34,6 +34,7 @@ import com.mishiranu.dashchan.util.AndroidUtils;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.IOUtils;
 import com.mishiranu.dashchan.util.ListViewUtils;
+import com.mishiranu.dashchan.util.PostDateFormatter;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.CommentTextView;
@@ -283,7 +284,7 @@ public class TextFragment extends BaseListFragment {
 
 	private static List<CharSequence> formatChangelogEntries(Context context,
 			List<ReadChangelogTask.Entry> changelogEntries) {
-		DateFormat dateFormat = android.text.format.DateFormat.getDateFormat(context);
+		DateFormat dateFormat = PostDateFormatter.createDateFormat(context);
 		ArrayList<CharSequence> items = new ArrayList<>();
 		String versionText = context.getString(R.string.version);
 		for (ReadChangelogTask.Entry entry : changelogEntries) {

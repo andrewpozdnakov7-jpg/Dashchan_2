@@ -613,6 +613,12 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		listPage.handleNewPostDataListNow();
 	}
 
+	public void scheduleSoyjakRefresh(PostNumber postNumber) {
+		if (listPage != null) {
+			listPage.scheduleSoyjakRefresh(postNumber);
+		}
+	}
+
 	public void scrollToPost(PostNumber postNumber) {
 		listPage.handleScrollToPost(postNumber);
 	}

@@ -88,15 +88,15 @@ final class OkHttpTransport implements HttpTransport {
 			byte[] content = output.toByteArray();
 			String contentType = request.requestEntity.getContentType();
 			MediaType mediaType = contentType != null ? MediaType.parse(contentType) : null;
-			requestBody = RequestBody.create(mediaType, content);
+			requestBody = RequestBody.create(content, mediaType);
 		}
 		switch (request.requestMethod) {
 			case GET: builder.get(); break;
 			case HEAD: builder.head(); break;
 			case POST: builder.post(requestBody != null ? requestBody
-					: RequestBody.create(null, new byte[0])); break;
+					: RequestBody.create(new byte[0], null)); break;
 			case PUT: builder.put(requestBody != null ? requestBody
-					: RequestBody.create(null, new byte[0])); break;
+					: RequestBody.create(new byte[0], null)); break;
 			case DELETE: builder.method("DELETE", requestBody); break;
 			default: return null;
 		}

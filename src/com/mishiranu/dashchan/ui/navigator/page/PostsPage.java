@@ -80,6 +80,7 @@ import com.mishiranu.dashchan.ui.navigator.manager.ThreadshotPerformer;
 import com.mishiranu.dashchan.ui.navigator.manager.UiManager;
 import com.mishiranu.dashchan.ui.posting.Replyable;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
+import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import com.mishiranu.dashchan.util.GraphicsUtils;
 import com.mishiranu.dashchan.util.ListViewUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
@@ -225,7 +226,11 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		}
 
 		public void refresh(boolean reload, boolean visible, int checkInterval) {
-			if (session != null && session.refresh(reload, checkInterval)) {
+			refresh(reload, visible, checkInterval, null);
+		}
+
+		public void refresh(boolean reload, boolean visible, int checkInterval, NetworkDiagnostics.PostTrace postTrace) {
+			if (session != null && session.refresh(reload, checkInterval, postTrace)) {
 				visibleRefresh = visible;
 			}
 		}
@@ -543,8 +548,8 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		if (initRequest.postNumber != null) {
 			parcelableExtra.scrollToPostNumber = initRequest.postNumber;
 		}
-		boolean hasNewPosts = consumeNewPostData();
-		boolean load = initRequest.recovered == null && (initRequest.shouldLoad || hasNewPosts);
+		PostingService.NewPostData newPost = consumeNewPostData();
+		boolean load = initRequest.recovered == null && (initRequest.shouldLoad || newPost != null);
 		if (initRequest.recovered != null) readViewModel.recover(initRequest.recovered.posts());
 		if (windowedMode) {
 			pendingWindowListPosition = takeListPosition();
@@ -573,7 +578,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 				}
 				if (initRequest.recovered == null) loadPostsWindow(parcelableExtra.scrollToPostNumber, position, false);
 				if (load && !readViewModel.hasTaskOrValue()) {
-					refreshPostsWithoutIndication(false);
+					refreshPostsWithoutIndication(newPost);
 				}
 				if (!cachedPosition && adapter.getItemCount() == 0) {
 					recyclerView.getPullable().startBusyState(PullableWrapper.Side.BOTH);
@@ -622,7 +627,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 			if (readViewModel.hasTaskOrValue()) {
 				progress = true;
 			} else if (load) {
-				refreshPostsWithoutIndication(false);
+				refreshPostsWithoutIndication(newPost);
 				progress = true;
 			}
 			if (progress) {
@@ -888,9 +893,42 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	protected void onHandleNewPostDataList() {
-		if (consumeNewPostData()) {
-			refreshPosts(false);
+		PostingService.NewPostData newPost = consumeNewPostData();
+		if (newPost != null) {
+			startProgressIfNecessary();
+			refreshPostsWithoutIndication(newPost);
 		}
+	}
+
+	private PostNumber pendingSoyjakPost;
+	private int pendingSoyjakAttempts;
+
+	@Override
+	public void scheduleSoyjakRefresh(PostNumber postNumber) {
+		pendingSoyjakPost = postNumber;
+		pendingSoyjakAttempts = 0;
+		scheduleSoyjakRefreshStep(3000L);
+	}
+
+	private void scheduleSoyjakRefreshStep(long delay) {
+		ConcurrentUtils.HANDLER.postDelayed(() -> {
+			if (pendingSoyjakPost == null) return;
+			if (!isRunning() || getAdapter() == null) {
+				pendingSoyjakPost = null;
+				return;
+			}
+			if (getAdapter().findPostItem(pendingSoyjakPost) != null || pendingSoyjakAttempts >= 3) {
+				pendingSoyjakPost = null;
+				return;
+			}
+			pendingSoyjakAttempts++;
+			refreshPosts(false);
+			if (pendingSoyjakAttempts < 3) {
+				scheduleSoyjakRefreshStep(5000L);
+			} else {
+				pendingSoyjakPost = null;
+			}
+		}, delay);
 	}
 
 	@Override
@@ -1157,7 +1195,9 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 	private boolean performThreadAction(int id, boolean fromFab) {
 		Page page = getPage();
 		if (id == R.id.menu_add_post) {
-			if (canOpenSoyjakReply()) {
+			if (replyable != null && replyable.onRequestReply(false)) {
+				getUiManager().navigator().navigatePosting(page.chanName, page.boardName, page.threadNumber);
+			} else if (canOpenSoyjakReply()) {
 				Chan chan = getChan();
 				Uri uri = chan.locator.safe(false).createThreadUri(page.boardName, page.threadNumber);
 				if (SoyjakReaderPage.isSite(uri) && chan.locator.safe(false).isThreadUri(uri)) {
@@ -1165,8 +1205,6 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 				} else {
 					ClickableToast.show(R.string.unknown_address);
 				}
-			} else if (replyable != null && replyable.onRequestReply(false)) {
-				getUiManager().navigator().navigatePosting(page.chanName, page.boardName, page.threadNumber);
 			}
 		} else if (id == R.id.menu_refresh || id == R.id.menu_reload) {
 			if (!hasReachableThreadFabAction(ThreadFabAction.REFRESH) || !hasReadTask() && !hasExtractTask()) {
@@ -1704,7 +1742,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 				retainableExtra.searchPostNumbers.size());
 	}
 
-	private boolean consumeNewPostData() {
+	private PostingService.NewPostData consumeNewPostData() {
 		Page page = getPage();
 		return PostingService.consumeNewPostData(getContext(), page.chanName, page.boardName, page.threadNumber);
 	}
@@ -1902,6 +1940,15 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 	private void refreshPosts(boolean reload) { refreshController.refreshPosts(reload); }
 
 	private void refreshPostsWithoutIndication(boolean reload) { refreshController.refreshPostsWithoutIndication(reload); }
+
+	private void refreshPostsWithoutIndication(PostingService.NewPostData newPost) {
+		if (newPost != null && newPost.postTrace != null) {
+			newPost.postTrace.event("thread_refresh_requested");
+			getViewModel(ReadViewModel.class).refresh(false, true, 0, newPost.postTrace);
+		} else {
+			refreshPostsWithoutIndication(false);
+		}
+	}
 
 	private boolean hasExtractTask() { return refreshController.hasExtractTask(); }
 

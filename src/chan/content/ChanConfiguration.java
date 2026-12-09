@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.os.CancellationSignal;
 import android.util.Pair;
 import android.util.SparseArray;
+import androidx.annotation.StringRes;
 import chan.annotation.Extendable;
 import chan.annotation.Public;
 import chan.content.model.BoardCategory;
@@ -366,11 +367,20 @@ public class ChanConfiguration implements Chan.Linked {
 		set(boardName, key, (Object) value);
 	}
 
+	private int titleResource;
 	private String title;
+
+	protected final void setTitleResource(@StringRes int resource) {
+		checkInit();
+		titleResource = resource;
+	}
 
 	@Public
 	public final String getTitle() {
 		if (get().name != null) {
+			if (titleResource != 0) {
+				return getResources().getString(titleResource);
+			}
 			if (title == null) {
 				String title = null;
 				ArrayList<String> hosts = get().locator.getChanHosts(false);

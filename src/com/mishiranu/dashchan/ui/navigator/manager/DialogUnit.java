@@ -286,7 +286,7 @@ public class DialogUnit {
 			recyclerView.addItemDecoration(new DividerItemDecoration(recyclerView.getContext(),
 					(c, position) -> c.need(true).horizontal(dividerPadding, dividerPadding)));
 			DialogHolder<T> holder = new DialogHolder<>(adapter, provider, recyclerView, progress);
-			if (provider instanceof RepliesDialogProvider) {
+			if (provider instanceof RepliesDialogProvider || provider instanceof SingleDialogProvider) {
 				holder.enableReplySwipe(dialogStack, content);
 			}
 			provider.uiManager.observable().register(holder);

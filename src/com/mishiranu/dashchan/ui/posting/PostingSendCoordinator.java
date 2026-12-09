@@ -140,6 +140,14 @@ final class PostingSendCoordinator {
 	boolean canSend() { return postingBinder != null && host != null; }
 	boolean isSendSuccess() { return sendSuccess; }
 
+	void completeExternalSuccess() {
+		sendSuccess = true;
+		dismiss();
+		if (host != null && host.isResumed()) {
+			host.closePostingFragment();
+		}
+	}
+
 	boolean send(PostingFormData form, Supplier<DraftsStorage.PostDraft> post, Supplier<DraftsStorage.CaptchaDraft> captcha) {
 		if (!canSend()) return false;
 		ChanPerformer.SendPostData request = form.createRequest(boardName, threadNumber);
