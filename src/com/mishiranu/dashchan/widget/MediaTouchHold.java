@@ -5,17 +5,24 @@ import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import com.mishiranu.dashchan.content.Preferences;
 
-/** Confirms a finger hold using input timestamps instead of a timer on the UI thread. */
+/** Tracks whether a finger has stayed within the same touch since ACTION_DOWN. */
 final class MediaTouchHold {
 	private long downTime = -1;
+	private int pointerId;
 	private float startX, startY;
 	private boolean eligible;
 
 	void start(MotionEvent event) {
+		start(event, false);
+	}
+
+	void start(MotionEvent event, boolean trackWhileHeld) {
 		clear();
-		if (Preferences.isLenovoTb375fcBackFixEnabled() && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)
+		if ((trackWhileHeld || Preferences.isLenovoTb375fcBackFixEnabled())
+				&& event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)
 				&& event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER) {
 			downTime = event.getDownTime();
+			pointerId = event.getPointerId(0);
 			startX = event.getRawX();
 			startY = event.getRawY();
 			eligible = true;
@@ -26,10 +33,18 @@ final class MediaTouchHold {
 		return downTime >= 0;
 	}
 
+	boolean isEligible() {
+		return eligible;
+	}
+
+	boolean isSameTouch(MotionEvent event) {
+		return downTime == event.getDownTime();
+	}
+
 	boolean update(MotionEvent event, float slop) {
 		int action = event.getActionMasked();
 		if (!isTracking() || !eligible) return false;
-		if (event.getDownTime() != downTime || event.getPointerCount() != 1
+		if (!isSameTouch(event) || event.getPointerCount() != 1 || event.getPointerId(0) != pointerId
 				|| action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_CANCEL) {
 			eligible = false;
 			return false;

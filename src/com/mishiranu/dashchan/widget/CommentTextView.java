@@ -62,6 +62,7 @@ public class CommentTextView extends TextView {
 	private SelectionMode selectionMode;
 	private ClickableSpan spanToClick;
 	private CharSequence textWithCuts;
+	private boolean inlineSmileysCacheOnly;
 	private float spanStartX, spanStartY;
 	private float lastX, lastY;
 	private long lastXYSet;
@@ -313,14 +314,18 @@ public class CommentTextView extends TextView {
 	private void setPostText(CharSequence text) {
 		CharSequence display = CutSpan.render(text, getContext());
 		textWithCuts = display != text ? text : null;
-		setText(display);
+		InlineSmileys.setText(this, display, inlineSmileysCacheOnly);
+	}
+
+	public void setInlineSmileysCacheOnly(boolean cacheOnly) {
+		inlineSmileysCacheOnly = cacheOnly;
 	}
 
 	public void toggleCut(CutSpan.Toggle toggle) {
 		Spanned display = getSpannedText();
 		if (textWithCuts != null && display != null && display.getSpanStart(toggle) >= 0) {
 			toggle.toggle();
-			setText(CutSpan.render(textWithCuts, getContext()));
+			InlineSmileys.setText(this, CutSpan.render(textWithCuts, getContext()), inlineSmileysCacheOnly);
 			notifySpanStateChanged();
 		}
 	}

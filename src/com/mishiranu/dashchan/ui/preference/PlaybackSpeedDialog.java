@@ -228,6 +228,17 @@ public final class PlaybackSpeedDialog {
 	}
 
 	public static void show(FragmentManager fragmentManager, int playbackSpeed, Callback callback) {
+		showExact(fragmentManager, playbackSpeed, R.string.playback_speed, PlaybackSpeed.NORMAL,
+				R.string.restore_defaults, callback);
+	}
+
+	public static void showHoldSpeed(FragmentManager fragmentManager, int playbackSpeed, Callback callback) {
+		showExact(fragmentManager, playbackSpeed, R.string.video_hold_speed, Preferences.DEFAULT_VIDEO_HOLD_SPEED,
+				R.string.popup_reset, callback);
+	}
+
+	private static void showExact(FragmentManager fragmentManager, int playbackSpeed, int titleResId,
+			int resetSpeed, int resetLabelResId, Callback callback) {
 		new InstanceDialog(fragmentManager, PlaybackSpeedDialog.class.getName(), provider -> {
 			Context context = provider.getContext();
 			float density = ResourceUtils.obtainDensity(context);
@@ -308,16 +319,16 @@ public final class PlaybackSpeedDialog {
 			InterfaceAppearance.standardCustomStack(layout);
 			InterfaceAppearance.standardFieldLabel(label);
 			AlertDialog dialog = MotionDialogBuilder.standard(context)
-					.setTitle(R.string.playback_speed)
+					.setTitle(titleResId)
 					.setView(layout)
 					.setNegativeButton(android.R.string.cancel, null)
-					.setNeutralButton(R.string.restore_defaults, null)
+					.setNeutralButton(resetLabelResId, null)
 					.setPositiveButton(android.R.string.ok, null)
 					.create();
 			InterfaceAppearance.standardCustomDialogContent(dialog, layout);
 			dialog.setOnShowListener(d -> {
 				dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
-					input.setText("100");
+					input.setText(Integer.toString(resetSpeed / PlaybackSpeed.ONE_PERCENT));
 					input.setSelection(input.length());
 				});
 				dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {

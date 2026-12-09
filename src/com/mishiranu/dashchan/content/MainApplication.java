@@ -104,7 +104,7 @@ public class MainApplication extends Application {
 			com.mishiranu.dashchan.util.ScreenDiagnostics.install(this);
 			FontManager.register(this);
 			LauncherIconManager.apply(this, Preferences.getApplicationName());
-			UserAgentProvider.initialize(this);
+			UserAgentProvider.initialize();
 			PerformanceDiagnostics.run("startup.ChanManager", () -> ChanManager.getInstance());
 			PerformanceDiagnostics.run("startup.HttpClient", () -> HttpClient.getInstance());
 			PerformanceDiagnostics.run("startup.CommonDatabase", () -> CommonDatabase.getInstance());
@@ -118,7 +118,7 @@ public class MainApplication extends Application {
 		} else if (isIsolatedWebViewProcess()) {
 			IOUtils.deleteRecursive(getIsolatedWebViewCacheDir());
 			if (isPrivateBrowserProcess()) {
-				UserAgentProvider.initialize(this);
+				UserAgentProvider.initialize();
 			}
 		}
 	}

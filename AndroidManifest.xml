@@ -860,7 +860,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_default"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_default">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -920,7 +920,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@mipmap/ic_logo">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -980,7 +980,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_logo_2"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_2">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -1040,7 +1040,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_logo_3"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_3">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -1100,7 +1100,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_logo_4"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_4">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -1160,7 +1160,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_logo_5"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_5">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -1220,7 +1220,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_logo_6"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_6">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -1280,7 +1280,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_logo_7"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_7">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -1340,7 +1340,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_logo_8"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_8">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -1400,7 +1400,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_logo_9"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_9">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -1460,7 +1460,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_logo_10"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_10">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -1520,7 +1520,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_logo_11"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_11">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -1580,7 +1580,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_pass"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_pass">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -1640,7 +1640,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_subscriber"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@drawable/application_logo_subscriber">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />
@@ -1700,7 +1700,7 @@
 			android:enabled="false"
 			android:exported="true"
 			android:icon="@mipmap/ic_launcher_material"
-			android:label="Slopchan_1"
+			android:label="Boards"
 			android:logo="@mipmap/ic_logo">
 			<intent-filter>
 				<action android:name="android.intent.action.MAIN" />

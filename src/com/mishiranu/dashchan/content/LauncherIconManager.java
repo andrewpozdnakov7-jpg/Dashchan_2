@@ -26,10 +26,11 @@ public final class LauncherIconManager {
 	public static final String VALUE_DASHCHAN_2 = "dashchan_2";
 	public static final String VALUE_SLOPCHAN = "slopchan";
 	public static final String VALUE_DVACH = "dvach";
-	// Kept only to migrate existing launcher components and saved preferences.
-	public static final String VALUE_TOGDACH = "togdach";
 	public static final String VALUE_SLOOP = "sloop";
 	public static final String VALUE_SLOPCHAN_PLAIN = "slopchan_plain";
+	public static final String VALUE_BOARDS = "boards";
+	// Kept only to migrate existing launcher components and saved preferences.
+	public static final String VALUE_TOGDACH = "togdach";
 	public static final String VALUE_SLOPCHAN_1 = "slopchan_1";
 	public static final String VALUE_SLOPCHAN_2 = "slopchan_2";
 	public static final String LOGO_DEFAULT = "default";
@@ -105,12 +106,12 @@ public final class LauncherIconManager {
 	private static final String CLASS_SLOPCHAN = "com.mishiranu.dashchan.launcher.SlopchanAlias";
 	private static final String CLASS_DVACH = "com.mishiranu.dashchan.launcher.DvachAlias";
 	private static final List<String> APPLICATION_NAMES = Collections.unmodifiableList(Arrays.asList(VALUE_SLOOP,
-			VALUE_DASHCHAN_2, VALUE_SLOPCHAN, VALUE_DVACH, VALUE_SLOPCHAN_PLAIN, VALUE_SLOPCHAN_1,
-			VALUE_SLOPCHAN_2));
+			VALUE_DASHCHAN_2, VALUE_SLOPCHAN, VALUE_DVACH, VALUE_SLOPCHAN_PLAIN, VALUE_BOARDS));
 	private static final List<String> COMPONENT_NAMES;
 	static {
 		ArrayList<String> names = new ArrayList<>(APPLICATION_NAMES);
 		names.add(VALUE_TOGDACH);
+		names.add(VALUE_SLOPCHAN_2);
 		COMPONENT_NAMES = Collections.unmodifiableList(names);
 	}
 	private LauncherIconManager() {}
@@ -234,7 +235,8 @@ public final class LauncherIconManager {
 			case VALUE_SLOPCHAN: prefix = "Slopchan"; break;
 			case VALUE_TOGDACH: prefix = "Togdach"; break;
 			case VALUE_SLOPCHAN_PLAIN: prefix = "SlopchanPlain"; break;
-			case VALUE_SLOPCHAN_1: prefix = "Slopchan1"; break;
+			// Keep the component names already known to installed launchers.
+			case VALUE_BOARDS: prefix = "Slopchan1"; break;
 			case VALUE_SLOPCHAN_2: prefix = "Slopchan2"; break;
 			default: prefix = "Dvach"; break;
 		}

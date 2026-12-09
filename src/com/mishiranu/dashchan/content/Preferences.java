@@ -331,6 +331,10 @@ public class Preferences {
 		if (LauncherIconManager.VALUE_TOGDACH.equals(value)) {
 			value = DEFAULT_APPLICATION_NAME;
 			PREFERENCES.edit().put(KEY_APPLICATION_NAME, value).close();
+		} else if (LauncherIconManager.VALUE_SLOPCHAN_1.equals(value)
+				|| LauncherIconManager.VALUE_SLOPCHAN_2.equals(value)) {
+			value = LauncherIconManager.VALUE_SLOPCHAN_PLAIN;
+			PREFERENCES.edit().put(KEY_APPLICATION_NAME, value).close();
 		}
 		return LauncherIconManager.isValidValue(value) ? value : DEFAULT_APPLICATION_NAME;
 	}
@@ -1562,6 +1566,27 @@ public class Preferences {
 	public static final ChanKey KEY_LOAD_CATALOG = new ChanKey("load_catalog");
 	public static final boolean DEFAULT_LOAD_CATALOG = false;
 
+	public enum OnechanCaNewsSort {
+		BUMP("bump", R.string.onechan_ca_news_sort_bump),
+		CREATED("created", R.string.onechan_ca_news_sort_created);
+
+		public final String value;
+		public final int titleResId;
+
+		OnechanCaNewsSort(String value, int titleResId) {
+			this.value = value;
+			this.titleResId = titleResId;
+		}
+	}
+
+	public static final String KEY_ONECHAN_CA_NEWS_SORT = "onechan_ca_news_sort";
+	public static final OnechanCaNewsSort DEFAULT_ONECHAN_CA_NEWS_SORT = OnechanCaNewsSort.BUMP;
+
+	public static OnechanCaNewsSort getOnechanCaNewsSort() {
+		return getEnumValue(KEY_ONECHAN_CA_NEWS_SORT, OnechanCaNewsSort.values(),
+				DEFAULT_ONECHAN_CA_NEWS_SORT, sort -> sort.value);
+	}
+
 	public static boolean isLoadCatalog(Chan chan) {
 		return PREFERENCES.getBoolean(KEY_LOAD_CATALOG.bind(chan.name), DEFAULT_LOAD_CATALOG);
 	}
@@ -2443,6 +2468,7 @@ public class Preferences {
 
 	public static final boolean DEFAULT_WINDOWED_THREAD_LOADING = false;
 	public static final String KEY_SWIPE_REPLY = "swipe_reply";
+	public static final String KEY_SWIPE_REPLY_IN_REPLIES = "swipe_reply_in_replies";
 	public static final String KEY_TOOLBAR_TITLE_SIZE = "toolbar_title_size";
 	public static final String KEY_THREAD_GALLERY_BUTTON = "thread_gallery_button";
 	public static final boolean DEFAULT_THREAD_GALLERY_BUTTON = false;
@@ -2508,6 +2534,7 @@ public class Preferences {
 	}
 
 	public static final boolean DEFAULT_SWIPE_REPLY = true;
+	public static final boolean DEFAULT_SWIPE_REPLY_IN_REPLIES = true;
 	public static final String KEY_COLLAPSE_LONG_OPEN_THREADS = "collapse_long_open_threads";
 	public static final boolean DEFAULT_COLLAPSE_LONG_OPEN_THREADS = true;
 	public static final String KEY_COMBINED_FEEDS_ENABLED = "combined_feeds_enabled";
@@ -2802,6 +2829,10 @@ public class Preferences {
 
 	public static boolean isSwipeReplyEnabled() {
 		return PREFERENCES.getBoolean(KEY_SWIPE_REPLY, DEFAULT_SWIPE_REPLY);
+	}
+
+	public static boolean isSwipeReplyInRepliesEnabled() {
+		return PREFERENCES.getBoolean(KEY_SWIPE_REPLY_IN_REPLIES, DEFAULT_SWIPE_REPLY_IN_REPLIES);
 	}
 
 	public static boolean isCollapseLongOpenThreadsEnabled() {
@@ -3269,6 +3300,24 @@ public class Preferences {
 
 	public static int[] getDefaultVideoPlaybackSpeedPresets() {
 		return DEFAULT_VIDEO_PLAYBACK_SPEED_PRESET_VALUES.clone();
+	}
+
+	public static final String KEY_VIDEO_HOLD_SPEED_ENABLED = "video_hold_speed_enabled";
+	public static final boolean DEFAULT_VIDEO_HOLD_SPEED_ENABLED = true;
+	private static final String KEY_VIDEO_HOLD_SPEED = "video_hold_speed";
+	public static final int DEFAULT_VIDEO_HOLD_SPEED = 2000;
+
+	public static boolean isVideoHoldSpeedEnabled() {
+		return PREFERENCES.getBoolean(KEY_VIDEO_HOLD_SPEED_ENABLED, DEFAULT_VIDEO_HOLD_SPEED_ENABLED);
+	}
+
+	public static int getVideoHoldSpeed() {
+		int speed = PREFERENCES.getInt(KEY_VIDEO_HOLD_SPEED, DEFAULT_VIDEO_HOLD_SPEED);
+		return PlaybackSpeed.normalizeCustom(PlaybackSpeed.clamp(speed));
+	}
+
+	public static void setVideoHoldSpeed(int speed) {
+		PREFERENCES.edit().put(KEY_VIDEO_HOLD_SPEED, PlaybackSpeed.normalizeCustom(PlaybackSpeed.clamp(speed))).close();
 	}
 
 	public static final String KEY_VIDEO_CUSTOM_PLAYBACK_SPEED = "video_custom_playback_speed";

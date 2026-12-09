@@ -155,6 +155,12 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 			addCheck(true, Preferences.KEY_LOAD_CATALOG.bind(chanName), Preferences.DEFAULT_LOAD_CATALOG,
 					R.string.load_catalog, R.string.load_catalog__summary);
 		}
+		if (ChanManager.BUILTIN_ONECHAN_CA_NAME.equals(chanName)) {
+			addList(Preferences.KEY_ONECHAN_CA_NEWS_SORT,
+					enumList(Preferences.OnechanCaNewsSort.values(), sort -> sort.value),
+					Preferences.DEFAULT_ONECHAN_CA_NEWS_SORT.value, R.string.onechan_ca_news_sort,
+					enumResList(Preferences.OnechanCaNewsSort.values(), sort -> sort.titleResId));
+		}
 		if (chan.configuration.getOption(ChanConfiguration.OPTION_AI_POSTING)) {
 			addHeader(R.string.ai_settings);
 			addCheck(true, Preferences.KEY_HIDE_AI_POSTS.bind(chanName), Preferences.DEFAULT_HIDE_AI_POSTS,

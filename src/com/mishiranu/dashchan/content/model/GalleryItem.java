@@ -26,6 +26,7 @@ public class GalleryItem {
 
 	private transient Uri fileUri;
 	private transient Uri thumbnailUri;
+	private AttachmentItem.HiddenImageKey hiddenImageKey;
 
 	public GalleryItem(Uri fileUri, Uri thumbnailUri, String boardName, String threadNumber, PostNumber postNumber,
 			String originalName, int width, int height, int size) {
@@ -119,12 +120,34 @@ public class GalleryItem {
 
 	public static class Set implements Provider {
 		private final boolean navigatePostSupported;
-		private final TreeMap<PostNumber, List<GalleryItem>> galleryItems = new TreeMap<>();
+		private final TreeMap<PostNumber, List<GalleryItem>> galleryItems;
+		private final java.util.Set<AttachmentItem.HiddenImageKey> revealedImages;
 
 		private String threadTitle;
 
 		public Set(boolean navigatePostSupported) {
 			this.navigatePostSupported = navigatePostSupported;
+			galleryItems = new TreeMap<>();
+			revealedImages = java.util.Collections.emptySet();
+		}
+
+		private Set(Set source, java.util.Set<AttachmentItem.HiddenImageKey> revealedImages) {
+			navigatePostSupported = source.navigatePostSupported;
+			galleryItems = source.galleryItems;
+			threadTitle = source.threadTitle;
+			this.revealedImages = revealedImages;
+		}
+
+		public Set withRevealedImages(java.util.Set<AttachmentItem.HiddenImageKey> revealedImages) {
+			return new Set(this, revealedImages);
+		}
+
+		private boolean includes(AttachmentItem.HiddenImageKey key) {
+			return key == null || revealedImages.contains(key);
+		}
+
+		public boolean includes(AttachmentItem item) {
+			return item.isShowInGallery() && item.canDownloadToStorage() && includes(item.getHiddenImageKey());
 		}
 
 		public void setThreadTitle(String threadTitle) {
@@ -140,7 +163,9 @@ public class GalleryItem {
 				ArrayList<GalleryItem> galleryItems = new ArrayList<>();
 				for (AttachmentItem attachmentItem : attachmentItems) {
 					if (attachmentItem.isShowInGallery() && attachmentItem.canDownloadToStorage()) {
-						galleryItems.add(attachmentItem.createGalleryItem());
+						GalleryItem galleryItem = attachmentItem.createGalleryItem();
+						galleryItem.hiddenImageKey = attachmentItem.getHiddenImageKey();
+						galleryItems.add(galleryItem);
 					}
 				}
 				if (!galleryItems.isEmpty()) {
@@ -158,15 +183,20 @@ public class GalleryItem {
 		}
 
 		public int findIndex(PostItem postItem) {
-			if (postItem.hasAttachments()) {
-				int index = 0;
-				PostNumber postNumber = postItem.getPostNumber();
-				for (TreeMap.Entry<PostNumber, List<GalleryItem>> entry : galleryItems.entrySet()) {
-					if (postNumber.equals(entry.getKey())) {
-						return index;
+			return postItem.hasAttachments() ? findIndex(postItem.getPostNumber()) : -1;
+		}
+
+		public int findIndex(PostNumber postNumber) {
+			int index = 0;
+			for (TreeMap.Entry<PostNumber, List<GalleryItem>> entry : galleryItems.entrySet()) {
+				boolean matchingPost = postNumber.equals(entry.getKey());
+				for (GalleryItem value : entry.getValue()) {
+					if (includes(value.hiddenImageKey)) {
+						if (matchingPost) return index;
+						index++;
 					}
-					index += entry.getValue().size();
 				}
+				if (matchingPost) break;
 			}
 			return -1;
 		}
@@ -174,7 +204,9 @@ public class GalleryItem {
 		public List<GalleryItem> createList() {
 			ArrayList<GalleryItem> galleryItems = new ArrayList<>();
 			for (List<GalleryItem> list : this.galleryItems.values()) {
-				galleryItems.addAll(list);
+				for (GalleryItem item : list) {
+					if (includes(item.hiddenImageKey)) galleryItems.add(item);
+				}
 			}
 			return galleryItems;
 		}

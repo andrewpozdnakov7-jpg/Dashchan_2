@@ -54,7 +54,7 @@ public class OnechanChanConfiguration extends ChanConfiguration {
 		return board;
 	}
 
-	static boolean isFeed(String boardName) {
+	public static boolean isFeed(String boardName) {
 		return BOARD.equals(boardName) || APPROVED.equals(boardName) || HIDDEN.equals(boardName);
 	}
 

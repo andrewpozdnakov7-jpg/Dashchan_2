@@ -406,7 +406,19 @@ void playerSeekSetPosition(JNIEnv * env, Player * player, int64_t position) {
 		return;
 	}
 
-	if (player->meta.seekAnyFrame) {
+	int seekStreamIndex;
+	int seekResult = 0;
+	int rewound = 0;
+	if (requestedPosition == 0 && HAS_STREAM(player, video) && HAS_STREAM(player, audio)) {
+		// Some containers deliver the beginning of the audio track before the first video keyframe.
+		// At the start let the normal demux loop queue both streams, without consuming that audio in a probe.
+		seekResult = seekFrame(player, 0, AVSEEK_FLAG_BACKWARD, &seekStreamIndex, NULL);
+		rewound = seekResult >= 0;
+		diagnosticsLog("player=%u seek_phase=rewind_start result=%d stream=%d preserve_audio=%d",
+				player->meta.diagnosticsId, seekResult, seekStreamIndex, rewound);
+	}
+
+	if (!rewound && player->meta.seekAnyFrame) {
 		diagnosticsLog("player=%u seek_phase=precise_scan_started target_ms=%" PRId64,
 				player->meta.diagnosticsId, (int64_t) position);
 		int64_t audioPosition = HAS_STREAM(player, audio) ? -1 : position;
@@ -481,17 +493,17 @@ void playerSeekSetPosition(JNIEnv * env, Player * player, int64_t position) {
 				(int64_t) position, rejected);
 	}
 
-	int seekStreamIndex;
 	int64_t keyframePosition = position;
 	int recoveredFromNonKey = 0;
 	AVPacket * primedVideoPacket = NULL;
-	int seekResult;
-	if (HAS_STREAM(player, video)) {
-		seekResult = seekToDecodableVideoPosition(player, position,
-				&seekStreamIndex, &keyframePosition, &recoveredFromNonKey, &primedVideoPacket);
-	} else {
-		seekResult = seekFrame(player, position, AVSEEK_FLAG_BACKWARD,
-				&seekStreamIndex, NULL);
+	if (!rewound) {
+		if (HAS_STREAM(player, video)) {
+			seekResult = seekToDecodableVideoPosition(player, position,
+					&seekStreamIndex, &keyframePosition, &recoveredFromNonKey, &primedVideoPacket);
+		} else {
+			seekResult = seekFrame(player, position, AVSEEK_FLAG_BACKWARD,
+					&seekStreamIndex, NULL);
+		}
 	}
 	diagnosticsLog("player=%u seek_phase=final_seek result=%d stream=%d requested_ms=%" PRId64
 			" resolved_ms=%" PRId64 " keyframe_ms=%" PRId64 " recovered=%d",

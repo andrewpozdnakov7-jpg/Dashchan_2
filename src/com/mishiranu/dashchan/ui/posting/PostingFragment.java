@@ -62,6 +62,7 @@ import com.mishiranu.dashchan.content.storage.DraftsStorage;
 import com.mishiranu.dashchan.ui.CaptchaForm;
 import com.mishiranu.dashchan.ui.ContentFragment;
 import com.mishiranu.dashchan.ui.FragmentHandler;
+import com.mishiranu.dashchan.ui.MainActivity;
 import com.mishiranu.dashchan.ui.posting.dialog.NewsCategoryDialog;
 import com.mishiranu.dashchan.ui.posting.dialog.SendPostFailDetailsDialog;
 import com.mishiranu.dashchan.ui.posting.text.CommentEditWatcher;
@@ -239,6 +240,13 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState);
 		com.mishiranu.dashchan.util.CrashReports.record(com.mishiranu.dashchan.util.CrashReports.Event.POSTING_OPEN);
+		getParentFragmentManager().setFragmentResultListener(SoyjakPostChallenge.RESULT_KEY, this,
+				(requestKey, result) -> {
+					String postId = result.getString(SoyjakPostChallenge.RESULT_POST_ID);
+					if (!StringUtils.isEmpty(postId)) {
+						onSoyjakPostComplete(postId);
+					}
+				});
 
 		Chan chan = Chan.get(getChanName());
 		postingConfiguration = chan.configuration.safe().obtainPosting(getBoardName(), getThreadNumber() == null);
@@ -1219,6 +1227,10 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			if (sendButton.isEnabled()) showWebsitePostingDialog();
 			return;
 		}
+		if ("soyjak".equals(getChanName())) {
+			if (sendButton.isEnabled()) showSoyjakPostChallenge();
+			return;
+		}
 		if (postingAppearance != null) {
 			// Always re-read real captcha/input state; a painted success accent is not validation.
 			captchaForm.publishCurrentPresentation();
@@ -1265,8 +1277,32 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				.show();
 	}
 
+	private void showSoyjakPostChallenge() {
+		String comment = commentView != null ? commentView.getText().toString() : "";
+		if (StringUtils.isEmpty(comment.trim())) return;
+		String subject = getTextIfVisible(subjectView);
+		String email = getTextIfVisible(emailView);
+		String password = getTextIfVisible(passwordView);
+		boolean sage = isCheckedIfVisible(sageCheckBox);
+		SoyjakPostChallenge.show(getParentFragmentManager(), getBoardName(), getThreadNumber(),
+				subject, comment, email, password, sage);
+	}
+
 	private String getTextIfVisible(TextView view) {
 		return view.getVisibility() == View.VISIBLE ? StringUtils.nullIfEmpty(view.getText().toString()) : null;
+	}
+
+	private void onSoyjakPostComplete(String postId) {
+		// Match the normal PostingService success path: the sent draft must not come back
+		// when the posting screen is opened again.
+		DraftsStorage draftsStorage = DraftsStorage.getInstance();
+		draftsStorage.removePostDraft(getChanName(), getBoardName(), getThreadNumber());
+		draftsStorage.removeCaptchaDraft();
+		sendCoordinator.completeExternalSuccess();
+		if (getActivity() instanceof MainActivity) {
+			((MainActivity) getActivity()).onSoyjakPostSent(getChanName(), getBoardName(),
+					getThreadNumber(), postId);
+		}
 	}
 
 	private boolean isCheckedIfVisible(CheckBox checkBox) {

@@ -62,6 +62,7 @@ import java.io.IOException;
 import java.util.Locale;
 import java.util.Map;
 import java.util.ArrayList;
+import java.util.function.IntConsumer;
 
 public class VideoUnit {
 	interface TikTokModeCallback {
@@ -135,6 +136,8 @@ public class VideoUnit {
 	private boolean firstFrameReady;
 	private boolean videoThumbnailPublished;
 	private int playbackSpeed = 1000;
+	private VideoPlayer playbackSpeedHoldPlayer;
+	private final IntConsumer playbackSpeedHoldChanged;
 	private boolean muted;
 	private boolean muteSupported = true;
 	private boolean initialized;
@@ -380,6 +383,7 @@ public class VideoUnit {
 	}
 
 	LifecycleState detachLifecycleState() {
+		endPlaybackSpeedHold();
 		clearStartupPreview();
 		cancelScrubbing();
 		hidePictureInPictureReturnPreview();
@@ -480,7 +484,9 @@ public class VideoUnit {
 	private boolean pictureInPictureControl;
 	private final View.OnLayoutChangeListener surfaceParentLayoutChangeListener;
 
-	public VideoUnit(PagerInstance instance, AudioManager audioManager, TikTokModeCallback tikTokModeCallback) {
+	public VideoUnit(PagerInstance instance, AudioManager audioManager, TikTokModeCallback tikTokModeCallback,
+			IntConsumer playbackSpeedHoldChanged) {
+		this.playbackSpeedHoldChanged = playbackSpeedHoldChanged;
 		this.instance = instance;
 		this.audioManager = audioManager;
 		this.tikTokModeCallback = tikTokModeCallback;
@@ -589,6 +595,7 @@ public class VideoUnit {
 	}
 
 	public void onPause(boolean changingConfigurations) {
+		endPlaybackSpeedHold();
 		nextVideoPreparation.stop();
 		pageFrames.onTransition(changingConfigurations ? VideoPageFrames.Transition.CONFIGURATION : VideoPageFrames.Transition.PAUSE);
 		finishControlsMotion();
@@ -699,6 +706,7 @@ public class VideoUnit {
 		interrupt(force, force ? VideoPageFrames.Transition.CLOSE : null);
 	}
 	void interrupt(boolean force, VideoPageFrames.Transition transition) {
+		endPlaybackSpeedHold();
 		playbackLock.reset();
 		if (force) controlsBinding.clear();
 		startupFrameIdentity = null;
@@ -1075,6 +1083,7 @@ public class VideoUnit {
 		boolean requestedPlayback = playing;
 		playing = playbackLock.request(playing, playing
 				&& com.mishiranu.dashchan.content.security.SecurityStore.locked(instance.galleryInstance.context));
+		if (!playing) endPlaybackSpeedHold();
 		if (requestedPlayback && !playing) resetFocus = true;
 		// EOF may already have stopped the decoder. Focus still needs explicit release,
 		// even when the requested playback state equals the decoder's current state.
@@ -1674,10 +1683,48 @@ public class VideoUnit {
 	}
 
 	private void setPlaybackSpeed(int playbackSpeed) {
+		endPlaybackSpeedHold();
 		this.playbackSpeed = normalizePlaybackSpeed(playbackSpeed);
 		updatePlaybackSpeedButton();
 		if (player != null && initialized) {
 			player.setPlaybackSpeed(this.playbackSpeed);
+		}
+	}
+
+	VideoPlayer getPlaybackSpeedHoldTarget() {
+		return initialized && player != null && player.isPlaying() && !finishedPlayback && controlsWindowHasFocus
+				&& !pictureInPictureTransferred && !predictiveBackActive && !trackingNow
+				&& playbackSpeedPopupMenu == null && modernPlaybackSpeedMenu == null ? player : null;
+	}
+
+	boolean getVisibleVideoFrame(RectF rect) {
+		PagerInstance.ViewHolder holder = instance.currentHolder;
+		View surface = getOwnedVideoView(holder);
+		if (surface == null || !surface.isShown() || surface.getWidth() <= 0 || surface.getHeight() <= 0) return false;
+		rect.set(0f, 0f, surface.getWidth(), surface.getHeight());
+		surface.getMatrix().mapRect(rect);
+		FrameLayout parent = holder.surfaceParent;
+		rect.offset(parent.getLeft() + surface.getLeft(), parent.getTop() + surface.getTop());
+		return rect.intersect(parent.getLeft(), parent.getTop(), parent.getRight(), parent.getBottom());
+	}
+
+	boolean startPlaybackSpeedHold() {
+		VideoPlayer target = getPlaybackSpeedHoldTarget();
+		int speed = Preferences.getVideoHoldSpeed();
+		if (playbackSpeedHoldPlayer != null || target == null || !target.trySetPlaybackSpeed(speed)) return false;
+		playbackSpeedHoldPlayer = target;
+		playbackSpeedHoldChanged.accept(speed);
+		VideoDiagnostics.recordUi("gallery playback_speed_hold start speed_milli=" + speed);
+		return true;
+	}
+
+	void endPlaybackSpeedHold() {
+		VideoPlayer owner = playbackSpeedHoldPlayer;
+		playbackSpeedHoldPlayer = null;
+		playbackSpeedHoldChanged.accept(0);
+		if (owner != null && owner == player && initialized && !pictureInPictureTransferred) {
+			owner.setPlaybackSpeed(playbackSpeed);
+			VideoDiagnostics.recordUi("gallery playback_speed_hold end speed_milli=" + playbackSpeed);
 		}
 	}
 
@@ -1986,6 +2033,7 @@ public class VideoUnit {
 		if (!canEnterPictureInPicture() || requirePlaying && !player.isPlaying()) {
 			return false;
 		}
+		endPlaybackSpeedHold();
 		nextVideoPreparation.stop();
 		com.mishiranu.dashchan.util.CrashReports.record(com.mishiranu.dashchan.util.CrashReports.Event.PIP_ENTER);
 		clearStartupPreview();
@@ -2656,7 +2704,10 @@ public class VideoUnit {
 	void onWindowFocusChanged(boolean hasFocus) {
 		if (controlsWindowHasFocus != hasFocus) {
 			controlsWindowHasFocus = hasFocus;
-			if (!hasFocus) finishControlsMotion();
+			if (!hasFocus) {
+				endPlaybackSpeedHold();
+				finishControlsMotion();
+			}
 			// After a dialog closes, allow a full interval to use the controls again.
 			cancelControlsAutoHide();
 			updateControlsAutoHide();

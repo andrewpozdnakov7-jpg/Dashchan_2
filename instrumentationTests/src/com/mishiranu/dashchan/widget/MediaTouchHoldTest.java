@@ -40,9 +40,13 @@ public class MediaTouchHoldTest {
 	}
 
 	private static void start(MediaTouchHold hold, long down) {
+		start(hold, down, false);
+	}
+
+	private static void start(MediaTouchHold hold, long down, boolean trackWhileHeld) {
 		MotionEvent event = finger(down, down, MotionEvent.ACTION_DOWN, 20f);
 		try {
-			hold.start(event);
+			hold.start(event, trackWhileHeld);
 		} finally {
 			event.recycle();
 		}
@@ -87,6 +91,29 @@ public class MediaTouchHoldTest {
 			MediaTouchHold hold = new MediaTouchHold();
 			start(hold, SystemClock.uptimeMillis());
 			assertFalse(hold.isTracking());
+		});
+	}
+
+	@Test public void livePlaybackHoldTracksWithoutLenovoFixAndCancelsOnMovement() {
+		withFix(false, () -> {
+			long down = SystemClock.uptimeMillis();
+			MediaTouchHold hold = new MediaTouchHold();
+			start(hold, down, true);
+			assertTrue(hold.isEligible());
+			MotionEvent staleRelease = finger(down - 1, down + 10, MotionEvent.ACTION_UP, 20f);
+			try {
+				assertFalse(hold.isSameTouch(staleRelease));
+				assertTrue(hold.isEligible());
+			} finally {
+				staleRelease.recycle();
+			}
+			assertFalse(update(hold, down, down + 10, MotionEvent.ACTION_MOVE, 24f));
+			assertTrue(hold.isEligible());
+			assertFalse(update(hold, down, down + 20, MotionEvent.ACTION_MOVE, 50f));
+			assertFalse(hold.isEligible());
+			start(hold, down, true);
+			assertFalse(update(hold, down, down + 20, MotionEvent.ACTION_CANCEL, 20f));
+			assertFalse(hold.isEligible());
 		});
 	}
 }

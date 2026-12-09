@@ -291,7 +291,8 @@ public class UiManager {
 		ConfigurationSet getConfigurationSet();
 
 		default GalleryItem.Set getGallerySet() {
-			return getConfigurationSet().galleryProvider.getGallerySet(getPostItem());
+			ConfigurationSet configurationSet = getConfigurationSet();
+			return configurationSet.stackInstance.visibleGallery(configurationSet.galleryProvider.getGallerySet(getPostItem()));
 		}
 	}
 

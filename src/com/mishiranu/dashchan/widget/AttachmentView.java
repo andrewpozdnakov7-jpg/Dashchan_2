@@ -24,6 +24,7 @@ import com.mishiranu.dashchan.graphics.TransparentTileDrawable;
 import com.mishiranu.dashchan.util.AnimationUtils;
 import com.mishiranu.dashchan.util.InterfaceMotion;
 import com.mishiranu.dashchan.util.InputGestureDiagnostics;
+import com.mishiranu.dashchan.util.OpaqueColors;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
 
@@ -34,6 +35,9 @@ public class AttachmentView extends View {
 
 	private TransparentTileDrawable tileDrawable;
 	private Drawable errorOverlayDrawable;
+	private Drawable hiddenImageIcon;
+	private CharSequence hiddenImageDescription;
+	private boolean hiddenImageGroup;
 
 	private int backgroundColor;
 	private boolean cropEnabled = false;
@@ -175,6 +179,7 @@ public class AttachmentView extends View {
 	}
 
 	public void resetImage(String key, Overlay overlay) {
+		setHiddenImagePreview(null, false);
 		boolean invalidate = false;
 		if (!CommonUtils.equals(this.key, key)) {
 			VideoThumbnailPreview.unbind(this);
@@ -233,12 +238,22 @@ public class AttachmentView extends View {
 			this.bitmap = bitmap;
 			this.error = bitmap == null && error;
 			imageApplyTime = instantly ? 0L : SystemClock.elapsedRealtime();
+			if (hiddenImageDescription != null && bitmap != null) setContentDescription(hiddenImageDescription);
 			invalidate();
 		}
 	}
 
 	public boolean hasImage() {
 		return videoThumbnailPreview != null || bitmap != null;
+	}
+
+	public void setHiddenImagePreview(CharSequence imageDescription, boolean group) {
+		if (imageDescription == null && hiddenImageDescription == null) return;
+		hiddenImageDescription = imageDescription;
+		hiddenImageGroup = group;
+		setContentDescription(imageDescription == null || hasImage() && !sfwMode ? imageDescription
+				: getResources().getText(group ? R.string.hidden_images_group : R.string.hidden_image_reveal));
+		invalidate();
 	}
 
 	@SuppressLint("ClickableViewAccessibility")
@@ -373,9 +388,29 @@ public class AttachmentView extends View {
 		Bitmap bitmap = selected != null && !selected.isRecycled() ? selected : null;
 		boolean hasImage = bitmap != null;
 		int vw = getWidth(), vh = getHeight();
+		if (hiddenImageDescription != null && (!hasImage || sfwMode)) {
+			int surface = backgroundColor | 0xff000000;
+			canvas.drawColor(surface);
+			if (hiddenImageIcon == null) {
+				hiddenImageIcon = ResourceUtils.getDrawable(getContext(), R.drawable.ic_pe_hide).mutate();
+				ThemeEngine.Theme theme = ThemeEngine.getTheme(getContext());
+				hiddenImageIcon.setTint(OpaqueColors.readable(theme.meta, surface, 4.5,
+						OpaqueColors.Policy.DRAWER_DIRECT));
+			}
+			Drawable icon = hiddenImageGroup && overlayDrawable != null ? overlayDrawable : hiddenImageIcon;
+			int size = Math.min(Math.min(vw, vh), Math.round(22f * ResourceUtils.obtainDensity(this)));
+			int left = (vw - size) / 2, top = (vh - size) / 2;
+			icon.setBounds(left, top, left + size, top + size);
+			icon.draw(canvas);
+			if (drawTouching) super.draw(canvas);
+			if (cornersDrawable != null) cornersDrawable.draw(canvas);
+			return;
+		}
 		int dt = videoThumbnailPreview == null && imageApplyTime > 0L
 				? (int) (SystemClock.elapsedRealtime() - imageApplyTime) : Integer.MAX_VALUE;
-		float alpha = interpolator.getInterpolation(Math.min(dt / 200f, 1f));
+		long imageFadeDuration = hiddenImageDescription != null ? InterfaceMotion.duration(140) : 200;
+		float alpha = imageFadeDuration > 0
+				? interpolator.getInterpolation(Math.min(dt / (float) imageFadeDuration, 1f)) : 1f;
 		boolean invalidate = false;
 		float previewAlpha = 1f;
 		if (videoThumbnailTransition) {
@@ -414,7 +449,8 @@ public class AttachmentView extends View {
 			}
 			bitmapPaint.setAlpha((int) (0xff * alpha));
 			float contrast = interpolator.getInterpolation(Math.min(dt / 300f, 1f));
-			float saturation = interpolator.getInterpolation(Math.min(dt / 400f, 1f));
+			float saturation = hiddenImageDescription != null
+					? 1f : interpolator.getInterpolation(Math.min(dt / 400f, 1f));
 			if (saturation < 1f) {
 				float[] matrix = workColorMatrix;
 				float contrastGain = 1f + 2f * (1f -  contrast);
@@ -428,7 +464,7 @@ public class AttachmentView extends View {
 			} else {
 				bitmapPaint.setColorFilter(null);
 			}
-			invalidate |= saturation < 1f;
+			invalidate |= saturation < 1f || alpha < 1f;
 			canvas.drawBitmap(bitmap, source, destination, bitmapPaint);
 		}
 		if (previewLayer >= 0) canvas.restoreToCount(previewLayer);

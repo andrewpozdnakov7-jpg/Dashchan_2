@@ -9,53 +9,30 @@ public class UserAgentProviderTest {
 	private static final String SUFFIX = ".0.0.0 Mobile Safari/537.36";
 
 	@Test
-	public void sanitizesDeviceAndFirmwareData() {
-		String source = "Mozilla/5.0 (Linux; Android 16; Pixel 9 Pro Build/AP3A.260715.001; wv) " +
-				"AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 " +
-				"Chrome/150.0.6724.102 Mobile Safari/537.36";
-		String result = UserAgentProvider.sanitizeUserAgent(source);
-
-		Assert.assertEquals(PREFIX + "150" + SUFFIX, result);
-		Assert.assertFalse(result.contains("Pixel 9 Pro"));
-		Assert.assertFalse(result.contains("AP3A.260715.001"));
-		Assert.assertFalse(result.contains("150.0.6724.102"));
-	}
-
-	@Test
 	public void keepsOnlyChromiumMajor() {
 		Assert.assertEquals(PREFIX + "150" + SUFFIX,
-				UserAgentProvider.sanitizeUserAgent("Chrome/150.0.6724.102"));
+				UserAgentProvider.fromWebViewVersion("150.0.6724.102"));
 	}
 
 	@Test
-	public void producesSameResultForDifferentDevices() {
-		String first = UserAgentProvider.sanitizeUserAgent(
-				"Mozilla/5.0 (Linux; Android 14; Phone One Build/A.1; wv) Chrome/149.1.2.3");
-		String second = UserAgentProvider.sanitizeUserAgent(
-				"Mozilla/5.0 (Linux; Android 16; Phone Two Build/B.9; wv) Chrome/149.9.8.7");
-
-		Assert.assertEquals(first, second);
-		Assert.assertEquals(PREFIX + "149" + SUFFIX, first);
-	}
-
-	@Test
-	public void handlesUserAgentWithoutBuildToken() {
-		Assert.assertEquals(PREFIX + "148" + SUFFIX,
-				UserAgentProvider.sanitizeUserAgent(
-						"Mozilla/5.0 (Linux; Android 15; wv) AppleWebKit/537.36 Chrome/148.2.3.4"));
+	public void discardsProviderSpecificBuildSuffix() {
+		Assert.assertEquals(PREFIX + "124" + SUFFIX,
+				UserAgentProvider.fromWebViewVersion("124.0.6367.82 custom build"));
 	}
 
 	@Test
 	public void usesPrivacySafeFallbackForUnexpectedInput() {
 		String expected = PREFIX + "100" + SUFFIX;
-		Assert.assertEquals(expected, UserAgentProvider.sanitizeUserAgent(null));
-		Assert.assertEquals(expected, UserAgentProvider.sanitizeUserAgent("Mozilla/5.0"));
-		Assert.assertEquals(expected, UserAgentProvider.sanitizeUserAgent("Chrome/not-a-version"));
+		Assert.assertEquals(expected, UserAgentProvider.fromWebViewVersion(null));
+		Assert.assertEquals(expected, UserAgentProvider.fromWebViewVersion(""));
+		Assert.assertEquals(expected, UserAgentProvider.fromWebViewVersion("0.1.2.3"));
+		Assert.assertEquals(expected, UserAgentProvider.fromWebViewVersion("1234567.1.2.3"));
+		Assert.assertEquals(expected, UserAgentProvider.fromWebViewVersion("Chrome/150.0.6724.102"));
 	}
 
 	@Test
-	public void acceptsChromiumProductName() {
+	public void acceptsMajorOnlyVersion() {
 		Assert.assertEquals(PREFIX + "147" + SUFFIX,
-				UserAgentProvider.sanitizeUserAgent("Chromium/147.12.34.56"));
+				UserAgentProvider.fromWebViewVersion("147"));
 	}
 }

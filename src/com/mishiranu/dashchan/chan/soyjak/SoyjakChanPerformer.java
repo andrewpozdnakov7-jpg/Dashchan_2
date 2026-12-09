@@ -1,6 +1,7 @@
 package com.mishiranu.dashchan.chan.soyjak;
 
 import android.net.Uri;
+import chan.content.ApiException;
 import chan.content.Chan;
 import chan.content.ChanPerformer;
 import chan.content.InvalidResponseException;
@@ -11,7 +12,9 @@ import chan.content.model.Posts;
 import chan.http.HttpException;
 import chan.http.HttpRequest;
 import chan.http.HttpResponse;
+import chan.http.MultipartEntity;
 import chan.util.StringUtils;
+import com.mishiranu.dashchan.content.model.ErrorItem;
 import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -149,4 +152,76 @@ public class SoyjakChanPerformer extends ChanPerformer {
 		if (diagnostics != null) diagnostics.event("parse_result resource=" + resource + " success=" + success + " items=" + count);
 		SoyjakDiagnostics.event("parse_result", "resource=" + resource + " success=" + success + " items=" + count);
 	}
+
+	@Override
+	public ReadCaptchaResult onReadCaptcha(ReadCaptchaData data) {
+		// The site normally accepts text posts with the same clearance as reads. If Cloudflare
+		// turns the POST into a Turnstile challenge, onSendPost reports a clear error and the
+		// post can be sent from the visible browser instead.
+		return new ReadCaptchaResult(CaptchaState.SKIP, new CaptchaData());
+	}
+
+	@Override
+	public SendPostResult onSendPost(SendPostData data) throws HttpException, ApiException,
+			InvalidResponseException {
+		SoyjakChanLocator locator = SoyjakChanLocator.get(this);
+		boolean reply = data.threadNumber != null;
+		Uri page = reply ? locator.createThreadUri(data.boardName, data.threadNumber)
+				: locator.createBoardUri(data.boardName, 0);
+		Uri endpoint = locator.buildPath("post.php");
+		MultipartEntity entity = new MultipartEntity();
+		entity.add("board", data.boardName);
+		if (reply) entity.add("thread", data.threadNumber);
+		entity.add("email", data.optionSage ? "sage" : StringUtils.emptyIfNull(data.email));
+		if (!reply) entity.add("subject", StringUtils.emptyIfNull(data.subject));
+		entity.add("body", StringUtils.emptyIfNull(data.comment));
+		entity.add("password", StringUtils.emptyIfNull(data.password));
+		entity.add("json_response", "1");
+		entity.add("post", "Post");
+		entity.add("hash", "");
+		data.getHolder().setMayResolveFirewallBlock(false);
+		HttpResponse response;
+		try {
+			response = new HttpRequest(endpoint, data)
+					.addHeader("Accept", "application/json, text/plain, */*")
+					.addHeader("Referer", page.toString())
+					.addHeader("Sec-Fetch-Mode", "cors")
+					.addHeader("Sec-Fetch-Dest", "empty")
+					.setPostMethod(entity)
+					.setSuccessOnly(false)
+					.setRedirectHandler(HttpRequest.RedirectHandler.NONE)
+					.perform();
+		} catch (HttpException e) {
+			ErrorItem item = e.getErrorItemAndHandle();
+			if (item != null && item.type == ErrorItem.Type.BROWSER_CHALLENGE) {
+				throw new ApiException("Soyjak requires browser verification to post");
+			}
+			throw e;
+		}
+		if (response.getResponseCode() == 403) {
+			throw new ApiException("Soyjak requires browser verification to post");
+		}
+		String body = response.readString();
+		try {
+			JSONObject object = new JSONObject(body);
+			if (object.has("error")) {
+				throw new ApiException(object.optString("error"));
+			}
+			String id = object.optString("id", null);
+			String redirect = object.optString("redirect", null);
+			if (StringUtils.isEmpty(id)) throw new InvalidResponseException();
+			String thread = data.threadNumber;
+			if (thread == null) {
+				thread = id;
+				if (!StringUtils.isEmpty(redirect)) {
+					String parsed = locator.getThreadNumber(Uri.parse(redirect));
+					if (parsed != null) thread = parsed;
+				}
+			}
+			return new SendPostResult(thread, id);
+		} catch (JSONException e) {
+			throw new InvalidResponseException(e);
+		}
+	}
+
 }

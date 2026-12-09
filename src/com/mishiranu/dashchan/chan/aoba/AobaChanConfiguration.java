@@ -44,7 +44,16 @@ public class AobaChanConfiguration extends ChanConfiguration {
 	public Board obtainBoardConfiguration(String boardName) {
 		Board board = new Board();
 		board.allowPosting = true;
+		board.allowDeleting = true;
 		return board;
+	}
+
+	@Override
+	public Deleting obtainDeletingConfiguration(String boardName) {
+		Deleting deleting = new Deleting();
+		deleting.password = true;
+		deleting.optionFilesOnly = true;
+		return deleting;
 	}
 
 	@Override

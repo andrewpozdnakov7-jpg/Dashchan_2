@@ -14,12 +14,14 @@ public final class PrivacyResetPolicy {
 			"rounded_dialogs rounded_dialogs_radius display_icons display_post_year hide_thread_title show_original_post_title " +
 			"expanded_screen lock_drawer merge_chans pages_list close_on_back restore_pages predictive_back " +
 			"drawer_custom_order drawer_section_order drawer_initial_position page_by_page remove_hidden_threads remove_hidden_posts " +
+			"onechan_ca_news_sort " +
 			"hide_threads_with_swipe all_attachments advanced_search " +
 			"posting_editor_height posting_editor_lines posting_hide_name posting_hide_email posting_hide_password posting_hide_subject " +
 			"hide_personal_data post_max_lines highlight_unread_posts huge_captcha cut_thumbnails " +
 			"video_right_hand_controls video_completion video_play_after_scroll video_seek_any_frame video_start_muted video_buttons_layout_v1 " +
 			"hardware_video_acceleration remember_last_video_position remember_video_playback_speed persist_video_playback_speed " +
 			"video_playback_speed_control video_playback_speed_presets video_custom_playback_speed video_custom_playback_speed_value " +
+			"video_hold_speed_enabled video_hold_speed " +
 			"video_volume_gesture video_volume_gesture_target video_volume_gesture_sensitivity video_local_volume_level " +
 			"video_volume_gesture_portrait_width video_volume_gesture_portrait_top video_volume_gesture_portrait_bottom " +
 			"video_volume_gesture_landscape_width video_volume_gesture_landscape_top video_volume_gesture_landscape_bottom " +
@@ -30,7 +32,7 @@ public final class PrivacyResetPolicy {
 			"toolbar_title_size toolbar_title_customization toolbar_compact_title_size toolbar_adaptive_title toolbar_title_hyphenation " +
 			"toolbar_min_title_size toolbar_title_size_step thread_gallery_button collapse_long_open_threads " +
 			"experimental_new_interface_motion experimental_new_posting_form experimental_new_video_player " +
-			"experimental_thread_toolbar_action experimental_pip_diagnostic_mode swipe_reply " +
+			"experimental_thread_toolbar_action experimental_pip_diagnostic_mode swipe_reply swipe_reply_in_replies " +
 			"wallpaper_enabled wallpaper_id wallpaper_title wallpaper_dim_amount wallpaper_card_opacity " +
 			"translation_native_language translation_engine local_translation experimental_translation_cache " +
 			"cache_size load_thumbnails load_nearest_image image_editor default_attachment_unique_hash default_attachment_reencoding " +

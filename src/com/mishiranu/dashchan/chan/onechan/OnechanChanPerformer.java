@@ -19,6 +19,8 @@ import chan.http.HttpValidator;
 import chan.http.UrlEncodedEntity;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.content.Preferences.OnechanCaNewsSort;
 import com.mishiranu.dashchan.content.model.ErrorItem;
 import com.mishiranu.dashchan.ui.posting.PostingFormDiagnostics;
 import java.net.HttpURLConnection;
@@ -63,6 +65,7 @@ public class OnechanChanPerformer extends ChanPerformer {
 	private static final String[] MONTHS = {"января", "февраля", "марта", "апреля", "мая", "июня",
 			"июля", "августа", "сентября", "октября", "ноября", "декабря"};
 	private volatile NewsSession bumpSession;
+	private volatile OnechanCaNewsSort appliedNewsSort;
 	private volatile boolean siteCategoriesLoaded;
 
 	private OnechanChanLocator locator() {
@@ -157,17 +160,23 @@ public class OnechanChanPerformer extends ChanPerformer {
 		OnechanChanLocator locator = locator();
 		Uri page = locator.createBoardUri(data.boardName, data.pageNumber);
 		boolean discussion = locator.isDiscussionBoard(data.boardName);
+		OnechanCaNewsSort sort = locator instanceof OnechanCaLocator && !discussion
+				? Preferences.getOnechanCaNewsSort() : null;
 		if (locator.hasDiscussionBoards) data.holder.setMayResolveFirewallBlock(false);
 		NewsSession savedSession = bumpSession;
 		HttpRequest request = new HttpRequest(page, data);
-		if (savedSession != null) savedSession.addCookies(request).setValidator(data.validator);
+		if (savedSession != null) {
+			savedSession.addCookies(request);
+			if (sort == null || sort == appliedNewsSort) request.setValidator(data.validator);
+		}
 		HttpResponse response = perform(request, page);
 		HttpValidator validator = response.getValidator();
 		NewsSession session = NewsSession.read(response, savedSession);
 		Document document = readDocument(response, page);
-		if (!discussion && document.selectFirst(BUMP_SORT_LINK) != null) {
+		Uri sortUri = !discussion ? findNewsSortChange(document, page, sort) : null;
+		if (sortUri != null) {
 			// The site saves its sort preference in the session for every page of the feed.
-			response = session.addCookies(new HttpRequest(locator.createBumpSortUri(), data))
+			response = session.addCookies(new HttpRequest(sortUri, data))
 					.addHeader("Referer", page.toString()).setSuccessOnly(false).perform();
 			try {
 				if (response.getResponseCode() != 303) response.checkResponseCode();
@@ -179,7 +188,7 @@ public class OnechanChanPerformer extends ChanPerformer {
 			validator = response.getValidator();
 			session = NewsSession.read(response, session);
 			document = readDocument(response, page);
-			if (document.selectFirst(BUMP_SORT_LINK) != null) throw new InvalidResponseException();
+			if (findNewsSortChange(document, page, sort) != null) throw new InvalidResponseException();
 		}
 		ArrayList<Posts> threads = new ArrayList<>();
 		LinkedHashSet<String> categories = new LinkedHashSet<>();
@@ -206,7 +215,23 @@ public class OnechanChanPerformer extends ChanPerformer {
 		}
 		get().configuration.storePagesCount(data.boardName, lastPage + 1);
 		bumpSession = session;
+		if (sort != null) appliedNewsSort = sort;
 		return new ReadThreadsResult(threads).setValidator(validator);
+	}
+
+	private Uri findNewsSortChange(Document document, Uri page, OnechanCaNewsSort sort) {
+		if (sort != OnechanCaNewsSort.CREATED) {
+			return document.selectFirst(BUMP_SORT_LINK) != null ? locator().createBumpSortUri() : null;
+		}
+		for (Element link : document.select(".b-blog-panel_b-submenu a[href]")) {
+			if (!"создания".equalsIgnoreCase(link.text())) continue;
+			Uri uri = Uri.parse(link.absUrl("href"));
+			List<String> segments = uri.getPathSegments();
+			if (segments.size() == 3 && "news".equals(segments.get(0)) && "sort".equals(segments.get(1))
+					&& !"updated_at".equals(segments.get(2)) && page.getScheme().equals(uri.getScheme())
+					&& page.getHost().equals(uri.getHost()) && page.getPort() == uri.getPort()) return uri;
+		}
+		return null;
 	}
 
 	private String readPostNumber(Element element, String prefix) {
@@ -491,8 +516,23 @@ public class OnechanChanPerformer extends ChanPerformer {
 		comment.select("script, style, iframe, form").remove();
 		if (previewThreadNumber != null) removePreviewContinuation(comment, previewThreadNumber);
 		List<FileAttachment> files = new ArrayList<>();
+		boolean onechanCa = locator() instanceof OnechanCaLocator;
+		if (onechanCa) {
+			for (Element image : comment.select(".mediaspoiler img.spoiler-media[src]")) {
+				Uri source = Uri.parse(image.absUrl("src"));
+				if (image.hasClass("smiley") || source.getPath() == null
+						|| !locator().isImageExtension(source.getPath())) continue;
+				Element eyeContainer = image.closest(".mediaspoiler").previousElementSibling();
+				if (eyeContainer != null) eyeContainer.select("img.eye-icon").remove();
+			}
+		}
 		for (Element image : comment.select("img[src]")) {
 			Uri src = Uri.parse(image.absUrl("src"));
+			if (onechanCa && image.hasClass("smiley")) {
+				if (OnechanChanMarkup.isSmileySource(locator(), src)) image.attr("src", src.toString());
+				else image.removeAttr("src");
+				continue;
+			}
 			if (src.getHost() == null || !"https".equals(src.getScheme()) || src.getPath() == null
 					|| !MEDIA.matcher(src.getPath()).matches()) continue;
 			Uri file = src;
@@ -502,7 +542,15 @@ public class OnechanChanPerformer extends ChanPerformer {
 				if (target.getHost() != null && "https".equals(target.getScheme()) && target.getPath() != null
 						&& MEDIA.matcher(target.getPath()).matches()) file = target;
 			}
-			files.add(new FileAttachment().setFileUri(locator(), file).setThumbnailUri(locator(), src));
+			boolean spoiler = onechanCa && isHiddenImageMarkup(image)
+					&& locator().isImageExtension(file.getPath());
+			files.add(new FileAttachment().setFileUri(locator(), file).setThumbnailUri(locator(), src).setSpoiler(spoiler));
+			if (spoiler) {
+				// The thumbnail is rendered as an attachment. Remove its link from the comment as well.
+				if (parent != null && parent.normalName().equals("a") && parent.childrenSize() == 1
+						&& parent.ownText().isEmpty()) parent.remove();
+				else image.remove();
+			}
 		}
 		if (!files.isEmpty()) post.setAttachments(files);
 		for (Element link : comment.select("a[href]")) {
@@ -515,6 +563,10 @@ public class OnechanChanPerformer extends ChanPerformer {
 			}
 		}
 		return post.setComment(comment.html());
+	}
+
+	static boolean isHiddenImageMarkup(Element image) {
+		return image.hasClass("spoiler-media") && image.closest(".mediaspoiler") != null;
 	}
 
 	private static long parseDate(Element element) {

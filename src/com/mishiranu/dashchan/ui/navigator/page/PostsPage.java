@@ -286,7 +286,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		}
 		@Override public Set<PostNumber> galleryPostNumbers() { return getGalleryPostNumbers(); }
 		@Override public PostItem findPost(PostNumber number) { return getAdapter().findPostItem(number); }
-		@Override public List<GalleryItem> galleryItems() { return getAdapter().getGallerySet().createList(); }
+		@Override public List<GalleryItem> galleryItems() { return getVisibleGallerySet().createList(); }
 	});
 
 	public boolean canRefreshGallery() {
@@ -893,6 +893,37 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		}
 	}
 
+	private PostNumber pendingSoyjakPost;
+	private int pendingSoyjakAttempts;
+
+	@Override
+	public void scheduleSoyjakRefresh(PostNumber postNumber) {
+		pendingSoyjakPost = postNumber;
+		pendingSoyjakAttempts = 0;
+		scheduleSoyjakRefreshStep(3000L);
+	}
+
+	private void scheduleSoyjakRefreshStep(long delay) {
+		ConcurrentUtils.HANDLER.postDelayed(() -> {
+			if (pendingSoyjakPost == null) return;
+			if (!isRunning() || getAdapter() == null) {
+				pendingSoyjakPost = null;
+				return;
+			}
+			if (getAdapter().findPostItem(pendingSoyjakPost) != null || pendingSoyjakAttempts >= 3) {
+				pendingSoyjakPost = null;
+				return;
+			}
+			pendingSoyjakAttempts++;
+			refreshPosts(false);
+			if (pendingSoyjakAttempts < 3) {
+				scheduleSoyjakRefreshStep(5000L);
+			} else {
+				pendingSoyjakPost = null;
+			}
+		}, delay);
+	}
+
 	@Override
 	protected void onScrollToPost(PostNumber postNumber) {
 		int position = getAdapter().positionOfPostNumber(postNumber);
@@ -913,7 +944,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		if (retainableExtra.dialogsState != null) {
 			retainableExtra.dialogsState.dropState();
 		}
-		retainableExtra.dialogsState = adapter.getConfigurationSet().stackInstance.collectState();
+		retainableExtra.dialogsState = adapter.getConfigurationSet().stackInstance.collectState(!saveToStack);
 		ParcelableExtra parcelableExtra = getParcelableExtra(ParcelableExtra.FACTORY);
 		parcelableExtra.selectedPosts = null;
 		if (selectionMode != null && !saveToStack) {
@@ -1157,7 +1188,9 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 	private boolean performThreadAction(int id, boolean fromFab) {
 		Page page = getPage();
 		if (id == R.id.menu_add_post) {
-			if (canOpenSoyjakReply()) {
+			if (replyable != null && replyable.onRequestReply(false)) {
+				getUiManager().navigator().navigatePosting(page.chanName, page.boardName, page.threadNumber);
+			} else if (canOpenSoyjakReply()) {
 				Chan chan = getChan();
 				Uri uri = chan.locator.safe(false).createThreadUri(page.boardName, page.threadNumber);
 				if (SoyjakReaderPage.isSite(uri) && chan.locator.safe(false).isThreadUri(uri)) {
@@ -1165,8 +1198,6 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 				} else {
 					ClickableToast.show(R.string.unknown_address);
 				}
-			} else if (replyable != null && replyable.onRequestReply(false)) {
-				getUiManager().navigator().navigatePosting(page.chanName, page.boardName, page.threadNumber);
 			}
 		} else if (id == R.id.menu_refresh || id == R.id.menu_reload) {
 			if (!hasReachableThreadFabAction(ThreadFabAction.REFRESH) || !hasReadTask() && !hasExtractTask()) {
@@ -1307,7 +1338,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		int imageIndex = -1;
 		PaddedRecyclerView recyclerView = getRecyclerView();
 		View child = recyclerView.getChildAt(0);
-		GalleryItem.Set gallerySet = adapter.getGallerySet();
+		GalleryItem.Set gallerySet = getVisibleGallerySet();
 		if (child != null) {
 			int position = recyclerView.getChildAdapterPosition(child);
 			OUTER: for (int v = 0; v <= 1; v++) {
@@ -1319,6 +1350,11 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		}
 		getUiManager().navigator().navigateGallery(getPage().chanName, gallerySet, imageIndex,
 				null, GalleryOverlay.NavigatePostMode.ENABLED, true);
+	}
+
+	private GalleryItem.Set getVisibleGallerySet() {
+		PostsAdapter adapter = getAdapter();
+		return adapter.getConfigurationSet().stackInstance.visibleGallery(adapter.getGallerySet());
 	}
 
 	@Override

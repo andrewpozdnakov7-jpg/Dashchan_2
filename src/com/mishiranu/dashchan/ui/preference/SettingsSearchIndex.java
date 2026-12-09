@@ -375,6 +375,10 @@ public final class SettingsSearchIndex {
 				}
 			}
 			addChan(context, entries, breadcrumb, chan.name, R.string.manage_cookies, 0, null);
+			if (ChanManager.BUILTIN_ONECHAN_CA_NAME.equals(chan.name)) {
+				addChan(context, entries, breadcrumb, chan.name, R.string.onechan_ca_news_sort, 0,
+						Preferences.KEY_ONECHAN_CA_NEWS_SORT);
+			}
 
 			ArrayList<String> domains = chan.locator.getChanHosts(true);
 			boolean localMode = chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE) || domains.isEmpty();
@@ -511,6 +515,8 @@ public final class SettingsSearchIndex {
 				Preferences.KEY_OPEN_CONFIGURED_ATTACHMENT_FOLDER);
 		add(context, entries, Screen.POST_LIST, R.string.swipe_reply,
 				R.string.swipe_reply__summary, Preferences.KEY_SWIPE_REPLY);
+		add(context, entries, Screen.POST_LIST, R.string.swipe_reply_in_replies, 0,
+				Preferences.KEY_SWIPE_REPLY_IN_REPLIES);
 		if (BuildConfig.ENABLE_LOCAL_TRANSLATION) {
 			add(context, entries, Screen.OFFLINE_TRANSLATION, R.string.persistent_translation_cache,
 					R.string.persistent_translation_cache_summary, Preferences.KEY_PERSISTENT_TRANSLATION_CACHE);
@@ -839,6 +845,9 @@ public final class SettingsSearchIndex {
 				R.string.playback_speed_presets__summary, Preferences.KEY_VIDEO_PLAYBACK_SPEED_PRESETS);
 		add(context, entries, Screen.PLAYBACK_SPEED, R.string.custom_video_playback_speed,
 				R.string.custom_video_playback_speed__summary, Preferences.KEY_VIDEO_CUSTOM_PLAYBACK_SPEED);
+		add(context, entries, Screen.PLAYBACK_SPEED, R.string.video_hold_speed_enabled,
+				R.string.video_hold_speed_enabled__summary, Preferences.KEY_VIDEO_HOLD_SPEED_ENABLED);
+		add(context, entries, Screen.PLAYBACK_SPEED, R.string.video_hold_speed);
 		add(context, entries, Screen.PLAYBACK_SPEED, R.string.remember_video_playback_speed,
 				R.string.remember_video_playback_speed__summary, Preferences.KEY_REMEMBER_VIDEO_PLAYBACK_SPEED);
 		add(context, entries, Screen.PLAYBACK_SPEED, R.string.persist_video_playback_speed,

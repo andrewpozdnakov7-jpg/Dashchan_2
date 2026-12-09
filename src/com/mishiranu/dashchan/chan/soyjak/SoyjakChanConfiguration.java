@@ -29,17 +29,28 @@ public class SoyjakChanConfiguration extends ChanConfiguration {
 		Board board = new Board();
 		board.allowCatalog = true;
 		board.allowSearch = false;
-		board.allowPosting = false;
+		board.allowPosting = true;
 		board.allowDeleting = false;
 		board.allowReporting = false;
 		return board;
 	}
 
 	@Override
+	protected Posting obtainPostingConfiguration(String boardName, boolean newThread) {
+		Posting posting = new Posting();
+		posting.allowSubject = newThread;
+		posting.allowEmail = true;
+		posting.optionSage = true;
+		posting.maxCommentLength = 4096;
+		posting.attachmentCount = 0;
+		return posting;
+	}
+
+	@Override
 	public Statistics obtainStatisticsConfiguration() {
 		Statistics statistics = new Statistics();
-		statistics.postsSent = false;
-		statistics.threadsCreated = false;
+		statistics.postsSent = true;
+		statistics.threadsCreated = true;
 		return statistics;
 	}
 }

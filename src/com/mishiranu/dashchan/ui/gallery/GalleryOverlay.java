@@ -1592,6 +1592,12 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 	}
 
 	@Override
+	public View getGalleryToolbar() {
+		GalleryDialog dialog = getDialog();
+		return dialog != null ? dialog.getActionBarView() : null;
+	}
+
+	@Override
 	public void downloadGalleryItem(GalleryItem galleryItem) {
 		DownloadService.Binder binder = ((FragmentHandler) requireActivity()).getDownloadBinder();
 		if (binder != null) {
