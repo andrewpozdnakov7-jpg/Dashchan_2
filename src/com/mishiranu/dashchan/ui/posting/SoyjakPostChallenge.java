@@ -1767,20 +1767,26 @@ public final class SoyjakPostChallenge extends DialogFragment {
 						const attachmentList=Array.isArray(DRAFT.attachments)?DRAFT.attachments:[];
 						const hasAttachments=attachmentList.length>0;
 						const fileInput=form.querySelector('input[type=file]');
-						const fileField=fileInput&&fileInput.name?fileInput.name:'';
+						// The site removes #upload_file at load time and replaces it with
+						// .dropzone-wrap (js/file-selector.js). The upload field is still "file".
+						const dropZone=form.querySelector('.dropzone-wrap');
+						const uploadEnabled=!!fileInput||!!(dropZone&&dropZone.offsetParent!==null);
+						const fileField=fileInput&&fileInput.name?fileInput.name:(uploadEnabled?'file':'');
 						if(hasAttachments){
 							const errors=DRAFT.errors||{};
-							if(!fileInput)throw new Error(errors.notAllowed||'This board does not accept files');
-							if(!fileInput.multiple&&attachmentList.length>1){
+							if(!uploadEnabled)throw new Error(errors.notAllowed||'This board does not accept files');
+							if(attachmentList.length>1&&(!fileInput||!fileInput.multiple)){
 								throw new Error(errors.notAllowed||'This board does not accept multiple files');
 							}
-							const accept=fileInput.getAttribute('accept')||'';
-							if(accept&&attachmentList.some(function(a){return !attachmentAccepted(accept,a);})){
-								throw new Error(errors.format||'File format is not supported');
-							}
-							const maxSize=readMaxFileSize(form,fileInput);
-							if(maxSize>0&&attachmentList.some(function(a){return Number(a.size)>maxSize;})){
-								throw new Error(errors.tooLarge||'Attachments are too large');
+							if(fileInput){
+								const accept=fileInput.getAttribute('accept')||'';
+								if(accept&&attachmentList.some(function(a){return !attachmentAccepted(accept,a);})){
+									throw new Error(errors.format||'File format is not supported');
+								}
+								const maxSize=readMaxFileSize(form,fileInput);
+								if(maxSize>0&&attachmentList.some(function(a){return Number(a.size)>maxSize;})){
+									throw new Error(errors.tooLarge||'Attachments are too large');
+								}
 							}
 						}
 						setStatus('\u041e\u0442\u043f\u0440\u0430\u0432\u043a\u0430\u2026');
