@@ -78,13 +78,13 @@ final class SoyjakModelMapper {
 				.setSticky(flag(value, "sticky")).setClosed(flag(value, "locked") || flag(value, "closed"))
 				.setCyclical(flag(value, "cyclical"));
 		ArrayList<FileAttachment> attachments = new ArrayList<>();
-		addAttachment(attachments, value, locator, boardName);
+		addAttachment(attachments, value, locator, boardName, number);
 		JSONArray extra = value.optJSONArray("extra_files");
 		if (extra != null) {
 			for (int i = 0; i < extra.length(); i++) {
 				JSONObject file = extra.optJSONObject(i);
 				if (file != null) {
-					addAttachment(attachments, file, locator, boardName);
+					addAttachment(attachments, file, locator, boardName, number);
 				}
 			}
 		}
@@ -92,11 +92,20 @@ final class SoyjakModelMapper {
 	}
 
 	private static void addAttachment(ArrayList<FileAttachment> attachments, JSONObject file,
-			SoyjakChanLocator locator, String boardName) {
+			SoyjakChanLocator locator, String boardName, String postNumber) {
 		String mediaId = file.optString("tim");
 		String extension = file.optString("ext");
-		if (flag(file, "filedeleted") || flag(file, "pending_approval") || !MEDIA_ID.matcher(mediaId).matches()
-				|| !EXTENSION.matcher(extension).matches()) {
+		if (flag(file, "pending_approval")) {
+			SoyjakDiagnostics.event("post_pending_attachment", "no=" + postNumber
+					+ " ext=" + extension + " size=" + Math.max(0, file.optInt("fsize")));
+			return;
+		}
+		if (flag(file, "filedeleted")) {
+			SoyjakDiagnostics.event("post_deleted_attachment", "no=" + postNumber
+					+ " ext=" + extension + " size=" + Math.max(0, file.optInt("fsize")));
+			return;
+		}
+		if (!MEDIA_ID.matcher(mediaId).matches() || !EXTENSION.matcher(extension).matches()) {
 			return;
 		}
 		String thumb = file.optString("thumb");

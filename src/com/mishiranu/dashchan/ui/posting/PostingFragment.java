@@ -1324,8 +1324,11 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				paths.add(file.getAbsolutePath());
 				names.add(!StringUtils.isEmpty(attachment.fileName)
 						? attachment.fileName : attachment.fileHolder.getName());
-				mimes.add(MimeTypes.forExtension(attachment.fileHolder.getExtension(),
-						"application/octet-stream"));
+				String extension = StringUtils.getFileExtension(attachment.fileName);
+				if (StringUtils.isEmpty(extension)) {
+					extension = attachment.fileHolder.getExtension();
+				}
+				mimes.add(MimeTypes.forExtension(extension, "application/octet-stream"));
 				sizes[i] = file.length();
 			}
 		}
