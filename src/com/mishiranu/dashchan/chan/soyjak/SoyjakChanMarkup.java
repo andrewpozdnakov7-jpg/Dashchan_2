@@ -35,17 +35,15 @@ public class SoyjakChanMarkup extends ChanMarkup {
 	 * The site appends its own " (OP)" marker after a quote to the thread starter.
 	 * Sloop draws the same marker as a LinkSuffixSpan, so remove only the site's
 	 * marker for the exact original post number and leave user text untouched.
+	 * The marker may be plain text or wrapped in a tag such as span/small/em.
 	 */
 	static String cleanComment(String comment, String originalPostNumber) {
 		if (StringUtils.isEmpty(comment) || StringUtils.isEmpty(originalPostNumber)) return comment;
 		String quote = "((?:&gt;&gt;|>>)\\s*" + Pattern.quote(originalPostNumber) + ")";
 		String gap = "(?:\\s|&nbsp;)*";
-		comment = comment.replaceAll("(?i)" + quote + gap + "\\(OP\\)(?=</a>)", "$1");
-		comment = comment.replaceAll("(?i)" + quote + "</a>" + gap + "\\(OP\\)", "$1</a>");
-		comment = comment.replaceAll("(?i)" + quote + gap
-				+ "<span[^>]*>\\(OP\\)</span>(?=</a>)", "$1");
-		comment = comment.replaceAll("(?i)" + quote + "</a>" + gap
-				+ "<span[^>]*>\\(OP\\)</span>", "$1</a>");
+		String marker = "(?:<[^>]{1,64}>\\s*)?\\(OP\\)(?:\\s*</[^>]{1,64}>)?";
+		comment = comment.replaceAll("(?i)" + quote + gap + marker + "(?=</a>)", "$1");
+		comment = comment.replaceAll("(?i)" + quote + "</a>" + gap + marker, "$1</a>");
 		return comment;
 	}
 
