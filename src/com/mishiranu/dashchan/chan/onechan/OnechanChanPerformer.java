@@ -452,10 +452,17 @@ public class OnechanChanPerformer extends ChanPerformer {
 		}
 		UrlEncodedEntity entity = new UrlEncodedEntity("referer", page.toString(), "captcha_key", key, "captcha", answer);
 		recordVoteStage(capture, "captcha_submitted");
-		HttpResponse response = addSessionCookies(new HttpRequest(endpoint, data), captcha)
-				.addHeader("Referer", endpoint.toString()).addHeader("Origin", "https://" + endpoint.getAuthority())
-				.setPostMethod(entity).setSuccessOnly(false).setRedirectHandler(HttpRequest.RedirectHandler.NONE)
-				.perform();
+		HttpResponse response;
+		try {
+			response = addSessionCookies(new HttpRequest(endpoint, data), captcha)
+					.addHeader("Referer", endpoint.toString())
+					.addHeader("Origin", "https://" + endpoint.getAuthority())
+					.setPostMethod(entity).setSuccessOnly(false)
+					.setRedirectHandler(HttpRequest.RedirectHandler.NONE).perform();
+		} catch (HttpException e) {
+			OnechanBrowserSession.clearOnChallenge(e.getResponseCode(), errorName(e));
+			throw e;
+		}
 		NewsSession session;
 		Element form;
 		try {
@@ -740,9 +747,15 @@ public class OnechanChanPerformer extends ChanPerformer {
 			entity.add("captcha", data.captchaData.get(CaptchaData.INPUT));
 		}
 		data.getHolder().setMayResolveFirewallBlock(false);
-		HttpResponse response = addSessionCookies(new HttpRequest(endpoint, data), data.captchaData)
-				.addHeader("Referer", page.toString()).setPostMethod(entity).setSuccessOnly(false)
-				.setRedirectHandler(HttpRequest.RedirectHandler.NONE).perform();
+		HttpResponse response;
+		try {
+			response = addSessionCookies(new HttpRequest(endpoint, data), data.captchaData)
+					.addHeader("Referer", page.toString()).setPostMethod(entity).setSuccessOnly(false)
+					.setRedirectHandler(HttpRequest.RedirectHandler.NONE).perform();
+		} catch (HttpException e) {
+			OnechanBrowserSession.clearOnChallenge(e.getResponseCode(), errorName(e));
+			throw e;
+		}
 		int status = response.getResponseCode();
 		if (status >= 400) {
 			try {

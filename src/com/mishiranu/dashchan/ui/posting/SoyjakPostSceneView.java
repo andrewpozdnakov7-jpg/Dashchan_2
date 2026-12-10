@@ -9,16 +9,16 @@ import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.AnimationUtils;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import com.mishiranu.dashchan.util.AnimationUtils;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
+import com.mishiranu.dashchan.util.InterfaceMotion;
 import com.mishiranu.dashchan.widget.InterfaceAppearance;
-import com.mishiranu.dashchan.widget.InterfaceMotion;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 
 /**
@@ -62,7 +62,7 @@ final class SoyjakPostSceneView extends LinearLayout {
 		statusParams.topMargin = dp(context, IMAGE_GAP_DP);
 		addView(statusView, statusParams);
 		InterfaceAppearance.standardProgressText(statusView, false);
-		setState(scene, state);
+		setScene(scene, state);
 	}
 
 	void setScene(SoyjakPostArtwork scene, SoyjakPostArtwork.State state) {
@@ -196,6 +196,7 @@ final class SoyjakPostSceneView extends LinearLayout {
 		});
 	}
 
+	@SuppressWarnings("deprecation")
 	private void maybeAnnounce() {
 		if (!announced && attached && isShown()) {
 			announced = true;

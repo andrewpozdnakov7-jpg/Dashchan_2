@@ -11,9 +11,8 @@ import java.util.Map;
  * Chan-to-transport registry.
  *
  * <p>Only chans listed here leave the legacy {@code HttpURLConnection} path. Soyjak is the
- * first user because its Cloudflare configuration rejects HTTP/1.1. Arhivach and 1chan.ca
- * use the same transport for reads; their posting and captcha requests stay on the legacy
- * path until they are tested separately.</p>
+ * first user because its Cloudflare configuration rejects HTTP/1.1. 1chan.ca uses the same
+ * transport for reads, captcha and posting; Arhivach is read-only.</p>
  */
 final class HttpTransports {
 	private static final Map<String, HttpTransport> TRANSPORTS = new HashMap<>();
@@ -24,7 +23,7 @@ final class HttpTransports {
 		TRANSPORTS.put(OnechanBrowserSession.CHAN_NAME,
 				new OkHttpTransport(OnechanBrowserSession.CHAN_NAME, "cf_clearance",
 						(name, details) -> OnechanDiagnostics.event(name, details),
-						true, true));
+						false, true));
 		TRANSPORTS.put(ArhivachBrowserSession.CHAN_NAME,
 				new OkHttpTransport(ArhivachBrowserSession.CHAN_NAME, "cf_clearance",
 						(name, details) -> ArhivachBrowserSession.event(name, details),

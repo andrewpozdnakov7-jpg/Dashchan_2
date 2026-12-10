@@ -146,6 +146,9 @@ final class OkHttpTransport implements HttpTransport {
 			headerNames.add("user-agent");
 		}
 		applyBrowserHeaders(builder, uri, headerNames);
+		if (!getLike && !headerNames.contains("origin") && uri.getAuthority() != null) {
+			builder.header("Origin", "https://" + uri.getAuthority());
+		}
 		String cookies = buildCookies(request, chan);
 		if (!cookies.isEmpty()) {
 			builder.header("Cookie", cookies);
@@ -216,7 +219,17 @@ final class OkHttpTransport implements HttpTransport {
 		}
 		ResponseBody body = response.body();
 		InputStream input = body != null ? body.byteStream() : new ByteArrayInputStream(new byte[0]);
-		return new HttpResponse(code, response.headers().toMultimap(), input, response::close);
+		HttpResponse result = new HttpResponse(code, response.headers().toMultimap(), input, response::close);
+		result.setTransportRequestUri(uri);
+		String location = response.header("Location");
+		if (location != null) {
+			Uri redirected = HttpClient.getInstance().obtainRedirectedUri(uri, location);
+			result.setTransportRedirectedUri(redirected != null ? redirected : Uri.parse(location));
+			if (diagnostics != null) {
+				diagnostics.event("native_redirect", "status=" + code + " target=present");
+			}
+		}
+		return result;
 	}
 
 	private String buildCookies(HttpRequest request, Chan chan) {
@@ -250,6 +263,7 @@ final class OkHttpTransport implements HttpTransport {
 		path = path != null ? path.toLowerCase(Locale.ROOT) : "";
 		boolean json = path.endsWith(".json");
 		boolean image = path.contains("/thumb/") || path.contains("/src/")
+				|| path.contains("/captcha/") || path.contains("/uploads/")
 				|| path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg")
 				|| path.endsWith(".gif") || path.endsWith(".webp") || path.endsWith(".avif");
 		if (!headerNames.contains("accept")) {
