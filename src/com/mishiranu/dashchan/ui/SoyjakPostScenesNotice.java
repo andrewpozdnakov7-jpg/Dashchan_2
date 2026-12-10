@@ -38,7 +38,7 @@ public final class SoyjakPostScenesNotice extends DialogFragment {
 
 	private static boolean eligible(Context context) {
 		return Preferences.isChanEnabled("soyjak") && !SoyjakPostScenes.isInstalled(context)
-				&& !SoyjakPostScenes.isDownloading();
+				&& !SoyjakPostScenes.isBusy() && !SoyjakPostScenes.isOfferDismissed(context);
 	}
 
 	@Override
@@ -53,10 +53,13 @@ public final class SoyjakPostScenesNotice extends DialogFragment {
 	public Dialog onCreateDialog(Bundle state) {
 		return MotionDialogBuilder.standard(requireContext())
 				.setTitle(R.string.soyjak_scenes_offer_title)
-				.setMessage(R.string.soyjak_scenes_offer_message)
+				.setMessage(getString(R.string.soyjak_scenes_offer_message) + "\n\n"
+						+ getString(R.string.soyjak_scenes_offer_hint))
 				.setNegativeButton(R.string.later, null)
 				.setPositiveButton(R.string.soyjak_scenes_download_action, (dialog, which) -> {
-					if (eligible(requireContext())) SoyjakPostScenes.download(requireContext());
+					if (eligible(requireContext())) {
+						SoyjakPostScenesProgress.showAndDownload(requireContext(), getParentFragmentManager());
+					}
 				})
 				.create();
 	}

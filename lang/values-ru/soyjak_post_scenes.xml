@@ -1,11 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-	<string name="soyjak_scenes_offer_title">Сояки для отправки постов</string>
-	<string name="soyjak_scenes_offer_message">Хочешь, чтобы сояки реагировали на отправку твоих постов? Загрузи пять анимаций для ожидания, успеха и ошибки. Пакет весит 4,4 МБ и после установки работает без интернета.</string>
+	<string name="soyjak_scenes_offer_title">Сойджеки для отправки постов</string>
+	<string name="soyjak_scenes_offer_message">Пока ваш пост летит на Soyjak, сойджеки ждут вместе с вами. Долетел — радуются. Не долетел — расстраиваются.\n\nПять анимаций · 4,4 МБ. После загрузки работают офлайн.</string>
+	<string name="soyjak_scenes_offer_hint">При запуске приложения это окно появится не больше трёх раз. Позже пакет можно скачать в настройках форума.\nНастройки → Форумы → Soyjak → Загрузить анимации отправки</string>
 	<string name="soyjak_scenes_download_title">Загрузить анимации отправки</string>
 	<string name="soyjak_scenes_download_summary">Пять анимаций для Soyjak · 4,4 МБ с GitHub</string>
 	<string name="soyjak_scenes_download_action">Загрузить</string>
-	<string name="soyjak_scenes_downloading">Загрузка анимаций для Soyjak…</string>
+	<string name="soyjak_scenes_progress_title">Анимации для Soyjak</string>
+	<string name="soyjak_scenes_size__format">%1$.1f МБ</string>
+	<string name="soyjak_scenes_installing">Проверка и установка анимаций…</string>
+	<string name="soyjak_scenes_minimize">Свернуть</string>
 	<string name="soyjak_scenes_installed">Анимации для Soyjak установлены</string>
-	<string name="soyjak_scenes_failed">Не удалось загрузить анимации для Soyjak. Попробуйте ещё раз в настройках форума.</string>
+	<string name="soyjak_scenes_failed">Не удалось загрузить анимации. Проверьте подключение и повторите загрузку.</string>
+	<string name="soyjak_scenes_delete_title">Удалить анимации отправки</string>
+	<string name="soyjak_scenes_delete_message">Скачанный набор будет удалён с устройства. При отправке постов будет виден обычный индикатор.</string>
+	<string name="soyjak_scenes_deleted">Анимации для Soyjak удалены</string>
+	<string name="soyjak_scenes_delete_failed">Не удалось полностью удалить набор анимаций.</string>
 </resources>

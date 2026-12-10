@@ -3,6 +3,7 @@ package com.mishiranu.dashchan.ui.posting;
 import android.content.Context;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
+import com.mishiranu.dashchan.util.IOUtils;
 import com.mishiranu.dashchan.widget.ClickableToast;
 import java.io.File;
 import java.io.FileInputStream;
@@ -14,6 +15,8 @@ import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.function.LongConsumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import javax.net.ssl.HttpsURLConnection;
@@ -23,10 +26,28 @@ public final class SoyjakPostScenes {
 	private static final String URL = "https://raw.githubusercontent.com/andrewpozdnakov7-jpg/"
 			+ "Slooop_Addons/37c35800c58befe1d58c708be127864264f7eb7d/"
 			+ "posting-animations/soyjak/v1/soyjak-post-scenes-v1.zip";
-	private static final long BYTES = 4_442_000L;
+	public static final long BYTES = 4_442_000L;
 	private static final long MAX_EXTRACTED_BYTES = 5_000_000L;
 	private static final String SHA256 = "cf07921a5ac1e8092956d931ac2d843a29be424ff9d6182f639938909a1a28e8";
-	private static volatile boolean downloading;
+	private static final String PREFERENCES = "soyjak_post_scenes";
+	private static final String OFFER_DISMISSED = "offer_dismissed";
+	private static final Set<Runnable> LISTENERS = new CopyOnWriteArraySet<>();
+
+	public enum State { IDLE, DOWNLOADING, INSTALLING, INSTALLED, FAILED }
+
+	private static final Snapshot IDLE = new Snapshot(State.IDLE, 0L);
+	private static final Snapshot INSTALLED = new Snapshot(State.INSTALLED, BYTES);
+	private static volatile Snapshot snapshot = IDLE;
+
+	public static final class Snapshot {
+		public final State state;
+		public final long downloadedBytes;
+
+		private Snapshot(State state, long downloadedBytes) {
+			this.state = state;
+			this.downloadedBytes = downloadedBytes;
+		}
+	}
 
 	private SoyjakPostScenes() {}
 
@@ -38,8 +59,26 @@ public final class SoyjakPostScenes {
 		return new File(directory(context), ".complete").isFile();
 	}
 
-	public static boolean isDownloading() {
-		return downloading;
+	public static Snapshot getSnapshot(Context context) {
+		Snapshot current = snapshot;
+		return current.state == State.IDLE && isInstalled(context) ? INSTALLED : current;
+	}
+
+	public static void register(Runnable listener) {
+		LISTENERS.add(listener);
+	}
+
+	public static void unregister(Runnable listener) {
+		LISTENERS.remove(listener);
+	}
+
+	public static boolean isOfferDismissed(Context context) {
+		return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(OFFER_DISMISSED, false);
+	}
+
+	public static boolean isBusy() {
+		State state = snapshot.state;
+		return state == State.DOWNLOADING || state == State.INSTALLING;
 	}
 
 	static File findFrame(Context context, String filename) {
@@ -48,29 +87,60 @@ public final class SoyjakPostScenes {
 		return file.isFile() ? file : null;
 	}
 
-	public static void download(Context context) {
+	public static synchronized void download(Context context) {
 		Context application = context.getApplicationContext();
-		synchronized (SoyjakPostScenes.class) {
-			if (downloading) return;
-			if (isInstalled(application)) {
-				ClickableToast.show(R.string.soyjak_scenes_installed);
-				return;
-			}
-			downloading = true;
+		if (isBusy()) return;
+		if (isInstalled(application)) {
+			publish(INSTALLED);
+			return;
 		}
-		ClickableToast.show(R.string.soyjak_scenes_downloading);
+		publish(new Snapshot(State.DOWNLOADING, 0L));
 		ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> {
-			boolean ok;
 			try {
 				install(application);
-				ok = true;
+				publish(INSTALLED, R.string.soyjak_scenes_installed);
 			} catch (Exception e) {
-				ok = false;
-			} finally {
-				downloading = false;
+				publish(new Snapshot(State.FAILED, snapshot.downloadedBytes), R.string.soyjak_scenes_failed);
 			}
-			int result = ok ? R.string.soyjak_scenes_installed : R.string.soyjak_scenes_failed;
-			ConcurrentUtils.HANDLER.post(() -> ClickableToast.show(result));
+		});
+	}
+
+	public static boolean hasPackageFiles(Context context) {
+		return directory(context).isDirectory();
+	}
+
+	public static synchronized boolean delete(Context context) {
+		if (isBusy()) return false;
+		Context application = context.getApplicationContext();
+		File target = directory(application);
+		File marker = new File(target, ".complete");
+		if (marker.exists() && !marker.delete()) return false;
+		IOUtils.deleteRecursive(target);
+		// Deleting a pack is an explicit choice. Keep future downloads available from Settings.
+		application.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+				.edit().putBoolean(OFFER_DISMISSED, true).apply();
+		publish(IDLE);
+		return !target.exists();
+	}
+
+	private static void onBytesWritten(long bytes) {
+		Snapshot current = snapshot;
+		if (bytes * 100L / BYTES != current.downloadedBytes * 100L / BYTES) {
+			publish(new Snapshot(State.DOWNLOADING, bytes));
+		}
+	}
+
+	private static void publish(Snapshot next) {
+		publish(next, 0);
+	}
+
+	private static void publish(Snapshot next, int toast) {
+		snapshot = next;
+		ConcurrentUtils.HANDLER.post(() -> {
+			// A fast transfer can advance before the next UI frame.
+			if (snapshot != next) return;
+			for (Runnable listener : LISTENERS) listener.run();
+			if (toast != 0 && LISTENERS.isEmpty()) ClickableToast.show(toast);
 		});
 	}
 
@@ -106,8 +176,11 @@ public final class SoyjakPostScenes {
 			if (contentLength >= 0 && contentLength != BYTES) throw new IOException("Artwork size mismatch");
 			try (InputStream input = new DigestInputStream(connection.getInputStream(), digest);
 					FileOutputStream output = new FileOutputStream(archive)) {
-				if (copy(input, output, BYTES) != BYTES) throw new IOException("Artwork size mismatch");
+				if (copy(input, output, BYTES, SoyjakPostScenes::onBytesWritten) != BYTES) {
+					throw new IOException("Artwork size mismatch");
+				}
 			}
+			publish(new Snapshot(State.INSTALLING, BYTES));
 			byte[] receivedHash = digest.digest();
 			StringBuilder hex = new StringBuilder(receivedHash.length * 2);
 			for (byte value : receivedHash) {
@@ -135,7 +208,7 @@ public final class SoyjakPostScenes {
 				String name = entry.getName();
 				if (entry.isDirectory() || !missing.remove(name)) throw new IOException("Unexpected artwork entry");
 				try (FileOutputStream output = new FileOutputStream(new File(staging, name))) {
-					long bytes = copy(input, output, remaining);
+					long bytes = copy(input, output, remaining, null);
 					if (bytes == 0) throw new IOException("Empty artwork entry");
 					remaining -= bytes;
 				}
@@ -145,7 +218,8 @@ public final class SoyjakPostScenes {
 		if (!missing.isEmpty()) throw new IOException("Incomplete artwork pack");
 	}
 
-	private static long copy(InputStream input, FileOutputStream output, long limit) throws IOException {
+	private static long copy(InputStream input, FileOutputStream output, long limit, LongConsumer progress)
+			throws IOException {
 		byte[] buffer = new byte[16_384];
 		long count = 0;
 		int read;
@@ -153,6 +227,7 @@ public final class SoyjakPostScenes {
 			count += read;
 			if (count > limit) throw new IOException("Artwork exceeds size limit");
 			output.write(buffer, 0, read);
+			if (progress != null) progress.accept(count);
 		}
 		return count;
 	}
