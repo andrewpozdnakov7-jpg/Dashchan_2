@@ -12,6 +12,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -20,6 +21,7 @@ import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.InterfaceMotion;
 import com.mishiranu.dashchan.widget.InterfaceAppearance;
 import com.mishiranu.dashchan.widget.ThemeEngine;
+import java.io.File;
 
 /**
  * One Soyjak posting scene: the artwork and its short status. The host supplies only the
@@ -32,6 +34,7 @@ final class SoyjakPostSceneView extends LinearLayout {
 	private static final float IMAGE_GAP_DP = 12f;
 
 	private final ImageView imageView;
+	private final ProgressBar progressView;
 	private final TextView statusView;
 	private SoyjakPostArtwork scene = SoyjakPostArtwork.PLANE;
 	private SoyjakPostArtwork.State state = SoyjakPostArtwork.State.SENDING;
@@ -54,6 +57,12 @@ final class SoyjakPostSceneView extends LinearLayout {
 		imageView.setAdjustViewBounds(false);
 		imageView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
 		addView(imageView, new LayoutParams(width, height));
+		imageView.setVisibility(GONE);
+		progressView = new ProgressBar(context);
+		progressView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+		InterfaceAppearance.standardDialogLoading(progressView);
+		int progressSize = dp(context, 32f);
+		addView(progressView, new LayoutParams(progressSize, progressSize));
 		statusView = new TextView(context);
 		statusView.setGravity(Gravity.CENTER);
 		statusView.setMaxLines(Integer.MAX_VALUE);
@@ -80,6 +89,9 @@ final class SoyjakPostSceneView extends LinearLayout {
 		generation++;
 		stopDrawable();
 		drawable = null;
+		imageView.setImageDrawable(null);
+		imageView.setVisibility(GONE);
+		progressView.setVisibility(next == SoyjakPostArtwork.State.SENDING ? VISIBLE : GONE);
 		if (changed) {
 			stateSet = true;
 			announced = false;
@@ -152,48 +164,55 @@ final class SoyjakPostSceneView extends LinearLayout {
 	}
 
 	private void render() {
-		if (!attached || !isShown()) {
+		if (!attached || !isShown()) return;
+		if (drawable instanceof AnimatedImageDrawable && ((AnimatedImageDrawable) drawable).isRunning()) return;
+		final SoyjakPostArtwork.State requested = state;
+		Context context = getContext().getApplicationContext();
+		File still = SoyjakPostScenes.findFrame(context, scene.filename(requested, true));
+		if (still == null) {
+			progressView.setVisibility(requested == SoyjakPostArtwork.State.SENDING ? VISIBLE : GONE);
+			imageView.setVisibility(GONE);
 			return;
 		}
-		SoyjakPostArtwork.Frames frames = scene.frames(state);
-		// Show the still frame immediately so the card never opens as an empty rectangle.
-		imageView.setImageResource(frames.stillRes);
-		boolean animate = animationsEnabled() && (state == SoyjakPostArtwork.State.SENDING || !finalStarted);
-		if (!animate) {
-			if (state != SoyjakPostArtwork.State.SENDING) {
-				finalStarted = true;
-			}
-			return;
-		}
-		final int token = ++generation;
+		boolean animate = animationsEnabled() && (requested == SoyjakPostArtwork.State.SENDING || !finalStarted);
+		File motion = animate ? SoyjakPostScenes.findFrame(context, scene.filename(requested, false)) : null;
+		int token = ++generation;
 		ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> {
-			Drawable decoded = null;
-			try {
-				decoded = ImageDecoder.decodeDrawable(ImageDecoder.createSource(getResources(),
-						frames.animatedRes));
-			} catch (Exception ignored) {
-				// The still frame is already visible.
-			}
-			if (!(decoded instanceof AnimatedImageDrawable)) {
-				return;
-			}
-			AnimatedImageDrawable animated = (AnimatedImageDrawable) decoded;
-			animated.setRepeatCount(state == SoyjakPostArtwork.State.SENDING
-					? AnimatedImageDrawable.REPEAT_INFINITE : 0);
-			Drawable result = animated;
+			Drawable stillFrame = decode(still);
 			ConcurrentUtils.HANDLER.post(() -> {
-				if (token != generation || !attached || !isShown()) {
-					animated.stop();
-					return;
-				}
-				drawable = result;
-				imageView.setImageDrawable(result);
-				animated.start();
-				if (state != SoyjakPostArtwork.State.SENDING) {
-					finalStarted = true;
+				if (token == generation && attached && isShown() && stillFrame != null) {
+					showArtwork(stillFrame);
 				}
 			});
+			Drawable animatedFrame = decode(motion);
+			if (!(animatedFrame instanceof AnimatedImageDrawable)) return;
+			AnimatedImageDrawable animated = (AnimatedImageDrawable) animatedFrame;
+			animated.setRepeatCount(requested == SoyjakPostArtwork.State.SENDING
+					? AnimatedImageDrawable.REPEAT_INFINITE : 0);
+			ConcurrentUtils.HANDLER.post(() -> {
+				if (token != generation || !attached || !isShown()) return;
+				showArtwork(animated);
+				animated.start();
+				if (requested != SoyjakPostArtwork.State.SENDING) finalStarted = true;
+			});
 		});
+	}
+
+	private static Drawable decode(File file) {
+		if (file == null) return null;
+		try {
+			return ImageDecoder.decodeDrawable(ImageDecoder.createSource(file));
+		} catch (Exception ignored) {
+			return null;
+		}
+	}
+
+	private void showArtwork(Drawable artwork) {
+		stopDrawable();
+		drawable = artwork;
+		imageView.setImageDrawable(artwork);
+		imageView.setVisibility(VISIBLE);
+		progressView.setVisibility(GONE);
 	}
 
 	@SuppressWarnings("deprecation")
@@ -217,7 +236,10 @@ final class SoyjakPostSceneView extends LinearLayout {
 	/** Compact success card over the Activity content. Returns null when no visible host exists. */
 	@Nullable
 	static View showSentOverlay(Activity activity, SoyjakPostArtwork scene) {
-		if (activity == null || activity.isFinishing() || activity.isDestroyed()) return null;
+		if (activity == null || activity.isFinishing() || activity.isDestroyed()
+				|| SoyjakPostScenes.findFrame(activity, scene.filename(SoyjakPostArtwork.State.SENT, true)) == null) {
+			return null;
+		}
 		ViewGroup content = activity.findViewById(android.R.id.content);
 		if (content == null || !content.isShown() || content.getWindowToken() == null) return null;
 		FrameLayout overlay = new FrameLayout(activity);

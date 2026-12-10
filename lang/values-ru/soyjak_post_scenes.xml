@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="soyjak_scenes_offer_title">Сояки для отправки постов</string>
+	<string name="soyjak_scenes_offer_message">Хочешь, чтобы сояки реагировали на отправку твоих постов? Загрузи пять анимаций для ожидания, успеха и ошибки. Пакет весит 4,4 МБ и после установки работает без интернета.</string>
+	<string name="soyjak_scenes_download_title">Загрузить анимации отправки</string>
+	<string name="soyjak_scenes_download_summary">Пять анимаций для Soyjak · 4,4 МБ с GitHub</string>
+	<string name="soyjak_scenes_download_action">Загрузить</string>
+	<string name="soyjak_scenes_downloading">Загрузка анимаций для Soyjak…</string>
+	<string name="soyjak_scenes_installed">Анимации для Soyjak установлены</string>
+	<string name="soyjak_scenes_failed">Не удалось загрузить анимации для Soyjak. Попробуйте ещё раз в настройках форума.</string>
+</resources>

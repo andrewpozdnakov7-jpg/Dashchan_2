@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="soyjak_scenes_offer_title">Posting animations for Soyjak</string>
+	<string name="soyjak_scenes_offer_message">Want a Soyjak reacting to your post? Download five animations for sending, success and errors. The pack is 4.4 MB and works offline after installation.</string>
+	<string name="soyjak_scenes_download_title">Download posting animations</string>
+	<string name="soyjak_scenes_download_summary">Five animations for Soyjak · 4.4 MB from GitHub</string>
+	<string name="soyjak_scenes_download_action">Download</string>
+	<string name="soyjak_scenes_downloading">Downloading Soyjak posting animations…</string>
+	<string name="soyjak_scenes_installed">Soyjak posting animations installed</string>
+	<string name="soyjak_scenes_failed">Could not download Soyjak posting animations. Try again in the forum settings.</string>
+</resources>

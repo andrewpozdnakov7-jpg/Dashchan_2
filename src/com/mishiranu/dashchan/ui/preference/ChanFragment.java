@@ -46,6 +46,7 @@ import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.pikabu.PikabuChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
+import com.mishiranu.dashchan.ui.posting.SoyjakPostScenes;
 import com.mishiranu.dashchan.chan.zchan.ZchanChanConfiguration;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.async.HttpHolderTask;
@@ -286,6 +287,10 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 			}
 		}
 		if ("soyjak".equals(chanName)) {
+			addButton(R.string.soyjak_scenes_download_title, R.string.soyjak_scenes_download_summary)
+					.setOnClickListener(p -> {
+						if (Preferences.isChanEnabled("soyjak")) SoyjakPostScenes.download(requireContext());
+					});
 			addButton(R.string.soyjak_reset_session, R.string.soyjak_reset_session_summary)
 					.setOnClickListener(p -> resetSoyjakSession());
 		}
