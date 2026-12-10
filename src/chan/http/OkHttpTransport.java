@@ -4,6 +4,7 @@ import android.net.Uri;
 import android.util.Pair;
 import chan.content.Chan;
 import chan.util.StringUtils;
+import com.mishiranu.dashchan.BuildConfig;
 import com.mishiranu.dashchan.content.AdvancedPreferences;
 import com.mishiranu.dashchan.content.model.ErrorItem;
 import java.io.ByteArrayInputStream;
@@ -26,9 +27,14 @@ import okhttp3.ResponseBody;
  *
  * <p>The platform {@code HttpURLConnection} used by {@link HttpClient} stays on HTTP/1.1 on
  * Android. Cloudflare on Soyjak rejects HTTP/1.1 even with a valid clearance cookie, so this
- * transport is selected per chan from {@link HttpTransports}. It deliberately handles only
- * idempotent GET/HEAD requests: reads, threads, thumbnails and attachments. Mutating requests
- * keep the legacy path until they are moved over deliberately.</p>
+ * transport is selected per chan from {@link HttpTransports}. Soyjak keeps the full method
+ * set. Chans registered with {@code idempotentOnly} use this transport for reads, threads,
+ * thumbnails and attachments, while their posting and captcha requests stay on the legacy
+ * path until they are tested separately.</p>
+ *
+ * <p>When {@code firewallBlockOnChallenge} is set, a Cloudflare 403/503 is reported as
+ * {@link ErrorItem.Type#FIREWALL_BLOCK}, which the 1chan.ca and Arhivach screens already
+ * understand. Soyjak keeps its own {@code BROWSER_CHALLENGE} flow.</p>
  */
 final class OkHttpTransport implements HttpTransport {
 	private static final long TIMEOUT_SECONDS = 15L;
@@ -36,13 +42,22 @@ final class OkHttpTransport implements HttpTransport {
 	private final String chanName;
 	private final String clearanceCookie;
 	private final Diagnostics diagnostics;
+	private final boolean idempotentOnly;
+	private final boolean firewallBlockOnChallenge;
 	private final OkHttpClient client;
 	private final OkHttpClient noRedirectClient;
 
 	OkHttpTransport(String chanName, String clearanceCookie, Diagnostics diagnostics) {
+		this(chanName, clearanceCookie, diagnostics, false, false);
+	}
+
+	OkHttpTransport(String chanName, String clearanceCookie, Diagnostics diagnostics,
+			boolean idempotentOnly, boolean firewallBlockOnChallenge) {
 		this.chanName = chanName;
 		this.clearanceCookie = clearanceCookie;
 		this.diagnostics = diagnostics;
+		this.idempotentOnly = idempotentOnly;
+		this.firewallBlockOnChallenge = firewallBlockOnChallenge;
 		client = new OkHttpClient.Builder()
 				.connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
 				.readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -59,6 +74,10 @@ final class OkHttpTransport implements HttpTransport {
 				|| request.requestMethod == HttpRequest.RequestMethod.HEAD;
 		if (getLike) {
 			if (request.requestEntity != null) return null;
+		} else if (idempotentOnly) {
+			// Cloudflare rejects reads on HTTP/1.1 for these chans. Their posting and
+			// captcha requests stay on the legacy path until they are tested separately.
+			return null;
 		} else if (request.requestMethod != HttpRequest.RequestMethod.POST
 				&& request.requestMethod != HttpRequest.RequestMethod.PUT
 				&& request.requestMethod != HttpRequest.RequestMethod.DELETE) {
@@ -120,6 +139,7 @@ final class OkHttpTransport implements HttpTransport {
 				}
 			}
 		}
+		boolean userAgentProvided = userAgent != null;
 		if (userAgent == null) {
 			userAgent = AdvancedPreferences.getUserAgent(chanName);
 			builder.header("User-Agent", userAgent);
@@ -129,6 +149,17 @@ final class OkHttpTransport implements HttpTransport {
 		String cookies = buildCookies(request, chan);
 		if (!cookies.isEmpty()) {
 			builder.header("Cookie", cookies);
+		}
+		if (getLike && userAgent != null && "arhivach".equals(chanName) && !userAgentProvided
+				&& cookies.isEmpty() && "https".equalsIgnoreCase(uri.getScheme())
+				&& "arhivach.vc".equalsIgnoreCase(uri.getHost())) {
+			// Keep the deliberate archive identification that the legacy path adds.
+			String product = "Slooop/" + BuildConfig.VERSION_NAME;
+			if (!userAgent.equals(product) && !userAgent.endsWith(" " + product)) {
+				userAgent = userAgent + " " + product;
+				builder.header("User-Agent", userAgent);
+				if (diagnostics != null) diagnostics.event("archive_user_agent", "product=" + product);
+			}
 		}
 		if (request.rangeStart >= 0 || request.rangeEnd >= 0) {
 			builder.header("Range", "bytes=" + (request.rangeStart >= 0 ? request.rangeStart : "")
@@ -146,6 +177,9 @@ final class OkHttpTransport implements HttpTransport {
 		try {
 			response = httpClient.newCall(builder.build()).execute();
 		} catch (IOException e) {
+			if (diagnostics != null) {
+				diagnostics.event("native_error", "transport=okhttp type=" + e.getClass().getSimpleName());
+			}
 			throw HttpClient.transformConnectionIOException(e, null, uri.getHost());
 		}
 		int code = response.code();
@@ -159,6 +193,19 @@ final class OkHttpTransport implements HttpTransport {
 		if (code == 304) {
 			response.close();
 			throw new HttpException(304, message);
+		}
+		if (firewallBlockOnChallenge) {
+			String cfMitigated = response.header("CF-Mitigated");
+			boolean cloudflare = (code == 403 || code == 503)
+					&& (cfMitigated != null || response.header("CF-RAY") != null);
+			if (cloudflare) {
+				response.close();
+				if (diagnostics != null) {
+					diagnostics.event("native_challenge", "transport=okhttp status=" + code
+							+ " cfMitigated=" + (cfMitigated != null));
+				}
+				throw new HttpException(ErrorItem.Type.FIREWALL_BLOCK, true, false);
+			}
 		}
 		if (code >= 400 && request.successOnly) {
 			response.close();

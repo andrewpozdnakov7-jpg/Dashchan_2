@@ -11,6 +11,7 @@ import com.mishiranu.dashchan.content.AdvancedPreferences;
 import com.mishiranu.dashchan.content.MainApplication;
 import com.mishiranu.dashchan.content.net.UserAgentProvider;
 import com.mishiranu.dashchan.ui.posting.PostingFormDiagnostics;
+import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
@@ -50,6 +51,11 @@ public final class ArhivachBrowserSession {
 		}
 	}
 
+	/** Shared network diagnostics sink for the Arhivach HTTP transport. */
+	public static void event(String name, String details) {
+		log(StringUtils.isEmpty(details) ? name : name + " " + details);
+	}
+
 	public static String fingerprint(String value) {
 		if (StringUtils.isEmpty(value)) return "none";
 		try {
@@ -75,6 +81,17 @@ public final class ArhivachBrowserSession {
 	private static boolean isExpired() {
 		long savedAt = preferences().getLong(PREF_SAVED_AT, 0L);
 		return savedAt > 0L && System.currentTimeMillis() - savedAt > TTL_MS;
+	}
+
+	/**
+	 * Drops the stored copy when Cloudflare rejects it. The challenge is reported as
+	 * FIREWALL_BLOCK with response code 0, so checking only for HTTP 403 is not enough.
+	 */
+	public static void clearOnChallenge(int responseCode, String errorType) {
+		if (responseCode == HttpURLConnection.HTTP_FORBIDDEN
+				|| "FIREWALL_BLOCK".equals(errorType) || "BROWSER_CHALLENGE".equals(errorType)) {
+			clearStoredClearance("challenge");
+		}
 	}
 
 	/** Drops the stored copy. Does not touch the WebView cookies. */

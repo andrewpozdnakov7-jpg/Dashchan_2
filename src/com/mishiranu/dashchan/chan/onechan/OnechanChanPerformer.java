@@ -107,11 +107,16 @@ public class OnechanChanPerformer extends ChanPerformer {
 		} catch (HttpException e) {
 			if (bridge) {
 				// The site no longer accepts the copy: drop it and let the user pass again.
-				OnechanBrowserSession.clearOnForbidden(e.getResponseCode());
-				String status = "status=failed error=" + errorName(e);
+				String type = errorName(e);
+				if (e.getResponseCode() == HttpURLConnection.HTTP_FORBIDDEN) {
+					OnechanBrowserSession.clearOnForbidden(e.getResponseCode());
+				} else {
+					OnechanBrowserSession.clearOnChallenge(e.getResponseCode(), type);
+				}
+				String status = "status=failed error=" + type;
 				OnechanDiagnostics.setLastResponse(status);
 				OnechanBrowserSession.log("native_error path=" + uri.getPath()
-						+ " code=" + e.getResponseCode() + " type=" + errorName(e));
+						+ " code=" + e.getResponseCode() + " type=" + type);
 			}
 			throw e;
 		}
