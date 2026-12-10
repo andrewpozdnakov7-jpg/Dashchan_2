@@ -4,6 +4,8 @@ import android.net.Uri;
 import android.util.Pair;
 import chan.content.ChanMarkup;
 import chan.text.CommentEditor;
+import chan.util.StringUtils;
+import java.util.regex.Pattern;
 
 public class SoyjakChanMarkup extends ChanMarkup {
 	private static final int SUPPORTED_TAGS = TAG_BOLD | TAG_ITALIC | TAG_UNDERLINE | TAG_STRIKE
@@ -27,6 +29,24 @@ public class SoyjakChanMarkup extends ChanMarkup {
 		addTag("code", TAG_CODE);
 		addTag("pre", TAG_CODE);
 		addPreformatted("pre", true);
+	}
+
+	/**
+	 * The site appends its own " (OP)" marker after a quote to the thread starter.
+	 * Sloop draws the same marker as a LinkSuffixSpan, so remove only the site's
+	 * marker for the exact original post number and leave user text untouched.
+	 */
+	static String cleanComment(String comment, String originalPostNumber) {
+		if (StringUtils.isEmpty(comment) || StringUtils.isEmpty(originalPostNumber)) return comment;
+		String quote = "((?:&gt;&gt;|>>)\\s*" + Pattern.quote(originalPostNumber) + ")";
+		String gap = "(?:\\s|&nbsp;)*";
+		comment = comment.replaceAll("(?i)" + quote + gap + "\\(OP\\)(?=</a>)", "$1");
+		comment = comment.replaceAll("(?i)" + quote + "</a>" + gap + "\\(OP\\)", "$1</a>");
+		comment = comment.replaceAll("(?i)" + quote + gap
+				+ "<span[^>]*>\\(OP\\)</span>(?=</a>)", "$1");
+		comment = comment.replaceAll("(?i)" + quote + "</a>" + gap
+				+ "<span[^>]*>\\(OP\\)</span>", "$1</a>");
+		return comment;
 	}
 
 	@Override

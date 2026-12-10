@@ -65,12 +65,13 @@ final class SoyjakModelMapper {
 			throw new JSONException("Post does not belong to the requested thread");
 		}
 		String email = value.optString("email");
+		String comment = SoyjakChanMarkup.cleanComment(value.optString("com"), threadNumber);
 		Post post = new Post().setPostNumber(number).setThreadNumber(threadNumber)
 				.setParentPostNumber(original ? null : threadNumber)
 				.setTimestamp(value.optLong("time") * 1000L)
 				.setName(StringUtils.clearHtml(value.optString("name")).trim())
 				.setSubject(StringUtils.clearHtml(value.optString("sub")).trim())
-				.setComment(StringUtils.linkify(value.optString("com")))
+				.setComment(StringUtils.linkify(comment))
 				.setIdentifier(value.optString("id")).setTripcode(value.optString("trip"))
 				.setCapcode(value.optString("capcode")).setSage("sage".equalsIgnoreCase(email))
 				.setEmail("sage".equalsIgnoreCase(email) ? null : email)
