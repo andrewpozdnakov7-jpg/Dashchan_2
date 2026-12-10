@@ -202,12 +202,20 @@ public final class SoyjakPostScenes {
 			}
 		}
 		long remaining = MAX_EXTRACTED_BYTES;
+		String stagingPrefix = staging.getCanonicalPath() + File.separator;
 		try (ZipInputStream input = new ZipInputStream(new FileInputStream(archive))) {
 			ZipEntry entry;
 			while ((entry = input.getNextEntry()) != null) {
 				String name = entry.getName();
-				if (entry.isDirectory() || !missing.remove(name)) throw new IOException("Unexpected artwork entry");
-				try (FileOutputStream output = new FileOutputStream(new File(staging, name))) {
+				if (entry.isDirectory() || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0
+						|| name.contains("..") || !missing.remove(name)) {
+					throw new IOException("Unexpected artwork entry");
+				}
+				File outputFile = new File(staging, name);
+				if (!outputFile.getCanonicalPath().startsWith(stagingPrefix)) {
+					throw new IOException("Unexpected artwork entry");
+				}
+				try (FileOutputStream output = new FileOutputStream(outputFile)) {
 					long bytes = copy(input, output, remaining, null);
 					if (bytes == 0) throw new IOException("Empty artwork entry");
 					remaining -= bytes;
