@@ -1,7 +1,9 @@
 package com.mishiranu.dashchan.ui.posting;
 
+import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.pm.PackageInfo;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -23,9 +25,10 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.annotation.NonNull;
@@ -39,9 +42,13 @@ import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
 import com.mishiranu.dashchan.content.AdvancedPreferences;
+import com.mishiranu.dashchan.content.MainApplication;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
+import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.WebViewUtils;
 import com.mishiranu.dashchan.widget.ClickableToast;
+import com.mishiranu.dashchan.widget.InterfaceAppearance;
+import com.mishiranu.dashchan.widget.ThemeEngine;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -89,6 +96,10 @@ public final class SoyjakPostChallenge extends DialogFragment {
 	private static final String EXTRA_EMAIL = "email";
 	private static final String EXTRA_PASSWORD = "password";
 	private static final String EXTRA_SAGE = "sage";
+	private static final String EXTRA_SCENE = "scene";
+	private static final String STATE_ATTEMPT_STARTED = "attempt_started";
+	private static final String STATE_FAILED = "terminal_failed";
+	private static final String STATE_FAILED_MESSAGE = "terminal_message";
 	public static final String RESULT_KEY = "soyjak_post_result";
 	public static final String RESULT_POST_ID = "post_id";
 
@@ -99,6 +110,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		Bundle args = new Bundle();
 		args.putString(EXTRA_BOARD, board);
 		args.putString(EXTRA_THREAD, thread);
+		args.putString(EXTRA_SCENE, SoyjakPostArtwork.random().key);
 		if (!isManualWebViewControl()) {
 			args.putString(EXTRA_SUBJECT, subject);
 			args.putString(EXTRA_COMMENT, comment);
@@ -185,6 +197,17 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			.build();
 
 	private WebView manualView;
+	private WebView postView;
+	private LinearLayout progressCard;
+	private SoyjakPostSceneView sceneView;
+	private TextView failureMessageView;
+	private Button failureCloseButton;
+	private String sceneKey;
+	private boolean terminal;
+	private boolean terminalFailed;
+	private String terminalMessage;
+	private boolean attemptStarted;
+	private boolean suppressInjection;
 
 	private static boolean isManualOrigin(Uri uri) {
 		return uri != null && "https".equalsIgnoreCase(uri.getScheme())
@@ -288,7 +311,32 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			view.destroy();
 			SoyjakDiagnostics.event("manual_closed", "result=unverified");
 		}
+		if (sceneView != null) {
+			sceneView.release();
+			sceneView = null;
+		}
+		postView = null;
+		progressCard = null;
+		failureMessageView = null;
+		failureCloseButton = null;
 		super.onDestroyView();
+	}
+
+	@Override
+	public void onSaveInstanceState(@NonNull Bundle outState) {
+		super.onSaveInstanceState(outState);
+		outState.putBoolean(STATE_ATTEMPT_STARTED, attemptStarted);
+		if (terminalFailed) {
+			outState.putBoolean(STATE_FAILED, true);
+			outState.putString(STATE_FAILED_MESSAGE, terminalMessage);
+		}
+	}
+
+	@Override
+	public void onCancel(@NonNull DialogInterface dialog) {
+		// Back and outside cancellation never mean that the server rejected the post.
+		terminal = true;
+		super.onCancel(dialog);
 	}
 
 	@NonNull
@@ -297,6 +345,21 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		Context context = requireContext();
 		if (isManualWebViewControl()) return createManualDialog(context);
 
+		Bundle arguments = getArguments();
+		SoyjakPostArtwork scene = SoyjakPostArtwork.fromKey(arguments != null
+				? arguments.getString(EXTRA_SCENE) : null);
+		sceneKey = scene.key;
+		boolean restoredFailure = savedInstanceState != null
+				&& savedInstanceState.getBoolean(STATE_FAILED, false);
+		if (savedInstanceState != null) {
+			attemptStarted = savedInstanceState.getBoolean(STATE_ATTEMPT_STARTED, false);
+			if (restoredFailure) {
+				terminal = true;
+				terminalFailed = true;
+				terminalMessage = savedInstanceState.getString(STATE_FAILED_MESSAGE);
+			}
+		}
+		suppressInjection = attemptStarted;
 		try {
 			PackageInfo webViewPackage = WebView.getCurrentWebViewPackage();
 			SoyjakDiagnostics.event("post_webview_pkg", webViewPackage != null
@@ -308,6 +371,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					+ " ua=" + defaultUserAgent);
 		} catch (RuntimeException ignored) {}
 		WebView webView = new WebView(context);
+		postView = webView;
 		webView.setBackgroundColor(Color.WHITE);
 		webView.setAlpha(0f);
 		WebSettings settings = webView.getSettings();
@@ -324,31 +388,54 @@ public final class SoyjakPostChallenge extends DialogFragment {
 				+ " finalLen=" + (userAgent != null ? userAgent.length() : -1)
 				+ " final=" + (userAgent != null ? userAgent : "none"));
 		float density = context.getResources().getDisplayMetrics().density;
-		LinearLayout progressCard = new LinearLayout(context);
-		progressCard.setOrientation(LinearLayout.VERTICAL);
-		progressCard.setGravity(Gravity.CENTER);
 		int cardPadding = (int) (24f * density);
-		progressCard.setPadding(cardPadding, cardPadding, cardPadding, cardPadding);
-		GradientDrawable progressBackground = new GradientDrawable();
-		progressBackground.setColor(0xEE222222);
-		progressBackground.setCornerRadius(16f * density);
-		progressCard.setBackground(progressBackground);
-		ProgressBar progressBar = new ProgressBar(context);
-		int progressSize = (int) (32f * density);
-		progressCard.addView(progressBar, new LinearLayout.LayoutParams(progressSize, progressSize));
-		TextView progressText = new TextView(context);
-		progressText.setText(context.getString(R.string.sending__ellipsis));
-		progressText.setTextColor(Color.WHITE);
-		progressText.setTextSize(16f);
-		progressText.setGravity(Gravity.CENTER);
-		LinearLayout.LayoutParams progressTextParams = new LinearLayout.LayoutParams(
+		int sceneErrorColor = ResourceUtils.getColor(context, R.attr.colorTextError);
+		LinearLayout card = new LinearLayout(context);
+		card.setOrientation(LinearLayout.VERTICAL);
+		card.setGravity(Gravity.CENTER_HORIZONTAL);
+		card.setPadding(cardPadding, cardPadding, cardPadding, cardPadding);
+		GradientDrawable cardBackground = new GradientDrawable();
+		cardBackground.setColor(ThemeEngine.getTheme(context).card);
+		cardBackground.setCornerRadius(16f * density);
+		card.setBackground(cardBackground);
+		card.setElevation(8f * density);
+		LinearLayout content = new LinearLayout(context);
+		content.setOrientation(LinearLayout.VERTICAL);
+		content.setGravity(Gravity.CENTER_HORIZONTAL);
+		sceneView = new SoyjakPostSceneView(context);
+		sceneView.setScene(scene, restoredFailure ? SoyjakPostArtwork.State.FAILED
+				: SoyjakPostArtwork.State.SENDING);
+		if (restoredFailure) sceneView.setStatusColor(sceneErrorColor);
+		content.addView(sceneView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT));
+		failureMessageView = new TextView(context);
+		failureMessageView.setGravity(Gravity.CENTER);
+		failureMessageView.setVisibility(View.GONE);
+		InterfaceAppearance.standardCustomCaption(failureMessageView);
+		LinearLayout.LayoutParams failureMessageParams = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		failureMessageParams.topMargin = (int) (12f * density);
+		content.addView(failureMessageView, failureMessageParams);
+		failureCloseButton = new Button(context);
+		failureCloseButton.setText(R.string.close);
+		failureCloseButton.setVisibility(View.GONE);
+		InterfaceAppearance.standardCustomAction(failureCloseButton, false);
+		failureCloseButton.setOnClickListener(v -> dismissAllowingStateLoss());
+		LinearLayout.LayoutParams failureCloseParams = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		progressTextParams.topMargin = (int) (12f * density);
-		progressCard.addView(progressText, progressTextParams);
-		webView.addJavascriptInterface(new Bridge(webView, () -> {
-			webView.setAlpha(1f);
-			progressCard.setVisibility(View.GONE);
-		}), "SoyjakPost");
+		failureCloseParams.topMargin = (int) (12f * density);
+		failureCloseParams.gravity = Gravity.CENTER_HORIZONTAL;
+		content.addView(failureCloseButton, failureCloseParams);
+		MaxHeightScrollView scroll = new MaxHeightScrollView(context);
+		scroll.setFillViewport(false);
+		scroll.setMaxHeight((int) (context.getResources().getDisplayMetrics().heightPixels * 0.75f)
+				- 2 * cardPadding);
+		scroll.addView(content, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT));
+		card.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT));
+		progressCard = card;
+		webView.addJavascriptInterface(new Bridge(webView, this::showPage), "SoyjakPost");
 		if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
 			String androidVersion = JSONObject.quote(Build.VERSION.RELEASE);
 			String wasmHook = (BRAVE_SHIM + "\n" + WASM_HOOK)
@@ -363,12 +450,6 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		}
 		webView.setWebViewClient(new WebViewClient() {
 			private String injectedUrl;
-
-			private void showPage() {
-				webView.setAlpha(1f);
-				progressCard.setVisibility(View.GONE);
-			}
-
 
 			@Override
 			public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -416,10 +497,18 @@ public final class SoyjakPostChallenge extends DialogFragment {
 
 			@Override
 			public void onPageFinished(WebView view, String url) {
+				if (terminal) return;
 				view.evaluateJavascript("!!document.querySelector('form[name=post]')", value -> {
 					if ("true".equals(value)) {
+						if (suppressInjection) {
+							// The window was recreated after this attempt had already started.
+							// Show the page without sending the post a second time.
+							showPage();
+							return;
+						}
 						if (url != null && url.equals(injectedUrl)) return;
 						injectedUrl = url;
+						attemptStarted = true;
 						view.evaluateJavascript(buildScript(), result ->
 								SoyjakDiagnostics.event("post_page_ready", "url="
 										+ (StringUtils.isEmpty(url) ? "none" : "present")));
@@ -446,11 +535,17 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		String thread = args != null ? args.getString(EXTRA_THREAD) : null;
 		String base = "https://soyjak.st/" + (StringUtils.isEmpty(board) ? "soy" : board) + "/"
 				+ (StringUtils.isEmpty(thread) ? "" : "thread/" + thread + ".html");
-		webView.loadUrl(base);
+		if (!restoredFailure) {
+			webView.loadUrl(base);
+		} else {
+			webView.setVisibility(View.INVISIBLE);
+		}
 		FrameLayout root = new FrameLayout(context);
 		root.addView(webView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
 				ViewGroup.LayoutParams.MATCH_PARENT));
-		root.addView(progressCard, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+		int screenWidth = context.getResources().getDisplayMetrics().widthPixels;
+		int cardWidth = Math.min(screenWidth - (int) (48f * density), (int) (360f * density));
+		root.addView(progressCard, new FrameLayout.LayoutParams(cardWidth,
 				ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 		Dialog dialog = new Dialog(context);
 		dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -466,7 +561,49 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		}
 		dialog.setCanceledOnTouchOutside(false);
 		SoyjakDiagnostics.event("post_challenge_open", "thread=" + (StringUtils.isEmpty(thread) ? "no" : "yes"));
+		if (restoredFailure) {
+			applyFailure(terminalMessage);
+		}
 		return dialog;
+	}
+
+	private void showPage() {
+		if (terminalFailed) return;
+		if (postView != null) postView.setAlpha(1f);
+		if (progressCard != null) progressCard.setVisibility(View.GONE);
+		if (sceneView != null) sceneView.pause();
+	}
+
+	private void showFailure(String message) {
+		if (!isAdded() || progressCard == null || sceneView == null) {
+			String fallback = StringUtils.isEmpty(message)
+					? MainApplication.getInstance().getString(R.string.soyjak_post_status_failed) : message;
+			Toast.makeText(MainApplication.getInstance(), fallback, Toast.LENGTH_LONG).show();
+			return;
+		}
+		applyFailure(message);
+	}
+
+	private void applyFailure(String message) {
+		Context context = getContext();
+		if (context == null || progressCard == null || sceneView == null) return;
+		if (postView != null) {
+			postView.setAlpha(0f);
+			postView.setVisibility(View.INVISIBLE);
+		}
+		sceneView.setScene(SoyjakPostArtwork.fromKey(sceneKey), SoyjakPostArtwork.State.FAILED);
+		sceneView.setStatusColor(ResourceUtils.getColor(context, R.attr.colorTextError));
+		if (failureMessageView != null) {
+			if (StringUtils.isEmpty(message)) {
+				failureMessageView.setText(null);
+				failureMessageView.setVisibility(View.GONE);
+			} else {
+				failureMessageView.setText(message);
+				failureMessageView.setVisibility(View.VISIBLE);
+			}
+		}
+		if (failureCloseButton != null) failureCloseButton.setVisibility(View.VISIBLE);
+		progressCard.setVisibility(View.VISIBLE);
 	}
 
 	@Override
@@ -476,6 +613,9 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		if (dialog != null && dialog.getWindow() != null) {
 			Window window = dialog.getWindow();
 			window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+		}
+		if (terminalFailed && sceneView != null) {
+			sceneView.setStatusColor(ResourceUtils.getColor(requireContext(), R.attr.colorTextError));
 		}
 	}
 
@@ -710,7 +850,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 							// Retry the same form with the WebView fetch stack, like a manual post.
 							SoyjakDiagnostics.event("post_native_fallback", "status=" + status);
 							ConcurrentUtils.HANDLER.post(() -> {
-								if (!isAdded()) return;
+								if (terminal || !isAdded()) return;
 								webView.evaluateJavascript(
 										"(function(){var f=window.__soyjakFetchFallback;"
 												+ "if(typeof f==='function'){"
@@ -757,6 +897,14 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			SoyjakDiagnostics.event("post_complete", "id=" + id
 					+ " redirect=" + (StringUtils.isEmpty(redirect) ? "none" : "present"));
 			ConcurrentUtils.HANDLER.post(() -> {
+				if (terminal) return;
+				terminal = true;
+				terminalFailed = false;
+				Activity activity = getActivity();
+				View overlay = isAdded() && activity != null
+						? SoyjakPostSceneView.showSentOverlay(activity,
+								SoyjakPostArtwork.fromKey(sceneKey))
+						: null;
 				if (!isAdded()) return;
 				try {
 					Bundle result = new Bundle();
@@ -766,7 +914,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					// The posting screen may already be gone.
 				}
 				dismissAllowingStateLoss();
-				ClickableToast.show(R.string.soyjak_post_sent);
+				if (overlay == null) ClickableToast.show(R.string.soyjak_post_sent);
 			});
 		}
 
@@ -781,6 +929,8 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		@JavascriptInterface
 		public void cancel() {
 			ConcurrentUtils.HANDLER.post(() -> {
+				if (terminal) return;
+				terminal = true;
 				if (isAdded()) dismissAllowingStateLoss();
 			});
 		}
@@ -791,15 +941,35 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			if (text.length() > 300) {
 				text = text.substring(0, 300);
 			}
-			final String toastText = text;
-			SoyjakDiagnostics.event("post_ui_fail", "len=" + toastText.length());
+			SoyjakDiagnostics.event("post_ui_fail", "len=" + text.length());
+			final String failureText = text;
 			ConcurrentUtils.HANDLER.post(() -> {
-				if (!isAdded()) return;
-				dismissAllowingStateLoss();
-				if (!StringUtils.isEmpty(toastText)) {
-					Toast.makeText(requireContext(), toastText, Toast.LENGTH_LONG).show();
-				}
+				if (terminal) return;
+				terminal = true;
+				terminalFailed = true;
+				terminalMessage = failureText;
+				showFailure(failureText);
 			});
+		}
+	}
+
+	private static final class MaxHeightScrollView extends ScrollView {
+		private int maxHeight;
+
+		MaxHeightScrollView(Context context) {
+			super(context);
+		}
+
+		void setMaxHeight(int maxHeight) {
+			this.maxHeight = maxHeight;
+		}
+
+		@Override
+		protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+			super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+			if (maxHeight > 0 && getMeasuredHeight() > maxHeight) {
+				setMeasuredDimension(getMeasuredWidth(), maxHeight);
+			}
 		}
 	}
 
