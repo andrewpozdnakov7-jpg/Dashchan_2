@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="soyjak_scenes_offer_title">Soyjaks on posting duty</string>
+	<string name="soyjak_scenes_offer_message">While your post is on its way to Soyjak, the soyjaks wait with you. If it goes through, they cheer. If it doesn’t, they sulk.\n\nFive animations · 4.4 MB. Available offline after download.</string>
+	<string name="soyjak_scenes_offer_hint">This prompt appears at startup up to three times. You can download the pack later from the forum settings.\nSettings → Forums → Soyjak → Download posting animations</string>
+	<string name="soyjak_scenes_download_title">Download posting animations</string>
+	<string name="soyjak_scenes_download_summary">Five animations for Soyjak · 4.4 MB from GitHub</string>
+	<string name="soyjak_scenes_download_action">Download</string>
+	<string name="soyjak_scenes_progress_title">Animations for Soyjak</string>
+	<string name="soyjak_scenes_size__format">%1$.1f MB</string>
+	<string name="soyjak_scenes_installing">Verifying and installing animations…</string>
+	<string name="soyjak_scenes_minimize">Minimize</string>
+	<string name="soyjak_scenes_installed">Soyjak posting animations installed</string>
+	<string name="soyjak_scenes_failed">Could not download the animations. Check your connection and try again.</string>
+	<string name="soyjak_scenes_delete_title">Remove posting animations</string>
+	<string name="soyjak_scenes_delete_message">The downloaded pack will be removed from this device. The regular progress indicator will appear when you send a post.</string>
+	<string name="soyjak_scenes_deleted">Soyjak posting animations removed</string>
+	<string name="soyjak_scenes_delete_failed">Could not completely remove the animation pack.</string>
+</resources>

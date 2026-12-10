@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="soyjak_attachment_not_allowed">This board does not accept files</string>
+	<string name="soyjak_attachment_too_many">Too many files for this board</string>
+	<string name="soyjak_attachment_unavailable">The selected file is unavailable. The draft was kept.</string>
+</resources>

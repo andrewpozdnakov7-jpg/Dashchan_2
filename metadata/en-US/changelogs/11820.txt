@@ -1,0 +1,5 @@
+- Soyjak. Fixed posting: if the site asks for a check, the app retries the post by itself.
+- Soyjak. You can attach up to four files; if the site reviews a file, it will appear later.
+- Soyjak. Five posting animations: the 4.4 MB pack can be downloaded, removed and downloaded again.
+- Soyjak. The thread refreshes by itself after posting. Removed the double OP in quotes.
+- 1chan.ca and Arhivach. More stable now. 1chan.ca accepts posts, Arhivach is read-only.

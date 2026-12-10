@@ -45,6 +45,7 @@ import androidx.lifecycle.ViewModelProvider;
 import chan.content.Chan;
 import chan.content.ChanConfiguration;
 import chan.content.ChanMarkup;
+import chan.content.ChanPerformer;
 import chan.content.model.NewsPostFields;
 import chan.text.CommentEditor;
 import chan.util.CommonUtils;
@@ -52,6 +53,7 @@ import chan.util.StringUtils;
 import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.dvach.DvachChanConfiguration;
+import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.async.ReadCaptchaTask;
 import com.mishiranu.dashchan.content.async.SendPostTask;
@@ -71,6 +73,7 @@ import com.mishiranu.dashchan.ui.posting.text.NameEditWatcher;
 import com.mishiranu.dashchan.ui.posting.text.QuoteEditWatcher;
 import com.mishiranu.dashchan.util.AndroidUtils;
 import com.mishiranu.dashchan.util.GraphicsUtils;
+import com.mishiranu.dashchan.util.MimeTypes;
 import com.mishiranu.dashchan.util.NavigationUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
@@ -85,6 +88,7 @@ import com.mishiranu.dashchan.ui.posting.photo.PhotoFileOptionsSheet;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import com.mishiranu.dashchan.widget.UriPasteEditText;
 import com.mishiranu.dashchan.widget.ViewFactory;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -181,6 +185,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	private CommentEditor commentEditor;
 
 	private ChanConfiguration.Posting postingConfiguration;
+	private SoyjakPostingLimitsModel soyjakLimitsModel;
 	private List<Pair<String, String>> userIconItems;
 
 	// One state owner per subsystem. Hosts are attached only for the current view lifetime.
@@ -698,6 +703,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		originalPosterCheckBox = null;
 		checkBoxParent = null;
 		attachmentController.detachView();
+		soyjakLimitsModel = null;
 		nameView = null;
 		emailView = null;
 		passwordView = null;
@@ -726,6 +732,16 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 
 		attachmentController.bindImportState(this);
 		attachmentController.bindCompression(this, getChanName(), getBoardName());
+
+		Chan chan = Chan.get(getChanName());
+		if (allowPosting && chan != null && chan.configuration instanceof SoyjakChanConfiguration
+				&& !StringUtils.isEmpty(getBoardName()) && !StringUtils.isEmpty(getThreadNumber())) {
+			soyjakLimitsModel = new ViewModelProvider(this).get(SoyjakPostingLimitsModel.class);
+			soyjakLimitsModel.maxFiles.observe(getViewLifecycleOwner(), count -> {
+				if (count != null && count >= 0) updatePostingConfigurationIfNeeded();
+			});
+			soyjakLimitsModel.load(chan, getBoardName());
+		}
 	}
 
 	// Snapshot raw form values (including hidden fields), unlike the visibility-filtered send payload.
@@ -1278,14 +1294,51 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	}
 
 	private void showSoyjakPostChallenge() {
+		if (attachmentController.isImportInProgress()) {
+			ClickableToast.show(R.string.processing_data__ellipsis);
+			return;
+		}
 		String comment = commentView != null ? commentView.getText().toString() : "";
-		if (StringUtils.isEmpty(comment.trim())) return;
+		PostingAttachmentsController.SendAttachments sendAttachments;
+		try {
+			sendAttachments = attachmentController.createSendAttachments();
+		} catch (PostingAttachmentsController.CompressionUnavailableException e) {
+			attachmentController.handleCompressionUnavailable();
+			return;
+		}
+		boolean hasAttachments = sendAttachments.attachments != null
+				&& sendAttachments.attachments.length > 0;
+		if (StringUtils.isEmpty(comment.trim()) && !hasAttachments) return;
+		ArrayList<String> paths = new ArrayList<>();
+		ArrayList<String> names = new ArrayList<>();
+		ArrayList<String> mimes = new ArrayList<>();
+		long[] sizes = new long[hasAttachments ? sendAttachments.attachments.length : 0];
+		if (hasAttachments) {
+			for (int i = 0; i < sendAttachments.attachments.length; i++) {
+				ChanPerformer.SendPostData.Attachment attachment = sendAttachments.attachments[i];
+				File file = DraftsStorage.getInstance().getAttachmentDraftFile(sendAttachments.hashes.get(i));
+				if (file == null || !file.isFile()) {
+					ClickableToast.show(R.string.soyjak_attachment_unavailable);
+					return;
+				}
+				paths.add(file.getAbsolutePath());
+				names.add(!StringUtils.isEmpty(attachment.fileName)
+						? attachment.fileName : attachment.fileHolder.getName());
+				String extension = StringUtils.getFileExtension(attachment.fileName);
+				if (StringUtils.isEmpty(extension)) {
+					extension = attachment.fileHolder.getExtension();
+				}
+				mimes.add(MimeTypes.forExtension(extension, "application/octet-stream"));
+				sizes[i] = file.length();
+			}
+		}
 		String subject = getTextIfVisible(subjectView);
 		String email = getTextIfVisible(emailView);
 		String password = getTextIfVisible(passwordView);
 		boolean sage = isCheckedIfVisible(sageCheckBox);
+		draftController.storePostDraft(capturePostDraft());
 		SoyjakPostChallenge.show(getParentFragmentManager(), getBoardName(), getThreadNumber(),
-				subject, comment, email, password, sage);
+				subject, comment, email, password, sage, paths, names, mimes, sizes);
 	}
 
 	private String getTextIfVisible(TextView view) {
@@ -1298,11 +1351,10 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		DraftsStorage draftsStorage = DraftsStorage.getInstance();
 		draftsStorage.removePostDraft(getChanName(), getBoardName(), getThreadNumber());
 		draftsStorage.removeCaptchaDraft();
-		sendCoordinator.completeExternalSuccess();
-		if (getActivity() instanceof MainActivity) {
-			((MainActivity) getActivity()).onSoyjakPostSent(getChanName(), getBoardName(),
-					getThreadNumber(), postId);
+		if (getActivity() instanceof MainActivity activity) {
+			activity.onSoyjakPostSent(getChanName(), getBoardName(), getThreadNumber(), postId);
 		}
+		sendCoordinator.completeExternalSuccess();
 	}
 
 	private boolean isCheckedIfVisible(CheckBox checkBox) {

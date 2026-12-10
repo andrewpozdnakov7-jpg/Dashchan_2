@@ -127,7 +127,9 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 public class MainActivity extends StateActivity implements DrawerForm.Callback, ThemeDialog.Callback,
@@ -207,6 +209,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			new FragmentManager.FragmentLifecycleCallbacks() {
 		@Override
 		public void onFragmentResumed(@NonNull FragmentManager manager, @NonNull Fragment fragment) {
+			if (fragment instanceof PageFragment) requestSoyjakRefreshDrain();
 			com.mishiranu.dashchan.util.CrashReports.record(
 					com.mishiranu.dashchan.util.CrashReports.Event.SCREEN, fragment.getClass());
 		}
@@ -2180,6 +2183,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	protected void onPostResume() {
 		super.onPostResume();
 		scheduleContentNavigationDrain();
+		requestSoyjakRefreshDrain();
 		String token = VideoPipActivity.getPendingGalleryReturnToken();
 		if (token == null) return;
 		FragmentManager manager = getSupportFragmentManager();
@@ -2311,6 +2315,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 
 	@Override
 	protected void onDestroy() {
+		ConcurrentUtils.HANDLER.removeCallbacks(soyjakRefreshDrain);
 		ConcurrentUtils.HANDLER.removeCallbacks(pageCleanup);
 		if (replySwipeOverlap != null) replySwipeOverlap.close();
 		if (drawerForm != null) drawerForm.dispose();
@@ -3836,22 +3841,66 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		}
 	}
 
+	private record SoyjakPostKey(PagesDatabase.ThreadKey thread, PostNumber number) {}
+
+	private final Runnable soyjakRefreshDrain = this::drainSoyjakRefresh;
+
+	/** Releases refresh after the success presentation. A null result marks a duplicate presentation. */
+	public Runnable holdSoyjakPostRefresh(String boardName, String threadNumber, String postNumber) {
+		PostNumber number = PostNumber.parseNullable(postNumber);
+		InstanceViewModel model = instanceViewModel;
+		if (model == null || threadNumber == null || number == null) return () -> {};
+		SoyjakPostKey key = new SoyjakPostKey(new PagesDatabase.ThreadKey("soyjak", boardName, threadNumber), number);
+		if (model.soyjakSeen.contains(key) || !model.soyjakPresenting.add(key)) return null;
+		return () -> {
+			if (model.soyjakPresenting.remove(key)) requestSoyjakRefreshDrain();
+		};
+	}
+
 	public void onSoyjakPostSent(String chanName, String boardName, String threadNumber, String postNumber) {
-		PostNumber parsedPostNumber = PostNumber.parseNullable(postNumber);
-		if (threadNumber == null || parsedPostNumber == null) return;
-		if (Preferences.isShowMyPosts()) {
-			CommonDatabase.getInstance().getPosts().registerOwnPost(true,
-					new PagesDatabase.ThreadKey(chanName, boardName, threadNumber), parsedPostNumber);
+		PostNumber number = PostNumber.parseNullable(postNumber);
+		InstanceViewModel model = instanceViewModel;
+		if (model == null || threadNumber == null || number == null) return;
+		PagesDatabase.ThreadKey thread = new PagesDatabase.ThreadKey(chanName, boardName, threadNumber);
+		SoyjakPostKey key = new SoyjakPostKey(thread, number);
+		if (!model.soyjakSeen.add(key)) return;
+		if (model.soyjakSeen.size() > 128) {
+			Iterator<SoyjakPostKey> oldest = model.soyjakSeen.iterator();
+			oldest.next();
+			oldest.remove();
 		}
-		ConcurrentUtils.HANDLER.postDelayed(() -> {
-			ContentFragment currentFragment = getCurrentFragment("FragmentAccess/soyjakPostSent");
-			if (currentFragment instanceof PageFragment pageFragment) {
-				Page page = pageFragment.getPage();
-				if (page.is(Page.Content.POSTS, chanName, boardName, threadNumber)) {
-					pageFragment.scheduleSoyjakRefresh(parsedPostNumber);
-				}
+		if (Preferences.isShowMyPosts()) {
+			CommonDatabase.getInstance().getPosts().registerOwnPost(true, thread, number);
+		}
+		model.soyjakPending.add(key);
+		requestSoyjakRefreshDrain();
+	}
+
+	private void requestSoyjakRefreshDrain() {
+		if (instanceViewModel == null || instanceViewModel.soyjakPending.isEmpty()) return;
+		ConcurrentUtils.HANDLER.removeCallbacks(soyjakRefreshDrain);
+		ConcurrentUtils.HANDLER.post(soyjakRefreshDrain);
+	}
+
+	private void drainSoyjakRefresh() {
+		if (instanceViewModel == null || instanceViewModel.soyjakPending.isEmpty()
+				|| isFinishing() || isDestroyed() || isChangingConfigurations()
+				|| !getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)
+				|| getSupportFragmentManager().isStateSaved()) return;
+		if (!(getCurrentFragment("FragmentAccess/soyjakRefresh") instanceof PageFragment pageFragment)
+				|| pageFragment.getView() == null || !pageFragment.isResumed()) return;
+		Page page = pageFragment.getPage();
+		if (page == null || page.content != Page.Content.POSTS || page.threadNumber == null) return;
+		PagesDatabase.ThreadKey thread = new PagesDatabase.ThreadKey(page.chanName, page.boardName, page.threadNumber);
+		Set<PostNumber> numbers = new LinkedHashSet<>();
+		for (SoyjakPostKey key : instanceViewModel.soyjakPending) {
+			if (key.thread().equals(thread) && !instanceViewModel.soyjakPresenting.contains(key)) {
+				numbers.add(key.number());
 			}
-		}, 500L);
+		}
+		if (!numbers.isEmpty() && pageFragment.refreshSoyjakPosts(numbers)) {
+			instanceViewModel.soyjakPending.removeIf(key -> key.thread().equals(thread) && numbers.contains(key.number()));
+		}
 	}
 
 	private PostingService.Binder postingBinder;
@@ -4237,6 +4286,9 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 
 	public static class InstanceViewModel extends ViewModel {
 		private final HashMap<String, ListPage.Retainable> extras = new HashMap<>();
+		private final Set<SoyjakPostKey> soyjakPresenting = new HashSet<>();
+		private final Set<SoyjakPostKey> soyjakPending = new LinkedHashSet<>();
+		private final Set<SoyjakPostKey> soyjakSeen = new LinkedHashSet<>();
 		private final Runnable cookiesRequirement = ChanDatabase.getInstance().requireCookies();
 		private boolean updateCheckStarted;
 

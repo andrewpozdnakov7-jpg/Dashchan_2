@@ -99,6 +99,12 @@ public class AdvancedPreferences {
 		if (userAgent == null) {
 			userAgent = UserAgentProvider.getInstance().getUserAgent();
 		}
+		if ("soyjak".equals(chanName) && userAgent != null) {
+			// CloudFlare binds cf_clearance to the exact user agent. The posting dialog and
+			// the reading WebView must use the same Chrome-like UA, otherwise posting gets
+			// a challenge even when reading works.
+			userAgent = userAgent.replace("; wv)", ")").replace(" Version/4.0", "");
+		}
 		return userAgent;
 	}
 

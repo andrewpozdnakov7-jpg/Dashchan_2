@@ -11,6 +11,7 @@ import chan.content.ChanManager;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.ui.FragmentHandler;
+import com.mishiranu.dashchan.ui.SoyjakPostScenesNotice;
 import com.mishiranu.dashchan.ui.preference.core.CheckPreference;
 import com.mishiranu.dashchan.ui.preference.core.Preference;
 import com.mishiranu.dashchan.ui.preference.core.PreferenceFragment;
@@ -116,6 +117,18 @@ public class ChansFragment extends PreferenceFragment implements FragmentHandler
 			Runnable onOpen) {
 		ForumPreference preference = new ForumPreference(requireContext(), key, defaultValue, title, summary);
 		addPreference(preference, true);
+		if (Preferences.getChanEnabledKey("soyjak").equals(key)) {
+			preference.setOnAfterChangeListener(p -> {
+				View view = getView();
+				if (p.getValue() && view != null) {
+					view.post(() -> {
+						if (getView() == view && isResumed()) {
+							SoyjakPostScenesNotice.maybeShow(requireContext(), getParentFragmentManager(), true);
+						}
+					});
+				}
+			});
+		}
 		preference.setOnClickListener(p -> {
 			if (p.getValue()) {
 				onOpen.run();

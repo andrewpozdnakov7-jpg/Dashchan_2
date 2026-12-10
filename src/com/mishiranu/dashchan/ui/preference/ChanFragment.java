@@ -54,6 +54,8 @@ import com.mishiranu.dashchan.content.database.ChanDatabase;
 import com.mishiranu.dashchan.content.model.ErrorItem;
 import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.KohlchanAccessDialog;
+import com.mishiranu.dashchan.ui.SoyjakPostScenesProgress;
+import com.mishiranu.dashchan.ui.posting.SoyjakPostScenes;
 import com.mishiranu.dashchan.ui.preference.core.CheckPreference;
 import com.mishiranu.dashchan.ui.preference.core.MultipleEditPreference;
 import com.mishiranu.dashchan.ui.preference.core.Preference;
@@ -64,6 +66,7 @@ import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.util.WebViewUtils;
 import com.mishiranu.dashchan.widget.ClickableToast;
+import com.mishiranu.dashchan.widget.MessageDialog;
 import com.mishiranu.dashchan.widget.ProgressDialog;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -88,6 +91,11 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 							.show();
 				}
 			});
+
+	private Preference<Void> soyjakScenesPreference;
+	private final Runnable updateSoyjakScenes = () -> {
+		if (soyjakScenesPreference != null) soyjakScenesPreference.invalidate();
+	};
 
 	private Preference<List<String>> captchaPassPreference;
 	private Preference<List<String>> userAuthorizationPreference;
@@ -286,6 +294,7 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 			}
 		}
 		if ("soyjak".equals(chanName)) {
+			addSoyjakScenesPreference();
 			addButton(R.string.soyjak_reset_session, R.string.soyjak_reset_session_summary)
 					.setOnClickListener(p -> resetSoyjakSession());
 		}
@@ -488,10 +497,70 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 		}
 	}
 
+	private void addSoyjakScenesPreference() {
+		soyjakScenesPreference = new Preference.Runtime<Void>(requireContext(), null, null,
+				getText(R.string.soyjak_scenes_download_title), p -> {
+					SoyjakPostScenes.Snapshot snapshot = SoyjakPostScenes.getSnapshot(requireContext());
+					switch (snapshot.state) {
+						case DOWNLOADING:
+							return SoyjakPostScenesProgress.downloadedText(requireContext(), snapshot.downloadedBytes);
+						case INSTALLING: return getText(R.string.soyjak_scenes_installing);
+						case INSTALLED: return getText(R.string.soyjak_scenes_installed);
+						case FAILED: return getText(R.string.soyjak_scenes_failed);
+						default: return getText(R.string.soyjak_scenes_download_summary);
+					}
+				}) {
+			@Override
+			public CharSequence getTitle() {
+				return SoyjakPostScenes.hasPackageFiles(context) && !SoyjakPostScenes.isBusy()
+						? context.getText(R.string.soyjak_scenes_delete_title) : super.getTitle();
+			}
+
+			@Override
+			public void bindViewHolder(ViewHolder holder) {
+				super.bindViewHolder(holder);
+				holder.title.setText(getTitle());
+			}
+		};
+		addPreference(soyjakScenesPreference, false);
+		soyjakScenesPreference.setOnClickListener(p -> {
+			if (!Preferences.isChanEnabled("soyjak")) return;
+			if (SoyjakPostScenes.hasPackageFiles(requireContext()) && !SoyjakPostScenes.isBusy()) {
+				new MessageDialog.Builder(requireContext())
+						.setTitle(R.string.soyjak_scenes_delete_title)
+						.setMessage(R.string.soyjak_scenes_delete_message)
+						.setPositiveButton(R.string.delete, (dialog, which) -> {
+							boolean deleted = SoyjakPostScenes.delete(requireContext());
+							ClickableToast.show(deleted ? R.string.soyjak_scenes_deleted : R.string.soyjak_scenes_delete_failed);
+						})
+						.setNegativeButton(android.R.string.cancel, null)
+						.show();
+			} else {
+				SoyjakPostScenesProgress.showAndDownload(requireContext(), getChildFragmentManager());
+			}
+		});
+	}
+
+	@Override
+	public void onStart() {
+		super.onStart();
+		if (soyjakScenesPreference != null) {
+			SoyjakPostScenes.register(updateSoyjakScenes);
+			updateSoyjakScenes.run();
+		}
+	}
+
+	@Override
+	public void onStop() {
+		SoyjakPostScenes.unregister(updateSoyjakScenes);
+		super.onStop();
+	}
+
 	@Override
 	public void onDestroyView() {
 		super.onDestroyView();
 
+		soyjakScenesPreference = null;
 		captchaPassPreference = null;
 		userAuthorizationPreference = null;
 		pikabuAuthorizationPreference = null;

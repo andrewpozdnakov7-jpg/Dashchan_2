@@ -22,6 +22,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.FragmentManager;
+import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.LifecycleOwner;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
@@ -100,12 +101,14 @@ import com.mishiranu.dashchan.widget.PullableWrapper;
 import com.mishiranu.dashchan.widget.SummaryLayout;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -239,6 +242,10 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 			visibleRefresh = true;
 			recoveryPending = true;
 			session.recover(recovered);
+		}
+
+		boolean hasPendingRead() {
+			return (session != null && session.hasTask()) || result.getValue() != null;
 		}
 
 		public boolean hasTaskOrValue() {
@@ -674,9 +681,11 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 			retainableExtra.dialogsState = null;
 		}
 		if (replySwipe != null) replySwipe.resume();
+		scheduleSoyjakRetry();
 	}
 
 	@Override protected void onPause() {
+		ConcurrentUtils.HANDLER.removeCallbacks(soyjakRetry);
 		if (replySwipe != null) replySwipe.pause();
 	}
 
@@ -852,6 +861,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	protected void onDestroy() {
+		clearSoyjakRefresh();
 		CommonDatabase.getInstance().getPosts().getOwnPostObservable().unregister(ownPostObserver);
 		if (replySwipe != null) { replySwipe.close(); replySwipe = null; }
 		finishGalleryRefresh(new ErrorItem(ErrorItem.Type.UNKNOWN));
@@ -900,35 +910,79 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		}
 	}
 
-	private PostNumber pendingSoyjakPost;
-	private int pendingSoyjakAttempts;
+	private static final int SOYJAK_REFRESH_LIMIT = 3;
+	private static final int SOYJAK_REFRESH_RETRY_MS = 5000;
+	private final HashMap<PostNumber, Integer> pendingSoyjakPosts = new HashMap<>();
+	private final Runnable soyjakRetry = this::runSoyjakRefresh;
+	private int soyjakCacheGeneration;
+	private boolean checkingSoyjakCache;
 
-	@Override
-	public void scheduleSoyjakRefresh(PostNumber postNumber) {
-		pendingSoyjakPost = postNumber;
-		pendingSoyjakAttempts = 0;
-		scheduleSoyjakRefreshStep(3000L);
+	public void refreshSoyjakPosts(Collection<PostNumber> postNumbers) {
+		for (PostNumber number : postNumbers) pendingSoyjakPosts.putIfAbsent(number, 0);
+		runSoyjakRefresh();
 	}
 
-	private void scheduleSoyjakRefreshStep(long delay) {
-		ConcurrentUtils.HANDLER.postDelayed(() -> {
-			if (pendingSoyjakPost == null) return;
-			if (!isRunning() || getAdapter() == null) {
-				pendingSoyjakPost = null;
+	private void runSoyjakRefresh() {
+		ConcurrentUtils.HANDLER.removeCallbacks(soyjakRetry);
+		if (!isRunning() || getLifecycle().getCurrentState() != Lifecycle.State.RESUMED
+				|| pendingSoyjakPosts.isEmpty() || checkingSoyjakCache
+				|| getViewModel(ReadViewModel.class).hasPendingRead()) return;
+		pendingSoyjakPosts.values().removeIf(attempts -> attempts >= SOYJAK_REFRESH_LIMIT);
+		if (pendingSoyjakPosts.isEmpty()) return;
+		for (Map.Entry<PostNumber, Integer> entry : pendingSoyjakPosts.entrySet()) {
+			entry.setValue(entry.getValue() + 1);
+		}
+		refreshPosts(false);
+	}
+
+	private void checkSoyjakRefreshResult() {
+		if (pendingSoyjakPosts.isEmpty()) return;
+		ConcurrentUtils.HANDLER.removeCallbacks(soyjakRetry);
+		checkingSoyjakCache = true;
+		int generation = ++soyjakCacheGeneration;
+		Page page = getPage();
+		if (page == null || page.threadNumber == null) {
+			clearSoyjakRefresh();
+			return;
+		}
+		PagesDatabase.ThreadKey key = new PagesDatabase.ThreadKey(page.chanName, page.boardName, page.threadNumber);
+		Set<PostNumber> checking = new HashSet<>(pendingSoyjakPosts.keySet());
+		ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> {
+			try {
+				// The adapter may contain only one window of a large thread.
+				checking.retainAll(PagesDatabase.getInstance().getPostNumbers(key));
+			} catch (RuntimeException e) {
+				ConcurrentUtils.HANDLER.post(() -> {
+					if (generation == soyjakCacheGeneration) clearSoyjakRefresh();
+				});
 				return;
 			}
-			if (getAdapter().findPostItem(pendingSoyjakPost) != null || pendingSoyjakAttempts >= 3) {
-				pendingSoyjakPost = null;
-				return;
-			}
-			pendingSoyjakAttempts++;
-			refreshPosts(false);
-			if (pendingSoyjakAttempts < 3) {
-				scheduleSoyjakRefreshStep(5000L);
-			} else {
-				pendingSoyjakPost = null;
-			}
-		}, delay);
+			ConcurrentUtils.HANDLER.post(() -> {
+				if (generation != soyjakCacheGeneration) return;
+				// Reset even when the page paused during the cache check, otherwise the
+				// pending refresh would remain blocked after resume.
+				checkingSoyjakCache = false;
+				if (!isRunning()) return;
+				pendingSoyjakPosts.keySet().removeAll(checking);
+				pendingSoyjakPosts.values().removeIf(attempts -> attempts >= SOYJAK_REFRESH_LIMIT);
+				scheduleSoyjakRetry();
+			});
+		});
+	}
+
+	private void scheduleSoyjakRetry() {
+		ConcurrentUtils.HANDLER.removeCallbacks(soyjakRetry);
+		if (!pendingSoyjakPosts.isEmpty() && !checkingSoyjakCache
+				&& getLifecycle().getCurrentState() == Lifecycle.State.RESUMED) {
+			ConcurrentUtils.HANDLER.postDelayed(soyjakRetry, SOYJAK_REFRESH_RETRY_MS);
+		}
+	}
+
+	private void clearSoyjakRefresh() {
+		++soyjakCacheGeneration;
+		checkingSoyjakCache = false;
+		pendingSoyjakPosts.clear();
+		ConcurrentUtils.HANDLER.removeCallbacks(soyjakRetry);
 	}
 
 	@Override
@@ -2454,6 +2508,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	public void onReadPostsSuccess(PagesDatabase.Cache.State cacheState, ConsumeReplies consumeReplies) {
+		checkSoyjakRefreshResult();
 		clearBrowserChallenge();
 		ReadViewModel readViewModel = getViewModel(ReadViewModel.class);
 		if (!readViewModel.visibleRecoveryResult) setThreadDeleted(false);
@@ -2491,6 +2546,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	public void onReadPostsRedirect(RedirectException.Target target) {
+		clearSoyjakRefresh();
 		finishGalleryRefresh(new ErrorItem(ErrorItem.Type.THREAD_NOT_EXISTS));
 		cancelProgressIfNecessary();
 		queueNextRefresh(false);
@@ -2499,6 +2555,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	public void onReadPostsFail(ErrorItem errorItem) {
+		clearSoyjakRefresh();
 		if (errorItem.type == ErrorItem.Type.THREAD_NOT_EXISTS) setThreadDeleted(true);
 		cancelProgressIfNecessary();
 		handleError(errorItem);
