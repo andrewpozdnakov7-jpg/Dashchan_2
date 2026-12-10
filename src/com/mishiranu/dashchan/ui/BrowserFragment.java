@@ -266,8 +266,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 
 		WebSettings settings = webView.getSettings();
 		WebViewUtils.configureCommonSettings(settings);
-		if (isSoyjakReply()) settings.setUserAgentString(null);
-		if (arguments != null && arguments.getBoolean(EXTRA_SOYJAK_SITE)) {
+		if (isSoyjakReply() || arguments != null && arguments.getBoolean(EXTRA_SOYJAK_SITE)) {
 			// The clearance cookie issued by CloudFlare is bound to the exact user agent.
 			// The native stack uses the same advanced setting, so both sides must agree.
 			String userAgent = AdvancedPreferences.getUserAgent(SoyjakDiagnostics.CHAN_NAME);
@@ -589,7 +588,9 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		@Override
 		public void onPageFinished(WebView view, String url) {
 			if (view != webView || !isAdded() || url == null) return;
-			if (!isSoyjakReply() && SoyjakBrowserSession.storeCookies(url)) {
+			boolean soyjakChallenge = isSoyjakSite()
+					&& OnechanBrowserSession.isChallengeTitle(view.getTitle());
+			if (!isSoyjakReply() && !soyjakChallenge && SoyjakBrowserSession.storeCookies(url)) {
 				ClickableToast.show(R.string.soyjak_access_saved);
 			}
 			ArhivachBrowserSession.storeCookies(url);
@@ -610,10 +611,8 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 				}
 			}
 			if (isSoyjakSite()) {
-				String pageTitle = view.getTitle();
 				SoyjakDiagnostics.event("webview_finished", "route=" + SoyjakDiagnostics.route(Uri.parse(url))
-						+ " challengeTitle=" + ("Just a moment...".equals(pageTitle)
-						|| "Attention Required! | Cloudflare".equals(pageTitle)));
+						+ " challengeTitle=" + soyjakChallenge);
 			}
 			if (!mainFrameFailed && url.equals(view.getUrl()) && (loadingDocument == null || url.equals(loadingDocument))) {
 				readyDocument = url;
