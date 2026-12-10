@@ -694,15 +694,31 @@ public final class SoyjakPostChallenge extends DialogFragment {
 						String cf = response.header("cf-mitigated");
 						ResponseBody responseBody = response.body();
 						String text = responseBody != null ? responseBody.string() : "";
-						for (String setCookie : response.headers("Set-Cookie")) {
-							CookieManager.getInstance().setCookie("https://soyjak.st/", setCookie);
+						boolean challenged = status == 403 || "challenge".equalsIgnoreCase(cf);
+						if (!challenged) {
+							// A challenge response must never overwrite the saved clearance.
+							for (String setCookie : response.headers("Set-Cookie")) {
+								CookieManager.getInstance().setCookie("https://soyjak.st/", setCookie);
+							}
+							CookieManager.getInstance().flush();
 						}
-						CookieManager.getInstance().flush();
 						SoyjakDiagnostics.event("post_native_response", "status=" + status
 								+ " cf=" + (StringUtils.isEmpty(cf) ? "none" : "challenge")
 								+ " len=" + text.length());
-						if (status == 403 || "challenge".equalsIgnoreCase(cf)) {
-							error = "Cloudflare challenge";
+						if (challenged) {
+							// Native HTTP gets a Cloudflare challenge while the WebView does not.
+							// Retry the same form with the WebView fetch stack, like a manual post.
+							SoyjakDiagnostics.event("post_native_fallback", "status=" + status);
+							ConcurrentUtils.HANDLER.post(() -> {
+								if (!isAdded()) return;
+								webView.evaluateJavascript(
+										"(function(){var f=window.__soyjakFetchFallback;"
+												+ "if(typeof f==='function'){"
+												+ "window.__soyjakFetchFallback=null;"
+												+ "f();return 'yes';}"
+												+ "return 'no';})()", null);
+							});
+							return;
 						} else {
 							try {
 								JSONObject json = new JSONObject(text);
@@ -1350,53 +1366,9 @@ public final class SoyjakPostChallenge extends DialogFragment {
 						event('probe_rtc','host='+number+' err='+String(e&&e.message?e.message:e).slice(0,80));
 					}
 				}
-				async function startPost(){
-					if(posting)return;
-					posting=true;
+				async function submitWithFetch(fd){
+					window.__soyjakFetchFallback=null;
 					try{
-						const form=document.querySelector('form[name=post]');
-						if(!form)throw new Error('post form not found');
-						fillForm(form);
-						setStatus('\u041e\u0442\u043f\u0440\u0430\u0432\u043a\u0430\u2026');
-						event('page_env','vis='+document.visibilityState+' focus='+document.hasFocus()
-							+' size='+window.innerWidth+'x'+window.innerHeight+' dpr='+window.devicePixelRatio);
-						const probePromise=RUN_EXTRA_RECEIPT_PROBE?receiptProbe('4.p.soyjak.st'):Promise.resolve();
-						const token=await integrityToken();
-						if(RUN_EXTRA_RECEIPT_PROBE){
-							const probeWait=Date.now();
-							await probePromise.catch(function(){});
-							event('probe_wait','ms='+(Date.now()-probeWait));
-						}
-						event('integrity_ready','len='+token.length+' hasBeen='+hasBeenActive());
-						const fd=new FormData(form);
-						fd.append('json_response','1');
-						fd.append('post','Post');
-						fd.append('integrity-v3',token);
-						if(turnstileToken)fd.append('cf-turnstile-response',turnstileToken);
-						event('request','integrityFields='+fd.getAll('integrity-v3').length
-							+' activeNow='+(navigator.userActivation?.isActive??'unknown'));
-						if(NATIVE_POST){
-							const fields=[];
-							try{
-								fd.forEach(function(value,name){
-									if(typeof value==='string')fields.push([name,value]);
-								});
-							}catch(e){}
-							if(fields.length){
-								const languages=(navigator.languages&&navigator.languages.length)
-									?navigator.languages.join(','):(navigator.language||'');
-								try{
-									SoyjakPost.post(JSON.stringify({fields:fields,referer:location.href,
-										ua:navigator.userAgent||'',languages:languages}));
-									event('native_post','fields='+fields.length+' token='+token.length);
-									return;
-								}catch(e){
-									event('native_post','bridge_error='+String(e&&e.message?e.message:e).slice(0,120));
-								}
-							}else{
-								event('native_post','no_fields');
-							}
-						}
 						const r=await fetch('/post.php',{method:'POST',body:fd,credentials:'same-origin',headers:{'Accept':'*/*','X-Requested-With':'XMLHttpRequest'}});
 						const mitigated=r.headers.get('cf-mitigated');
 						event('response','status='+r.status+' cf='+(mitigated||'none'));
@@ -1441,8 +1413,71 @@ public final class SoyjakPostChallenge extends DialogFragment {
 						}
 						setStatus('\u041d\u0435\u043e\u0436\u0438\u0434\u0430\u043d\u043d\u044b\u0439 \u043e\u0442\u0432\u0435\u0442 \u0441\u0430\u0439\u0442\u0430');
 						event('unexpected','');
-							try{SoyjakPost.fail('\u041d\u0435\u043e\u0436\u0438\u0434\u0430\u043d\u043d\u044b\u0439 \u043e\u0442\u0432\u0435\u0442 \u0441\u0430\u0439\u0442\u0430');}catch(e){}
+						try{SoyjakPost.fail('\u041d\u0435\u043e\u0436\u0438\u0434\u0430\u043d\u043d\u044b\u0439 \u043e\u0442\u0432\u0435\u0442 \u0441\u0430\u0439\u0442\u0430');}catch(e){}
 						posting=false;
+					}catch(e){
+						const msg=String(e&&e.message?e.message:e);
+						setStatus('\u041e\u0448\u0438\u0431\u043a\u0430: '+msg);
+						event('exception','message='+msg.slice(0,160));
+						try{SoyjakPost.fail(msg);}catch(e){}
+						posting=false;
+					}
+				}
+				async function startPost(){
+					if(posting)return;
+					posting=true;
+					try{
+						const form=document.querySelector('form[name=post]');
+						if(!form)throw new Error('post form not found');
+						fillForm(form);
+						setStatus('\u041e\u0442\u043f\u0440\u0430\u0432\u043a\u0430\u2026');
+						event('page_env','vis='+document.visibilityState+' focus='+document.hasFocus()
+							+' size='+window.innerWidth+'x'+window.innerHeight+' dpr='+window.devicePixelRatio);
+						const probePromise=RUN_EXTRA_RECEIPT_PROBE?receiptProbe('4.p.soyjak.st'):Promise.resolve();
+						const token=await integrityToken();
+						if(RUN_EXTRA_RECEIPT_PROBE){
+							const probeWait=Date.now();
+							await probePromise.catch(function(){});
+							event('probe_wait','ms='+(Date.now()-probeWait));
+						}
+						event('integrity_ready','len='+token.length+' hasBeen='+hasBeenActive());
+						const fd=new FormData(form);
+						fd.append('json_response','1');
+						fd.append('post','Post');
+						fd.append('integrity-v3',token);
+						if(turnstileToken)fd.append('cf-turnstile-response',turnstileToken);
+						event('request','integrityFields='+fd.getAll('integrity-v3').length
+							+' activeNow='+(navigator.userActivation?.isActive??'unknown'));
+						window.__soyjakFetchFallbackRunning=false;
+						window.__soyjakFetchFallback=function(){
+							event('native_fallback','source=webview');
+							if(window.__soyjakFetchFallbackRunning)return;
+							window.__soyjakFetchFallbackRunning=true;
+							submitWithFetch(fd);
+						};
+						if(NATIVE_POST){
+							const fields=[];
+							try{
+								fd.forEach(function(value,name){
+									if(typeof value==='string')fields.push([name,value]);
+								});
+							}catch(e){}
+							if(fields.length){
+								const languages=(navigator.languages&&navigator.languages.length)
+									?navigator.languages.join(','):(navigator.language||'');
+								try{
+									SoyjakPost.post(JSON.stringify({fields:fields,referer:location.href,
+										ua:navigator.userAgent||'',languages:languages}));
+									event('native_post','fields='+fields.length+' token='+token.length);
+									return;
+								}catch(e){
+									event('native_post','bridge_error='+String(e&&e.message?e.message:e).slice(0,120));
+								}
+							}else{
+								event('native_post','no_fields');
+							}
+						}
+						await submitWithFetch(fd);
 					}catch(e){
 						const msg=String(e&&e.message?e.message:e);
 						setStatus('\u041e\u0448\u0438\u0431\u043a\u0430: '+msg);
