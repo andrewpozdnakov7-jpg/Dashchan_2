@@ -53,6 +53,7 @@ import chan.util.StringUtils;
 import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.dvach.DvachChanConfiguration;
+import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.async.ReadCaptchaTask;
 import com.mishiranu.dashchan.content.async.SendPostTask;
@@ -184,6 +185,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	private CommentEditor commentEditor;
 
 	private ChanConfiguration.Posting postingConfiguration;
+	private SoyjakPostingLimitsModel soyjakLimitsModel;
 	private List<Pair<String, String>> userIconItems;
 
 	// One state owner per subsystem. Hosts are attached only for the current view lifetime.
@@ -701,6 +703,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		originalPosterCheckBox = null;
 		checkBoxParent = null;
 		attachmentController.detachView();
+		soyjakLimitsModel = null;
 		nameView = null;
 		emailView = null;
 		passwordView = null;
@@ -729,6 +732,16 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 
 		attachmentController.bindImportState(this);
 		attachmentController.bindCompression(this, getChanName(), getBoardName());
+
+		Chan chan = Chan.get(getChanName());
+		if (allowPosting && chan != null && chan.configuration instanceof SoyjakChanConfiguration
+				&& !StringUtils.isEmpty(getBoardName()) && !StringUtils.isEmpty(getThreadNumber())) {
+			soyjakLimitsModel = new ViewModelProvider(this).get(SoyjakPostingLimitsModel.class);
+			soyjakLimitsModel.maxFiles.observe(getViewLifecycleOwner(), count -> {
+				if (count != null && count >= 0) updatePostingConfigurationIfNeeded();
+			});
+			soyjakLimitsModel.load(chan, getBoardName());
+		}
 	}
 
 	// Snapshot raw form values (including hidden fields), unlike the visibility-filtered send payload.

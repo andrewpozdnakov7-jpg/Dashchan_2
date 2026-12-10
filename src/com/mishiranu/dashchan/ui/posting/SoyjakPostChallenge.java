@@ -232,6 +232,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 	private final ArrayList<AttachmentSpec> attachments = new ArrayList<>();
 	private String attachmentUnavailableMessage;
 	private String attachmentNotAllowedMessage;
+	private String attachmentTooManyMessage;
 
 	private static final class AttachmentSpec {
 		final String path;
@@ -384,6 +385,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		if (isManualWebViewControl()) return createManualDialog(context);
 		attachmentUnavailableMessage = context.getString(R.string.soyjak_attachment_unavailable);
 		attachmentNotAllowedMessage = context.getString(R.string.soyjak_attachment_not_allowed);
+		attachmentTooManyMessage = context.getString(R.string.soyjak_attachment_too_many);
 		readAttachments(getArguments());
 
 		Bundle arguments = getArguments();
@@ -627,6 +629,15 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			long size = sizes != null && i < sizes.length ? sizes[i] : -1L;
 			attachments.add(new AttachmentSpec(path, name, mime, size));
 		}
+		long bytes = 0;
+		StringBuilder mimesLog = new StringBuilder();
+		for (AttachmentSpec attachment : attachments) {
+			if (attachment.size > 0) bytes += attachment.size;
+			if (mimesLog.length() > 0) mimesLog.append(',');
+			mimesLog.append(attachment.mime);
+		}
+		SoyjakDiagnostics.event("post_attachments", "count=" + attachments.size()
+				+ " bytes=" + bytes + " mimes=" + mimesLog);
 	}
 
 	private void showPage() {
@@ -718,6 +729,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 				errors.put("notAllowed", errorsContext.getString(R.string.soyjak_attachment_not_allowed));
 				errors.put("format", errorsContext.getString(R.string.file_format_is_not_supported));
 				errors.put("tooLarge", errorsContext.getString(R.string.attachments_are_too_large));
+				errors.put("tooMany", errorsContext.getString(R.string.soyjak_attachment_too_many));
 				errors.put("unavailable", errorsContext.getString(R.string.soyjak_attachment_unavailable));
 			}
 			draft.put("errors", errors);
@@ -868,6 +880,8 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		public void post(String payloadJson) {
 			SoyjakDiagnostics.event("post_native_payload", "len="
 					+ (payloadJson != null ? payloadJson.length() : -1));
+			Bundle arguments = getArguments();
+			String boardName = arguments != null ? arguments.getString(EXTRA_BOARD) : null;
 			ConcurrentUtils.SEPARATE_EXECUTOR.execute(() -> {
 				String error = null;
 				String id = null;
@@ -875,6 +889,8 @@ public final class SoyjakPostChallenge extends DialogFragment {
 				try {
 					JSONObject payload = new JSONObject(payloadJson != null ? payloadJson : "{}");
 					JSONArray fields = payload.optJSONArray("fields");
+					JSONArray fileFields = payload.optJSONArray("fileFields");
+					int maxImages = payload.optInt("maxImages", -1);
 					String referer = payload.optString("referer", "https://soyjak.st/");
 					String userAgent = payload.optString("ua", "")
 							.replace("; wv)", ")").replace(" Version/4.0", "");
@@ -882,11 +898,31 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					String fileField = payload.optString("fileField", "");
 					int attachmentCount = payload.optInt("attachmentCount", 0);
 					boolean withAttachments = attachmentCount > 0;
+					SoyjakDiagnostics.event("post_native_limit", "max=" + maxImages
+							+ " fields=" + (fileFields != null ? fileFields.length() : -1));
 					if (withAttachments && StringUtils.isEmpty(fileField)) {
 						throw new IllegalArgumentException(attachmentNotAllowedMessage);
 					}
+					if (withAttachments && maxImages == 0) {
+						throw new IllegalArgumentException(attachmentNotAllowedMessage);
+					}
+					if (withAttachments && maxImages > 0 && attachmentCount > maxImages) {
+						throw new IllegalArgumentException(attachmentTooManyMessage);
+					}
 					if (withAttachments && (attachments.isEmpty() || attachmentCount > attachments.size())) {
 						throw new IllegalArgumentException(attachmentUnavailableMessage);
+					}
+					if (maxImages >= 0 && maxImages <= 16 && !StringUtils.isEmpty(boardName)) {
+						ConcurrentUtils.HANDLER.post(() -> {
+							Chan chan = Chan.get(SoyjakDiagnostics.CHAN_NAME);
+							if (chan != null && chan.configuration instanceof SoyjakChanConfiguration) {
+								SoyjakChanConfiguration configuration = (SoyjakChanConfiguration) chan.configuration;
+								if (configuration.getCachedMaxImages(boardName) != maxImages) {
+									configuration.setMaxImages(boardName, maxImages);
+									configuration.commit();
+								}
+							}
+						});
 					}
 					MultipartBody.Builder body = new MultipartBody.Builder().setType(MultipartBody.FORM);
 					if (fields != null) {
@@ -896,13 +932,29 @@ public final class SoyjakPostChallenge extends DialogFragment {
 							body.addFormDataPart(pair.getString(0), pair.getString(1));
 						}
 					}
+					StringBuilder fileLog = new StringBuilder();
 					for (int i = 0; i < attachmentCount; i++) {
 						AttachmentSpec attachment = attachments.get(i);
 						File file = new File(attachment.path);
 						if (!file.isFile()) throw new IllegalArgumentException(attachmentUnavailableMessage);
+						String field = fileFields != null && i < fileFields.length()
+								? fileFields.optString(i, "") : "";
+						if (StringUtils.isEmpty(field)) {
+							field = i == 0 ? fileField : fileField + (i + 1);
+						}
+						if (StringUtils.isEmpty(field)) {
+							throw new IllegalArgumentException(attachmentNotAllowedMessage);
+						}
 						MediaType mediaType = MediaType.parse(attachment.mime);
-						body.addFormDataPart(fileField, attachment.name,
+						body.addFormDataPart(field, attachment.name,
 								RequestBody.create(file, mediaType));
+						if (fileLog.length() > 0) fileLog.append(',');
+						fileLog.append(i).append(':').append(field).append(':')
+								.append(attachment.size).append(':').append(attachment.mime);
+					}
+					if (withAttachments) {
+						SoyjakDiagnostics.event("post_native_files", "count=" + attachmentCount
+								+ " files=" + fileLog);
 					}
 					Request.Builder builder = new Request.Builder()
 							.url("https://soyjak.st/post.php")
@@ -930,6 +982,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					SoyjakDiagnostics.event("post_native_request", "fields="
 							+ (fields != null ? fields.length() : -1)
 							+ " attachments=" + attachmentCount
+							+ " max=" + maxImages
 							+ " ua=" + (userAgent != null ? userAgent.length() : 0)
 							+ " cookie=" + (cookie != null ? cookie.length() : 0)
 							+ " brands=" + braveBrands(userAgent));
@@ -1012,6 +1065,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		@JavascriptInterface
 		public void complete(String id, String redirect) {
 			SoyjakDiagnostics.event("post_complete", "id=" + id
+					+ " attachments=" + attachments.size()
 					+ " redirect=" + (StringUtils.isEmpty(redirect) ? "none" : "present"));
 			ConcurrentUtils.HANDLER.post(() -> {
 				if (terminal) return;
@@ -1772,11 +1826,23 @@ public final class SoyjakPostChallenge extends DialogFragment {
 						const dropZone=form.querySelector('.dropzone-wrap');
 						const uploadEnabled=!!fileInput||!!(dropZone&&dropZone.offsetParent!==null);
 						const fileField=fileInput&&fileInput.name?fileInput.name:(uploadEnabled?'file':'');
+						const limitScript=form.querySelector('script[data-max-images]');
+						const pageMax=limitScript?parseInt(limitScript.getAttribute('data-max-images'),10):-1;
+						const inputMax=fileInput&&!fileInput.multiple?1:-1;
+						const maxImages=Math.min(16,inputMax>=0?inputMax
+							:(pageMax>=0?pageMax:Math.max(1,attachmentList.length)));
+						const fileFields=attachmentList.map(function(_,i){
+							return i===0?fileField:(fileField?fileField+(i+1):'');
+						});
+						event('attachment_form','count='+attachmentList.length+' field='+fileField
+							+' max='+maxImages+' upload='+(uploadEnabled?1:0));
 						if(hasAttachments){
 							const errors=DRAFT.errors||{};
-							if(!uploadEnabled)throw new Error(errors.notAllowed||'This board does not accept files');
-							if(attachmentList.length>1&&(!fileInput||!fileInput.multiple)){
-								throw new Error(errors.notAllowed||'This board does not accept multiple files');
+							if(!uploadEnabled||!fileField)throw new Error(errors.notAllowed
+								||'This board does not accept files');
+							if(maxImages<=0)throw new Error(errors.notAllowed||'This board does not accept files');
+							if(attachmentList.length>maxImages){
+								throw new Error(errors.tooMany||'Too many files for this board');
 							}
 							if(fileInput){
 								const accept=fileInput.getAttribute('accept')||'';
@@ -1827,10 +1893,11 @@ public final class SoyjakPostChallenge extends DialogFragment {
 								try{
 									SoyjakPost.post(JSON.stringify({fields:fields,referer:location.href,
 										ua:navigator.userAgent||'',languages:languages,
-										fileField:fileField,attachmentCount:hasAttachments?attachmentList.length:0}));
+										fileField:fileField,fileFields:fileFields,maxImages:maxImages,
+										attachmentCount:hasAttachments?attachmentList.length:0}));
 									event('native_post','fields='+fields.length
 										+' attachments='+(hasAttachments?attachmentList.length:0)
-										+' token='+token.length);
+										+' max='+maxImages+' token='+token.length);
 									return;
 								}catch(e){
 									event('native_post','bridge_error='+String(e&&e.message?e.message:e).slice(0,120));

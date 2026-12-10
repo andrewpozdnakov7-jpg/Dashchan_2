@@ -10,6 +10,7 @@ public class SoyjakChanConfiguration extends ChanConfiguration {
 	private static final String KEY_EXTRA_RECEIPT_PROBE = "extra_receipt_probe";
 	private static final String KEY_NATIVE_INTEGRITY = "native_integrity";
 	private static final String KEY_QUIET_POST = "quiet_post";
+	private static final String KEY_MAX_IMAGES = "max_images";
 
 	public SoyjakChanConfiguration() {
 		setDefaultName("Anonymous");
@@ -107,14 +108,24 @@ public class SoyjakChanConfiguration extends ChanConfiguration {
 		posting.allowEmail = true;
 		posting.optionSage = true;
 		posting.maxCommentLength = 4096;
-		// The site allows one file per reply. The exact per-board accept list and
-		// size limit are read from the posting form in SoyjakPostChallenge.
-		posting.attachmentCount = 1;
+		// The reply form exposes its real limit as data-max-images. Until the board
+		// page has been read, one file is the safe default. The exact per-board
+		// accept list and size limit are read from the posting form in SoyjakPostChallenge.
+		int maxImages = getCachedMaxImages(boardName);
+		posting.attachmentCount = maxImages >= 0 ? maxImages : 1;
 		posting.attachmentMimeTypes.add("image/*");
 		posting.attachmentMimeTypes.add("video/webm");
 		posting.attachmentMimeTypes.add("video/mp4");
 		posting.attachmentMimeTypes.add("video/quicktime");
 		return posting;
+	}
+
+	public int getCachedMaxImages(String boardName) {
+		return get(boardName, KEY_MAX_IMAGES, -1);
+	}
+
+	public void setMaxImages(String boardName, int count) {
+		set(boardName, KEY_MAX_IMAGES, Math.max(0, Math.min(16, count)));
 	}
 
 	@Override
