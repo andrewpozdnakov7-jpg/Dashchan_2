@@ -1335,11 +1335,10 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		DraftsStorage draftsStorage = DraftsStorage.getInstance();
 		draftsStorage.removePostDraft(getChanName(), getBoardName(), getThreadNumber());
 		draftsStorage.removeCaptchaDraft();
-		sendCoordinator.completeExternalSuccess();
-		if (getActivity() instanceof MainActivity) {
-			((MainActivity) getActivity()).onSoyjakPostSent(getChanName(), getBoardName(),
-					getThreadNumber(), postId);
+		if (getActivity() instanceof MainActivity activity) {
+			activity.onSoyjakPostSent(getChanName(), getBoardName(), getThreadNumber(), postId);
 		}
+		sendCoordinator.completeExternalSuccess();
 	}
 
 	private boolean isCheckedIfVisible(CheckBox checkBox) {

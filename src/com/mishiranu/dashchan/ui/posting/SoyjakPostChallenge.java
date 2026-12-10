@@ -43,6 +43,7 @@ import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
 import com.mishiranu.dashchan.content.AdvancedPreferences;
 import com.mishiranu.dashchan.content.MainApplication;
+import com.mishiranu.dashchan.ui.MainActivity;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.WebViewUtils;
@@ -126,8 +127,8 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		Bundle args = new Bundle();
 		args.putString(EXTRA_BOARD, board);
 		args.putString(EXTRA_THREAD, thread);
-		args.putString(EXTRA_SCENE, SoyjakPostArtwork.random().key);
 		if (!isManualWebViewControl()) {
+			args.putString(EXTRA_SCENE, SoyjakPostArtwork.next().key);
 			args.putString(EXTRA_SUBJECT, subject);
 			args.putString(EXTRA_COMMENT, comment);
 			args.putString(EXTRA_EMAIL, email);
@@ -428,12 +429,13 @@ public final class SoyjakPostChallenge extends DialogFragment {
 				+ " finalLen=" + (userAgent != null ? userAgent.length() : -1)
 				+ " final=" + (userAgent != null ? userAgent : "none"));
 		float density = context.getResources().getDisplayMetrics().density;
-		int cardPadding = (int) (24f * density);
+		int cardPadding = Math.round(16f * density);
+		int cardVerticalPadding = Math.round(12f * density);
 		int sceneErrorColor = ResourceUtils.getColor(context, R.attr.colorTextError);
 		LinearLayout card = new LinearLayout(context);
 		card.setOrientation(LinearLayout.VERTICAL);
 		card.setGravity(Gravity.CENTER_HORIZONTAL);
-		card.setPadding(cardPadding, cardPadding, cardPadding, cardPadding);
+		card.setPadding(cardPadding, cardVerticalPadding, cardPadding, cardVerticalPadding);
 		GradientDrawable cardBackground = new GradientDrawable();
 		cardBackground.setColor(ThemeEngine.getTheme(context).card);
 		cardBackground.setCornerRadius(16f * density);
@@ -469,7 +471,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		MaxHeightScrollView scroll = new MaxHeightScrollView(context);
 		scroll.setFillViewport(false);
 		scroll.setMaxHeight((int) (context.getResources().getDisplayMetrics().heightPixels * 0.75f)
-				- 2 * cardPadding);
+				- 2 * cardVerticalPadding);
 		scroll.addView(content, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
 				ViewGroup.LayoutParams.WRAP_CONTENT));
 		card.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -584,7 +586,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		root.addView(webView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
 				ViewGroup.LayoutParams.MATCH_PARENT));
 		int screenWidth = context.getResources().getDisplayMetrics().widthPixels;
-		int cardWidth = Math.min(screenWidth - (int) (48f * density), (int) (360f * density));
+		int cardWidth = cardWidth(screenWidth, density, restoredFailure);
 		root.addView(progressCard, new FrameLayout.LayoutParams(cardWidth,
 				ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 		Dialog dialog = new Dialog(context);
@@ -663,7 +665,18 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			}
 		}
 		if (failureCloseButton != null) failureCloseButton.setVisibility(View.VISIBLE);
+		ViewGroup.LayoutParams cardParams = progressCard.getLayoutParams();
+		if (cardParams != null) {
+			android.util.DisplayMetrics metrics = context.getResources().getDisplayMetrics();
+			cardParams.width = cardWidth(metrics.widthPixels, metrics.density, true);
+			progressCard.setLayoutParams(cardParams);
+		}
 		progressCard.setVisibility(View.VISIBLE);
+	}
+
+	private static int cardWidth(int availableWidth, float density, boolean failure) {
+		int preferred = Math.round((failure ? 280f : 184f) * density);
+		return Math.max(1, Math.min(preferred, availableWidth - Math.round(32f * density)));
 	}
 
 	@Override
@@ -1004,12 +1017,25 @@ public final class SoyjakPostChallenge extends DialogFragment {
 				if (terminal) return;
 				terminal = true;
 				terminalFailed = false;
-				Activity activity = getActivity();
-				View overlay = isAdded() && activity != null
-						? SoyjakPostSceneView.showSentOverlay(activity,
-								SoyjakPostArtwork.fromKey(sceneKey))
-						: null;
 				if (!isAdded()) return;
+				Activity activity = getActivity();
+				String boardName = requireArguments().getString(EXTRA_BOARD);
+				String threadNumber = requireArguments().getString(EXTRA_THREAD);
+				Runnable finished = activity instanceof MainActivity main
+						? main.holdSoyjakPostRefresh(boardName, threadNumber, id) : () -> {};
+				boolean animated = finished != null && activity != null && SoyjakPostSuccessOverlay.show(activity,
+						progressCard, sceneView, SoyjakPostArtwork.fromKey(sceneKey), boardName, threadNumber, finished);
+				if (!animated && finished != null) finished.run();
+				if (animated && progressCard != null && progressCard.isShown()) {
+					// The Activity layer already occupies the source bounds and owns the dim.
+					progressCard.setVisibility(View.INVISIBLE);
+					Dialog dialog = getDialog();
+					Window window = dialog != null ? dialog.getWindow() : null;
+					if (window != null) {
+						window.setDimAmount(0f);
+						window.setWindowAnimations(0);
+					}
+				}
 				try {
 					Bundle result = new Bundle();
 					result.putString(RESULT_POST_ID, id);
@@ -1018,7 +1044,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					// The posting screen may already be gone.
 				}
 				dismissAllowingStateLoss();
-				if (overlay == null) ClickableToast.show(R.string.soyjak_post_sent);
+				if (!animated && finished != null) ClickableToast.show(R.string.soyjak_post_sent);
 			});
 		}
 

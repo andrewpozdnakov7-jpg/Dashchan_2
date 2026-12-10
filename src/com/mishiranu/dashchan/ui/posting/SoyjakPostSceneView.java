@@ -1,26 +1,23 @@
 package com.mishiranu.dashchan.ui.posting;
 
-import android.app.Activity;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.ImageDecoder;
 import android.graphics.drawable.AnimatedImageDrawable;
 import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import com.mishiranu.dashchan.util.AnimationUtils;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.InterfaceMotion;
 import com.mishiranu.dashchan.widget.InterfaceAppearance;
-import com.mishiranu.dashchan.widget.ThemeEngine;
 import java.io.File;
 
 /**
@@ -28,10 +25,9 @@ import java.io.File;
  * scene and the state; decoding, animation, visibility and accessibility stay here.
  */
 final class SoyjakPostSceneView extends LinearLayout {
-	private static final long SENT_OVERLAY_MS = 1250L;
 	private static final float IMAGE_WIDTH_DP = 152f;
 	private static final float IMAGE_HEIGHT_DP = 97f;
-	private static final float IMAGE_GAP_DP = 12f;
+	private static final float IMAGE_GAP_DP = 8f;
 
 	private final ImageView imageView;
 	private final ProgressBar progressView;
@@ -50,13 +46,11 @@ final class SoyjakPostSceneView extends LinearLayout {
 		setOrientation(VERTICAL);
 		setGravity(Gravity.CENTER_HORIZONTAL);
 		setClipToPadding(false);
-		int width = dp(context, IMAGE_WIDTH_DP);
-		int height = dp(context, IMAGE_HEIGHT_DP);
 		imageView = new ImageView(context);
 		imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
 		imageView.setAdjustViewBounds(false);
 		imageView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-		addView(imageView, new LayoutParams(width, height));
+		addView(imageView, new LayoutParams(dp(context, IMAGE_WIDTH_DP), dp(context, IMAGE_HEIGHT_DP)));
 		imageView.setVisibility(GONE);
 		progressView = new ProgressBar(context);
 		progressView.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -233,60 +227,29 @@ final class SoyjakPostSceneView extends LinearLayout {
 		return InterfaceMotion.isEnabled() && AnimationUtils.areAnimatorsEnabled();
 	}
 
-	/** Compact success card over the Activity content. Returns null when no visible host exists. */
-	@Nullable
-	static View showSentOverlay(Activity activity, SoyjakPostArtwork scene) {
-		if (activity == null || activity.isFinishing() || activity.isDestroyed()
-				|| SoyjakPostScenes.findFrame(activity, scene.filename(SoyjakPostArtwork.State.SENT, true)) == null) {
+	@Override
+	protected void onMeasure(int widthSpec, int heightSpec) {
+		int width = dp(getContext(), IMAGE_WIDTH_DP);
+		if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
+			width = Math.max(1, Math.min(width, MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight()));
+		}
+		ViewGroup.LayoutParams params = imageView.getLayoutParams();
+		params.width = width;
+		params.height = Math.round(width * IMAGE_HEIGHT_DP / IMAGE_WIDTH_DP);
+		super.onMeasure(widthSpec, heightSpec);
+	}
+
+	Bitmap copyVisibleArtwork() {
+		if (!imageView.isShown() || imageView.getDrawable() == null
+				|| imageView.getWidth() <= 0 || imageView.getHeight() <= 0) return null;
+		Bitmap frame = Bitmap.createBitmap(imageView.getWidth(), imageView.getHeight(), Bitmap.Config.ARGB_8888);
+		try {
+			imageView.draw(new Canvas(frame));
+			return frame;
+		} catch (RuntimeException e) {
+			frame.recycle();
 			return null;
 		}
-		ViewGroup content = activity.findViewById(android.R.id.content);
-		if (content == null || !content.isShown() || content.getWindowToken() == null) return null;
-		FrameLayout overlay = new FrameLayout(activity);
-		overlay.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-				ViewGroup.LayoutParams.MATCH_PARENT));
-		overlay.setClickable(false);
-		overlay.setFocusable(false);
-		overlay.setClipChildren(false);
-		LinearLayout card = new LinearLayout(activity);
-		card.setOrientation(VERTICAL);
-		card.setGravity(Gravity.CENTER_HORIZONTAL);
-		int padding = dp(activity, 16f);
-		card.setPadding(padding, padding, padding, padding);
-		card.setClickable(false);
-		card.setFocusable(false);
-		card.setElevation(dp(activity, 6f));
-		GradientDrawable background = new GradientDrawable();
-		background.setColor(ThemeEngine.getTheme(activity).card);
-		background.setCornerRadius(dp(activity, 16f));
-		card.setBackground(background);
-		SoyjakPostSceneView sceneView = new SoyjakPostSceneView(activity);
-		sceneView.setScene(scene, SoyjakPostArtwork.State.SENT);
-		card.addView(sceneView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-				ViewGroup.LayoutParams.WRAP_CONTENT));
-		int screenWidth = activity.getResources().getDisplayMetrics().widthPixels;
-		int cardWidth = Math.min(dp(activity, 220f), screenWidth - dp(activity, 32f));
-		FrameLayout.LayoutParams cardParams = new FrameLayout.LayoutParams(cardWidth,
-				ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-		cardParams.bottomMargin = dp(activity, 24f);
-		overlay.addView(card, cardParams);
-		content.addView(overlay);
-		Runnable remove = () -> {
-			if (overlay.getParent() instanceof ViewGroup) {
-				((ViewGroup) overlay.getParent()).removeView(overlay);
-			}
-		};
-		overlay.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-			@Override
-			public void onViewAttachedToWindow(View view) {}
-
-			@Override
-			public void onViewDetachedFromWindow(View view) {
-				overlay.removeCallbacks(remove);
-			}
-		});
-		overlay.postDelayed(remove, SENT_OVERLAY_MS);
-		return overlay;
 	}
 
 	private static int dp(Context context, float value) {
