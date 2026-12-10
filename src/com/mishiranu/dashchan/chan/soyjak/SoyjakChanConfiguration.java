@@ -107,7 +107,13 @@ public class SoyjakChanConfiguration extends ChanConfiguration {
 		posting.allowEmail = true;
 		posting.optionSage = true;
 		posting.maxCommentLength = 4096;
-		posting.attachmentCount = 0;
+		// The site allows one file per reply. The exact per-board accept list and
+		// size limit are read from the posting form in SoyjakPostChallenge.
+		posting.attachmentCount = 1;
+		posting.attachmentMimeTypes.add("image/*");
+		posting.attachmentMimeTypes.add("video/webm");
+		posting.attachmentMimeTypes.add("video/mp4");
+		posting.attachmentMimeTypes.add("video/quicktime");
 		return posting;
 	}
 

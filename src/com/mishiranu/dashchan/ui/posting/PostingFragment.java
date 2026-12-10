@@ -45,6 +45,7 @@ import androidx.lifecycle.ViewModelProvider;
 import chan.content.Chan;
 import chan.content.ChanConfiguration;
 import chan.content.ChanMarkup;
+import chan.content.ChanPerformer;
 import chan.content.model.NewsPostFields;
 import chan.text.CommentEditor;
 import chan.util.CommonUtils;
@@ -71,6 +72,7 @@ import com.mishiranu.dashchan.ui.posting.text.NameEditWatcher;
 import com.mishiranu.dashchan.ui.posting.text.QuoteEditWatcher;
 import com.mishiranu.dashchan.util.AndroidUtils;
 import com.mishiranu.dashchan.util.GraphicsUtils;
+import com.mishiranu.dashchan.util.MimeTypes;
 import com.mishiranu.dashchan.util.NavigationUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
@@ -85,6 +87,7 @@ import com.mishiranu.dashchan.ui.posting.photo.PhotoFileOptionsSheet;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import com.mishiranu.dashchan.widget.UriPasteEditText;
 import com.mishiranu.dashchan.widget.ViewFactory;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -1278,14 +1281,48 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	}
 
 	private void showSoyjakPostChallenge() {
+		if (attachmentController.isImportInProgress()) {
+			ClickableToast.show(R.string.processing_data__ellipsis);
+			return;
+		}
 		String comment = commentView != null ? commentView.getText().toString() : "";
-		if (StringUtils.isEmpty(comment.trim())) return;
+		PostingAttachmentsController.SendAttachments sendAttachments;
+		try {
+			sendAttachments = attachmentController.createSendAttachments();
+		} catch (PostingAttachmentsController.CompressionUnavailableException e) {
+			attachmentController.handleCompressionUnavailable();
+			return;
+		}
+		boolean hasAttachments = sendAttachments.attachments != null
+				&& sendAttachments.attachments.length > 0;
+		if (StringUtils.isEmpty(comment.trim()) && !hasAttachments) return;
+		ArrayList<String> paths = new ArrayList<>();
+		ArrayList<String> names = new ArrayList<>();
+		ArrayList<String> mimes = new ArrayList<>();
+		long[] sizes = new long[hasAttachments ? sendAttachments.attachments.length : 0];
+		if (hasAttachments) {
+			for (int i = 0; i < sendAttachments.attachments.length; i++) {
+				ChanPerformer.SendPostData.Attachment attachment = sendAttachments.attachments[i];
+				File file = DraftsStorage.getInstance().getAttachmentDraftFile(sendAttachments.hashes.get(i));
+				if (file == null || !file.isFile()) {
+					ClickableToast.show(R.string.soyjak_attachment_unavailable);
+					return;
+				}
+				paths.add(file.getAbsolutePath());
+				names.add(!StringUtils.isEmpty(attachment.fileName)
+						? attachment.fileName : attachment.fileHolder.getName());
+				mimes.add(MimeTypes.forExtension(attachment.fileHolder.getExtension(),
+						"application/octet-stream"));
+				sizes[i] = file.length();
+			}
+		}
 		String subject = getTextIfVisible(subjectView);
 		String email = getTextIfVisible(emailView);
 		String password = getTextIfVisible(passwordView);
 		boolean sage = isCheckedIfVisible(sageCheckBox);
+		draftController.storePostDraft(capturePostDraft());
 		SoyjakPostChallenge.show(getParentFragmentManager(), getBoardName(), getThreadNumber(),
-				subject, comment, email, password, sage);
+				subject, comment, email, password, sage, paths, names, mimes, sizes);
 	}
 
 	private String getTextIfVisible(TextView view) {
