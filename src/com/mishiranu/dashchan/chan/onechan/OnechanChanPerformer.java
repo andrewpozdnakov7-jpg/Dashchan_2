@@ -107,11 +107,16 @@ public class OnechanChanPerformer extends ChanPerformer {
 		} catch (HttpException e) {
 			if (bridge) {
 				// The site no longer accepts the copy: drop it and let the user pass again.
-				OnechanBrowserSession.clearOnForbidden(e.getResponseCode());
-				String status = "status=failed error=" + errorName(e);
+				String type = errorName(e);
+				if (e.getResponseCode() == HttpURLConnection.HTTP_FORBIDDEN) {
+					OnechanBrowserSession.clearOnForbidden(e.getResponseCode());
+				} else {
+					OnechanBrowserSession.clearOnChallenge(e.getResponseCode(), type);
+				}
+				String status = "status=failed error=" + type;
 				OnechanDiagnostics.setLastResponse(status);
 				OnechanBrowserSession.log("native_error path=" + uri.getPath()
-						+ " code=" + e.getResponseCode() + " type=" + errorName(e));
+						+ " code=" + e.getResponseCode() + " type=" + type);
 			}
 			throw e;
 		}
@@ -447,10 +452,17 @@ public class OnechanChanPerformer extends ChanPerformer {
 		}
 		UrlEncodedEntity entity = new UrlEncodedEntity("referer", page.toString(), "captcha_key", key, "captcha", answer);
 		recordVoteStage(capture, "captcha_submitted");
-		HttpResponse response = addSessionCookies(new HttpRequest(endpoint, data), captcha)
-				.addHeader("Referer", endpoint.toString()).addHeader("Origin", "https://" + endpoint.getAuthority())
-				.setPostMethod(entity).setSuccessOnly(false).setRedirectHandler(HttpRequest.RedirectHandler.NONE)
-				.perform();
+		HttpResponse response;
+		try {
+			response = addSessionCookies(new HttpRequest(endpoint, data), captcha)
+					.addHeader("Referer", endpoint.toString())
+					.addHeader("Origin", "https://" + endpoint.getAuthority())
+					.setPostMethod(entity).setSuccessOnly(false)
+					.setRedirectHandler(HttpRequest.RedirectHandler.NONE).perform();
+		} catch (HttpException e) {
+			OnechanBrowserSession.clearOnChallenge(e.getResponseCode(), errorName(e));
+			throw e;
+		}
 		NewsSession session;
 		Element form;
 		try {
@@ -735,9 +747,15 @@ public class OnechanChanPerformer extends ChanPerformer {
 			entity.add("captcha", data.captchaData.get(CaptchaData.INPUT));
 		}
 		data.getHolder().setMayResolveFirewallBlock(false);
-		HttpResponse response = addSessionCookies(new HttpRequest(endpoint, data), data.captchaData)
-				.addHeader("Referer", page.toString()).setPostMethod(entity).setSuccessOnly(false)
-				.setRedirectHandler(HttpRequest.RedirectHandler.NONE).perform();
+		HttpResponse response;
+		try {
+			response = addSessionCookies(new HttpRequest(endpoint, data), data.captchaData)
+					.addHeader("Referer", page.toString()).setPostMethod(entity).setSuccessOnly(false)
+					.setRedirectHandler(HttpRequest.RedirectHandler.NONE).perform();
+		} catch (HttpException e) {
+			OnechanBrowserSession.clearOnChallenge(e.getResponseCode(), errorName(e));
+			throw e;
+		}
 		int status = response.getResponseCode();
 		if (status >= 400) {
 			try {

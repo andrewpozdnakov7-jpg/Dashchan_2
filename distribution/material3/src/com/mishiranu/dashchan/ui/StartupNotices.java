@@ -62,7 +62,11 @@ public final class StartupNotices {
 				for (Fragment fragment : manager.getFragments()) {
 					if (fragment instanceof DialogFragment && !fragment.isRemoving()) return;
 				}
-				if (PROCESS.claim(store(activity).getInt(KEY, 0))) new NoticeDialog().showNow(manager, TAG);
+				if (PROCESS.claim(store(activity).getInt(KEY, 0))) {
+					new NoticeDialog().showNow(manager, TAG);
+					return;
+				}
+				SoyjakPostScenesNotice.maybeShow(activity, manager, false);
 			}
 		}
 		Queue queue = new Queue();

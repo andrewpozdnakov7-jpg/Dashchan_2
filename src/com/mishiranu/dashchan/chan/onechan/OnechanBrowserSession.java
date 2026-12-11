@@ -92,6 +92,17 @@ public final class OnechanBrowserSession {
 		if (responseCode == HttpURLConnection.HTTP_FORBIDDEN) clearStoredClearance("http_403");
 	}
 
+	/**
+	 * Drops the stored copy when Cloudflare rejects it. The challenge is reported as
+	 * FIREWALL_BLOCK with response code 0, so checking only for HTTP 403 is not enough.
+	 */
+	public static void clearOnChallenge(int responseCode, String errorType) {
+		if (responseCode == HttpURLConnection.HTTP_FORBIDDEN
+				|| "FIREWALL_BLOCK".equals(errorType) || "BROWSER_CHALLENGE".equals(errorType)) {
+			clearStoredClearance("challenge");
+		}
+	}
+
 	/** Explicit user action: clears both the stored copy and the site cookies in the WebView. */
 	public static void resetAccess() {
 		clearStoredClearance("user_reset");

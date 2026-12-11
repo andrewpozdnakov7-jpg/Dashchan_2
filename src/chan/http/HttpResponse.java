@@ -22,6 +22,7 @@ import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -44,6 +45,10 @@ public final class HttpResponse {
 	private int transportResponseCode;
 	private Map<String, List<String>> transportHeaderFields;
 	private Closeable transportCloseable;
+	private Uri transportRequestUri;
+	private Uri transportRedirectedUri;
+	private Map<String, String> transportCookies;
+	private long transportLength = -1L;
 
 	HttpResponse(HttpSession session, HttpValidator validator, String charsetName) {
 		this.session = session;
@@ -85,8 +90,55 @@ public final class HttpResponse {
 		this.transportHeaderFields = headerFields;
 		this.input = input;
 		this.transportCloseable = closeable;
+		this.transportCookies = parseTransportCookies(headerFields);
+		this.transportLength = parseTransportLength(headerFields);
 		// JSON and most modern chan endpoints are UTF-8; the legacy default is Latin-1.
 		this.charsetName = "UTF-8";
+	}
+
+	void setTransportRequestUri(Uri uri) {
+		transportRequestUri = uri;
+	}
+
+	void setTransportRedirectedUri(Uri uri) {
+		transportRedirectedUri = uri;
+	}
+
+	private static Map<String, String> parseTransportCookies(Map<String, List<String>> headerFields) {
+		if (headerFields == null) return null;
+		Map<String, String> cookies = null;
+		for (Map.Entry<String, List<String>> entry : headerFields.entrySet()) {
+			if (entry.getKey() == null || !"Set-Cookie".equalsIgnoreCase(entry.getKey())) continue;
+			List<String> values = entry.getValue();
+			if (values == null) continue;
+			for (String header : values) {
+				if (StringUtils.isEmpty(header)) continue;
+				int semicolon = header.indexOf(';');
+				String pair = semicolon >= 0 ? header.substring(0, semicolon) : header;
+				int equals = pair.indexOf('=');
+				if (equals <= 0) continue;
+				String name = pair.substring(0, equals).trim();
+				if (name.isEmpty()) continue;
+				if (cookies == null) cookies = new HashMap<>();
+				cookies.put(name, pair.substring(equals + 1).trim());
+			}
+		}
+		return cookies;
+	}
+
+	private static long parseTransportLength(Map<String, List<String>> headerFields) {
+		if (headerFields == null) return -1L;
+		for (Map.Entry<String, List<String>> entry : headerFields.entrySet()) {
+			if (entry.getKey() == null || !"Content-Length".equalsIgnoreCase(entry.getKey())) continue;
+			List<String> values = entry.getValue();
+			if (values == null || values.isEmpty()) continue;
+			try {
+				return Long.parseLong(values.get(0).trim());
+			} catch (NumberFormatException ignored) {
+				return -1L;
+			}
+		}
+		return -1L;
 	}
 
 	@Public
@@ -108,6 +160,8 @@ public final class HttpResponse {
 	public void checkResponseCode() throws HttpException {
 		if (session != null) {
 			session.checkResponseCode();
+		} else if (transportResponseCode >= 400) {
+			throw new HttpException(transportResponseCode, null);
 		}
 	}
 
@@ -122,7 +176,7 @@ public final class HttpResponse {
 		if (session != null) {
 			return session.getRequestedUris().get(0);
 		} else {
-			return null;
+			return transportRequestUri;
 		}
 	}
 
@@ -132,7 +186,8 @@ public final class HttpResponse {
 			List<Uri> uris = session.getRequestedUris();
 			return new ArrayList<>(uris);
 		} else {
-			return Collections.emptyList();
+			return transportRequestUri != null
+					? Collections.singletonList(transportRequestUri) : Collections.emptyList();
 		}
 	}
 
@@ -142,13 +197,17 @@ public final class HttpResponse {
 			session.checkThread();
 			return session.redirectedUri;
 		}
-		return null;
+		return transportRedirectedUri;
 	}
 
 	@Public
 	public void setRedirectedUri(Uri redirectedUri) {
-		session.checkThread();
-		session.redirectedUri = redirectedUri;
+		if (session != null) {
+			session.checkThread();
+			session.redirectedUri = redirectedUri;
+		} else {
+			transportRedirectedUri = redirectedUri;
+		}
 	}
 
 	@Public
@@ -159,11 +218,12 @@ public final class HttpResponse {
 
 	@Public
 	public String getCookieValue(String name) {
-		return session != null ? session.getCookieValue(name) : null;
+		if (session != null) return session.getCookieValue(name);
+		return transportCookies != null ? transportCookies.get(name) : null;
 	}
 
 	public long getLength() {
-		return session != null ? session.getLength() : -1;
+		return session != null ? session.getLength() : transportLength;
 	}
 
 	@Public

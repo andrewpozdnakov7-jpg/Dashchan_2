@@ -19,6 +19,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import androidx.annotation.NonNull;
 import androidx.core.view.OneShotPreDrawListener;
+import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.ViewModelProvider;
 import chan.content.Chan;
 import chan.content.ChanLocator;
@@ -613,10 +614,11 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		listPage.handleNewPostDataListNow();
 	}
 
-	public void scheduleSoyjakRefresh(PostNumber postNumber) {
-		if (listPage != null) {
-			listPage.scheduleSoyjakRefresh(postNumber);
-		}
+	public boolean refreshSoyjakPosts(Collection<PostNumber> postNumbers) {
+		if (!(listPage instanceof PostsPage postsPage)
+				|| postsPage.getLifecycle().getCurrentState() != Lifecycle.State.RESUMED) return false;
+		postsPage.refreshSoyjakPosts(postNumbers);
+		return true;
 	}
 
 	public void scrollToPost(PostNumber postNumber) {

@@ -96,7 +96,8 @@ public final class SoyjakReaderPage {
 			Element comment = card.selectFirst(".teaser, .post.op .body, .body, .comment");
 			Post post = new Post().setPostNumber(page.thread).setThreadNumber(page.thread)
 					.setSubject(subject != null ? subject.text() : link.text())
-					.setComment(comment != null ? comment.html() : null);
+					.setComment(comment != null
+							? SoyjakChanMarkup.cleanComment(comment.html(), page.thread) : null);
 			// Catalog thumbnails often link to the thread. Keep the thumbnail distinct from an original.
 			Uri thumb = mediaUri(image, "src", "thumb");
 			Element original = image != null ? image.closest("a[href]") : null;
@@ -142,7 +143,8 @@ public final class SoyjakReaderPage {
 			Post post = new Post().setPostNumber(number.group(1)).setThreadNumber(thread)
 					.setParentPostNumber(original ? null : thread)
 					.setSubject(subject != null ? subject.text() : null)
-					.setName(name != null ? name.text() : null).setComment(body.html());
+					.setName(name != null ? name.text() : null)
+					.setComment(SoyjakChanMarkup.cleanComment(body.html(), thread));
 			if (time != null) {
 				try {
 					post.setTimestamp(OffsetDateTime.parse(time.attr("datetime")).toInstant().toEpochMilli());

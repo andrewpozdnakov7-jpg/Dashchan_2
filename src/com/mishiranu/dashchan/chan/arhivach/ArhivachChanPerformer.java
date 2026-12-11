@@ -65,12 +65,11 @@ public class ArhivachChanPerformer extends ChanPerformer {
 					+ " type=" + header(response, "content-type"));
 			return response;
 		} catch (HttpException e) {
-			if (e.getResponseCode() == java.net.HttpURLConnection.HTTP_FORBIDDEN) {
-				// The site no longer accepts the copy: drop it and let the user pass again.
-				ArhivachBrowserSession.clearStoredClearance("http_403");
-			}
+			// The site no longer accepts the copy: drop it and let the user pass again.
+			String type = errorName(e);
+			ArhivachBrowserSession.clearOnChallenge(e.getResponseCode(), type);
 			ArhivachBrowserSession.log("native_error path=" + uri.getPath()
-					+ " code=" + e.getResponseCode() + " type=" + errorName(e));
+					+ " code=" + e.getResponseCode() + " type=" + type);
 			throw e;
 		}
 	}

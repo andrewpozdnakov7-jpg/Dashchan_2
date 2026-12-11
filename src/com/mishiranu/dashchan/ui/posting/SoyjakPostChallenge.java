@@ -1,7 +1,9 @@
 package com.mishiranu.dashchan.ui.posting;
 
+import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.pm.PackageInfo;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
@@ -23,9 +25,10 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.annotation.NonNull;
@@ -39,14 +42,21 @@ import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
 import com.mishiranu.dashchan.content.AdvancedPreferences;
+import com.mishiranu.dashchan.content.MainApplication;
+import com.mishiranu.dashchan.ui.MainActivity;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
+import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.WebViewUtils;
 import com.mishiranu.dashchan.widget.ClickableToast;
+import com.mishiranu.dashchan.widget.InterfaceAppearance;
+import com.mishiranu.dashchan.widget.ThemeEngine;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
@@ -54,9 +64,11 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import okhttp3.MediaType;
 import okhttp3.MultipartBody;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
+import okhttp3.RequestBody;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
 import org.json.JSONArray;
@@ -89,22 +101,43 @@ public final class SoyjakPostChallenge extends DialogFragment {
 	private static final String EXTRA_EMAIL = "email";
 	private static final String EXTRA_PASSWORD = "password";
 	private static final String EXTRA_SAGE = "sage";
+	private static final String EXTRA_SCENE = "scene";
+	private static final String EXTRA_ATTACHMENT_PATHS = "attachment_paths";
+	private static final String EXTRA_ATTACHMENT_NAMES = "attachment_names";
+	private static final String EXTRA_ATTACHMENT_MIMES = "attachment_mimes";
+	private static final String EXTRA_ATTACHMENT_SIZES = "attachment_sizes";
+	private static final String STATE_ATTEMPT_STARTED = "attempt_started";
+	private static final String STATE_FAILED = "terminal_failed";
+	private static final String STATE_FAILED_MESSAGE = "terminal_message";
 	public static final String RESULT_KEY = "soyjak_post_result";
 	public static final String RESULT_POST_ID = "post_id";
 
 	public static void show(FragmentManager manager, String board, String thread, String subject,
 			String comment, String email, String password, boolean sage) {
+		show(manager, board, thread, subject, comment, email, password, sage,
+				null, null, null, null);
+	}
+
+	public static void show(FragmentManager manager, String board, String thread, String subject,
+			String comment, String email, String password, boolean sage,
+			ArrayList<String> attachmentPaths, ArrayList<String> attachmentNames,
+			ArrayList<String> attachmentMimes, long[] attachmentSizes) {
 		if (manager.isStateSaved()) return;
 		SoyjakPostChallenge dialog = new SoyjakPostChallenge();
 		Bundle args = new Bundle();
 		args.putString(EXTRA_BOARD, board);
 		args.putString(EXTRA_THREAD, thread);
 		if (!isManualWebViewControl()) {
+			args.putString(EXTRA_SCENE, SoyjakPostArtwork.next().key);
 			args.putString(EXTRA_SUBJECT, subject);
 			args.putString(EXTRA_COMMENT, comment);
 			args.putString(EXTRA_EMAIL, email);
 			args.putString(EXTRA_PASSWORD, password);
 			args.putBoolean(EXTRA_SAGE, sage);
+			args.putStringArrayList(EXTRA_ATTACHMENT_PATHS, attachmentPaths);
+			args.putStringArrayList(EXTRA_ATTACHMENT_NAMES, attachmentNames);
+			args.putStringArrayList(EXTRA_ATTACHMENT_MIMES, attachmentMimes);
+			args.putLongArray(EXTRA_ATTACHMENT_SIZES, attachmentSizes);
 		}
 		dialog.setArguments(args);
 		dialog.show(manager, "soyjak-post-challenge");
@@ -185,6 +218,35 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			.build();
 
 	private WebView manualView;
+	private WebView postView;
+	private LinearLayout progressCard;
+	private SoyjakPostSceneView sceneView;
+	private TextView failureMessageView;
+	private Button failureCloseButton;
+	private String sceneKey;
+	private boolean terminal;
+	private boolean terminalFailed;
+	private String terminalMessage;
+	private boolean attemptStarted;
+	private boolean suppressInjection;
+	private final ArrayList<AttachmentSpec> attachments = new ArrayList<>();
+	private String attachmentUnavailableMessage;
+	private String attachmentNotAllowedMessage;
+	private String attachmentTooManyMessage;
+
+	private static final class AttachmentSpec {
+		final String path;
+		final String name;
+		final String mime;
+		final long size;
+
+		AttachmentSpec(String path, String name, String mime, long size) {
+			this.path = path;
+			this.name = name;
+			this.mime = mime;
+			this.size = size;
+		}
+	}
 
 	private static boolean isManualOrigin(Uri uri) {
 		return uri != null && "https".equalsIgnoreCase(uri.getScheme())
@@ -288,7 +350,32 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			view.destroy();
 			SoyjakDiagnostics.event("manual_closed", "result=unverified");
 		}
+		if (sceneView != null) {
+			sceneView.release();
+			sceneView = null;
+		}
+		postView = null;
+		progressCard = null;
+		failureMessageView = null;
+		failureCloseButton = null;
 		super.onDestroyView();
+	}
+
+	@Override
+	public void onSaveInstanceState(@NonNull Bundle outState) {
+		super.onSaveInstanceState(outState);
+		outState.putBoolean(STATE_ATTEMPT_STARTED, attemptStarted);
+		if (terminalFailed) {
+			outState.putBoolean(STATE_FAILED, true);
+			outState.putString(STATE_FAILED_MESSAGE, terminalMessage);
+		}
+	}
+
+	@Override
+	public void onCancel(@NonNull DialogInterface dialog) {
+		// Back and outside cancellation never mean that the server rejected the post.
+		terminal = true;
+		super.onCancel(dialog);
 	}
 
 	@NonNull
@@ -296,7 +383,26 @@ public final class SoyjakPostChallenge extends DialogFragment {
 	public Dialog onCreateDialog(Bundle savedInstanceState) {
 		Context context = requireContext();
 		if (isManualWebViewControl()) return createManualDialog(context);
+		attachmentUnavailableMessage = context.getString(R.string.soyjak_attachment_unavailable);
+		attachmentNotAllowedMessage = context.getString(R.string.soyjak_attachment_not_allowed);
+		attachmentTooManyMessage = context.getString(R.string.soyjak_attachment_too_many);
+		readAttachments(getArguments());
 
+		Bundle arguments = getArguments();
+		SoyjakPostArtwork scene = SoyjakPostArtwork.fromKey(arguments != null
+				? arguments.getString(EXTRA_SCENE) : null);
+		sceneKey = scene.key;
+		boolean restoredFailure = savedInstanceState != null
+				&& savedInstanceState.getBoolean(STATE_FAILED, false);
+		if (savedInstanceState != null) {
+			attemptStarted = savedInstanceState.getBoolean(STATE_ATTEMPT_STARTED, false);
+			if (restoredFailure) {
+				terminal = true;
+				terminalFailed = true;
+				terminalMessage = savedInstanceState.getString(STATE_FAILED_MESSAGE);
+			}
+		}
+		suppressInjection = attemptStarted;
 		try {
 			PackageInfo webViewPackage = WebView.getCurrentWebViewPackage();
 			SoyjakDiagnostics.event("post_webview_pkg", webViewPackage != null
@@ -308,6 +414,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					+ " ua=" + defaultUserAgent);
 		} catch (RuntimeException ignored) {}
 		WebView webView = new WebView(context);
+		postView = webView;
 		webView.setBackgroundColor(Color.WHITE);
 		webView.setAlpha(0f);
 		WebSettings settings = webView.getSettings();
@@ -324,31 +431,55 @@ public final class SoyjakPostChallenge extends DialogFragment {
 				+ " finalLen=" + (userAgent != null ? userAgent.length() : -1)
 				+ " final=" + (userAgent != null ? userAgent : "none"));
 		float density = context.getResources().getDisplayMetrics().density;
-		LinearLayout progressCard = new LinearLayout(context);
-		progressCard.setOrientation(LinearLayout.VERTICAL);
-		progressCard.setGravity(Gravity.CENTER);
-		int cardPadding = (int) (24f * density);
-		progressCard.setPadding(cardPadding, cardPadding, cardPadding, cardPadding);
-		GradientDrawable progressBackground = new GradientDrawable();
-		progressBackground.setColor(0xEE222222);
-		progressBackground.setCornerRadius(16f * density);
-		progressCard.setBackground(progressBackground);
-		ProgressBar progressBar = new ProgressBar(context);
-		int progressSize = (int) (32f * density);
-		progressCard.addView(progressBar, new LinearLayout.LayoutParams(progressSize, progressSize));
-		TextView progressText = new TextView(context);
-		progressText.setText(context.getString(R.string.sending__ellipsis));
-		progressText.setTextColor(Color.WHITE);
-		progressText.setTextSize(16f);
-		progressText.setGravity(Gravity.CENTER);
-		LinearLayout.LayoutParams progressTextParams = new LinearLayout.LayoutParams(
+		int cardPadding = Math.round(16f * density);
+		int cardVerticalPadding = Math.round(12f * density);
+		int sceneErrorColor = ResourceUtils.getColor(context, R.attr.colorTextError);
+		LinearLayout card = new LinearLayout(context);
+		card.setOrientation(LinearLayout.VERTICAL);
+		card.setGravity(Gravity.CENTER_HORIZONTAL);
+		card.setPadding(cardPadding, cardVerticalPadding, cardPadding, cardVerticalPadding);
+		GradientDrawable cardBackground = new GradientDrawable();
+		cardBackground.setColor(ThemeEngine.getTheme(context).card);
+		cardBackground.setCornerRadius(16f * density);
+		card.setBackground(cardBackground);
+		card.setElevation(8f * density);
+		LinearLayout content = new LinearLayout(context);
+		content.setOrientation(LinearLayout.VERTICAL);
+		content.setGravity(Gravity.CENTER_HORIZONTAL);
+		sceneView = new SoyjakPostSceneView(context);
+		sceneView.setScene(scene, restoredFailure ? SoyjakPostArtwork.State.FAILED
+				: SoyjakPostArtwork.State.SENDING);
+		if (restoredFailure) sceneView.setStatusColor(sceneErrorColor);
+		content.addView(sceneView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT));
+		failureMessageView = new TextView(context);
+		failureMessageView.setGravity(Gravity.CENTER);
+		failureMessageView.setVisibility(View.GONE);
+		InterfaceAppearance.standardCustomCaption(failureMessageView);
+		LinearLayout.LayoutParams failureMessageParams = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		failureMessageParams.topMargin = (int) (12f * density);
+		content.addView(failureMessageView, failureMessageParams);
+		failureCloseButton = new Button(context);
+		failureCloseButton.setText(R.string.close);
+		failureCloseButton.setVisibility(View.GONE);
+		InterfaceAppearance.standardCustomAction(failureCloseButton, false);
+		failureCloseButton.setOnClickListener(v -> dismissAllowingStateLoss());
+		LinearLayout.LayoutParams failureCloseParams = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-		progressTextParams.topMargin = (int) (12f * density);
-		progressCard.addView(progressText, progressTextParams);
-		webView.addJavascriptInterface(new Bridge(webView, () -> {
-			webView.setAlpha(1f);
-			progressCard.setVisibility(View.GONE);
-		}), "SoyjakPost");
+		failureCloseParams.topMargin = (int) (12f * density);
+		failureCloseParams.gravity = Gravity.CENTER_HORIZONTAL;
+		content.addView(failureCloseButton, failureCloseParams);
+		MaxHeightScrollView scroll = new MaxHeightScrollView(context);
+		scroll.setFillViewport(false);
+		scroll.setMaxHeight((int) (context.getResources().getDisplayMetrics().heightPixels * 0.75f)
+				- 2 * cardVerticalPadding);
+		scroll.addView(content, new ScrollView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT));
+		card.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT));
+		progressCard = card;
+		webView.addJavascriptInterface(new Bridge(webView, this::showPage), "SoyjakPost");
 		if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
 			String androidVersion = JSONObject.quote(Build.VERSION.RELEASE);
 			String wasmHook = (BRAVE_SHIM + "\n" + WASM_HOOK)
@@ -363,12 +494,6 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		}
 		webView.setWebViewClient(new WebViewClient() {
 			private String injectedUrl;
-
-			private void showPage() {
-				webView.setAlpha(1f);
-				progressCard.setVisibility(View.GONE);
-			}
-
 
 			@Override
 			public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -416,10 +541,18 @@ public final class SoyjakPostChallenge extends DialogFragment {
 
 			@Override
 			public void onPageFinished(WebView view, String url) {
+				if (terminal) return;
 				view.evaluateJavascript("!!document.querySelector('form[name=post]')", value -> {
 					if ("true".equals(value)) {
+						if (suppressInjection) {
+							// The window was recreated after this attempt had already started.
+							// Show the page without sending the post a second time.
+							showPage();
+							return;
+						}
 						if (url != null && url.equals(injectedUrl)) return;
 						injectedUrl = url;
+						attemptStarted = true;
 						view.evaluateJavascript(buildScript(), result ->
 								SoyjakDiagnostics.event("post_page_ready", "url="
 										+ (StringUtils.isEmpty(url) ? "none" : "present")));
@@ -446,11 +579,17 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		String thread = args != null ? args.getString(EXTRA_THREAD) : null;
 		String base = "https://soyjak.st/" + (StringUtils.isEmpty(board) ? "soy" : board) + "/"
 				+ (StringUtils.isEmpty(thread) ? "" : "thread/" + thread + ".html");
-		webView.loadUrl(base);
+		if (!restoredFailure) {
+			webView.loadUrl(base);
+		} else {
+			webView.setVisibility(View.INVISIBLE);
+		}
 		FrameLayout root = new FrameLayout(context);
 		root.addView(webView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
 				ViewGroup.LayoutParams.MATCH_PARENT));
-		root.addView(progressCard, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+		int screenWidth = context.getResources().getDisplayMetrics().widthPixels;
+		int cardWidth = cardWidth(screenWidth, density, restoredFailure);
+		root.addView(progressCard, new FrameLayout.LayoutParams(cardWidth,
 				ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 		Dialog dialog = new Dialog(context);
 		dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -466,7 +605,89 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		}
 		dialog.setCanceledOnTouchOutside(false);
 		SoyjakDiagnostics.event("post_challenge_open", "thread=" + (StringUtils.isEmpty(thread) ? "no" : "yes"));
+		if (restoredFailure) {
+			applyFailure(terminalMessage);
+		}
 		return dialog;
+	}
+
+	private void readAttachments(Bundle arguments) {
+		attachments.clear();
+		if (arguments == null) return;
+		ArrayList<String> paths = arguments.getStringArrayList(EXTRA_ATTACHMENT_PATHS);
+		ArrayList<String> names = arguments.getStringArrayList(EXTRA_ATTACHMENT_NAMES);
+		ArrayList<String> mimes = arguments.getStringArrayList(EXTRA_ATTACHMENT_MIMES);
+		long[] sizes = arguments.getLongArray(EXTRA_ATTACHMENT_SIZES);
+		if (paths == null) return;
+		for (int i = 0; i < paths.size(); i++) {
+			String path = paths.get(i);
+			if (StringUtils.isEmpty(path)) continue;
+			String name = names != null && i < names.size() && !StringUtils.isEmpty(names.get(i))
+					? names.get(i) : new File(path).getName();
+			String mime = mimes != null && i < mimes.size() && !StringUtils.isEmpty(mimes.get(i))
+					? mimes.get(i) : "application/octet-stream";
+			long size = sizes != null && i < sizes.length ? sizes[i] : -1L;
+			attachments.add(new AttachmentSpec(path, name, mime, size));
+		}
+		long bytes = 0;
+		StringBuilder mimesLog = new StringBuilder();
+		for (AttachmentSpec attachment : attachments) {
+			if (attachment.size > 0) bytes += attachment.size;
+			if (mimesLog.length() > 0) mimesLog.append(',');
+			mimesLog.append(attachment.mime);
+		}
+		SoyjakDiagnostics.event("post_attachments", "count=" + attachments.size()
+				+ " bytes=" + bytes + " mimes=" + mimesLog);
+	}
+
+	private void showPage() {
+		if (terminalFailed) return;
+		if (postView != null) postView.setAlpha(1f);
+		if (progressCard != null) progressCard.setVisibility(View.GONE);
+		if (sceneView != null) sceneView.pause();
+	}
+
+	private void showFailure(String message) {
+		if (!isAdded() || progressCard == null || sceneView == null) {
+			String fallback = StringUtils.isEmpty(message)
+					? MainApplication.getInstance().getString(R.string.soyjak_post_status_failed) : message;
+			Toast.makeText(MainApplication.getInstance(), fallback, Toast.LENGTH_LONG).show();
+			return;
+		}
+		applyFailure(message);
+	}
+
+	private void applyFailure(String message) {
+		Context context = getContext();
+		if (context == null || progressCard == null || sceneView == null) return;
+		if (postView != null) {
+			postView.setAlpha(0f);
+			postView.setVisibility(View.INVISIBLE);
+		}
+		sceneView.setScene(SoyjakPostArtwork.fromKey(sceneKey), SoyjakPostArtwork.State.FAILED);
+		sceneView.setStatusColor(ResourceUtils.getColor(context, R.attr.colorTextError));
+		if (failureMessageView != null) {
+			if (StringUtils.isEmpty(message)) {
+				failureMessageView.setText(null);
+				failureMessageView.setVisibility(View.GONE);
+			} else {
+				failureMessageView.setText(message);
+				failureMessageView.setVisibility(View.VISIBLE);
+			}
+		}
+		if (failureCloseButton != null) failureCloseButton.setVisibility(View.VISIBLE);
+		ViewGroup.LayoutParams cardParams = progressCard.getLayoutParams();
+		if (cardParams != null) {
+			android.util.DisplayMetrics metrics = context.getResources().getDisplayMetrics();
+			cardParams.width = cardWidth(metrics.widthPixels, metrics.density, true);
+			progressCard.setLayoutParams(cardParams);
+		}
+		progressCard.setVisibility(View.VISIBLE);
+	}
+
+	private static int cardWidth(int availableWidth, float density, boolean failure) {
+		int preferred = Math.round((failure ? 280f : 184f) * density);
+		return Math.max(1, Math.min(preferred, availableWidth - Math.round(32f * density)));
 	}
 
 	@Override
@@ -476,6 +697,9 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		if (dialog != null && dialog.getWindow() != null) {
 			Window window = dialog.getWindow();
 			window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+		}
+		if (terminalFailed && sceneView != null) {
+			sceneView.setStatusColor(ResourceUtils.getColor(requireContext(), R.attr.colorTextError));
 		}
 	}
 
@@ -490,6 +714,25 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			draft.put("email", StringUtils.emptyIfNull(args.getString(EXTRA_EMAIL)));
 			draft.put("password", StringUtils.emptyIfNull(args.getString(EXTRA_PASSWORD)));
 			draft.put("sage", args.getBoolean(EXTRA_SAGE));
+			JSONArray attachmentArray = new JSONArray();
+			for (AttachmentSpec attachment : attachments) {
+				JSONObject object = new JSONObject();
+				object.put("name", attachment.name);
+				object.put("mime", attachment.mime);
+				object.put("size", attachment.size);
+				attachmentArray.put(object);
+			}
+			draft.put("attachments", attachmentArray);
+			JSONObject errors = new JSONObject();
+			Context errorsContext = getContext();
+			if (errorsContext != null) {
+				errors.put("notAllowed", errorsContext.getString(R.string.soyjak_attachment_not_allowed));
+				errors.put("format", errorsContext.getString(R.string.file_format_is_not_supported));
+				errors.put("tooLarge", errorsContext.getString(R.string.attachments_are_too_large));
+				errors.put("tooMany", errorsContext.getString(R.string.soyjak_attachment_too_many));
+				errors.put("unavailable", errorsContext.getString(R.string.soyjak_attachment_unavailable));
+			}
+			draft.put("errors", errors);
 		} catch (JSONException e) {
 			throw new RuntimeException(e);
 		}
@@ -637,6 +880,8 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		public void post(String payloadJson) {
 			SoyjakDiagnostics.event("post_native_payload", "len="
 					+ (payloadJson != null ? payloadJson.length() : -1));
+			Bundle arguments = getArguments();
+			String boardName = arguments != null ? arguments.getString(EXTRA_BOARD) : null;
 			ConcurrentUtils.SEPARATE_EXECUTOR.execute(() -> {
 				String error = null;
 				String id = null;
@@ -644,10 +889,41 @@ public final class SoyjakPostChallenge extends DialogFragment {
 				try {
 					JSONObject payload = new JSONObject(payloadJson != null ? payloadJson : "{}");
 					JSONArray fields = payload.optJSONArray("fields");
+					JSONArray fileFields = payload.optJSONArray("fileFields");
+					int maxImages = payload.optInt("maxImages", -1);
 					String referer = payload.optString("referer", "https://soyjak.st/");
 					String userAgent = payload.optString("ua", "")
 							.replace("; wv)", ")").replace(" Version/4.0", "");
 					String languages = payload.optString("languages", "");
+					String fileField = payload.optString("fileField", "");
+					int attachmentCount = payload.optInt("attachmentCount", 0);
+					boolean withAttachments = attachmentCount > 0;
+					SoyjakDiagnostics.event("post_native_limit", "max=" + maxImages
+							+ " fields=" + (fileFields != null ? fileFields.length() : -1));
+					if (withAttachments && StringUtils.isEmpty(fileField)) {
+						throw new IllegalArgumentException(attachmentNotAllowedMessage);
+					}
+					if (withAttachments && maxImages == 0) {
+						throw new IllegalArgumentException(attachmentNotAllowedMessage);
+					}
+					if (withAttachments && maxImages > 0 && attachmentCount > maxImages) {
+						throw new IllegalArgumentException(attachmentTooManyMessage);
+					}
+					if (withAttachments && (attachments.isEmpty() || attachmentCount > attachments.size())) {
+						throw new IllegalArgumentException(attachmentUnavailableMessage);
+					}
+					if (maxImages >= 0 && maxImages <= 16 && !StringUtils.isEmpty(boardName)) {
+						ConcurrentUtils.HANDLER.post(() -> {
+							Chan chan = Chan.get(SoyjakDiagnostics.CHAN_NAME);
+							if (chan != null && chan.configuration instanceof SoyjakChanConfiguration) {
+								SoyjakChanConfiguration configuration = (SoyjakChanConfiguration) chan.configuration;
+								if (configuration.getCachedMaxImages(boardName) != maxImages) {
+									configuration.setMaxImages(boardName, maxImages);
+									configuration.commit();
+								}
+							}
+						});
+					}
 					MultipartBody.Builder body = new MultipartBody.Builder().setType(MultipartBody.FORM);
 					if (fields != null) {
 						for (int i = 0; i < fields.length(); i++) {
@@ -655,6 +931,30 @@ public final class SoyjakPostChallenge extends DialogFragment {
 							if (pair == null || pair.length() < 2) continue;
 							body.addFormDataPart(pair.getString(0), pair.getString(1));
 						}
+					}
+					StringBuilder fileLog = new StringBuilder();
+					for (int i = 0; i < attachmentCount; i++) {
+						AttachmentSpec attachment = attachments.get(i);
+						File file = new File(attachment.path);
+						if (!file.isFile()) throw new IllegalArgumentException(attachmentUnavailableMessage);
+						String field = fileFields != null && i < fileFields.length()
+								? fileFields.optString(i, "") : "";
+						if (StringUtils.isEmpty(field)) {
+							field = i == 0 ? fileField : fileField + (i + 1);
+						}
+						if (StringUtils.isEmpty(field)) {
+							throw new IllegalArgumentException(attachmentNotAllowedMessage);
+						}
+						MediaType mediaType = MediaType.parse(attachment.mime);
+						body.addFormDataPart(field, attachment.name,
+								RequestBody.create(file, mediaType));
+						if (fileLog.length() > 0) fileLog.append(',');
+						fileLog.append(i).append(':').append(field).append(':')
+								.append(attachment.size).append(':').append(attachment.mime);
+					}
+					if (withAttachments) {
+						SoyjakDiagnostics.event("post_native_files", "count=" + attachmentCount
+								+ " files=" + fileLog);
 					}
 					Request.Builder builder = new Request.Builder()
 							.url("https://soyjak.st/post.php")
@@ -681,6 +981,8 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					}
 					SoyjakDiagnostics.event("post_native_request", "fields="
 							+ (fields != null ? fields.length() : -1)
+							+ " attachments=" + attachmentCount
+							+ " max=" + maxImages
 							+ " ua=" + (userAgent != null ? userAgent.length() : 0)
 							+ " cookie=" + (cookie != null ? cookie.length() : 0)
 							+ " brands=" + braveBrands(userAgent));
@@ -694,15 +996,39 @@ public final class SoyjakPostChallenge extends DialogFragment {
 						String cf = response.header("cf-mitigated");
 						ResponseBody responseBody = response.body();
 						String text = responseBody != null ? responseBody.string() : "";
-						for (String setCookie : response.headers("Set-Cookie")) {
-							CookieManager.getInstance().setCookie("https://soyjak.st/", setCookie);
+						boolean challenged = status == 403 || "challenge".equalsIgnoreCase(cf);
+						if (!challenged) {
+							// A challenge response must never overwrite the saved clearance.
+							for (String setCookie : response.headers("Set-Cookie")) {
+								CookieManager.getInstance().setCookie("https://soyjak.st/", setCookie);
+							}
+							CookieManager.getInstance().flush();
 						}
-						CookieManager.getInstance().flush();
 						SoyjakDiagnostics.event("post_native_response", "status=" + status
 								+ " cf=" + (StringUtils.isEmpty(cf) ? "none" : "challenge")
 								+ " len=" + text.length());
-						if (status == 403 || "challenge".equalsIgnoreCase(cf)) {
-							error = "Cloudflare challenge";
+						if (challenged) {
+							if (withAttachments) {
+								// The WebView fetch fallback cannot carry files. Drop the stale
+								// clearance, keep the failure and let the user pass the check
+								// before retrying; the draft stays.
+								ConcurrentUtils.HANDLER.post(this::clearClearance);
+								error = "Cloudflare challenge";
+							} else {
+								// Native HTTP gets a Cloudflare challenge while the WebView does not.
+								// Retry the same form with the WebView fetch stack, like a manual post.
+								SoyjakDiagnostics.event("post_native_fallback", "status=" + status);
+								ConcurrentUtils.HANDLER.post(() -> {
+									if (terminal || !isAdded()) return;
+									webView.evaluateJavascript(
+											"(function(){var f=window.__soyjakFetchFallback;"
+													+ "if(typeof f==='function'){"
+													+ "window.__soyjakFetchFallback=null;"
+													+ "f();return 'yes';}"
+													+ "return 'no';})()", null);
+								});
+								return;
+							}
 						} else {
 							try {
 								JSONObject json = new JSONObject(text);
@@ -739,9 +1065,31 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		@JavascriptInterface
 		public void complete(String id, String redirect) {
 			SoyjakDiagnostics.event("post_complete", "id=" + id
+					+ " attachments=" + attachments.size()
 					+ " redirect=" + (StringUtils.isEmpty(redirect) ? "none" : "present"));
 			ConcurrentUtils.HANDLER.post(() -> {
+				if (terminal) return;
+				terminal = true;
+				terminalFailed = false;
 				if (!isAdded()) return;
+				Activity activity = getActivity();
+				String boardName = requireArguments().getString(EXTRA_BOARD);
+				String threadNumber = requireArguments().getString(EXTRA_THREAD);
+				Runnable finished = activity instanceof MainActivity main
+						? main.holdSoyjakPostRefresh(boardName, threadNumber, id) : () -> {};
+				boolean animated = finished != null && activity != null && SoyjakPostSuccessOverlay.show(activity,
+						progressCard, sceneView, SoyjakPostArtwork.fromKey(sceneKey), boardName, threadNumber, finished);
+				if (!animated && finished != null) finished.run();
+				if (animated && progressCard != null && progressCard.isShown()) {
+					// The Activity layer already occupies the source bounds and owns the dim.
+					progressCard.setVisibility(View.INVISIBLE);
+					Dialog dialog = getDialog();
+					Window window = dialog != null ? dialog.getWindow() : null;
+					if (window != null) {
+						window.setDimAmount(0f);
+						window.setWindowAnimations(0);
+					}
+				}
 				try {
 					Bundle result = new Bundle();
 					result.putString(RESULT_POST_ID, id);
@@ -750,7 +1098,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					// The posting screen may already be gone.
 				}
 				dismissAllowingStateLoss();
-				ClickableToast.show(R.string.soyjak_post_sent);
+				if (!animated && finished != null) ClickableToast.show(R.string.soyjak_post_sent);
 			});
 		}
 
@@ -765,6 +1113,8 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		@JavascriptInterface
 		public void cancel() {
 			ConcurrentUtils.HANDLER.post(() -> {
+				if (terminal) return;
+				terminal = true;
 				if (isAdded()) dismissAllowingStateLoss();
 			});
 		}
@@ -775,15 +1125,35 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			if (text.length() > 300) {
 				text = text.substring(0, 300);
 			}
-			final String toastText = text;
-			SoyjakDiagnostics.event("post_ui_fail", "len=" + toastText.length());
+			SoyjakDiagnostics.event("post_ui_fail", "len=" + text.length());
+			final String failureText = text;
 			ConcurrentUtils.HANDLER.post(() -> {
-				if (!isAdded()) return;
-				dismissAllowingStateLoss();
-				if (!StringUtils.isEmpty(toastText)) {
-					Toast.makeText(requireContext(), toastText, Toast.LENGTH_LONG).show();
-				}
+				if (terminal) return;
+				terminal = true;
+				terminalFailed = true;
+				terminalMessage = failureText;
+				showFailure(failureText);
 			});
+		}
+	}
+
+	private static final class MaxHeightScrollView extends ScrollView {
+		private int maxHeight;
+
+		MaxHeightScrollView(Context context) {
+			super(context);
+		}
+
+		void setMaxHeight(int maxHeight) {
+			this.maxHeight = maxHeight;
+		}
+
+		@Override
+		protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+			super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+			if (maxHeight > 0 && getMeasuredHeight() > maxHeight) {
+				setMeasuredDimension(getMeasuredWidth(), maxHeight);
+			}
 		}
 	}
 
@@ -1350,53 +1720,9 @@ public final class SoyjakPostChallenge extends DialogFragment {
 						event('probe_rtc','host='+number+' err='+String(e&&e.message?e.message:e).slice(0,80));
 					}
 				}
-				async function startPost(){
-					if(posting)return;
-					posting=true;
+				async function submitWithFetch(fd){
+					window.__soyjakFetchFallback=null;
 					try{
-						const form=document.querySelector('form[name=post]');
-						if(!form)throw new Error('post form not found');
-						fillForm(form);
-						setStatus('\u041e\u0442\u043f\u0440\u0430\u0432\u043a\u0430\u2026');
-						event('page_env','vis='+document.visibilityState+' focus='+document.hasFocus()
-							+' size='+window.innerWidth+'x'+window.innerHeight+' dpr='+window.devicePixelRatio);
-						const probePromise=RUN_EXTRA_RECEIPT_PROBE?receiptProbe('4.p.soyjak.st'):Promise.resolve();
-						const token=await integrityToken();
-						if(RUN_EXTRA_RECEIPT_PROBE){
-							const probeWait=Date.now();
-							await probePromise.catch(function(){});
-							event('probe_wait','ms='+(Date.now()-probeWait));
-						}
-						event('integrity_ready','len='+token.length+' hasBeen='+hasBeenActive());
-						const fd=new FormData(form);
-						fd.append('json_response','1');
-						fd.append('post','Post');
-						fd.append('integrity-v3',token);
-						if(turnstileToken)fd.append('cf-turnstile-response',turnstileToken);
-						event('request','integrityFields='+fd.getAll('integrity-v3').length
-							+' activeNow='+(navigator.userActivation?.isActive??'unknown'));
-						if(NATIVE_POST){
-							const fields=[];
-							try{
-								fd.forEach(function(value,name){
-									if(typeof value==='string')fields.push([name,value]);
-								});
-							}catch(e){}
-							if(fields.length){
-								const languages=(navigator.languages&&navigator.languages.length)
-									?navigator.languages.join(','):(navigator.language||'');
-								try{
-									SoyjakPost.post(JSON.stringify({fields:fields,referer:location.href,
-										ua:navigator.userAgent||'',languages:languages}));
-									event('native_post','fields='+fields.length+' token='+token.length);
-									return;
-								}catch(e){
-									event('native_post','bridge_error='+String(e&&e.message?e.message:e).slice(0,120));
-								}
-							}else{
-								event('native_post','no_fields');
-							}
-						}
 						const r=await fetch('/post.php',{method:'POST',body:fd,credentials:'same-origin',headers:{'Accept':'*/*','X-Requested-With':'XMLHttpRequest'}});
 						const mitigated=r.headers.get('cf-mitigated');
 						event('response','status='+r.status+' cf='+(mitigated||'none'));
@@ -1441,8 +1767,149 @@ public final class SoyjakPostChallenge extends DialogFragment {
 						}
 						setStatus('\u041d\u0435\u043e\u0436\u0438\u0434\u0430\u043d\u043d\u044b\u0439 \u043e\u0442\u0432\u0435\u0442 \u0441\u0430\u0439\u0442\u0430');
 						event('unexpected','');
-							try{SoyjakPost.fail('\u041d\u0435\u043e\u0436\u0438\u0434\u0430\u043d\u043d\u044b\u0439 \u043e\u0442\u0432\u0435\u0442 \u0441\u0430\u0439\u0442\u0430');}catch(e){}
+						try{SoyjakPost.fail('\u041d\u0435\u043e\u0436\u0438\u0434\u0430\u043d\u043d\u044b\u0439 \u043e\u0442\u0432\u0435\u0442 \u0441\u0430\u0439\u0442\u0430');}catch(e){}
 						posting=false;
+					}catch(e){
+						const msg=String(e&&e.message?e.message:e);
+						setStatus('\u041e\u0448\u0438\u0431\u043a\u0430: '+msg);
+						event('exception','message='+msg.slice(0,160));
+						try{SoyjakPost.fail(msg);}catch(e){}
+						posting=false;
+					}
+				}
+				function attachmentAccepted(accept,attachment){
+					const name=String(attachment.name||'').toLowerCase();
+					const mime=String(attachment.mime||'').toLowerCase();
+					return String(accept||'').split(',').some(function(raw){
+						const token=raw.trim().toLowerCase();
+						if(!token||token==='*/*')return true;
+						if(token.slice(-2)==='/*')return mime.indexOf(token.slice(0,-1))===0;
+						if(token.charAt(0)==='.')return name.slice(-token.length)===token;
+						return mime===token;
+					});
+				}
+				function parseSize(value){
+					const match=String(value||'').trim().toLowerCase()
+						.match(/^([0-9]+(?:\\.[0-9]+)?)\\s*(b|kb|kib|mb|mib|gb|gib)?$/);
+					if(!match)return 0;
+					const unit=match[2]||'';
+					const factor=unit.indexOf('g')===0?1073741824
+						:unit.indexOf('m')===0?1048576:unit.indexOf('k')===0?1024:1;
+					return Math.round(Number(match[1])*factor);
+				}
+				function readMaxFileSize(form,fileInput){
+					let value=fileInput.getAttribute('data-max-size')
+						||fileInput.getAttribute('data-max-file-size')
+						||fileInput.getAttribute('data-max_file_size')||'';
+					const inputs=form.querySelectorAll('input');
+					for(let i=0;i<inputs.length;i++){
+						const name=String(inputs[i].name||'').toLowerCase();
+						if((name==='max_file_size'||name==='max_size')&&inputs[i].value){
+							value=inputs[i].value;
+							break;
+						}
+					}
+					return parseSize(value);
+				}
+				async function startPost(){
+					if(posting)return;
+					posting=true;
+					try{
+						const form=document.querySelector('form[name=post]');
+						if(!form)throw new Error('post form not found');
+						fillForm(form);
+						const attachmentList=Array.isArray(DRAFT.attachments)?DRAFT.attachments:[];
+						const hasAttachments=attachmentList.length>0;
+						const fileInput=form.querySelector('input[type=file]');
+						// The site removes #upload_file at load time and replaces it with
+						// .dropzone-wrap (js/file-selector.js). The upload field is still "file".
+						const dropZone=form.querySelector('.dropzone-wrap');
+						const uploadEnabled=!!fileInput||!!(dropZone&&dropZone.offsetParent!==null);
+						const fileField=fileInput&&fileInput.name?fileInput.name:(uploadEnabled?'file':'');
+						const limitScript=form.querySelector('script[data-max-images]');
+						const pageMax=limitScript?parseInt(limitScript.getAttribute('data-max-images'),10):-1;
+						const inputMax=fileInput&&!fileInput.multiple?1:-1;
+						const maxImages=Math.min(16,inputMax>=0?inputMax
+							:(pageMax>=0?pageMax:Math.max(1,attachmentList.length)));
+						const fileFields=attachmentList.map(function(_,i){
+							return i===0?fileField:(fileField?fileField+(i+1):'');
+						});
+						event('attachment_form','count='+attachmentList.length+' field='+fileField
+							+' max='+maxImages+' upload='+(uploadEnabled?1:0));
+						if(hasAttachments){
+							const errors=DRAFT.errors||{};
+							if(!uploadEnabled||!fileField)throw new Error(errors.notAllowed
+								||'This board does not accept files');
+							if(maxImages<=0)throw new Error(errors.notAllowed||'This board does not accept files');
+							if(attachmentList.length>maxImages){
+								throw new Error(errors.tooMany||'Too many files for this board');
+							}
+							if(fileInput){
+								const accept=fileInput.getAttribute('accept')||'';
+								if(accept&&attachmentList.some(function(a){return !attachmentAccepted(accept,a);})){
+									throw new Error(errors.format||'File format is not supported');
+								}
+								const maxSize=readMaxFileSize(form,fileInput);
+								if(maxSize>0&&attachmentList.some(function(a){return Number(a.size)>maxSize;})){
+									throw new Error(errors.tooLarge||'Attachments are too large');
+								}
+							}
+						}
+						setStatus('\u041e\u0442\u043f\u0440\u0430\u0432\u043a\u0430\u2026');
+						event('page_env','vis='+document.visibilityState+' focus='+document.hasFocus()
+							+' size='+window.innerWidth+'x'+window.innerHeight+' dpr='+window.devicePixelRatio);
+						const probePromise=RUN_EXTRA_RECEIPT_PROBE?receiptProbe('4.p.soyjak.st'):Promise.resolve();
+						const token=await integrityToken();
+						if(RUN_EXTRA_RECEIPT_PROBE){
+							const probeWait=Date.now();
+							await probePromise.catch(function(){});
+							event('probe_wait','ms='+(Date.now()-probeWait));
+						}
+						event('integrity_ready','len='+token.length+' hasBeen='+hasBeenActive());
+						const fd=new FormData(form);
+						fd.append('json_response','1');
+						fd.append('post','Post');
+						fd.append('integrity-v3',token);
+						if(turnstileToken)fd.append('cf-turnstile-response',turnstileToken);
+						event('request','integrityFields='+fd.getAll('integrity-v3').length
+							+' activeNow='+(navigator.userActivation?.isActive??'unknown'));
+						window.__soyjakFetchFallbackRunning=false;
+						window.__soyjakFetchFallback=function(){
+							event('native_fallback','source=webview');
+							if(window.__soyjakFetchFallbackRunning)return;
+							window.__soyjakFetchFallbackRunning=true;
+							submitWithFetch(fd);
+						};
+						if(NATIVE_POST||hasAttachments){
+							const fields=[];
+							try{
+								fd.forEach(function(value,name){
+									if(typeof value==='string')fields.push([name,value]);
+								});
+							}catch(e){}
+							if(fields.length){
+								const languages=(navigator.languages&&navigator.languages.length)
+									?navigator.languages.join(','):(navigator.language||'');
+								try{
+									SoyjakPost.post(JSON.stringify({fields:fields,referer:location.href,
+										ua:navigator.userAgent||'',languages:languages,
+										fileField:fileField,fileFields:fileFields,maxImages:maxImages,
+										attachmentCount:hasAttachments?attachmentList.length:0}));
+									event('native_post','fields='+fields.length
+										+' attachments='+(hasAttachments?attachmentList.length:0)
+										+' max='+maxImages+' token='+token.length);
+									return;
+								}catch(e){
+									event('native_post','bridge_error='+String(e&&e.message?e.message:e).slice(0,120));
+									if(hasAttachments)throw new Error(String(e&&e.message?e.message:e));
+								}
+							}else{
+								event('native_post','no_fields');
+								if(hasAttachments)throw new Error(DRAFT.errors&&DRAFT.errors.unavailable
+									?DRAFT.errors.unavailable:'The attachment is unavailable');
+							}
+						}
+						await submitWithFetch(fd);
 					}catch(e){
 						const msg=String(e&&e.message?e.message:e);
 						setStatus('\u041e\u0448\u0438\u0431\u043a\u0430: '+msg);

@@ -373,8 +373,6 @@ public abstract class ListPage implements LifecycleOwner, PullableWrapper.PullCa
 		}
 	}
 
-	public void scheduleSoyjakRefresh(PostNumber postNumber) {}
-
 	public final void handleScrollToPost(PostNumber postNumber) {
 		if (getState() == Lifecycle.State.RESUMED) {
 			onScrollToPost(postNumber);

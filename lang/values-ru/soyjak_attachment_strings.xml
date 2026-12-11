@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="soyjak_attachment_not_allowed">Эта доска не принимает файлы</string>
+	<string name="soyjak_attachment_too_many">Слишком много файлов для этой доски</string>
+	<string name="soyjak_attachment_unavailable">Выбранный файл недоступен. Черновик сохранён.</string>
+</resources>
