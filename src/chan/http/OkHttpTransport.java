@@ -264,6 +264,9 @@ final class OkHttpTransport implements HttpTransport {
 		String path = uri.getPath();
 		path = path != null ? path.toLowerCase(Locale.ROOT) : "";
 		boolean json = path.endsWith(".json");
+		// A request that declares X-Requested-With is a script fetch, not a document
+		// navigation. CloudFlare-protected endpoints can answer the two differently.
+		boolean xhr = headerNames.contains("x-requested-with");
 		boolean image = path.contains("/thumb/") || path.contains("/src/")
 				|| path.contains("/captcha/") || path.contains("/uploads/")
 				|| path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg")
@@ -284,15 +287,15 @@ final class OkHttpTransport implements HttpTransport {
 			builder.header("Referer", "https://" + uri.getAuthority() + "/");
 		}
 		if (!headerNames.contains("sec-fetch-site")) {
-			builder.header("Sec-Fetch-Site", "same-origin");
+			builder.header("Sec-Fetch-Site", xhr ? "same-site" : "same-origin");
 		}
 		if (!headerNames.contains("sec-fetch-mode")) {
-			builder.header("Sec-Fetch-Mode", json ? "cors" : image ? "no-cors" : "navigate");
+			builder.header("Sec-Fetch-Mode", xhr || json ? "cors" : image ? "no-cors" : "navigate");
 		}
 		if (!headerNames.contains("sec-fetch-dest")) {
-			builder.header("Sec-Fetch-Dest", json ? "empty" : image ? "image" : "document");
+			builder.header("Sec-Fetch-Dest", xhr || json ? "empty" : image ? "image" : "document");
 		}
-		if (!json && !image) {
+		if (!xhr && !json && !image) {
 			if (!headerNames.contains("sec-fetch-user")) {
 				builder.header("Sec-Fetch-User", "?1");
 			}

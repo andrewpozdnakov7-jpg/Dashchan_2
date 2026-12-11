@@ -663,7 +663,14 @@ public class FourchanChanPerformer extends ChanPerformer {
 					throw new HttpException(status, "4chan");
 				}
 				handleFourchanPass(response, data.boardName);
-				JSONObject jsonObject = new JSONObject(response.readString());
+				String responseText = response.readString();
+				JSONObject jsonObject;
+				try {
+					jsonObject = new JSONObject(responseText);
+				} catch (JSONException e) {
+					logUnrecognizedCaptchaResponse(responseText);
+					throw e;
+				}
 				String newCaptchaTicket = jsonObject.optString("ticket");
 				if (!newCaptchaTicket.isEmpty()) saveCaptchaTicket(newCaptchaTicket);
 				String error = jsonObject.optString("error");
@@ -680,7 +687,10 @@ public class FourchanChanPerformer extends ChanPerformer {
 					throw new HttpException(0, error);
 				}
 				challenge = jsonObject.optString("challenge");
-				if (challenge.isEmpty()) throw new JSONException("Missing challenge");
+				if (challenge.isEmpty()) {
+					FourchanBrowserSession.log("captcha_json keys=" + jsonKeys(jsonObject));
+					throw new JSONException("Missing challenge");
+				}
 				byte[] imageBytes = Base64.decode(jsonObject.getString("img"), 0);
 				byte[] backgroundBytes = Base64.decode(jsonObject.optString("bg"), 0);
 				image = imageBytes.length == 0 ? null : BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.length);
@@ -869,6 +879,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 					.addCookie(COOKIE_CLEARANCE, FourchanBrowserSession.getClearance())
 					.addHeader("Origin", origin)
 					.addHeader("Referer", referer.toString())
+					.addHeader("Sec-Fetch-Site", "same-site")
 					.setPostMethod(entity)
 					.setRedirectHandler(HttpRequest.RedirectHandler.NONE)
 					.setSuccessOnly(false)
@@ -982,6 +993,68 @@ public class FourchanChanPerformer extends ChanPerformer {
 			if (name.equalsIgnoreCase(key)) return true;
 		}
 		return false;
+	}
+
+	/**
+	 * Records a bounded, sanitized signature of a CAPTCHA response that is not a JSON object.
+	 * The body may carry a challenge token, so only the length, the first characters, the HTML
+	 * marker and the page title are kept.
+	 */
+	private static void logUnrecognizedCaptchaResponse(String text) {
+		int scan = Math.min(text.length(), 8192);
+		String lower = text.substring(0, scan).toLowerCase(Locale.ROOT);
+		boolean html = lower.contains("<!doctype") || lower.contains("<html");
+		String title = "none";
+		int start = lower.indexOf("<title>");
+		if (start >= 0) {
+			int end = lower.indexOf("</title>", start + 7);
+			if (end > start + 7 && end - start <= 256) {
+				title = printableHead(text.substring(start + 7, end).trim(), 60);
+			}
+		}
+		FourchanBrowserSession.log("captcha_body len=" + text.length()
+				+ " head=" + printableHead(text, 24) + " html=" + html + " title=" + title
+				+ " text=" + (html ? htmlText(text, scan) : "none"));
+	}
+
+	/** First printable words of an HTML page, with tags removed. Used only for diagnostics. */
+	private static String htmlText(String text, int scan) {
+		String chunk = text.substring(0, scan);
+		int body = chunk.toLowerCase(Locale.ROOT).indexOf("<body");
+		if (body >= 0) chunk = chunk.substring(body);
+		StringBuilder plain = new StringBuilder();
+		boolean inTag = false;
+		for (int i = 0; i < chunk.length() && plain.length() < 160; i++) {
+			char c = chunk.charAt(i);
+			if (c == '<') {
+				inTag = true;
+			} else if (c == '>') {
+				inTag = false;
+			} else if (!inTag && c >= 0x20 && c != 0x7f) {
+				plain.append(c);
+			}
+		}
+		return printableHead(plain.toString().replaceAll("\\s+", " ").trim(), 120);
+	}
+
+	private static String printableHead(String text, int limit) {
+		int end = Math.min(text.length(), limit);
+		StringBuilder builder = new StringBuilder(end);
+		for (int i = 0; i < end; i++) {
+			char c = text.charAt(i);
+			builder.append(c >= 0x20 && c != 0x7f ? c : '.');
+		}
+		return builder.toString();
+	}
+
+	private static String jsonKeys(JSONObject jsonObject) {
+		StringBuilder builder = new StringBuilder();
+		java.util.Iterator<String> keys = jsonObject.keys();
+		while (keys.hasNext() && builder.length() < 120) {
+			if (builder.length() > 0) builder.append(',');
+			builder.append(keys.next());
+		}
+		return builder.length() == 0 ? "none" : builder.toString();
 	}
 
 	private static String errorType(HttpException exception) {
