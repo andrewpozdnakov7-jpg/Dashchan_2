@@ -53,6 +53,7 @@ import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.gallery.GalleryOverlay;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract;
+import com.mishiranu.dashchan.util.CrashReports;
 import com.mishiranu.dashchan.util.InterfaceMotion;
 import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.util.ViewUtils;
@@ -225,6 +226,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 	private ThemeEngine.Theme theme;
 
 	@Override public void onCreate(Bundle state) {
+		CrashReports.record(CrashReports.Event.ATTACHMENT_GALLERY_OPEN);
 		super.onCreate(state);
 		session = requireArguments().getString(AttachmentGalleryStage.SESSION);
 		if (!AttachmentGalleryStage.validId(session)) {

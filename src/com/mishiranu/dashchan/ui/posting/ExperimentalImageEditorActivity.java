@@ -61,6 +61,7 @@ import com.mishiranu.dashchan.ui.posting.photo.EditorPanelMotion;
 import com.mishiranu.dashchan.ui.posting.photo.EditorRenderer;
 import com.mishiranu.dashchan.ui.posting.photo.EditorRulerView;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoEditorSessionFiles;
+import com.mishiranu.dashchan.util.CrashReports;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import org.json.JSONException;
@@ -173,6 +174,7 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
     }
 
     @Override protected void onCreate(Bundle saved) {
+        CrashReports.record(CrashReports.Event.PHOTO_EDITOR_OPEN);
         requestWindowFeature(Window.FEATURE_NO_TITLE); ThemeEngine.applyTheme(this); super.onCreate(saved);
         sourceHash = getIntent().getStringExtra(EXTRA_SOURCE_HASH); sourceName = getIntent().getStringExtra(EXTRA_SOURCE_NAME);
         attachmentIndex = getIntent().getIntExtra(EXTRA_ATTACHMENT_INDEX, -1);

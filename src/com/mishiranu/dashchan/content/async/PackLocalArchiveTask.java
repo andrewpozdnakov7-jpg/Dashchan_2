@@ -2,6 +2,7 @@ package com.mishiranu.dashchan.content.async;
 
 import chan.util.DataFile;
 import com.mishiranu.dashchan.content.LocalArchiveManager;
+import com.mishiranu.dashchan.util.CrashReports;
 import java.util.List;
 
 public class PackLocalArchiveTask extends ExecutorTask<Void, Boolean> {
@@ -28,6 +29,7 @@ public class PackLocalArchiveTask extends ExecutorTask<Void, Boolean> {
 
 	@Override
 	protected Boolean run() {
+		CrashReports.record(CrashReports.Event.LOCAL_ARCHIVE_WRITE);
 		try {
 			return LocalArchiveManager.createZip(archiveDirectory, archiveName, resourceDirectory, files, thumbnails);
 		} catch (RuntimeException e) {
