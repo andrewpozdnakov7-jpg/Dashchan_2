@@ -1209,6 +1209,11 @@
 	<string name="boards_work_safe">Work Safe</string>
 	<string name="boards_not_safe_for_work">Not Safe For Work</string>
 	<string name="fourchan_native_replies">Post replies (experimental)</string>
+	<string name="fourchan_open_browser">Open in browser</string>
+	<string name="fourchan_reset_access">Reset site access</string>
+	<string name="fourchan_access_reset">Site access reset</string>
+	<string name="fourchan_access_saved">4chan access saved for the app</string>
+	<string name="fourchan_diagnostics_title">4chan diagnostics</string>
 	<string name="fourchan_open_thread_on_site">Open thread on the website</string>
 	<string name="fourchan_verify_email">Verify email on 4chan</string>
 	<string name="fourchan_verify_email_summary">Open the 4chan sign-in page in Slooop’s browser. Open the link from the email in the same window.</string>

@@ -45,6 +45,7 @@ import chan.content.ChanLocator;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.arhivach.ArhivachBrowserSession;
+import com.mishiranu.dashchan.chan.fourchan.FourchanBrowserSession;
 import com.mishiranu.dashchan.chan.onechan.OnechanBrowserSession;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakBrowserSession;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakChanLocator;
@@ -79,6 +80,8 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	private static final String EXTRA_RECOVERY_TOKEN = "soyjak.recovery";
 	private static final String EXTRA_ONECHAN_SITE = "onechanca.site";
 	private static final String EXTRA_FOURCHAN_EMAIL = "fourchan.email";
+	private static final String EXTRA_FOURCHAN_SITE = "fourchan.site";
+	private static final String EXTRA_FOURCHAN_RETRY_POSTING = "fourchan.retryPosting";
 	private static final String READ_VISIBLE_DOCUMENT = """
 			(() => {
 				if (!document.body || (location.origin !== 'https://soyjak.st'
@@ -92,6 +95,17 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	public static BrowserFragment forFourchanEmail() {
 		BrowserFragment fragment = new BrowserFragment(Uri.parse("https://sys.4chan.org/signin"));
 		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_EMAIL, true);
+		return fragment;
+	}
+
+	public static BrowserFragment forFourchanPage(Uri uri) {
+		return forFourchanPage(uri, false);
+	}
+
+	public static BrowserFragment forFourchanPage(Uri uri, boolean retryPosting) {
+		BrowserFragment fragment = new BrowserFragment(uri);
+		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_SITE, true);
+		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_RETRY_POSTING, retryPosting);
 		return fragment;
 	}
 
@@ -146,6 +160,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	private String loadingDocument;
 	private boolean mainFrameFailed;
 	private boolean onechanCloseScheduled;
+	private boolean fourchanCloseScheduled;
 	private long documentRevision;
 	private long readRevision = -1;
 	private ValueCallback<Uri[]> replyFileCallback;
@@ -221,6 +236,16 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	private boolean isOnechanSite() {
 		Bundle arguments = getArguments();
 		return arguments != null && arguments.getBoolean(EXTRA_ONECHAN_SITE);
+	}
+
+	private boolean isFourchanSite() {
+		Bundle arguments = getArguments();
+		return arguments != null && arguments.getBoolean(EXTRA_FOURCHAN_SITE);
+	}
+
+	private boolean isFourchanRetryPosting() {
+		Bundle arguments = getArguments();
+		return arguments != null && arguments.getBoolean(EXTRA_FOURCHAN_RETRY_POSTING);
 	}
 
 	private boolean isSoyjakReply() {
@@ -357,6 +382,13 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 			OnechanBrowserSession.log("webview_ua fp="
 					+ OnechanBrowserSession.fingerprint(settings.getUserAgentString())
 					+ " " + OnechanBrowserSession.userAgentStatus());
+		}
+		if (initialUri != null && FourchanBrowserSession.isSite(initialUri)) {
+			String userAgent = AdvancedPreferences.getUserAgent(FourchanBrowserSession.CHAN_NAME);
+			if (!StringUtils.isEmpty(userAgent)) settings.setUserAgentString(userAgent);
+			FourchanBrowserSession.log("webview_ua fp="
+					+ FourchanBrowserSession.fingerprint(settings.getUserAgentString())
+					+ " " + FourchanBrowserSession.userAgentStatus());
 		}
 		settings.setBuiltInZoomControls(true);
 		settings.setDisplayZoomControls(false);
@@ -652,6 +684,35 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 			}, 900L);
 		}
 
+		private void storeFourchanAccess(WebView view, String url, boolean mayClose) {
+			if (!FourchanBrowserSession.isSite(Uri.parse(url))) return;
+			String pageTitle = view.getTitle();
+			boolean challengeTitle = FourchanBrowserSession.isChallengeTitle(pageTitle);
+			FourchanBrowserSession.log("webview_finished host=" + Uri.parse(url).getHost()
+					+ " challengeTitle=" + challengeTitle);
+			if (challengeTitle) return;
+			boolean stored = FourchanBrowserSession.storeCookies(url);
+			if (stored) {
+				ClickableToast.show(R.string.fourchan_access_saved);
+			}
+			if (mayClose && FourchanBrowserSession.hasClearance()) {
+				maybeCloseFourchanBrowser(view, url);
+			}
+		}
+
+		private void maybeCloseFourchanBrowser(WebView view, String url) {
+			if (fourchanCloseScheduled || isFourchanEmail() || !isFourchanSite()
+					|| !FourchanBrowserSession.hasClearance()) return;
+			fourchanCloseScheduled = true;
+			FourchanBrowserSession.log("webview_auto_close host=" + Uri.parse(url).getHost());
+			FourchanBrowserSession.requestRetryAfterBrowser(isFourchanRetryPosting());
+			// Let the last page resources and the cookie store settle before leaving.
+			view.postDelayed(() -> {
+				if (!isAdded() || webView != view) return;
+				((FragmentHandler) requireActivity()).removeFragment();
+			}, 900L);
+		}
+
 		@Override
 		public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
 			mainFrameError(view, request);
@@ -673,8 +734,12 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 				((FragmentHandler) requireActivity()).setTitleSubtitle(getString(R.string.fourchan_verify_email), null);
 				PostingFormDiagnostics.recordNetwork(PostingFormDiagnostics.captureId(),
 						"fourchan_email_page_loaded httpError=" + mainFrameFailed);
+				storeFourchanAccess(view, url, false);
 				notifyBackNavigationChanged();
 				return;
+			}
+			if (FourchanBrowserSession.isSite(Uri.parse(url))) {
+				storeFourchanAccess(view, url, isFourchanSite());
 			}
 			boolean soyjakChallenge = isSoyjakSite()
 					&& OnechanBrowserSession.isChallengeTitle(view.getTitle());

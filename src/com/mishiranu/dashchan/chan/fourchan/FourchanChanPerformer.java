@@ -58,6 +58,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 	private static final String CAPTCHA_DATA_KEY_PASS_COOKIE = "captchaPassCookie";
 
 	private static final String COOKIE_FOURCHAN_PASS = "4chan_pass";
+	private static final String COOKIE_CLEARANCE = "cf_clearance";
 
 	private final HashMap<String, Long> lastRulesUpdate = new HashMap<>();
 
@@ -625,15 +626,32 @@ public class FourchanChanPerformer extends ChanPerformer {
 			Bitmap image;
 			Bitmap background;
 			String fourchanPassCookie = getFourchanPassCookie(configuration, data.boardName);
+			Uri referer = threadNumber != null
+					? locator.createThreadUri(data.boardName, threadNumber)
+					: locator.createBoardUri(data.boardName, 0);
+			String bridge = FourchanBrowserSession.cookieStatus() + " "
+					+ FourchanBrowserSession.userAgentStatus();
+			if (trace != null) trace.event("captcha_bridge " + bridge);
+			FourchanBrowserSession.log("captcha_request board=" + data.boardName
+					+ " thread=" + (threadNumber != null) + " " + bridge);
 			try (HttpHolder.Use direct = reply ? data.getHolder().use() : null) {
 				HttpResponse response = new HttpRequest(uri, data)
 						.addCookie(COOKIE_FOURCHAN_PASS, fourchanPassCookie)
+						.addCookie(COOKIE_CLEARANCE, FourchanBrowserSession.getClearance())
+						.addHeader("Accept", "application/json, text/javascript, */*; q=0.01")
+						.addHeader("X-Requested-With", "XMLHttpRequest")
+						.addHeader("Referer", referer.toString())
 						.setRedirectHandler(HttpRequest.RedirectHandler.NONE)
 						.setSuccessOnly(!reply)
 						.perform();
 				int status = response.getResponseCode();
 				boolean browserCheck = reply && isBrowserChallenge(response);
 				if (trace != null) trace.event("captcha_http status=" + status + " browserCheck=" + browserCheck);
+				FourchanDiagnostics.setLastResponse("captcha status=" + status
+						+ " browserCheck=" + browserCheck);
+				FourchanBrowserSession.log("captcha_response status=" + status
+						+ " browserCheck=" + browserCheck
+						+ " cfMitigated=" + hasHeader(response, "cf-mitigated"));
 				if (browserCheck) throw new HttpException(ErrorItem.Type.BROWSER_CHALLENGE, true, false);
 				if (reply && (status < 200 || status >= 300) && status != 429) {
 					throw new HttpException(status, "4chan");
@@ -663,6 +681,10 @@ public class FourchanChanPerformer extends ChanPerformer {
 				background = backgroundBytes.length == 0 ? null
 						: BitmapFactory.decodeByteArray(backgroundBytes, 0, backgroundBytes.length);
 			} catch (HttpException e) {
+				String type = errorType(e);
+				FourchanBrowserSession.clearOnChallenge(e.getResponseCode(), type);
+				FourchanBrowserSession.log("captcha_failed status=" + e.getResponseCode()
+						+ " type=" + type + " " + FourchanBrowserSession.cookieStatus());
 				if (trace != null) trace.failure("captcha_failed status=" + e.getResponseCode(), e);
 				throw e;
 			} catch (JSONException | IllegalArgumentException e) {
@@ -827,22 +849,42 @@ public class FourchanChanPerformer extends ChanPerformer {
 
 		FourchanChanLocator locator = FourchanChanLocator.get(this);
 		Uri uri = locator.createSysUri(data.boardName, "post");
+		Uri referer = locator.createThreadUri(data.boardName, data.threadNumber);
+		String origin = referer.getScheme() + "://" + referer.getHost();
+		String bridge = FourchanBrowserSession.cookieStatus() + " "
+				+ FourchanBrowserSession.userAgentStatus();
+		if (trace != null) trace.event("reply_bridge " + bridge);
+		FourchanBrowserSession.log("reply_request board=" + data.boardName
+				+ " attachment=" + (attachment != null) + " " + bridge);
 		// Use a nested HTTP session so posting never imports a firewall resolver's browser cookies.
 		try (HttpHolder.Use direct = data.getHolder().use()) {
 			HttpResponse response = new HttpRequest(uri, data)
 					.addCookie(COOKIE_FOURCHAN_PASS, getFourchanPassCookie(configuration, data.boardName))
+					.addCookie(COOKIE_CLEARANCE, FourchanBrowserSession.getClearance())
+					.addHeader("Origin", origin)
+					.addHeader("Referer", referer.toString())
 					.setPostMethod(entity)
 					.setRedirectHandler(HttpRequest.RedirectHandler.NONE)
 					.setSuccessOnly(false)
 					.perform();
 			boolean browserCheck = isBrowserChallenge(response);
 			if (trace != null) trace.event("reply_http status=" + response.getResponseCode() + " browserCheck=" + browserCheck);
+			FourchanDiagnostics.setLastResponse("reply status=" + response.getResponseCode()
+					+ " browserCheck=" + browserCheck);
+			FourchanBrowserSession.log("reply_response status=" + response.getResponseCode()
+					+ " browserCheck=" + browserCheck
+					+ " cfMitigated=" + hasHeader(response, "cf-mitigated"));
 			if (browserCheck) throw new HttpException(ErrorItem.Type.BROWSER_CHALLENGE, true, false);
 			handleFourchanPass(response, data.boardName);
 			SendPostResult result = readReplyResponse(locator, data, response);
 			if (trace != null) trace.event("reply_confirmed");
+			FourchanDiagnostics.setLastResponse("reply confirmed");
 			return result;
 		} catch (HttpException e) {
+			String type = errorType(e);
+			FourchanBrowserSession.clearOnChallenge(e.getResponseCode(), type);
+			FourchanBrowserSession.log("reply_failed status=" + e.getResponseCode()
+					+ " type=" + type + " " + FourchanBrowserSession.cookieStatus());
 			if (trace != null) trace.failure("reply_transport_failed status=" + e.getResponseCode(), e);
 			throw e;
 		} catch (ApiException e) {
@@ -913,14 +955,32 @@ public class FourchanChanPerformer extends ChanPerformer {
 	}
 
 	private static boolean isBrowserChallenge(HttpResponse response) {
+		int code = response.getResponseCode();
+		boolean cloudflare = false;
 		for (Map.Entry<String, List<String>> header : response.getHeaderFields().entrySet()) {
-			if ("cf-mitigated".equalsIgnoreCase(header.getKey())) {
+			String name = header.getKey();
+			if ("cf-mitigated".equalsIgnoreCase(name)) {
 				for (String value : header.getValue()) {
 					if ("challenge".equalsIgnoreCase(value)) return true;
 				}
 			}
+			if ("cf-ray".equalsIgnoreCase(name)) cloudflare = true;
+		}
+		// A Cloudflare 403/503 may omit cf-mitigated on the JSON endpoints.
+		return cloudflare && (code == HttpURLConnection.HTTP_FORBIDDEN
+				|| code == HttpURLConnection.HTTP_UNAVAILABLE);
+	}
+
+	private static boolean hasHeader(HttpResponse response, String name) {
+		for (String key : response.getHeaderFields().keySet()) {
+			if (name.equalsIgnoreCase(key)) return true;
 		}
 		return false;
+	}
+
+	private static String errorType(HttpException exception) {
+		ErrorItem item = exception.getErrorItemAndHandle();
+		return item != null && item.type != null ? item.type.name() : "UNKNOWN";
 	}
 
 	private SendPostResult readReplyResponse(FourchanChanLocator locator, SendPostData data, HttpResponse response)

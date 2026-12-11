@@ -44,6 +44,7 @@ import chan.util.CommonUtils;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.fourchan.FourchanChanConfiguration;
+import com.mishiranu.dashchan.chan.fourchan.FourchanDiagnostics;
 import com.mishiranu.dashchan.chan.pikabu.PikabuChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
@@ -304,6 +305,8 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 			addButton(R.string.fourchan_verify_email, R.string.fourchan_verify_email_summary)
 					.setOnClickListener(p -> ((FragmentHandler) requireActivity())
 							.pushFragment(BrowserFragment.forFourchanEmail()));
+			addButton(R.string.fourchan_diagnostics_title, 0)
+					.setOnClickListener(p -> FourchanDiagnostics.showReport(requireContext()));
 		}
 		if (chan.configuration instanceof ZchanChanConfiguration) {
 			addZchanIdentityPreferences((ZchanChanConfiguration) chan.configuration);

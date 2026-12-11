@@ -1,6 +1,7 @@
 package chan.http;
 
 import com.mishiranu.dashchan.chan.arhivach.ArhivachBrowserSession;
+import com.mishiranu.dashchan.chan.fourchan.FourchanBrowserSession;
 import com.mishiranu.dashchan.chan.onechan.OnechanBrowserSession;
 import com.mishiranu.dashchan.chan.onechan.OnechanDiagnostics;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
@@ -24,6 +25,8 @@ final class HttpTransports {
 				new OkHttpTransport(OnechanBrowserSession.CHAN_NAME, "cf_clearance",
 						(name, details) -> OnechanDiagnostics.event(name, details),
 						false, true));
+		TRANSPORTS.put(FourchanBrowserSession.CHAN_NAME,
+				new FourchanHttpTransport());
 		TRANSPORTS.put(ArhivachBrowserSession.CHAN_NAME,
 				new OkHttpTransport(ArhivachBrowserSession.CHAN_NAME, "cf_clearance",
 						(name, details) -> ArhivachBrowserSession.event(name, details),

@@ -53,6 +53,7 @@ import chan.util.StringUtils;
 import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.dvach.DvachChanConfiguration;
+import com.mishiranu.dashchan.chan.fourchan.FourchanBrowserSession;
 import com.mishiranu.dashchan.chan.fourchan.FourchanChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.content.Preferences;
@@ -796,6 +797,12 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	@Override
 	public void onResume() {
 		super.onResume();
+		if (allowPosting && "fourchan".equals(getChanName())
+				&& FourchanBrowserSession.consumeRetryPosting()) {
+			// The user has just passed the 4chan verification in the visible browser.
+			// Refresh the manual CAPTCHA with the clearance the browser stored.
+			captchaController.refreshCaptcha(this, false, false, true);
+		}
 		attachmentController.resumeCompression();
 		if (postingAppearance != null) {
 			postingAppearance.activateToolbar(((FragmentHandler) requireActivity()).getToolbarView());
@@ -1068,17 +1075,32 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		if (getThreadNumber() != null && chan.configuration instanceof FourchanChanConfiguration fourchan
 				&& fourchan.isNativeRepliesEnabled()) {
 			menu.add(R.string.fourchan_open_thread_on_site).setOnMenuItemClickListener(item -> {
-				Uri uri = chan.locator.safe(false).createThreadUri(getBoardName(), getThreadNumber());
-				if (uri == null) {
-					ClickableToast.show(R.string.unknown_address);
-					return true;
-				}
-				saveDraftIfNeeded();
-				PostingFormDiagnostics.recordNetwork(PostingFormDiagnostics.captureId(), "fourchan_browser_opened");
-				((FragmentHandler) requireActivity()).pushFragment(new BrowserFragment(uri));
+				openFourchanSite();
 				return true;
 			});
 		}
+	}
+
+	private boolean openFourchanSite() {
+		if (getThreadNumber() == null) return false;
+		Chan chan = Chan.get(getChanName());
+		Uri uri = chan.locator.safe(false).createThreadUri(getBoardName(), getThreadNumber());
+		if (uri == null) {
+			ClickableToast.show(R.string.unknown_address);
+			return false;
+		}
+		saveDraftIfNeeded();
+		PostingFormDiagnostics.recordNetwork(PostingFormDiagnostics.captureId(), "fourchan_browser_opened");
+		((FragmentHandler) requireActivity()).pushFragment(BrowserFragment.forFourchanPage(uri, true));
+		return true;
+	}
+
+	private boolean showFourchanBrowserChallenge(ErrorItem errorItem) {
+		if (errorItem == null || errorItem.type != ErrorItem.Type.BROWSER_CHALLENGE
+				|| !"fourchan".equals(getChanName())) return false;
+		ClickableToast.show(getString(R.string.soyjak_browser_challenge), null,
+				new ClickableToast.Button(R.string.fourchan_open_browser, true, () -> openFourchanSite()));
+		return true;
 	}
 
 	@Override
@@ -1527,6 +1549,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				((FragmentHandler) requireActivity()).removeFragment();
 			}
 			@Override public void showPostingFailure(PostingService.FailResult failResult) {
+				if (showFourchanBrowserChallenge(failResult.errorItem)) return;
 				if (failResult.extra != null) {
 					ClickableToast.show(failResult.errorItem.toString(), null, new ClickableToast
 							.Button(R.string.details, false, () -> new SendPostFailDetailsDialog(failResult.extra)
@@ -1549,7 +1572,10 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			@Override public void setInput(String text) { captchaForm.setText(text); }
 			@Override public void setPresentationRestoring(boolean restoring) { captchaForm.setPresentationRestoring(restoring); }
 			@Override public void showError(ErrorItem errorItem) {
-				ClickableToast.show(errorItem); captchaForm.showError();
+				if (!showFourchanBrowserChallenge(errorItem)) {
+					ClickableToast.show(errorItem);
+				}
+				captchaForm.showError();
 			}
 			@Override public void updatePostingConfigurationIfNeeded() { PostingFragment.this.updatePostingConfigurationIfNeeded(); }
 			@Override public void showCaptcha(ReadCaptchaTask.CaptchaState state, ChanConfiguration.Captcha.Input input,
