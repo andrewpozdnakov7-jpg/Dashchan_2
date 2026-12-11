@@ -1109,6 +1109,21 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		return true;
 	}
 
+	/**
+	 * Opens the CAPTCHA URL as a navigation. 4chan answers the native XHR with the anti-bot
+	 * refusal but gives a browser the firewall page that grants the session, so the page is
+	 * rendered briefly and the reply retries afterwards.
+	 */
+	private boolean openFourchanFirewall() {
+		if (getThreadNumber() == null) return false;
+		saveDraftIfNeeded();
+		PostingFormDiagnostics.recordNetwork(PostingFormDiagnostics.captureId(),
+				"fourchan_firewall_opened");
+		((FragmentHandler) requireActivity()).pushFragment(BrowserFragment.forFourchanFirewall(
+				FourchanBrowserSession.firewallUri(getBoardName(), getThreadNumber())));
+		return true;
+	}
+
 	private boolean showFourchanBrowserChallenge(ErrorItem errorItem) {
 		if (errorItem == null || !"fourchan".equals(getChanName())) return false;
 		if (errorItem.type == ErrorItem.Type.BROWSER_CHALLENGE) {
@@ -1119,11 +1134,10 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		}
 		String message = errorItem.message;
 		if (message != null && (message.contains("spur.us") || message.contains("mcl.io"))) {
-			// 4chan refuses the native CAPTCHA while its anti-bot domains cannot be reached.
-			// The site form works in the visible browser, so offer it as a fallback.
+			// 4chan's anti-bot refused the native CAPTCHA. Its firewall page passes in a browser.
 			ClickableToast.show(errorItem.toString(), null,
-					new ClickableToast.Button(R.string.fourchan_open_form_on_site, true,
-							() -> openFourchanSite()));
+					new ClickableToast.Button(R.string.fourchan_open_browser, true,
+							() -> openFourchanFirewall()));
 			return true;
 		}
 		return false;

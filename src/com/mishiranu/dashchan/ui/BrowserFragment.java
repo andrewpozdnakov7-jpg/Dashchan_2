@@ -82,6 +82,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	private static final String EXTRA_FOURCHAN_EMAIL = "fourchan.email";
 	private static final String EXTRA_FOURCHAN_SITE = "fourchan.site";
 	private static final String EXTRA_FOURCHAN_VERIFY = "fourchan.verify";
+	private static final String EXTRA_FOURCHAN_FIREWALL = "fourchan.firewall";
 	private static final String EXTRA_FOURCHAN_RETRY_POSTING = "fourchan.retryPosting";
 	private static final String READ_VISIBLE_DOCUMENT = """
 			(() => {
@@ -119,6 +120,19 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_SITE, true);
 		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_VERIFY, true);
 		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_RETRY_POSTING, retryPosting);
+		return fragment;
+	}
+
+	/**
+	 * Opens the CAPTCHA URL as a navigation so the 4chan firewall page runs its scripts and
+	 * grants the session, then returns to the reply and retries the native CAPTCHA.
+	 */
+	public static BrowserFragment forFourchanFirewall(Uri uri) {
+		BrowserFragment fragment = new BrowserFragment(uri);
+		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_SITE, true);
+		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_VERIFY, true);
+		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_FIREWALL, true);
+		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_RETRY_POSTING, true);
 		return fragment;
 	}
 
@@ -264,6 +278,11 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	private boolean isFourchanVerify() {
 		Bundle arguments = getArguments();
 		return arguments != null && arguments.getBoolean(EXTRA_FOURCHAN_VERIFY);
+	}
+
+	private boolean isFourchanFirewall() {
+		Bundle arguments = getArguments();
+		return arguments != null && arguments.getBoolean(EXTRA_FOURCHAN_FIREWALL);
 	}
 
 	private boolean isSoyjakReply() {
@@ -711,8 +730,9 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 			String pageTitle = view.getTitle();
 			boolean challengeTitle = FourchanBrowserSession.isChallengeTitle(pageTitle);
 			FourchanBrowserSession.log("webview_finished host=" + Uri.parse(url).getHost()
-					+ " challengeTitle=" + challengeTitle);
-			if (challengeTitle) return;
+					+ " challengeTitle=" + challengeTitle + " firewall=" + isFourchanFirewall());
+			// The firewall page has no title of its own, so it is accepted without that check.
+			if (challengeTitle && !isFourchanFirewall()) return;
 			boolean stored = FourchanBrowserSession.storeCookies(url);
 			if (stored) {
 				ClickableToast.show(R.string.fourchan_access_saved);
@@ -720,14 +740,33 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 					// The page behind the browser can retry as soon as the user comes back.
 					FourchanBrowserSession.requestRetryPage();
 				}
-			} else if (isFourchanVerify() && !isFourchanEmail()
+			} else if (isFourchanVerify() && !isFourchanFirewall() && !isFourchanEmail()
 					&& !FourchanBrowserSession.hasClearance()) {
 				// CloudFlare trusted the browser and did not issue its clearance cookie.
 				ClickableToast.show(R.string.fourchan_verification_not_needed);
 			}
-			if (mayClose && FourchanBrowserSession.hasClearance()) {
-				maybeCloseFourchanBrowser(view, url);
+			if (mayClose) {
+				if (isFourchanFirewall()) {
+					maybeCloseFourchanFirewall(view, url);
+				} else if (FourchanBrowserSession.hasClearance()) {
+					maybeCloseFourchanBrowser(view, url);
+				}
 			}
+		}
+
+		/**
+		 * The firewall page runs its scripts after the main document is loaded, so give it
+		 * a moment before returning to the reply and retrying the native CAPTCHA.
+		 */
+		private void maybeCloseFourchanFirewall(WebView view, String url) {
+			if (fourchanCloseScheduled || isFourchanEmail()) return;
+			fourchanCloseScheduled = true;
+			FourchanBrowserSession.log("webview_firewall_close host=" + Uri.parse(url).getHost());
+			FourchanBrowserSession.requestRetryAfterBrowser(isFourchanRetryPosting());
+			view.postDelayed(() -> {
+				if (!isAdded() || webView != view) return;
+				((FragmentHandler) requireActivity()).removeFragment();
+			}, 2500L);
 		}
 
 		private void maybeCloseFourchanBrowser(WebView view, String url) {

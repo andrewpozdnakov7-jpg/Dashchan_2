@@ -62,6 +62,22 @@ public final class FourchanBrowserSession {
 		return Uri.parse(VERIFICATION_URL);
 	}
 
+	/**
+	 * The CAPTCHA URL itself, opened as a navigation. 4chan answers the native XHR with the
+	 * anti-bot refusal while a browser navigation gets the firewall page that loads
+	 * {@code mcl.spur.us/d/mcl.js} and grants the session. The same approach is used by the
+	 * Chance client: render that page in a WebView, keep its cookies, then retry.
+	 */
+	public static Uri firewallUri(String boardName, String threadNumber) {
+		Uri.Builder builder = Uri.parse(VERIFICATION_URL).buildUpon()
+				.path("/captcha")
+				.appendQueryParameter("board", boardName);
+		if (!StringUtils.isEmpty(threadNumber)) {
+			builder.appendQueryParameter("thread_id", threadNumber);
+		}
+		return builder.build();
+	}
+
 	public static String fingerprint(String value) {
 		if (StringUtils.isEmpty(value)) return "none";
 		try {
