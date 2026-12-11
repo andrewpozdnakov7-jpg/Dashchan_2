@@ -638,7 +638,8 @@ public class FourchanChanPerformer extends ChanPerformer {
 					+ FourchanBrowserSession.userAgentStatus();
 			if (trace != null) trace.event("captcha_bridge " + bridge);
 			FourchanBrowserSession.log("captcha_request board=" + data.boardName
-					+ " thread=" + (threadNumber != null) + " " + bridge);
+					+ " thread=" + (threadNumber != null) + " params=" + uri.getQueryParameterNames()
+					+ " " + bridge);
 			try (HttpHolder.Use direct = reply ? data.getHolder().use() : null) {
 				HttpResponse response = new HttpRequest(uri, data)
 						.addCookie(COOKIE_FOURCHAN_PASS, fourchanPassCookie)
@@ -664,13 +665,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 				}
 				handleFourchanPass(response, data.boardName);
 				String responseText = response.readString();
-				JSONObject jsonObject;
-				try {
-					jsonObject = new JSONObject(responseText);
-				} catch (JSONException e) {
-					logUnrecognizedCaptchaResponse(responseText);
-					throw e;
-				}
+				JSONObject jsonObject = parseCaptchaPayload(responseText);
 				String newCaptchaTicket = jsonObject.optString("ticket");
 				if (!newCaptchaTicket.isEmpty()) saveCaptchaTicket(newCaptchaTicket);
 				String error = jsonObject.optString("error");
@@ -996,9 +991,60 @@ public class FourchanChanPerformer extends ChanPerformer {
 	}
 
 	/**
+	 * Parses the CAPTCHA payload. 4chan returns raw JSON without the {@code framed}
+	 * parameter and an HTML shell with {@code window.parent.postMessage} when it decides to
+	 * answer in the framed form, so the embedded object is tried as a fallback.
+	 */
+	private static JSONObject parseCaptchaPayload(String text) throws JSONException {
+		try {
+			return new JSONObject(text);
+		} catch (JSONException e) {
+			JSONObject embedded = extractPostMessageJson(text);
+			if (embedded != null) {
+				FourchanBrowserSession.log("captcha_framed_payload keys=" + jsonKeys(embedded));
+				return embedded;
+			}
+			logUnrecognizedCaptchaResponse(text);
+			throw e;
+		}
+	}
+
+	private static JSONObject extractPostMessageJson(String text) {
+		int marker = text.indexOf("postMessage");
+		if (marker < 0) return null;
+		int start = text.indexOf('{', marker);
+		if (start < 0) return null;
+		int depth = 0;
+		boolean inString = false;
+		char quote = 0;
+		for (int i = start; i < text.length(); i++) {
+			char c = text.charAt(i);
+			if (inString) {
+				if (c == '\\') {
+					i++;
+				} else if (c == quote) {
+					inString = false;
+				}
+			} else if (c == '"' || c == '\'') {
+				inString = true;
+				quote = c;
+			} else if (c == '{') {
+				depth++;
+			} else if (c == '}' && --depth == 0) {
+				try {
+					return new JSONObject(text.substring(start, i + 1));
+				} catch (JSONException e) {
+					return null;
+				}
+			}
+		}
+		return null;
+	}
+
+	/**
 	 * Records a bounded, sanitized signature of a CAPTCHA response that is not a JSON object.
 	 * The body may carry a challenge token, so only the length, the first characters, the HTML
-	 * marker and the page title are kept.
+	 * marker, the page title and a short body excerpt are kept.
 	 */
 	private static void logUnrecognizedCaptchaResponse(String text) {
 		int scan = Math.min(text.length(), 8192);
@@ -1014,7 +1060,18 @@ public class FourchanChanPerformer extends ChanPerformer {
 		}
 		FourchanBrowserSession.log("captcha_body len=" + text.length()
 				+ " head=" + printableHead(text, 24) + " html=" + html + " title=" + title
-				+ " text=" + (html ? htmlText(text, scan) : "none"));
+				+ " text=" + (html ? htmlText(text, scan) : "none")
+				+ " body=" + printableBody(text, 1800));
+	}
+
+	/** Single-line, printable excerpt of a short response body, used for diagnostics only. */
+	private static String printableBody(String text, int limit) {
+		StringBuilder builder = new StringBuilder(Math.min(text.length(), limit));
+		for (int i = 0; i < text.length() && builder.length() < limit; i++) {
+			char c = text.charAt(i);
+			builder.append(c >= 0x20 && c != 0x7f ? c : ' ');
+		}
+		return builder.toString().replaceAll("\\s+", " ").trim();
 	}
 
 	/** First printable words of an HTML page, with tags removed. Used only for diagnostics. */

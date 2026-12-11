@@ -176,9 +176,22 @@ final class OkHttpTransport implements HttpTransport {
 		}
 		OkHttpClient httpClient = request.redirectHandler == HttpRequest.RedirectHandler.NONE
 				? noRedirectClient : client;
+		Request okRequest = builder.build();
+		if (diagnostics != null && "fourchan".equalsIgnoreCase(chanName)) {
+			StringBuilder headerLog = new StringBuilder();
+			for (String name : new String[] {"Accept", "X-Requested-With", "Sec-Fetch-Site",
+					"Sec-Fetch-Mode", "Sec-Fetch-Dest", "Origin", "Referer", "Accept-Language", "User-Agent"}) {
+				String value = okRequest.header(name);
+				if (value != null) {
+					headerLog.append(name).append('=')
+							.append(value.length() > 48 ? value.substring(0, 48) + "…" : value).append("; ");
+				}
+			}
+			diagnostics.event("native_request_headers", headerLog.toString());
+		}
 		Response response;
 		try {
-			response = httpClient.newCall(builder.build()).execute();
+			response = httpClient.newCall(okRequest).execute();
 		} catch (IOException e) {
 			if (diagnostics != null) {
 				diagnostics.event("native_error", "transport=okhttp type=" + e.getClass().getSimpleName());
