@@ -639,9 +639,10 @@ public class FourchanChanPerformer extends ChanPerformer {
 			if (trace != null) trace.event("captcha_bridge " + bridge);
 			FourchanBrowserSession.log("captcha_request board=" + data.boardName
 					+ " thread=" + (threadNumber != null) + " params=" + uri.getQueryParameterNames()
+					+ " storedCookies=" + FourchanBrowserSession.storedCookieNames()
 					+ " " + bridge);
 			try (HttpHolder.Use direct = reply ? data.getHolder().use() : null) {
-				HttpResponse response = new HttpRequest(uri, data)
+				HttpRequest captchaRequest = new HttpRequest(uri, data)
 						.addCookie(COOKIE_FOURCHAN_PASS, fourchanPassCookie)
 						.addCookie(COOKIE_CLEARANCE, FourchanBrowserSession.getClearance())
 						.addHeader("Accept", "application/json, text/javascript, */*; q=0.01")
@@ -649,8 +650,9 @@ public class FourchanChanPerformer extends ChanPerformer {
 						.addHeader("Origin", refererOrigin)
 						.addHeader("Referer", refererValue)
 						.setRedirectHandler(HttpRequest.RedirectHandler.NONE)
-						.setSuccessOnly(!reply)
-						.perform();
+						.setSuccessOnly(!reply);
+				addSessionCookies(captchaRequest);
+				HttpResponse response = captchaRequest.perform();
 				int status = response.getResponseCode();
 				boolean browserCheck = reply && isBrowserChallenge(response);
 				if (trace != null) trace.event("captcha_http status=" + status + " browserCheck=" + browserCheck);
@@ -869,10 +871,11 @@ public class FourchanChanPerformer extends ChanPerformer {
 				+ FourchanBrowserSession.userAgentStatus();
 		if (trace != null) trace.event("reply_bridge " + bridge);
 		FourchanBrowserSession.log("reply_request board=" + data.boardName
-				+ " attachment=" + (attachment != null) + " " + bridge);
+				+ " attachment=" + (attachment != null)
+				+ " storedCookies=" + FourchanBrowserSession.storedCookieNames() + " " + bridge);
 		// Use a nested HTTP session so posting never imports a firewall resolver's browser cookies.
 		try (HttpHolder.Use direct = data.getHolder().use()) {
-			HttpResponse response = new HttpRequest(uri, data)
+			HttpRequest replyRequest = new HttpRequest(uri, data)
 					.addCookie(COOKIE_FOURCHAN_PASS, getFourchanPassCookie(configuration, data.boardName))
 					.addCookie(COOKIE_CLEARANCE, FourchanBrowserSession.getClearance())
 					.addHeader("Origin", origin)
@@ -880,8 +883,9 @@ public class FourchanChanPerformer extends ChanPerformer {
 					.addHeader("Sec-Fetch-Site", "same-site")
 					.setPostMethod(entity)
 					.setRedirectHandler(HttpRequest.RedirectHandler.NONE)
-					.setSuccessOnly(false)
-					.perform();
+					.setSuccessOnly(false);
+			addSessionCookies(replyRequest);
+			HttpResponse response = replyRequest.perform();
 			boolean browserCheck = isBrowserChallenge(response);
 			if (trace != null) trace.event("reply_http status=" + response.getResponseCode() + " browserCheck=" + browserCheck);
 			FourchanDiagnostics.setLastResponse("reply status=" + response.getResponseCode()
@@ -1107,6 +1111,25 @@ public class FourchanChanPerformer extends ChanPerformer {
 			}
 		}
 		return printableHead(plain.toString().replaceAll("\\s+", " ").trim(), 120);
+	}
+
+	/**
+	 * Forwards the cookies of the visible 4chan session. The anti-bot check behind the CAPTCHA
+	 * (spur.us / mcl.io) stores its own cookies, so a native request that carries only the
+	 * CloudFlare clearance is refused. Explicitly added cookies are skipped.
+	 */
+	private static void addSessionCookies(HttpRequest request) {
+		String cookies = FourchanBrowserSession.getStoredCookies();
+		if (StringUtils.isEmpty(cookies)) return;
+		for (String pair : cookies.split(";\\s*")) {
+			int equals = pair.indexOf('=');
+			if (equals <= 0) continue;
+			String name = pair.substring(0, equals).trim();
+			String value = pair.substring(equals + 1);
+			if (name.isEmpty() || value.isEmpty()) continue;
+			if (COOKIE_CLEARANCE.equals(name) || COOKIE_FOURCHAN_PASS.equals(name)) continue;
+			request.addCookie(name, value);
+		}
 	}
 
 	/** Strips markup and whitespace runs from a short server message for the log. */

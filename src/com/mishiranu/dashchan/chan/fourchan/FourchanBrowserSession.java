@@ -38,6 +38,8 @@ public final class FourchanBrowserSession {
 	private static final String PREF_SAVED_AT = "clearance.savedAt";
 	private static final String PREF_CLEARANCE_HOST = "clearance.host";
 	private static final String PREF_WEBVIEW_UA = "webview.userAgent";
+	private static final String PREF_COOKIE_HEADER = "webview.cookies";
+	private static final int MAX_COOKIE_HEADER = 8192;
 	private static final String SITE_URL = "https://sys.4chan.org/";
 	/** Page on the host that actually serves the CAPTCHA, so its clearance also covers sys. */
 	public static final String VERIFICATION_URL = "https://sys.4chan.org/signin";
@@ -122,6 +124,7 @@ public final class FourchanBrowserSession {
 	/** Explicit user action: clears both the stored copy and the site cookies in the WebView. */
 	public static void resetAccess() {
 		clearStoredClearance("user_reset");
+		preferences().edit().remove(PREF_COOKIE_HEADER).apply();
 		try {
 			CookieManager manager = CookieManager.getInstance();
 			// The clearance can belong to a bare host or to the whole domain, and the
@@ -212,6 +215,45 @@ public final class FourchanBrowserSession {
 		return preferences().getString(PREF_CLEARANCE_HOST, "none");
 	}
 
+	/**
+	 * Raw cookie header of the visible 4chan session. The anti-bot check that 4chan runs on
+	 * the CAPTCHA (spur.us / mcl.io) stores its own cookies, so the native request has to send
+	 * the whole browser session, not only the CloudFlare clearance.
+	 */
+	public static String getStoredCookies() {
+		return preferences().getString(PREF_COOKIE_HEADER, "");
+	}
+
+	/** Names of the forwarded session cookies, for the diagnostics log. */
+	public static String storedCookieNames() {
+		return cookieNames(getStoredCookies());
+	}
+
+	private static void storeCookieHeader(String cookies) {
+		if (cookies.length() > MAX_COOKIE_HEADER) return;
+		preferences().edit().putString(PREF_COOKIE_HEADER, cookies).apply();
+	}
+
+	private static String cookieNames(String cookies) {
+		if (StringUtils.isEmpty(cookies)) return "none";
+		java.util.TreeSet<String> names = new java.util.TreeSet<>();
+		for (String pair : cookies.split(";\\s*")) {
+			int equals = pair.indexOf('=');
+			String name = (equals > 0 ? pair.substring(0, equals) : pair).trim();
+			if (!name.isEmpty()) names.add(name);
+		}
+		StringBuilder builder = new StringBuilder();
+		for (String name : names) {
+			if (builder.length() + name.length() > 120) {
+				builder.append(",…");
+				break;
+			}
+			if (builder.length() > 0) builder.append(',');
+			builder.append(name);
+		}
+		return builder.toString();
+	}
+
 	public static boolean isSite(Uri uri) {
 		if (uri == null) return false;
 		String host = uri.getHost();
@@ -221,15 +263,18 @@ public final class FourchanBrowserSession {
 				|| "4channel.org".equals(host) || host.endsWith(".4channel.org");
 	}
 
-	/** Copies the clearance of the visible browser session. Must be called from the UI thread. */
+	/** Copies the clearance and the session cookies of the visible browser. UI thread only. */
 	public static boolean storeCookies(String url) {
 		if (url == null) return false;
 		Uri uri = Uri.parse(url);
 		if (!isSite(uri)) return false;
-		String clearance = findCookie(CookieManager.getInstance().getCookie(url), CLEARANCE_COOKIE);
+		String cookies = CookieManager.getInstance().getCookie(url);
+		String clearance = findCookie(cookies, CLEARANCE_COOKIE);
 		log("webview_page host=" + uri.getHost()
 				+ (StringUtils.isEmpty(clearance) ? " clearance=none"
-				: " clearance=present len=" + clearance.length() + " fp=" + fingerprint(clearance)));
+				: " clearance=present len=" + clearance.length() + " fp=" + fingerprint(clearance))
+				+ " cookies=" + cookieNames(cookies));
+		if (!StringUtils.isEmpty(cookies)) storeCookieHeader(cookies);
 		if (StringUtils.isEmpty(clearance)) return false;
 		Chan chan = Chan.get(CHAN_NAME);
 		if (chan == null || !CHAN_NAME.equals(chan.name)) return false;

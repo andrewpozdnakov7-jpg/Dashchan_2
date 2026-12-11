@@ -1110,12 +1110,23 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	}
 
 	private boolean showFourchanBrowserChallenge(ErrorItem errorItem) {
-		if (errorItem == null || errorItem.type != ErrorItem.Type.BROWSER_CHALLENGE
-				|| !"fourchan".equals(getChanName())) return false;
-		ClickableToast.show(getString(R.string.soyjak_browser_challenge), null,
-				new ClickableToast.Button(R.string.fourchan_open_browser, true,
-						() -> openFourchanVerification()));
-		return true;
+		if (errorItem == null || !"fourchan".equals(getChanName())) return false;
+		if (errorItem.type == ErrorItem.Type.BROWSER_CHALLENGE) {
+			ClickableToast.show(getString(R.string.soyjak_browser_challenge), null,
+					new ClickableToast.Button(R.string.fourchan_open_browser, true,
+							() -> openFourchanVerification()));
+			return true;
+		}
+		String message = errorItem.message;
+		if (message != null && (message.contains("spur.us") || message.contains("mcl.io"))) {
+			// 4chan refuses the native CAPTCHA while its anti-bot domains cannot be reached.
+			// The site form works in the visible browser, so offer it as a fallback.
+			ClickableToast.show(errorItem.toString(), null,
+					new ClickableToast.Button(R.string.fourchan_open_form_on_site, true,
+							() -> openFourchanSite()));
+			return true;
+		}
+		return false;
 	}
 
 	@Override

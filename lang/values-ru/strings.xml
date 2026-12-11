@@ -1235,6 +1235,7 @@
 	<string name="fourchan_access_saved">Доступ к 4chan сохранён для приложения</string>
 	<string name="fourchan_diagnostics_title">Диагностика 4chan</string>
 	<string name="fourchan_verify_access">Проверка доступа к 4chan</string>
+	<string name="fourchan_open_form_on_site">Открыть форму на сайте</string>
 	<string name="fourchan_verification_not_needed">4chan не запросил проверку. Вернитесь к ответу.</string>
 	<string name="fourchan_open_thread_on_site">Открыть тред на сайте</string>
 	<string name="fourchan_verify_email">Подтвердить почту на 4chan</string>
