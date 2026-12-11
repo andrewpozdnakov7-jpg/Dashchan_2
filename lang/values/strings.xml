@@ -1208,6 +1208,19 @@
 
 	<string name="boards_work_safe">Work Safe</string>
 	<string name="boards_not_safe_for_work">Not Safe For Work</string>
+	<string name="fourchan_native_replies">Post replies (experimental)</string>
+	<string name="fourchan_open_thread_on_site">Open thread on the website</string>
+	<string name="fourchan_verify_email">Verify email on 4chan</string>
+	<string name="fourchan_verify_email_summary">Open the 4chan sign-in page in Slooop’s browser. Open the link from the email in the same window.</string>
+	<string name="fourchan_open_email_link">Open link from email</string>
+	<string name="fourchan_open_link">Open</string>
+	<string name="fourchan_invalid_email_link">Use an HTTPS link from sys.4chan.org.</string>
+	<string name="fourchan_native_replies_summary">Reply in existing threads with a manual CAPTCHA. You can attach one image or WebM.</string>
+	<string name="fourchan_attachment_disabled">Attachments are disabled on this board.</string>
+	<string name="fourchan_attachment_size_limit">This board allows files up to %1$s.</string>
+	<string name="fourchan_attachment_dimensions">This board requires images of at least %1$d × %2$d pixels.</string>
+	<string name="fourchan_attachment_duration">This board allows WebM videos up to %1$d seconds long.</string>
+	<string name="fourchan_attachment_audio">This board does not allow sound in WebM videos.</string>
 	<string name="preference_math_tags">Handle [math] tags</string>
 	<string name="preference_math_tags_summary">Show image links using the quicklatex.com web service</string>
 	<string name="select_the_most_readable_captcha">Select the most readable captcha</string>

@@ -9,10 +9,12 @@ import chan.text.ParseException;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
 import java.io.IOException;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -27,14 +29,29 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 	private static final String KEY_SAFE_FOR_WORK = "safe_for_work";
 	private static final String KEY_ARCHIVE_ENABLED = "archive_enabled";
 	private static final String KEY_REPORT_REASONS = "report_reasons";
+	private static final String KEY_TEXT_ONLY = "text_only";
+	private static final String KEY_MAX_IMAGE_BYTES = "max_filesize";
+	private static final String KEY_MAX_WEBM_BYTES = "max_webm_filesize";
+	private static final String KEY_MAX_WEBM_DURATION = "max_webm_duration";
+	private static final String KEY_WEBM_AUDIO = "webm_audio";
+	private static final String KEY_MIN_IMAGE_WIDTH = "min_image_width";
+	private static final String KEY_MIN_IMAGE_HEIGHT = "min_image_height";
+
+	static final Set<String> REPLY_ATTACHMENT_TYPES = Set.of("image/jpeg", "image/png", "image/gif", "video/webm");
+
+	record ReplyMediaLimits(boolean textOnly, int imageBytes, int webmBytes, int webmSeconds,
+			boolean webmAudio, int minImageWidth, int minImageHeight) {}
 
 	private static final String KEY_MATH_TAGS = "math_tags";
+	private static final String KEY_NATIVE_REPLIES = "native_replies";
 
 	public FourchanChanConfiguration() {
 		request(OPTION_READ_THREAD_PARTIALLY);
 		setDefaultName("Anonymous");
 		setBumpLimit(300);
+		addCaptchaType(CAPTCHA_TYPE_4CHAN_CAPTCHA);
 		addCustomPreference(KEY_MATH_TAGS, false);
+		addCustomPreference(KEY_NATIVE_REPLIES, false);
 	}
 
 	@Override
@@ -43,10 +60,19 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 		board.allowSearch = false;
 		board.allowCatalog = true;
 		board.allowArchive = get(boardName, KEY_ARCHIVE_ENABLED, false);
-		board.allowPosting = false;
+		board.allowPosting = isNativeRepliesEnabled();
 		board.allowDeleting = false;
 		board.allowReporting = false;
 		return board;
+	}
+
+	public boolean isNativeRepliesEnabled() {
+		return get(null, KEY_NATIVE_REPLIES, false);
+	}
+
+	@Override
+	protected Collection<String> filterCaptchaTypes(Collection<String> types) {
+		return isNativeRepliesEnabled() ? types : Collections.emptyList();
 	}
 
 	@Override
@@ -63,18 +89,19 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 
 	@Override
 	public Posting obtainPostingConfiguration(String boardName, boolean newThread) {
+		if (newThread || !isNativeRepliesEnabled()) return null;
 		Posting posting = new Posting();
 		boolean isCancerBoard = "b".equals(boardName) || "soc".equals(boardName);
 		posting.allowName = !isCancerBoard;
 		posting.allowTripcode = !isCancerBoard;
 		posting.allowEmail = true;
-		posting.allowSubject = newThread && !isCancerBoard;
 		posting.optionSage = true;
 		posting.maxCommentLength = get(boardName, KEY_MAX_COMMENT_LENGTH, 2000);
-		posting.attachmentCount = 1;
-		posting.attachmentMimeTypes.add("image/*");
-		posting.attachmentMimeTypes.add("video/webm");
-		posting.attachmentSpoiler = get(boardName, KEY_SPOILERS_ENABLED, false);
+		if (!get(boardName, KEY_TEXT_ONLY, false)) {
+			posting.attachmentCount = 1;
+			posting.attachmentMimeTypes.addAll(REPLY_ATTACHMENT_TYPES);
+			posting.attachmentSpoiler = get(boardName, KEY_SPOILERS_ENABLED, false);
+		}
 		posting.hasCountryFlags = get(boardName, KEY_FLAGS_ENABLED, false);
 		String flags = StringUtils.emptyIfNull(get(boardName, KEY_BOARD_FLAGS, null));
 		try {
@@ -90,6 +117,13 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 			// Ignore
 		}
 		return posting;
+	}
+
+	ReplyMediaLimits getReplyMediaLimits(String boardName) {
+		return new ReplyMediaLimits(get(boardName, KEY_TEXT_ONLY, false),
+				get(boardName, KEY_MAX_IMAGE_BYTES, 0), get(boardName, KEY_MAX_WEBM_BYTES, 0),
+				get(boardName, KEY_MAX_WEBM_DURATION, 0), get(boardName, KEY_WEBM_AUDIO, true),
+				get(boardName, KEY_MIN_IMAGE_WIDTH, 0), get(boardName, KEY_MIN_IMAGE_HEIGHT, 0));
 	}
 
 	@Override
@@ -121,6 +155,13 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 
 	@Override
 	public CustomPreference obtainCustomPreferenceConfiguration(String key) {
+		if (KEY_NATIVE_REPLIES.equals(key)) {
+			Resources resources = getResources();
+			CustomPreference preference = new CustomPreference();
+			preference.title = resources.getString(R.string.fourchan_native_replies);
+			preference.summary = resources.getString(R.string.fourchan_native_replies_summary);
+			return preference;
+		}
 		if (KEY_MATH_TAGS.equals(key)) {
 			Resources resources = getResources();
 			CustomPreference customPreference = new CustomPreference();
@@ -161,6 +202,13 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 		int maxCommentLength = 0;
 		boolean safeForWork = false;
 		boolean archiveEnabled = false;
+		boolean textOnly = false;
+		boolean webmAudio = false;
+		int maxImageBytes = 0;
+		int maxWebmBytes = 0;
+		int maxWebmDuration = 0;
+		int minImageWidth = 0;
+		int minImageHeight = 0;
 		reader.startObject();
 		while (!reader.endStruct()) {
 			switch (reader.nextName()) {
@@ -208,6 +256,13 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 					maxCommentLength = reader.nextInt();
 					break;
 				}
+				case KEY_TEXT_ONLY: textOnly = reader.nextBoolean(); break;
+				case KEY_WEBM_AUDIO: webmAudio = reader.nextBoolean(); break;
+				case KEY_MAX_IMAGE_BYTES: maxImageBytes = reader.nextInt(); break;
+				case KEY_MAX_WEBM_BYTES: maxWebmBytes = reader.nextInt(); break;
+				case KEY_MAX_WEBM_DURATION: maxWebmDuration = reader.nextInt(); break;
+				case KEY_MIN_IMAGE_WIDTH: minImageWidth = reader.nextInt(); break;
+				case KEY_MIN_IMAGE_HEIGHT: minImageHeight = reader.nextInt(); break;
 				case "ws_board": {
 					safeForWork = reader.nextBoolean();
 					break;
@@ -258,6 +313,13 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 			}
 			set(boardName, KEY_SAFE_FOR_WORK, safeForWork);
 			set(boardName, KEY_ARCHIVE_ENABLED, archiveEnabled);
+			set(boardName, KEY_TEXT_ONLY, textOnly);
+			set(boardName, KEY_WEBM_AUDIO, webmAudio);
+			set(boardName, KEY_MAX_IMAGE_BYTES, maxImageBytes);
+			set(boardName, KEY_MAX_WEBM_BYTES, maxWebmBytes);
+			set(boardName, KEY_MAX_WEBM_DURATION, maxWebmDuration);
+			set(boardName, KEY_MIN_IMAGE_WIDTH, minImageWidth);
+			set(boardName, KEY_MIN_IMAGE_HEIGHT, minImageHeight);
 			return new chan.content.model.Board(boardName, title, description);
 		}
 		return null;

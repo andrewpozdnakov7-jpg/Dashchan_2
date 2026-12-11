@@ -53,6 +53,7 @@ import chan.util.StringUtils;
 import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.dvach.DvachChanConfiguration;
+import com.mishiranu.dashchan.chan.fourchan.FourchanChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.async.ReadCaptchaTask;
@@ -61,6 +62,7 @@ import com.mishiranu.dashchan.content.model.ErrorItem;
 import com.mishiranu.dashchan.content.model.PostNumber;
 import com.mishiranu.dashchan.content.service.PostingService;
 import com.mishiranu.dashchan.content.storage.DraftsStorage;
+import com.mishiranu.dashchan.ui.BrowserFragment;
 import com.mishiranu.dashchan.ui.CaptchaForm;
 import com.mishiranu.dashchan.ui.ContentFragment;
 import com.mishiranu.dashchan.ui.FragmentHandler;
@@ -1062,6 +1064,21 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		menu.add(0, R.id.menu_attach, 0, R.string.attach)
 				.setIcon(((FragmentHandler) requireActivity()).getActionBarIcon(R.attr.iconActionAttach))
 				.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+		Chan chan = Chan.get(getChanName());
+		if (getThreadNumber() != null && chan.configuration instanceof FourchanChanConfiguration fourchan
+				&& fourchan.isNativeRepliesEnabled()) {
+			menu.add(R.string.fourchan_open_thread_on_site).setOnMenuItemClickListener(item -> {
+				Uri uri = chan.locator.safe(false).createThreadUri(getBoardName(), getThreadNumber());
+				if (uri == null) {
+					ClickableToast.show(R.string.unknown_address);
+					return true;
+				}
+				saveDraftIfNeeded();
+				PostingFormDiagnostics.recordNetwork(PostingFormDiagnostics.captureId(), "fourchan_browser_opened");
+				((FragmentHandler) requireActivity()).pushFragment(new BrowserFragment(uri));
+				return true;
+			});
+		}
 	}
 
 	@Override

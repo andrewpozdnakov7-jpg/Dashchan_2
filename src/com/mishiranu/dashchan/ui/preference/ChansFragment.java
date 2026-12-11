@@ -9,6 +9,7 @@ import androidx.annotation.NonNull;
 import chan.content.Chan;
 import chan.content.ChanManager;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.chan.fourchan.FourchanChanConfiguration;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.SoyjakPostScenesNotice;
@@ -97,8 +98,9 @@ public class ChansFragment extends PreferenceFragment implements FragmentHandler
 		CharSequence title = titleResId != 0 ? getString(titleResId) : chan.configuration.getTitle();
 		CharSequence summary = onechanCa ? getString(R.string.onechan_ca_summary)
 				: "soyjak".equals(chan.name) ? getString(R.string.soyjak_experimental_summary)
-				: "fourchan".equals(chan.name) || "arhivach".equals(chan.name)
-				|| "d3ru".equals(chan.name)
+				: chan.configuration instanceof FourchanChanConfiguration fourchan
+				? getString(fourchan.isNativeRepliesEnabled() ? R.string.fourchan_native_replies : R.string.read_only)
+				: "arhivach".equals(chan.name) || "d3ru".equals(chan.name)
 				? getString(R.string.read_only) : null;
 		addForumPreference(chan.name, title, summary, () -> ((FragmentHandler) requireActivity())
 				.pushFragment(new ChanFragment(chan.name)));

@@ -43,6 +43,7 @@ import chan.http.HttpHolder;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.chan.fourchan.FourchanChanConfiguration;
 import com.mishiranu.dashchan.chan.pikabu.PikabuChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
@@ -52,6 +53,7 @@ import com.mishiranu.dashchan.content.async.HttpHolderTask;
 import com.mishiranu.dashchan.content.async.TaskViewModel;
 import com.mishiranu.dashchan.content.database.ChanDatabase;
 import com.mishiranu.dashchan.content.model.ErrorItem;
+import com.mishiranu.dashchan.ui.BrowserFragment;
 import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.KohlchanAccessDialog;
 import com.mishiranu.dashchan.ui.SoyjakPostScenesProgress;
@@ -297,6 +299,11 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 			addSoyjakScenesPreference();
 			addButton(R.string.soyjak_reset_session, R.string.soyjak_reset_session_summary)
 					.setOnClickListener(p -> resetSoyjakSession());
+		}
+		if (chan.configuration instanceof FourchanChanConfiguration) {
+			addButton(R.string.fourchan_verify_email, R.string.fourchan_verify_email_summary)
+					.setOnClickListener(p -> ((FragmentHandler) requireActivity())
+							.pushFragment(BrowserFragment.forFourchanEmail()));
 		}
 		if (chan.configuration instanceof ZchanChanConfiguration) {
 			addZchanIdentityPreferences((ZchanChanConfiguration) chan.configuration);

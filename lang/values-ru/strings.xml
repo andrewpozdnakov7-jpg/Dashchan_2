@@ -1228,6 +1228,19 @@
 
 	<string name="boards_work_safe">Безопасные для просмотра</string>
 	<string name="boards_not_safe_for_work">Для взрослых</string>
+	<string name="fourchan_native_replies">Ответы в тредах (экспериментально)</string>
+	<string name="fourchan_open_thread_on_site">Открыть тред на сайте</string>
+	<string name="fourchan_verify_email">Подтвердить почту на 4chan</string>
+	<string name="fourchan_verify_email_summary">Откройте страницу 4chan. Ссылку из письма можно открыть в этом же окне.</string>
+	<string name="fourchan_open_email_link">Открыть ссылку из письма</string>
+	<string name="fourchan_open_link">Открыть</string>
+	<string name="fourchan_invalid_email_link">Вставьте HTTPS-ссылку с sys.4chan.org.</string>
+	<string name="fourchan_native_replies_summary">Ответы в существующих тредах с ручным вводом капчи. Можно прикрепить одну картинку или WebM.</string>
+	<string name="fourchan_attachment_disabled">На этой доске вложения отключены.</string>
+	<string name="fourchan_attachment_size_limit">На этой доске можно отправить файл размером до %1$s.</string>
+	<string name="fourchan_attachment_dimensions">Минимальный размер изображения на этой доске — %1$d × %2$d пикселей.</string>
+	<string name="fourchan_attachment_duration">На этой доске можно отправить WebM длительностью до %1$d сек.</string>
+	<string name="fourchan_attachment_audio">На этой доске нельзя отправлять WebM со звуком.</string>
 	<string name="preference_math_tags">Обработка тегов [math]</string>
 	<string name="preference_math_tags_summary">Показывать ссылки на изображения через веб-сервис quicklatex.com</string>
 	<string name="select_the_most_readable_captcha">Выберите наиболее читаемую капчу</string>
