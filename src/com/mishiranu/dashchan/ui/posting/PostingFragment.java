@@ -624,7 +624,9 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			captchaForm.showCaptcha(ReadCaptchaTask.CaptchaState.SKIP, null, null, false, false);
 			footerContainer.findViewById(R.id.captcha_block_parent).setVisibility(View.GONE);
 		} else if (!captchaRestoreSuccess) {
-			refreshFourchanCaptchaDelayed(true);
+			if (!refreshFourchanCaptchaDelayed(true)) {
+				captchaController.refreshCaptcha(this, false, true, false);
+			}
 		}
 		bindControllers();
 		formDiagnostics = new PostingFormDiagnostics.Observer(requireActivity(), view, scrollView,
@@ -804,7 +806,9 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				&& FourchanBrowserSession.consumeRetryPosting()) {
 			// The user has just passed the 4chan verification in the visible browser.
 			// Refresh the manual CAPTCHA with the clearance the browser stored.
-			refreshFourchanCaptchaDelayed(false);
+			if (!refreshFourchanCaptchaDelayed(false)) {
+				captchaController.refreshCaptcha(this, false, false, true);
+			}
 		}
 		attachmentController.resumeCompression();
 		if (postingAppearance != null) {
@@ -941,21 +945,19 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 
 	/**
 	 * 4chan rejects CAPTCHA requests until its cooldown passes. Delay the automatic reload
-	 * instead of spending a request and getting another cooldown in response.
+	 * instead of spending a request and getting another cooldown. Returns true when delayed.
 	 */
-	private void refreshFourchanCaptchaDelayed(boolean mayShowLoadButton) {
+	private boolean refreshFourchanCaptchaDelayed(boolean mayShowLoadButton) {
 		long remaining = "fourchan".equals(getChanName())
 				? FourchanChanPerformer.captchaCooldownRemaining() : 0L;
 		View view = getView();
-		if (remaining > 0L && view != null) {
-			FourchanBrowserSession.log("captcha_load_delayed ms=" + remaining);
-			view.postDelayed(() -> {
-				if (!isAdded() || !allowPosting) return;
-				captchaController.refreshCaptcha(PostingFragment.this, false, mayShowLoadButton, false);
-			}, remaining + 1000L);
-			return;
-		}
-		captchaController.refreshCaptcha(this, false, mayShowLoadButton, false);
+		if (remaining <= 0L || view == null) return false;
+		FourchanBrowserSession.log("captcha_load_delayed ms=" + remaining);
+		view.postDelayed(() -> {
+			if (!isAdded() || !allowPosting) return;
+			captchaController.refreshCaptcha(PostingFragment.this, false, mayShowLoadButton, false);
+		}, remaining + 1000L);
+		return true;
 	}
 
 	@Override
