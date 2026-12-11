@@ -996,17 +996,29 @@ public class FourchanChanPerformer extends ChanPerformer {
 	 * answer in the framed form, so the embedded object is tried as a fallback.
 	 */
 	private static JSONObject parseCaptchaPayload(String text) throws JSONException {
+		JSONObject jsonObject;
 		try {
-			return new JSONObject(text);
+			jsonObject = new JSONObject(text);
 		} catch (JSONException e) {
 			JSONObject embedded = extractPostMessageJson(text);
-			if (embedded != null) {
-				FourchanBrowserSession.log("captcha_framed_payload keys=" + jsonKeys(embedded));
-				return embedded;
+			if (embedded == null) {
+				logUnrecognizedCaptchaResponse(text);
+				throw e;
 			}
-			logUnrecognizedCaptchaResponse(text);
-			throw e;
+			FourchanBrowserSession.log("captcha_framed_payload keys=" + jsonKeys(embedded));
+			jsonObject = embedded;
 		}
+		// 4chan wraps the challenge into {"twister": {...}} when it answers in the framed form.
+		// The challenge, images, ttl and cooldown live inside the wrapper.
+		JSONObject twister = jsonObject.optJSONObject("twister");
+		if (twister == null) return jsonObject;
+		FourchanBrowserSession.log("captcha_twister keys=" + jsonKeys(twister));
+		java.util.Iterator<String> keys = jsonObject.keys();
+		while (keys.hasNext()) {
+			String key = keys.next();
+			if (!twister.has(key)) twister.put(key, jsonObject.opt(key));
+		}
+		return twister;
 	}
 
 	private static JSONObject extractPostMessageJson(String text) {
