@@ -678,6 +678,9 @@ public class FourchanChanPerformer extends ChanPerformer {
 							R.plurals.capthca_cooldown_message__format, wait, wait));
 				}
 				if (!error.isEmpty()) {
+					FourchanBrowserSession.log("captcha_error text=" + plainText(error, 200)
+							+ " cd=" + jsonObject.optInt("cd", -1)
+							+ " pcd=" + jsonObject.optInt("pcd", -1));
 					if (trace != null) trace.event("captcha_refused");
 					throw new HttpException(0, error);
 				}
@@ -1104,6 +1107,12 @@ public class FourchanChanPerformer extends ChanPerformer {
 			}
 		}
 		return printableHead(plain.toString().replaceAll("\\s+", " ").trim(), 120);
+	}
+
+	/** Strips markup and whitespace runs from a short server message for the log. */
+	private static String plainText(String text, int limit) {
+		return printableHead(text.replaceAll("<[^>]{1,200}>", " ")
+				.replaceAll("\\s+", " ").trim(), limit);
 	}
 
 	private static String printableHead(String text, int limit) {
