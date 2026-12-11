@@ -10,7 +10,6 @@ import com.mishiranu.dashchan.BuildConfig;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.AdvancedPreferences;
 import com.mishiranu.dashchan.content.MainApplication;
-import com.mishiranu.dashchan.content.net.UserAgentProvider;
 import com.mishiranu.dashchan.ui.posting.PostingFormDiagnostics;
 import com.mishiranu.dashchan.util.NavigationUtils;
 import com.mishiranu.dashchan.widget.ClickableToast;
@@ -129,8 +128,11 @@ public final class FourchanDiagnostics {
 		SharedPreferences preferences = preferences();
 		long savedAt = preferences.getLong(PREF_SAVED_AT, 0L);
 		String saved = savedAt > 0 ? (System.currentTimeMillis() - savedAt) + "ms" : "unknown";
+		String host = FourchanBrowserSession.clearanceHost();
 		return "cookie=present len=" + clearance.length()
 				+ " fp=" + fingerprint(clearance)
+				+ " storedFromHost=" + host
+				+ " sysHostVerified=" + "sys.4chan.org".equals(host)
 				+ " savedAgeMs=" + saved
 				+ " key=" + CLEARANCE_COOKIE
 				+ " matchesLastStore=" + fingerprint(clearance).equals(preferences.getString(PREF_FINGERPRINT, ""));
@@ -138,10 +140,11 @@ public final class FourchanDiagnostics {
 
 	public static String userAgentReport() {
 		String nativeUserAgent = AdvancedPreferences.getUserAgent(CHAN_NAME);
-		String webViewUserAgent = UserAgentProvider.getInstance().getUserAgent();
+		String webViewUserAgent = FourchanBrowserSession.webViewUserAgent();
 		return "uaSame=" + (nativeUserAgent != null && nativeUserAgent.equals(webViewUserAgent))
 				+ " uaNativeFp=" + fingerprint(nativeUserAgent)
 				+ " uaWebViewFp=" + fingerprint(webViewUserAgent)
+				+ " webViewUaRecorded=" + FourchanBrowserSession.hasRecordedWebViewUserAgent()
 				+ "\nuaNative=" + nativeUserAgent
 				+ "\nuaWebView=" + webViewUserAgent;
 	}

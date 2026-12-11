@@ -629,6 +629,11 @@ public class FourchanChanPerformer extends ChanPerformer {
 			Uri referer = threadNumber != null
 					? locator.createThreadUri(data.boardName, threadNumber)
 					: locator.createBoardUri(data.boardName, 0);
+			// A browser fetches the CAPTCHA from the thread page, so both headers describe
+			// the boards origin rather than sys.4chan.org.
+			String refererValue = referer != null ? referer.toString() : null;
+			String refererOrigin = referer != null
+					? referer.getScheme() + "://" + referer.getHost() : null;
 			String bridge = FourchanBrowserSession.cookieStatus() + " "
 					+ FourchanBrowserSession.userAgentStatus();
 			if (trace != null) trace.event("captcha_bridge " + bridge);
@@ -640,7 +645,8 @@ public class FourchanChanPerformer extends ChanPerformer {
 						.addCookie(COOKIE_CLEARANCE, FourchanBrowserSession.getClearance())
 						.addHeader("Accept", "application/json, text/javascript, */*; q=0.01")
 						.addHeader("X-Requested-With", "XMLHttpRequest")
-						.addHeader("Referer", referer.toString())
+						.addHeader("Origin", refererOrigin)
+						.addHeader("Referer", refererValue)
 						.setRedirectHandler(HttpRequest.RedirectHandler.NONE)
 						.setSuccessOnly(!reply)
 						.perform();

@@ -190,7 +190,9 @@ final class OkHttpTransport implements HttpTransport {
 		String contentType = response.header("Content-Type");
 		if (diagnostics != null) {
 			diagnostics.event("native_response", "transport=okhttp status=" + code
+					+ " protocol=" + response.protocol()
 					+ " cfMitigated=" + (response.header("CF-Mitigated") != null)
+					+ " cfRay=" + (response.header("CF-RAY") != null)
 					+ " type=" + (contentType != null ? contentType : "none"));
 		}
 		if (code == 304) {

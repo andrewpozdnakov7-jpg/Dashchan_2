@@ -81,6 +81,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	private static final String EXTRA_ONECHAN_SITE = "onechanca.site";
 	private static final String EXTRA_FOURCHAN_EMAIL = "fourchan.email";
 	private static final String EXTRA_FOURCHAN_SITE = "fourchan.site";
+	private static final String EXTRA_FOURCHAN_VERIFY = "fourchan.verify";
 	private static final String EXTRA_FOURCHAN_RETRY_POSTING = "fourchan.retryPosting";
 	private static final String READ_VISIBLE_DOCUMENT = """
 			(() => {
@@ -105,6 +106,18 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	public static BrowserFragment forFourchanPage(Uri uri, boolean retryPosting) {
 		BrowserFragment fragment = new BrowserFragment(uri);
 		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_SITE, true);
+		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_RETRY_POSTING, retryPosting);
+		return fragment;
+	}
+
+	/**
+	 * Opens the page of the host that serves the native CAPTCHA, so the clearance is issued
+	 * for {@code sys.4chan.org} itself. The window closes by itself after a successful check.
+	 */
+	public static BrowserFragment forFourchanVerification(boolean retryPosting) {
+		BrowserFragment fragment = new BrowserFragment(FourchanBrowserSession.verificationUri());
+		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_SITE, true);
+		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_VERIFY, true);
 		fragment.requireArguments().putBoolean(EXTRA_FOURCHAN_RETRY_POSTING, retryPosting);
 		return fragment;
 	}
@@ -248,6 +261,11 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		return arguments != null && arguments.getBoolean(EXTRA_FOURCHAN_RETRY_POSTING);
 	}
 
+	private boolean isFourchanVerify() {
+		Bundle arguments = getArguments();
+		return arguments != null && arguments.getBoolean(EXTRA_FOURCHAN_VERIFY);
+	}
+
 	private boolean isSoyjakReply() {
 		Bundle arguments = getArguments();
 		return arguments != null && arguments.getBoolean(EXTRA_SOYJAK_REPLY);
@@ -386,6 +404,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		if (initialUri != null && FourchanBrowserSession.isSite(initialUri)) {
 			String userAgent = AdvancedPreferences.getUserAgent(FourchanBrowserSession.CHAN_NAME);
 			if (!StringUtils.isEmpty(userAgent)) settings.setUserAgentString(userAgent);
+			FourchanBrowserSession.recordWebViewUserAgent(settings.getUserAgentString());
 			FourchanBrowserSession.log("webview_ua fp="
 					+ FourchanBrowserSession.fingerprint(settings.getUserAgentString())
 					+ " " + FourchanBrowserSession.userAgentStatus());
@@ -432,6 +451,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		documentRevision++;
 		readyDocument = null;
 		onechanCloseScheduled = false;
+		fourchanCloseScheduled = false;
 
 		((FragmentHandler) requireActivity()).setNavigationAreaLocked(navigationDrawerLocker, false);
 		if (webView != null) {
@@ -449,8 +469,10 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		Uri uri = getInitialUri();
 		boolean reply = isSoyjakReply();
 		if (reply ? SoyjakReaderPage.isSite(uri) : isSupportedUri(uri)) {
-			((FragmentHandler) requireActivity()).setTitleSubtitle(
-					getString(reply ? R.string.new_post : R.string.web_browser), reply ? uri.getHost() : null);
+			int title = reply ? R.string.new_post
+					: isFourchanVerify() ? R.string.fourchan_verify_access : R.string.web_browser;
+			String subtitle = reply || isFourchanVerify() ? uri.getHost() : null;
+			((FragmentHandler) requireActivity()).setTitleSubtitle(getString(title), subtitle);
 			if (!restored) {
 				webView.loadUrl(uri.toString());
 			}
@@ -694,6 +716,14 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 			boolean stored = FourchanBrowserSession.storeCookies(url);
 			if (stored) {
 				ClickableToast.show(R.string.fourchan_access_saved);
+				if (!isFourchanEmail() && !isFourchanVerify()) {
+					// The page behind the browser can retry as soon as the user comes back.
+					FourchanBrowserSession.requestRetryPage();
+				}
+			} else if (isFourchanVerify() && !isFourchanEmail()
+					&& !FourchanBrowserSession.hasClearance()) {
+				// CloudFlare trusted the browser and did not issue its clearance cookie.
+				ClickableToast.show(R.string.fourchan_verification_not_needed);
 			}
 			if (mayClose && FourchanBrowserSession.hasClearance()) {
 				maybeCloseFourchanBrowser(view, url);
@@ -701,7 +731,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		}
 
 		private void maybeCloseFourchanBrowser(WebView view, String url) {
-			if (fourchanCloseScheduled || isFourchanEmail() || !isFourchanSite()
+			if (fourchanCloseScheduled || isFourchanEmail() || !isFourchanVerify()
 					|| !FourchanBrowserSession.hasClearance()) return;
 			fourchanCloseScheduled = true;
 			FourchanBrowserSession.log("webview_auto_close host=" + Uri.parse(url).getHost());
@@ -739,7 +769,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 				return;
 			}
 			if (FourchanBrowserSession.isSite(Uri.parse(url))) {
-				storeFourchanAccess(view, url, isFourchanSite());
+				storeFourchanAccess(view, url, isFourchanVerify());
 			}
 			boolean soyjakChallenge = isSoyjakSite()
 					&& OnechanBrowserSession.isChallengeTitle(view.getTitle());

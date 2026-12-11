@@ -1091,7 +1091,21 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		}
 		saveDraftIfNeeded();
 		PostingFormDiagnostics.recordNetwork(PostingFormDiagnostics.captureId(), "fourchan_browser_opened");
-		((FragmentHandler) requireActivity()).pushFragment(BrowserFragment.forFourchanPage(uri, true));
+		((FragmentHandler) requireActivity()).pushFragment(BrowserFragment.forFourchanPage(uri));
+		return true;
+	}
+
+	/**
+	 * The native CAPTCHA and reply POST go to {@code sys.4chan.org}, so the browser check has
+	 * to be passed on that host; opening the thread on {@code boards.4chan.org} may leave the
+	 * native request without a clearance of its own.
+	 */
+	private boolean openFourchanVerification() {
+		if (getThreadNumber() == null) return false;
+		saveDraftIfNeeded();
+		PostingFormDiagnostics.recordNetwork(PostingFormDiagnostics.captureId(),
+				"fourchan_verification_opened");
+		((FragmentHandler) requireActivity()).pushFragment(BrowserFragment.forFourchanVerification(true));
 		return true;
 	}
 
@@ -1099,7 +1113,8 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		if (errorItem == null || errorItem.type != ErrorItem.Type.BROWSER_CHALLENGE
 				|| !"fourchan".equals(getChanName())) return false;
 		ClickableToast.show(getString(R.string.soyjak_browser_challenge), null,
-				new ClickableToast.Button(R.string.fourchan_open_browser, true, () -> openFourchanSite()));
+				new ClickableToast.Button(R.string.fourchan_open_browser, true,
+						() -> openFourchanVerification()));
 		return true;
 	}
 

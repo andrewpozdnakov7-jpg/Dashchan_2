@@ -1214,6 +1214,8 @@
 	<string name="fourchan_access_reset">Site access reset</string>
 	<string name="fourchan_access_saved">4chan access saved for the app</string>
 	<string name="fourchan_diagnostics_title">4chan diagnostics</string>
+	<string name="fourchan_verify_access">4chan access check</string>
+	<string name="fourchan_verification_not_needed">4chan did not ask for a check. Return to the reply.</string>
 	<string name="fourchan_open_thread_on_site">Open thread on the website</string>
 	<string name="fourchan_verify_email">Verify email on 4chan</string>
 	<string name="fourchan_verify_email_summary">Open the 4chan sign-in page in Slooop’s browser. Open the link from the email in the same window.</string>

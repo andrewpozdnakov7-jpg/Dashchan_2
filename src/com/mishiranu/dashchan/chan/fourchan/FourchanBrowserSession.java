@@ -36,7 +36,11 @@ public final class FourchanBrowserSession {
 	private static final String CLEARANCE_COOKIE = "cf_clearance";
 	private static final String PREFS_NAME = "fourchan.bridge";
 	private static final String PREF_SAVED_AT = "clearance.savedAt";
+	private static final String PREF_CLEARANCE_HOST = "clearance.host";
+	private static final String PREF_WEBVIEW_UA = "webview.userAgent";
 	private static final String SITE_URL = "https://sys.4chan.org/";
+	/** Page on the host that actually serves the CAPTCHA, so its clearance also covers sys. */
+	public static final String VERIFICATION_URL = "https://sys.4chan.org/signin";
 	private static final AtomicBoolean RETRY_POSTING = new AtomicBoolean();
 	private static final AtomicBoolean RETRY_PAGE = new AtomicBoolean();
 
@@ -45,6 +49,15 @@ public final class FourchanBrowserSession {
 	public static void log(String message) {
 		Log.i(TAG, message);
 		FourchanDiagnostics.event("bridge", message);
+	}
+
+	/**
+	 * Visible page that belongs to the protected host. Passing CloudFlare there stores a
+	 * clearance issued for {@code sys.4chan.org}, which is exactly the host of the native
+	 * CAPTCHA and reply POST.
+	 */
+	public static Uri verificationUri() {
+		return Uri.parse(VERIFICATION_URL);
 	}
 
 	public static String fingerprint(String value) {
@@ -91,7 +104,7 @@ public final class FourchanBrowserSession {
 			chan.configuration.storeCookie(CLEARANCE_COOKIE, null, null);
 			chan.configuration.commit();
 		}
-		preferences().edit().remove(PREF_SAVED_AT).apply();
+		preferences().edit().remove(PREF_SAVED_AT).remove(PREF_CLEARANCE_HOST).apply();
 		log("clearance_cleared reason=" + reason);
 	}
 
@@ -136,7 +149,8 @@ public final class FourchanBrowserSession {
 			clearStoredClearance("ttl_expired");
 			return "cookie=none expired=true";
 		}
-		return "cookie=present len=" + cookie.length() + " fp=" + fingerprint(cookie);
+		return "cookie=present len=" + cookie.length() + " fp=" + fingerprint(cookie)
+				+ " host=" + clearanceHost();
 	}
 
 	public static boolean hasClearance() {
@@ -164,10 +178,33 @@ public final class FourchanBrowserSession {
 	}
 
 	public static String userAgentStatus() {
-		String webView = UserAgentProvider.getInstance().getUserAgent();
+		String webView = webViewUserAgent();
 		String nativeUserAgent = AdvancedPreferences.getUserAgent(CHAN_NAME);
 		return "uaWebViewFp=" + fingerprint(webView) + " uaNativeFp=" + fingerprint(nativeUserAgent)
-				+ " same=" + (webView != null && webView.equals(nativeUserAgent));
+				+ " same=" + (webView != null && webView.equals(nativeUserAgent))
+				+ " webViewUaRecorded=" + hasRecordedWebViewUserAgent();
+	}
+
+	/** Stores the user agent the visible WebView actually sent, for the diagnostics report. */
+	public static void recordWebViewUserAgent(String userAgent) {
+		if (StringUtils.isEmpty(userAgent)) return;
+		preferences().edit().putString(PREF_WEBVIEW_UA, userAgent).apply();
+	}
+
+	/** The last user agent applied to the 4chan WebView, or the default one before the first visit. */
+	public static String webViewUserAgent() {
+		String recorded = preferences().getString(PREF_WEBVIEW_UA, null);
+		return !StringUtils.isEmpty(recorded) ? recorded
+				: UserAgentProvider.getInstance().getUserAgent();
+	}
+
+	public static boolean hasRecordedWebViewUserAgent() {
+		return !StringUtils.isEmpty(preferences().getString(PREF_WEBVIEW_UA, null));
+	}
+
+	/** Host the stored clearance was issued for. Shows whether it covers {@code sys.4chan.org}. */
+	public static String clearanceHost() {
+		return preferences().getString(PREF_CLEARANCE_HOST, "none");
 	}
 
 	public static boolean isSite(Uri uri) {
@@ -192,15 +229,23 @@ public final class FourchanBrowserSession {
 		Chan chan = Chan.get(CHAN_NAME);
 		if (chan == null || !CHAN_NAME.equals(chan.name)) return false;
 		String stored = chan.configuration.getCookie(CLEARANCE_COOKIE);
+		String host = uri.getHost() != null ? uri.getHost().toLowerCase(Locale.ROOT) : "unknown";
 		if (clearance.equals(stored) && !isExpired()) {
-			log("clearance_same len=" + clearance.length() + " fp=" + fingerprint(clearance));
+			// The same cookie seen on another host: remember the strongest host we know.
+			if (!host.equals(clearanceHost())) {
+				preferences().edit().putString(PREF_CLEARANCE_HOST, host).apply();
+			}
+			log("clearance_same len=" + clearance.length() + " fp=" + fingerprint(clearance)
+					+ " host=" + host);
 			return false;
 		}
 		chan.configuration.storeCookie(CLEARANCE_COOKIE, clearance, "CloudFlare");
 		chan.configuration.commit();
-		preferences().edit().putLong(PREF_SAVED_AT, System.currentTimeMillis()).apply();
+		preferences().edit().putLong(PREF_SAVED_AT, System.currentTimeMillis())
+				.putString(PREF_CLEARANCE_HOST, host).apply();
 		FourchanDiagnostics.onClearanceStored(clearance);
 		log("clearance_stored len=" + clearance.length() + " fp=" + fingerprint(clearance)
+				+ " host=" + host
 				+ " ttlDays=" + (TTL_MS / (24L * 60L * 60L * 1000L))
 				+ " replaced=" + !StringUtils.isEmpty(stored));
 		return true;
