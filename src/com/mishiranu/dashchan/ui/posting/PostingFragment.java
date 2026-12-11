@@ -624,7 +624,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			captchaForm.showCaptcha(ReadCaptchaTask.CaptchaState.SKIP, null, null, false, false);
 			footerContainer.findViewById(R.id.captcha_block_parent).setVisibility(View.GONE);
 		} else if (!captchaRestoreSuccess) {
-			captchaController.refreshCaptcha(this, false, true, false);
+			refreshFourchanCaptchaDelayed(true);
 		}
 		bindControllers();
 		formDiagnostics = new PostingFormDiagnostics.Observer(requireActivity(), view, scrollView,
@@ -804,7 +804,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				&& FourchanBrowserSession.consumeRetryPosting()) {
 			// The user has just passed the 4chan verification in the visible browser.
 			// Refresh the manual CAPTCHA with the clearance the browser stored.
-			captchaController.refreshCaptcha(this, false, false, true);
+			refreshFourchanCaptchaDelayed(false);
 		}
 		attachmentController.resumeCompression();
 		if (postingAppearance != null) {
@@ -921,7 +921,41 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	@Override
 	public void onRefreshCaptcha(boolean forceRefresh) {
 		if (websiteFormPreferenceCookie != null) return;
+		long remaining = "fourchan".equals(getChanName())
+				? FourchanChanPerformer.captchaCooldownRemaining() : 0L;
+		View view = getView();
+		if (remaining > 0L && view != null) {
+			// Asking again during the window only restarts it, so wait it out first.
+			FourchanBrowserSession.log("captcha_refresh_delayed ms=" + remaining);
+			int seconds = (int) (remaining / 1000L) + 1;
+			ClickableToast.show(getResources().getQuantityString(
+					R.plurals.capthca_cooldown_message__format, seconds, seconds));
+			view.postDelayed(() -> {
+				if (!isAdded() || !allowPosting) return;
+				captchaController.refreshCaptcha(PostingFragment.this, forceRefresh, false, true);
+			}, remaining + 1000L);
+			return;
+		}
 		captchaController.refreshCaptcha(this, forceRefresh, false, true);
+	}
+
+	/**
+	 * 4chan rejects CAPTCHA requests until its cooldown passes. Delay the automatic reload
+	 * instead of spending a request and getting another cooldown in response.
+	 */
+	private void refreshFourchanCaptchaDelayed(boolean mayShowLoadButton) {
+		long remaining = "fourchan".equals(getChanName())
+				? FourchanChanPerformer.captchaCooldownRemaining() : 0L;
+		View view = getView();
+		if (remaining > 0L && view != null) {
+			FourchanBrowserSession.log("captcha_load_delayed ms=" + remaining);
+			view.postDelayed(() -> {
+				if (!isAdded() || !allowPosting) return;
+				captchaController.refreshCaptcha(PostingFragment.this, false, mayShowLoadButton, false);
+			}, remaining + 1000L);
+			return;
+		}
+		captchaController.refreshCaptcha(this, false, mayShowLoadButton, false);
 	}
 
 	@Override
