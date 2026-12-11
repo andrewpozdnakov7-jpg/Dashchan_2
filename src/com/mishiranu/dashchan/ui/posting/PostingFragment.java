@@ -185,8 +185,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 
 	// Screen-level posting permission; send results and draft guards live in their controllers.
 	private boolean allowPosting;
-	private boolean fourchanCooldownScheduled;
-	private int fourchanCooldownAttempts;
+	private Runnable fourchanCooldownRunnable;
 
 	private CommentEditor commentEditor;
 
@@ -934,29 +933,23 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			int seconds = (int) (remaining / 1000L) + 1;
 			ClickableToast.show(getResources().getQuantityString(
 					R.plurals.capthca_cooldown_message__format, seconds, seconds));
-			view.postDelayed(() -> {
-				if (!isAdded() || !allowPosting) return;
-				captchaController.refreshCaptcha(PostingFragment.this, forceRefresh, false, true);
-			}, remaining + 1000L);
+			scheduleFourchanCooldownRefresh();
 			return;
 		}
 		captchaController.refreshCaptcha(this, forceRefresh, false, true);
 	}
 
 	/**
-	 * 4chan rejects CAPTCHA requests until its cooldown passes. Delay the automatic reload
-	 * instead of spending a request and getting another cooldown. Returns true when delayed.
+	 * 4chan rejects CAPTCHA requests until its cooldown passes, and its anti-bot trust has
+	 * expired by then, so the firewall page runs again before the CAPTCHA. Returns true when
+	 * the load was postponed.
 	 */
 	private boolean refreshFourchanCaptchaDelayed(boolean mayShowLoadButton) {
 		long remaining = "fourchan".equals(getChanName())
 				? FourchanChanPerformer.captchaCooldownRemaining() : 0L;
-		View view = getView();
-		if (remaining <= 0L || view == null) return false;
-		FourchanBrowserSession.log("captcha_load_delayed ms=" + remaining);
-		view.postDelayed(() -> {
-			if (!isAdded() || !allowPosting) return;
-			captchaController.refreshCaptcha(PostingFragment.this, false, mayShowLoadButton, false);
-		}, remaining + 1000L);
+		if (remaining <= 0L || getView() == null) return false;
+		FourchanBrowserSession.log("captcha_load_delayed ms=" + remaining + " loadButton=" + mayShowLoadButton);
+		scheduleFourchanCooldownRefresh();
 		return true;
 	}
 
@@ -1165,22 +1158,22 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 
 	/**
 	 * 4chan rate-limits CAPTCHA requests and reports the remaining seconds in the response.
-	 * Once the form has shown that cooldown, wait out the window and reload the CAPTCHA.
+	 * Its anti-bot trust expires faster than that cooldown, so after the wait the firewall
+	 * page has to run again before the CAPTCHA request. Only one action is kept pending.
 	 */
 	private void scheduleFourchanCooldownRefresh() {
 		long remaining = FourchanChanPerformer.captchaCooldownRemaining();
-		if (remaining <= 0L || fourchanCooldownScheduled || fourchanCooldownAttempts >= 2
-				|| !"fourchan".equals(getChanName()) || !allowPosting) return;
+		if (remaining <= 0L || !"fourchan".equals(getChanName()) || !allowPosting) return;
 		View view = getView();
 		if (view == null) return;
-		fourchanCooldownScheduled = true;
-		fourchanCooldownAttempts++;
-		FourchanBrowserSession.log("captcha_cooldown_scheduled ms=" + remaining);
-		view.postDelayed(() -> {
-			fourchanCooldownScheduled = false;
+		if (fourchanCooldownRunnable != null) view.removeCallbacks(fourchanCooldownRunnable);
+		FourchanBrowserSession.log("captcha_firewall_scheduled ms=" + remaining);
+		fourchanCooldownRunnable = () -> {
+			fourchanCooldownRunnable = null;
 			if (!isAdded() || !allowPosting) return;
-			captchaController.refreshCaptcha(PostingFragment.this, false, false, true);
-		}, remaining + 1000L);
+			openFourchanFirewall();
+		};
+		view.postDelayed(fourchanCooldownRunnable, remaining + 1000L);
 	}
 
 	private boolean showFourchanBrowserChallenge(ErrorItem errorItem) {
@@ -1684,7 +1677,6 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			}
 			@Override public void showCaptcha(ReadCaptchaTask.CaptchaState state, ChanConfiguration.Captcha.Input input,
 					Bitmap image, boolean large, boolean blackAndWhite, boolean answerSaved) {
-				fourchanCooldownAttempts = 0;
 				boolean invertColors = blackAndWhite && !GraphicsUtils
 						.isLight(ResourceUtils.getColor(requireContext(), android.R.attr.colorBackground));
 				captchaForm.showCaptcha(state, input, image, large, invertColors, answerSaved);
