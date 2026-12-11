@@ -667,6 +667,8 @@ public class FourchanChanPerformer extends ChanPerformer {
 				}
 				handleFourchanPass(response, data.boardName);
 				String responseText = response.readString();
+				FourchanBrowserSession.log("captcha_payload len=" + responseText.length()
+						+ " head=" + printableBody(responseText, 64));
 				JSONObject jsonObject = parseCaptchaPayload(responseText);
 				String newCaptchaTicket = jsonObject.optString("ticket");
 				if (!newCaptchaTicket.isEmpty()) saveCaptchaTicket(newCaptchaTicket);

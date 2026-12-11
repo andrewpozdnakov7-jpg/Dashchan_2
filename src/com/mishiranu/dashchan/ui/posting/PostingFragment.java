@@ -1148,11 +1148,13 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	 */
 	private boolean openFourchanFirewall() {
 		if (getThreadNumber() == null) return false;
+		Uri firewallUri = FourchanBrowserSession.firewallUri(getBoardName(), getThreadNumber());
+		FourchanBrowserSession.log("fourchan_firewall_uri " + firewallUri
+				+ " cookies=" + FourchanBrowserSession.storedCookieNames());
 		saveDraftIfNeeded();
 		PostingFormDiagnostics.recordNetwork(PostingFormDiagnostics.captureId(),
 				"fourchan_firewall_opened");
-		((FragmentHandler) requireActivity()).pushFragment(BrowserFragment.forFourchanFirewall(
-				FourchanBrowserSession.firewallUri(getBoardName(), getThreadNumber())));
+		((FragmentHandler) requireActivity()).pushFragment(BrowserFragment.forFourchanFirewall(firewallUri));
 		return true;
 	}
 
@@ -1166,10 +1168,14 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		if (remaining <= 0L || !"fourchan".equals(getChanName()) || !allowPosting) return;
 		View view = getView();
 		if (view == null) return;
-		if (fourchanCooldownRunnable != null) view.removeCallbacks(fourchanCooldownRunnable);
+		if (fourchanCooldownRunnable != null) {
+			view.removeCallbacks(fourchanCooldownRunnable);
+			FourchanBrowserSession.log("captcha_firewall_cancelled");
+		}
 		FourchanBrowserSession.log("captcha_firewall_scheduled ms=" + remaining);
 		fourchanCooldownRunnable = () -> {
 			fourchanCooldownRunnable = null;
+			FourchanBrowserSession.log("captcha_firewall_fire");
 			if (!isAdded() || !allowPosting) return;
 			openFourchanFirewall();
 		};

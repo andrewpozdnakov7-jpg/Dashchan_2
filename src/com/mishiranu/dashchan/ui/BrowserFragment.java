@@ -730,7 +730,13 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 			String pageTitle = view.getTitle();
 			boolean challengeTitle = FourchanBrowserSession.isChallengeTitle(pageTitle);
 			FourchanBrowserSession.log("webview_finished host=" + Uri.parse(url).getHost()
-					+ " challengeTitle=" + challengeTitle + " firewall=" + isFourchanFirewall());
+					+ " challengeTitle=" + challengeTitle + " firewall=" + isFourchanFirewall()
+					+ " title=" + pageTitle);
+			if (isFourchanFirewall()) {
+				// The firewall page is short and opaque, so record what it actually shows.
+				view.evaluateJavascript("(document.body ? document.body.innerText : '').slice(0, 240)",
+						value -> FourchanBrowserSession.log("firewall_page text=" + value));
+			}
 			// The firewall page has no title of its own, so it is accepted without that check.
 			if (challengeTitle && !isFourchanFirewall()) return;
 			boolean stored = FourchanBrowserSession.storeCookies(url);
