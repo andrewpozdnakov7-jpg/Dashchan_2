@@ -169,6 +169,11 @@ public final class FourchanBrowserSession {
 		(posting ? RETRY_POSTING : RETRY_PAGE).set(true);
 	}
 
+	/** Requests one automatic retry of the page behind a browsing WebView. */
+	public static void requestRetryPage() {
+		RETRY_PAGE.set(true);
+	}
+
 	public static boolean consumeRetryPosting() {
 		return RETRY_POSTING.getAndSet(false);
 	}
