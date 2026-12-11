@@ -55,6 +55,7 @@ import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.dvach.DvachChanConfiguration;
 import com.mishiranu.dashchan.chan.fourchan.FourchanBrowserSession;
 import com.mishiranu.dashchan.chan.fourchan.FourchanChanConfiguration;
+import com.mishiranu.dashchan.chan.fourchan.FourchanChanPerformer;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.async.ReadCaptchaTask;
@@ -184,6 +185,8 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 
 	// Screen-level posting permission; send results and draft guards live in their controllers.
 	private boolean allowPosting;
+	private boolean fourchanCooldownScheduled;
+	private int fourchanCooldownAttempts;
 
 	private CommentEditor commentEditor;
 
@@ -1124,6 +1127,26 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		return true;
 	}
 
+	/**
+	 * 4chan rate-limits CAPTCHA requests and reports the remaining seconds in the response.
+	 * Once the form has shown that cooldown, wait out the window and reload the CAPTCHA.
+	 */
+	private void scheduleFourchanCooldownRefresh() {
+		long remaining = FourchanChanPerformer.captchaCooldownRemaining();
+		if (remaining <= 0L || fourchanCooldownScheduled || fourchanCooldownAttempts >= 2
+				|| !"fourchan".equals(getChanName()) || !allowPosting) return;
+		View view = getView();
+		if (view == null) return;
+		fourchanCooldownScheduled = true;
+		fourchanCooldownAttempts++;
+		FourchanBrowserSession.log("captcha_cooldown_scheduled ms=" + remaining);
+		view.postDelayed(() -> {
+			fourchanCooldownScheduled = false;
+			if (!isAdded() || !allowPosting) return;
+			captchaController.refreshCaptcha(PostingFragment.this, false, false, true);
+		}, remaining + 1000L);
+	}
+
 	private boolean showFourchanBrowserChallenge(ErrorItem errorItem) {
 		if (errorItem == null || !"fourchan".equals(getChanName())) return false;
 		if (errorItem.type == ErrorItem.Type.BROWSER_CHALLENGE) {
@@ -1616,6 +1639,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 					ClickableToast.show(errorItem);
 				}
 				captchaForm.showError();
+				scheduleFourchanCooldownRefresh();
 			}
 			@Override public void updatePostingConfigurationIfNeeded() { PostingFragment.this.updatePostingConfigurationIfNeeded(); }
 			@Override public void showCaptcha(ReadCaptchaTask.CaptchaState state, ChanConfiguration.Captcha.Input input,
@@ -1624,6 +1648,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			}
 			@Override public void showCaptcha(ReadCaptchaTask.CaptchaState state, ChanConfiguration.Captcha.Input input,
 					Bitmap image, boolean large, boolean blackAndWhite, boolean answerSaved) {
+				fourchanCooldownAttempts = 0;
 				boolean invertColors = blackAndWhite && !GraphicsUtils
 						.isLight(ResourceUtils.getColor(requireContext(), android.R.attr.colorBackground));
 				captchaForm.showCaptcha(state, input, image, large, invertColors, answerSaved);

@@ -675,6 +675,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 				if (cooldownSeconds >= 0
 						&& (!error.isEmpty() || jsonObject.has("pcd") || !jsonObject.has("challenge"))) {
 					int wait = cooldownSeconds < Integer.MAX_VALUE ? cooldownSeconds + 1 : cooldownSeconds;
+					captchaCooldownUntil = android.os.SystemClock.elapsedRealtime() + wait * 1000L;
 					if (trace != null) trace.event("captcha_wait seconds=" + wait);
 					throw new HttpException(0, configuration.getResources().getQuantityString(
 							R.plurals.capthca_cooldown_message__format, wait, wait));
@@ -691,6 +692,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 					FourchanBrowserSession.log("captcha_json keys=" + jsonKeys(jsonObject));
 					throw new JSONException("Missing challenge");
 				}
+				captchaCooldownUntil = 0L;
 				byte[] imageBytes = Base64.decode(jsonObject.getString("img"), 0);
 				byte[] backgroundBytes = Base64.decode(jsonObject.optString("bg"), 0);
 				image = imageBytes.length == 0 ? null : BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.length);
@@ -777,6 +779,16 @@ public class FourchanChanPerformer extends ChanPerformer {
 	}
 
 	private static final String CAPTCHA_TICKET_KEY = "captcha_ticket";
+	private static volatile long captchaCooldownUntil;
+
+	/**
+	 * Remaining CAPTCHA request cooldown reported by 4chan, in milliseconds. The endpoint
+	 * rate-limits requests per client, so the form waits out the window before reloading.
+	 */
+	public static long captchaCooldownRemaining() {
+		long remaining = captchaCooldownUntil - android.os.SystemClock.elapsedRealtime();
+		return remaining > 0L ? remaining : 0L;
+	}
 
 	private void saveCaptchaTicket(String captchaTicket) {
 		FourchanChanConfiguration configuration = FourchanChanConfiguration.get(this);
