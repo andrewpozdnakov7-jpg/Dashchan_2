@@ -107,7 +107,12 @@ public final class PostingCaptchaController implements ReadCaptchaTask.Callback 
 
 	CaptchaSnapshot snapshot(String userInput) {
 		ChanPerformer.CaptchaData data = captchaData != null ? captchaData.copy() : null;
-		if (data != null) data.put(ChanPerformer.CaptchaData.INPUT, userInput);
+		if (data != null && (captchaState == ReadCaptchaTask.CaptchaState.CAPTCHA
+				|| data.get(ChanPerformer.CaptchaData.INPUT) == null)) {
+			// A solved challenge (SKIP) may already carry its answer in the data, for example
+			// the image choices of a 4chan "tasks" CAPTCHA; the hidden form must not erase it.
+			data.put(ChanPerformer.CaptchaData.INPUT, userInput);
+		}
 		return new CaptchaSnapshot(loadedCaptchaType != null ? loadedCaptchaType : captchaType,
 				captchaState, data, loadedCaptchaInput, loadedCaptchaValidity);
 	}

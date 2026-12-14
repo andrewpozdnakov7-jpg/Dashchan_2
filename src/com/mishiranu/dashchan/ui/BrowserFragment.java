@@ -751,6 +751,9 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 						+ "scripts:a,text:(d.body?d.body.innerText:'').slice(0,300),"
 						+ "html:h.slice(0,2500)});})()",
 						value -> FourchanBrowserSession.log("firewall_page " + value));
+				// A browser navigation gets the real CAPTCHA challenge where a native XHR is
+				// refused. Keep the twister JSON so the reply can use it without another request.
+				captureFourchanWebViewChallenge(view);
 				FourchanBrowserSession.noteFirewallPage();
 			}
 			// The firewall page may have no title, but a non-empty Cloudflare interstitial
@@ -775,6 +778,33 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 					maybeCloseFourchanBrowser(view, url);
 				}
 			}
+		}
+
+		/**
+		 * Reads the {@code window.parent.postMessage({...})} twister from the firewall page.
+		 * The page is the 4chan answer to the /captcha navigation; a native XHR of the same
+		 * URL is refused by the anti-bot layer, so this JSON is the usable challenge.
+		 */
+		private void captureFourchanWebViewChallenge(WebView view) {
+			view.evaluateJavascript("(function(){var s=document.scripts||[];for(var i=0;i<s.length;i++){"
+					+ "var x=s[i].text||'';var k=x.indexOf('postMessage(');if(k<0)continue;"
+					+ "var a=x.indexOf('{',k);var b=x.lastIndexOf('}');"
+					+ "if(a>=0&&b>a)return x.substring(a,b+1);}return '';})()",
+					value -> {
+						String payload = null;
+						try {
+							Object decoded = value != null
+									? new org.json.JSONTokener(value).nextValue() : null;
+							if (decoded instanceof String) payload = (String) decoded;
+						} catch (org.json.JSONException e) {
+							FourchanBrowserSession.log("webview_challenge_decode_failed");
+						}
+						if (payload != null && !payload.isEmpty()) {
+							FourchanBrowserSession.storeWebViewChallenge(payload);
+						} else {
+							FourchanBrowserSession.log("webview_challenge_none");
+						}
+					});
 		}
 
 		/**

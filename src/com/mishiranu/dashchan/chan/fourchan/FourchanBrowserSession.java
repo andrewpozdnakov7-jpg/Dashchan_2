@@ -47,6 +47,9 @@ public final class FourchanBrowserSession {
 	public static final String VERIFICATION_URL = "https://sys.4chan.org/signin";
 	private static final AtomicBoolean RETRY_POSTING = new AtomicBoolean();
 	private static final AtomicBoolean RETRY_PAGE = new AtomicBoolean();
+	private static final java.util.concurrent.atomic.AtomicReference<String> WEBVIEW_CHALLENGE =
+			new java.util.concurrent.atomic.AtomicReference<>();
+	private static volatile long webViewChallengeAt;
 
 	private FourchanBrowserSession() {}
 
@@ -142,6 +145,7 @@ public final class FourchanBrowserSession {
 	/** Explicit user action: clears both the stored copy and the site cookies in the WebView. */
 	public static void resetAccess() {
 		clearStoredClearance("user_reset");
+		discardWebViewChallenge("user_reset");
 		android.content.SharedPreferences.Editor editor = preferences().edit();
 		for (String key : preferences().getAll().keySet()) {
 			if (key.startsWith(PREF_COOKIE_PREFIX) || LEGACY_COOKIE_HEADER.equals(key)) {
@@ -244,6 +248,47 @@ public final class FourchanBrowserSession {
 	/** Host the stored clearance was issued for. Shows whether it covers {@code sys.4chan.org}. */
 	public static String clearanceHost() {
 		return preferences().getString(PREF_CLEARANCE_HOST, "none");
+	}
+
+	/**
+	 * Stores the twister payload read from the firewall WebView page. A browser navigation to
+	 * /captcha receives the real challenge, while the native XHR of the same URL is refused
+	 * by the anti-bot layer or answered with a cooldown. The performer consumes this payload
+	 * instead of making another native request.
+	 */
+	public static void storeWebViewChallenge(String payload) {
+		if (StringUtils.isEmpty(payload) || payload.length() > 1024 * 1024) {
+			log("webview_challenge_invalid len=" + (payload != null ? payload.length() : -1));
+			return;
+		}
+		WEBVIEW_CHALLENGE.set(payload);
+		webViewChallengeAt = System.currentTimeMillis();
+		log("webview_challenge_stored len=" + payload.length()
+				+ " challenge=" + payload.contains("\"challenge\"")
+				+ " tasks=" + payload.contains("\"tasks\"")
+				+ " ticket=" + payload.contains("\"ticket\"")
+				+ " error=" + payload.contains("\"error\""));
+	}
+
+	/** Returns the stored WebView twister payload once, or null. */
+	public static String consumeWebViewChallenge() {
+		String payload = WEBVIEW_CHALLENGE.getAndSet(null);
+		if (payload != null) {
+			long age = System.currentTimeMillis() - webViewChallengeAt;
+			if (age > 120_000L) {
+				log("webview_challenge_expired ageMs=" + age);
+				return null;
+			}
+			log("webview_challenge_consumed len=" + payload.length() + " ageMs=" + age);
+		}
+		return payload;
+	}
+
+	public static void discardWebViewChallenge(String reason) {
+		String payload = WEBVIEW_CHALLENGE.getAndSet(null);
+		if (payload != null) {
+			log("webview_challenge_discarded reason=" + reason + " len=" + payload.length());
+		}
 	}
 
 	/**
