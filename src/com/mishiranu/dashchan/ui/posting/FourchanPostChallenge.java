@@ -76,6 +76,8 @@ public final class FourchanPostChallenge extends DialogFragment {
 	public static final String RESULT_SUCCESS = "success";
 	public static final String RESULT_POST_ID = "post_id";
 	public static final String RESULT_ERROR = "error";
+	private static final Pattern INLINE_IMAGE = Pattern.compile(
+			"(?is)<img\\b[^>]*?src\\s*=\\s*[\"']?data:image/[^;\"'\\s]+;base64,([^\"'\\s>]+)");
 
 	private WebView webView;
 	private TextView statusView;
@@ -85,6 +87,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 	private boolean hookInstalled;
 	private boolean captchaSolving;
 	private String captchaChallenge;
+	private Runnable captchaRetry;
 
 	public static void show(FragmentManager manager, String board, String thread, String comment,
 			String name, String email, String password, boolean sage) {
@@ -257,6 +260,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 
 	@Override
 	public void onDestroyView() {
+		cancelCaptchaRetry();
 		WebView view = webView;
 		webView = null;
 		if (view != null) {
@@ -357,14 +361,32 @@ public final class FourchanPostChallenge extends DialogFragment {
 				JSONObject twister = new JSONObject(details != null ? details : "{}");
 				String error = twister.optString("error");
 				if (!StringUtils.isEmpty(error)) {
+					int cd = twister.optInt("cd", -1);
 					FourchanBrowserSession.log("fourchan_web_twister_error text="
-							+ truncate(error, 300));
+							+ truncate(error, 300) + " cd=" + cd);
 					showWebError(plainText(error));
+					if (cd > 0) {
+						scheduleCaptchaRetry(cd, "twister_error");
+					}
 				} else if (!StringUtils.isEmpty(twister.optString("challenge"))) {
 					startCaptcha(twister);
 				}
 			} catch (JSONException ignored) {
 				// A framed response that is not a twister; already logged above.
+			}
+		} else if ("captcha_load_skipped".equals(event)) {
+			try {
+				JSONObject object = new JSONObject(details != null ? details : "{}");
+				String text = object.optString("text");
+				Matcher matcher = Pattern.compile("(\\d+)\\s*s").matcher(text);
+				if (matcher.find()) {
+					int seconds = Integer.parseInt(matcher.group(1));
+					if (seconds > 0) {
+						scheduleCaptchaRetry(Math.min(seconds + 1, 300), "load_countdown");
+					}
+				}
+			} catch (JSONException | NumberFormatException ignored) {
+				// The button is busy loading or has no countdown.
 			}
 		}
 	}
@@ -372,16 +394,17 @@ public final class FourchanPostChallenge extends DialogFragment {
 	private void clickCaptchaLoad() {
 		WebView view = webView;
 		if (view == null || finished) return;
+		if (statusView != null) statusView.setText(R.string.fourchan_web_captcha_loading);
 		view.evaluateJavascript("(function(){"
 				+ "var b=window.FourchanPost;"
 				+ "function r(n,d){try{if(b)b.event(n,JSON.stringify(d));}catch(e){}}"
-				+ "var fg=document.getElementById('t-fg');"
 				+ "var load=document.getElementById('t-load');"
-				+ "if(load&&(!fg||!fg.style.backgroundImage)){"
+				+ "if(!load){r('captcha_load_skipped',{load:false});return 'missing';}"
+				+ "if(load.disabled){r('captcha_load_skipped',{load:true,disabled:true,"
+				+ "text:(load.textContent||'').trim().slice(0,30)});return 'disabled';}"
 				+ "try{load.click();}catch(e){}"
 				+ "r('captcha_load_clicked',{text:(load.textContent||'').trim().slice(0,30)});"
-				+ "return 'clicked';}"
-				+ "r('captcha_load_skipped',{load:!!load,fg:!!fg});return 'skipped';})()",
+				+ "return 'clicked';})()",
 				value -> FourchanBrowserSession.log("fourchan_web_captcha_load "
 						+ truncate(value, 120)));
 	}
@@ -391,6 +414,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 		if (finished || view == null || captchaSolving) return;
 		String challenge = twister.optString("challenge");
 		if (StringUtils.isEmpty(challenge)) return;
+		cancelCaptchaRetry();
 		JSONArray tasks = twister.optJSONArray("tasks");
 		int ttl = twister.optInt("ttl", -1);
 		int cd = twister.optInt("cd", -1);
@@ -417,8 +441,12 @@ public final class FourchanPostChallenge extends DialogFragment {
 			StringBuilder answer = new StringBuilder();
 			for (int i = 0; i < tasks.length(); i++) {
 				JSONObject task = tasks.getJSONObject(i);
-				String question = plainText(task.optString("str"));
+				String rawQuestion = task.optString("str");
+				String question = plainText(rawQuestion);
 				Bitmap questionImage = decodeBitmap(task.optString("img"));
+				if (questionImage == null) {
+					questionImage = decodeInlineImage(rawQuestion);
+				}
 				List<Bitmap> items = new ArrayList<>();
 				JSONArray itemArray = task.optJSONArray("items");
 				if (itemArray != null) {
@@ -427,8 +455,17 @@ public final class FourchanPostChallenge extends DialogFragment {
 						if (bitmap != null) items.add(bitmap);
 					}
 				}
+				int columns = 3;
+				if (!items.isEmpty()) {
+					Bitmap first = items.get(0);
+					if (first.getWidth() > first.getHeight() * 3 / 2) {
+						columns = 1;
+					}
+				}
 				FourchanBrowserSession.log("fourchan_web_task index=" + i
-						+ " items=" + items.size() + " question=" + truncate(question, 120));
+						+ " items=" + items.size() + " columns=" + columns
+						+ " questionImage=" + (questionImage != null)
+						+ " question=" + truncate(question, 120));
 				if (items.isEmpty()) {
 					recycleBitmaps(items, questionImage);
 					FourchanBrowserSession.log("fourchan_web_task_empty index=" + i);
@@ -437,7 +474,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 				}
 				Integer choice;
 				try {
-					choice = ForegroundManager.getInstance().requireUserImageSingleChoice(3, -1,
+					choice = ForegroundManager.getInstance().requireUserImageSingleChoice(columns, -1,
 							items.toArray(new Bitmap[0]), question, questionImage);
 				} finally {
 					recycleBitmaps(items, questionImage);
@@ -467,10 +504,37 @@ public final class FourchanPostChallenge extends DialogFragment {
 
 	private void cancelCaptcha() {
 		if (finished) return;
+		cancelCaptchaRetry();
 		captchaSolving = false;
 		captchaChallenge = null;
 		FourchanBrowserSession.log("fourchan_web_captcha_cancelled");
 		dismissAllowingStateLoss();
+	}
+
+	private void scheduleCaptchaRetry(int seconds, String reason) {
+		cancelCaptchaRetry();
+		long delay = Math.max(1, seconds) * 1000L + 1000L;
+		FourchanBrowserSession.log("fourchan_web_captcha_retry_scheduled seconds=" + seconds
+				+ " reason=" + reason);
+		captchaRetry = () -> {
+			captchaRetry = null;
+			if (finished) return;
+			WebView view = webView;
+			if (view == null) return;
+			FourchanBrowserSession.log("fourchan_web_captcha_retry reason=" + reason);
+			captchaSolving = false;
+			captchaChallenge = null;
+			clickCaptchaLoad();
+		};
+		ConcurrentUtils.HANDLER.postDelayed(captchaRetry, delay);
+	}
+
+	private void cancelCaptchaRetry() {
+		Runnable retry = captchaRetry;
+		captchaRetry = null;
+		if (retry != null) {
+			ConcurrentUtils.HANDLER.removeCallbacks(retry);
+		}
 	}
 
 	private void showPageForCaptcha() {
@@ -508,7 +572,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 	private static Bitmap decodeBitmap(String base64) {
 		if (StringUtils.isEmpty(base64)) return null;
 		try {
-			byte[] bytes = Base64.decode(base64, 0);
+			byte[] bytes = Base64.decode(base64.replaceAll("\\s+", ""), 0);
 			return bytes.length == 0 ? null : BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
 		} catch (IllegalArgumentException e) {
 			return null;
@@ -531,7 +595,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 		if (payload != null) {
 			String error = payload.optString("error");
 			if (!StringUtils.isEmpty(error)) {
-				showWebError(plainText(error));
+				handlePostFailure(plainText(error));
 				return;
 			}
 			String pid = payload.optString("pid");
@@ -548,8 +612,15 @@ public final class FourchanPostChallenge extends DialogFragment {
 		}
 		String error = extractErrorSpan(text);
 		if (!StringUtils.isEmpty(error)) {
-			showWebError(error);
+			handlePostFailure(error);
 		}
+	}
+
+	private void handlePostFailure(String message) {
+		showWebError(message);
+		captchaSolving = false;
+		captchaChallenge = null;
+		scheduleCaptchaRetry(3, "post_error");
 	}
 
 	private void finish(String postId) {
@@ -644,8 +715,19 @@ public final class FourchanPostChallenge extends DialogFragment {
 
 	private static String plainText(String text) {
 		if (text == null) return "";
-		String value = text.replaceAll("(?is)<[^>]{1,300}>", " ").replaceAll("\\s+", " ").trim();
+		String value = text.replaceAll("(?is)<img\\b[^>]*>", " ")
+				.replaceAll("(?is)</?(?:div|p|br|li|tr|td|ul|ol)\\b[^>]*>", " ")
+				.replaceAll("(?is)<[^>]*>", "")
+				.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
+				.replace("&gt;", ">").replace("&quot;", "\"").replace("&#039;", "'")
+				.replaceAll("\\s+", " ").trim();
 		return value.length() > 400 ? value.substring(0, 400) + "…" : value;
+	}
+
+	private static Bitmap decodeInlineImage(String html) {
+		if (StringUtils.isEmpty(html)) return null;
+		Matcher matcher = INLINE_IMAGE.matcher(html);
+		return matcher.find() ? decodeBitmap(matcher.group(1)) : null;
 	}
 
 	private static boolean isPostNumber(String value) {

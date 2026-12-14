@@ -1391,9 +1391,16 @@ public class ChanPerformer implements Chan.Linked {
 	/** Internal opt-in for captcha dialogs. Refresh returns ForegroundManager.IMAGE_CHOICE_REFRESH. */
 	protected final Integer requireUserImageSingleChoice(int selected, Bitmap[] images, String descriptionText,
 			Bitmap descriptionImage, boolean allowRefresh) throws HttpException {
+		return requireUserImageSingleChoice(3, selected, images, descriptionText, descriptionImage,
+				allowRefresh);
+	}
+
+	/** Same as above with an explicit grid width for wide or tall server images. */
+	protected final Integer requireUserImageSingleChoice(int columns, int selected, Bitmap[] images,
+			String descriptionText, Bitmap descriptionImage, boolean allowRefresh) throws HttpException {
 		checkPerformerRequireCall();
 		try {
-			return ForegroundManager.getInstance().requireUserImageSingleChoice(3, selected, images,
+			return ForegroundManager.getInstance().requireUserImageSingleChoice(columns, selected, images,
 					descriptionText, descriptionImage, allowRefresh);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();

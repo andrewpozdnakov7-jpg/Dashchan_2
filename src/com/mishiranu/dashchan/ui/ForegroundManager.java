@@ -935,7 +935,8 @@ public class ForegroundManager implements Handler.Callback {
 			int cornersRadius = (int) (2f * density);
 			int innerPadding = (int) (8f * density);
 			int requestedColumns = requireArguments().getInt(EXTRA_COLUMNS);
-			int columns = landscape && images.length > 0 ? images.length : requestedColumns;
+			int columns = landscape && images.length > 0 && requestedColumns > 1
+					? images.length : requestedColumns;
 			int rows = (images.length + columns - 1) / columns;
 			ensureArrays();
 			for (int i = 0; i < rows; i++) {
@@ -944,14 +945,21 @@ public class ForegroundManager implements Handler.Callback {
 				container.addView(inner, LinearLayout.LayoutParams.MATCH_PARENT,
 						LinearLayout.LayoutParams.WRAP_CONTENT);
 				for (int j = 0; j < columns; j++) {
-					int index = columns * i + j;
+					final int index = columns * i + j;
+					final Bitmap cellImage = index < images.length ? images[index] : null;
 					// Geometry belongs to the cell. Keep the platform ImageView and its
 					// native theme behavior, without a custom ImageView subclass.
 					FrameLayout frameLayout = new FrameLayout(inner.getContext()) {
 						@Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
 							super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-							int side = getMeasuredWidth();
-							super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY));
+							int width = getMeasuredWidth();
+							int height = width;
+							if (cellImage != null && cellImage.getWidth() > 0 && cellImage.getHeight() > 0) {
+								height = Math.max(1, (int) ((long) width * cellImage.getHeight()
+										/ cellImage.getWidth()));
+							}
+							super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(height,
+									View.MeasureSpec.EXACTLY));
 						}
 					};
 					LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(0,
@@ -966,10 +974,7 @@ public class ForegroundManager implements Handler.Callback {
 					if (index < images.length) {
 						selectionViews[index] = frameLayout;
 						ImageView imageView = new ImageView(frameLayout.getContext());
-						imageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-						if (keepOpen()) {
-							imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-						}
+						imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
 						imageView.setImageBitmap(images[index]);
 						ViewUtils.makeRoundedCorners(imageView, cornersRadius, false);
 						frameLayout.addView(imageView, FrameLayout.LayoutParams.MATCH_PARENT,
