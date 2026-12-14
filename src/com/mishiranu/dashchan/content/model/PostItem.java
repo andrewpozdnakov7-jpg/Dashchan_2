@@ -708,6 +708,10 @@ public class PostItem implements AttachmentItem.Master, ChanMarkup.MarkupExtra, 
 		return post.icons;
 	}
 
+	public List<Integer> getSoyjakPendingMediaPositions() {
+		return post.soyjakPendingMediaPositions;
+	}
+
 	public boolean hasAttachments() {
 		return attachmentItems != null;
 	}

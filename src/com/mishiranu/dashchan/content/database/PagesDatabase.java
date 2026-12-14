@@ -994,8 +994,15 @@ public class PagesDatabase {
 		LongSparseArray<Void> deleted = null;
 		LongSparseArray<Void> restored = null;
 		int newCount = 0;
+		LongSparseArray<byte[]> recoveredMedia = preserveExisting && "soyjak".equals(threadKey.chanName)
+				? new LongSparseArray<>() : null;
 		String[] projection = {"rowid", Schema.Posts.Columns.POST_NUMBER_MAJOR,
 				Schema.Posts.Columns.POST_NUMBER_MINOR, Schema.Posts.Columns.FLAGS, Schema.Posts.Columns.HASH};
+		int dataColumn = projection.length;
+		if (recoveredMedia != null) {
+			projection = Arrays.copyOf(projection, dataColumn + 1);
+			projection[dataColumn] = Schema.Posts.Columns.DATA;
+		}
 		Expression.Filter filter = threadKey.filterPosts().build();
 		try (Cursor cursor = database.query(Schema.Posts.TABLE_NAME,
 				projection, filter.value, filter.args, null, null, null)) {
@@ -1017,7 +1024,11 @@ public class PagesDatabase {
 				byte[] hash = cursor.getBlob(4);
 				Serialized serialized;
 				if (preserveExisting) {
-					serializedMap.remove(postNumber);
+					Serialized incoming = serializedMap.remove(postNumber);
+					if (recoveredMedia != null && incoming != null && !FlagUtils.get(flags, Schema.Posts.Flags.DELETED)) {
+						byte[] merged = mergeRecoveredSoyjakMedia(cursor.getBlob(dataColumn), incoming.post);
+						if (merged != null) recoveredMedia.put(id, merged);
+					}
 					serialized = null;
 				} else {
 					serialized = serializedMap.get(postNumber);
@@ -1064,6 +1075,18 @@ public class PagesDatabase {
 		for (Serialized serialized : serializedMap.values()) {
 			if (FlagUtils.get(serialized.flags, Schema.Posts.Flags.MARK_NEW)) {
 				newCount++;
+			}
+		}
+
+		if (recoveredMedia != null) {
+			ContentValues values = new ContentValues(2);
+			Hasher hasher = Hasher.getInstanceSha256();
+			for (int i = 0; i < recoveredMedia.size(); i++) {
+				byte[] data = recoveredMedia.valueAt(i);
+				values.put(Schema.Posts.Columns.DATA, data);
+				values.put(Schema.Posts.Columns.HASH, hasher.calculate(data));
+				database.update(Schema.Posts.TABLE_NAME, values, "rowid = ?",
+						new String[] {Long.toString(recoveredMedia.keyAt(i))});
 			}
 		}
 
@@ -1129,6 +1152,23 @@ public class PagesDatabase {
 
 		Cache.State state = new Cache.State(UUID.randomUUID(), newThread);
 		return new InsertResult(state, replies, newCount);
+	}
+
+	private static byte[] mergeRecoveredSoyjakMedia(byte[] oldData, Post incoming) throws IOException {
+		if (oldData == null) return null;
+		Post cached;
+		try (JsonSerial.Reader reader = JsonSerial.reader(oldData)) {
+			cached = Post.deserialize(incoming.number, false, reader);
+		} catch (IOException | ParseException e) {
+			// A foreground recovery preserves existing rows it cannot decode.
+			return null;
+		}
+		Post merged = cached.mergeRecoveredSoyjakMedia(incoming);
+		if (merged == cached) return null;
+		try (JsonSerial.Writer writer = JsonSerial.writer()) {
+			merged.serialize(writer);
+			return writer.build();
+		}
 	}
 
 	private byte[] getPostData(long rowId) {

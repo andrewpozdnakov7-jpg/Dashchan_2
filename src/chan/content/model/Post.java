@@ -6,6 +6,7 @@ import chan.util.StringUtils;
 import com.mishiranu.dashchan.content.model.PostNumber;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 
 @Public
 public final class Post implements Comparable<Post> {
@@ -403,6 +404,12 @@ public final class Post implements Comparable<Post> {
 		public Attachment[] attachments;
 		public Icon[] icons;
 		public Vote vote;
+	}
+
+	/** Built-in Soyjak status slots, indexed among visible files and pending placeholders. */
+	public Post setSoyjakPendingMediaPositions(List<Integer> positions) {
+		builder.builder.soyjakPendingMediaPositions = positions;
+		return this;
 	}
 
 	/** Built-in E444 wire metadata, persisted with the post. */

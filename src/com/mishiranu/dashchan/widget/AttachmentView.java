@@ -99,7 +99,7 @@ public class AttachmentView extends View {
 
 	public boolean isPostVideoStyle() { return postVideoStyle; }
 
-	public enum Overlay {NONE, MULTIPLE, AUDIO, VIDEO, FILE, WARNING}
+	public enum Overlay {NONE, MULTIPLE, AUDIO, VIDEO, FILE, WARNING, PENDING_APPROVAL}
 
 	private String key;
 	private String mediaResource;
@@ -172,6 +172,7 @@ public class AttachmentView extends View {
 	private boolean error;
 	private Overlay overlay;
 	private Drawable overlayDrawable;
+	private Drawable pendingMediaPlaceholder;
 	private boolean keepOverlayOnError;
 
 	public void resetImage(String key) {
@@ -193,6 +194,7 @@ public class AttachmentView extends View {
 			}
 		}
 		if (overlay != this.overlay) {
+			if (this.overlay == Overlay.PENDING_APPROVAL) setContentDescription(null);
 			int overlayAttrId = 0;
 			boolean keepOverlayOnError = false;
 			switch (overlay) {
@@ -225,6 +227,11 @@ public class AttachmentView extends View {
 			finishVideoThumbnailTransition();
 			recreateCorners();
 			overlayDrawable = overlayAttrId != 0 ? ResourceUtils.getDrawable(getContext(), overlayAttrId, 0) : null;
+			if (overlay == Overlay.PENDING_APPROVAL) {
+				overlayDrawable = ResourceUtils.getDrawable(getContext(), R.drawable.ic_soyjak_media_pending);
+				setContentDescription(getResources().getText(R.string.soyjak_media_pending_approval));
+				keepOverlayOnError = true;
+			}
 			this.keepOverlayOnError = keepOverlayOnError;
 			invalidate = true;
 		}
@@ -493,7 +500,27 @@ public class AttachmentView extends View {
 				videoMiniBadge.draw(canvas);
 			}
 		}
-		if (!cleanVideoPreview && overlayDrawable != null) {
+		if (overlay == Overlay.PENDING_APPROVAL && overlayDrawable != null) {
+			if (!hasImage) {
+				if (pendingMediaPlaceholder == null) {
+					pendingMediaPlaceholder = ResourceUtils.getDrawable(getContext(), R.drawable.ic_photo_library).mutate();
+					ThemeEngine.Theme theme = ThemeEngine.getTheme(getContext());
+					pendingMediaPlaceholder.setTint(OpaqueColors.readable(theme.meta, backgroundColor | 0xff000000,
+							3.0, OpaqueColors.Policy.DRAWER_DIRECT));
+				}
+				int imageSize = Math.min(pendingMediaPlaceholder.getIntrinsicWidth(), Math.min(vw, vh));
+				int left = (vw - imageSize) / 2, top = (vh - imageSize) / 2;
+				pendingMediaPlaceholder.setBounds(left, top, left + imageSize, top + imageSize);
+				pendingMediaPlaceholder.draw(canvas);
+			}
+			int inset = Math.round(2f * ResourceUtils.obtainDensity(this));
+			int size = Math.min(overlayDrawable.getIntrinsicWidth(), Math.min(vw, vh) - 2 * inset);
+			if (size > 0) {
+				int right = vw - inset;
+				overlayDrawable.setBounds(right - size, inset, right, inset + size);
+				overlayDrawable.draw(canvas);
+			}
+		} else if (!cleanVideoPreview && overlayDrawable != null) {
 			if (hasImage && !sfwMode) {
 				canvas.drawColor((int) (0x66 * alpha) << 24);
 			}

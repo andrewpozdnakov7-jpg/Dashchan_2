@@ -59,6 +59,7 @@ import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.AttachmentView;
 import com.mishiranu.dashchan.widget.CardView;
+import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.widget.CommentTextView;
 import com.mishiranu.dashchan.widget.InlineSmileys;
 import com.mishiranu.dashchan.widget.LinebreakLayout;
@@ -743,8 +744,12 @@ public class ViewUnit {
 		AttachmentView attachmentView = null;
 		if (attachmentItems != null) {
 			int index = attachmentItems.indexOf(attachmentItem);
-			if (index >= 0) {
+			if (index >= 0 && (index == 0 || Preferences.isAllAttachments())) {
 				if (holder.attachmentViewCount >= 2) {
+					for (int position : holder.getPostItem().getSoyjakPendingMediaPositions()) {
+						if (position > index) break;
+						index++;
+					}
 					attachmentView = holder.attachmentHolders.get(index).thumbnail;
 				} else {
 					attachmentView = holder.thumbnail;
@@ -758,7 +763,7 @@ public class ViewUnit {
 				attachmentItem.startLoad(attachmentView, chan, true);
 			} else {
 				configurationSet.stackInstance.bindAttachment(attachmentItem, attachmentView, chan,
-						holder.attachmentViewCount == 1 && attachmentItems.size() > 1, false,
+						!Preferences.isAllAttachments() && attachmentItems.size() > 1, false,
 						configurationSet.contextCacheOnly);
 			}
 		}
@@ -783,6 +788,19 @@ public class ViewUnit {
 		return configurationSet.isDialog ? colorScheme.dialogBackgroundColor : colorScheme.windowBackgroundColor;
 	}
 
+	private static final View.OnClickListener PENDING_MEDIA_CLICK =
+			view -> ClickableToast.show(R.string.soyjak_media_pending_approval);
+
+	private static void bindPendingMedia(AttachmentView thumbnail, TextView attachmentInfo) {
+		ImageLoader.getInstance().cancel(thumbnail);
+		thumbnail.resetImage(null, AttachmentView.Overlay.PENDING_APPROVAL);
+		thumbnail.setSfwMode(false);
+		thumbnail.setOnClickListener(PENDING_MEDIA_CLICK);
+		thumbnail.setOnLongClickListener(null);
+		thumbnail.setLongClickable(false);
+		attachmentInfo.setText(R.string.soyjak_media_pending_approval);
+	}
+
 	@SuppressLint("InflateParams")
 	private void handlePostViewAttachments(PostViewHolder holder) {
 		PostItem postItem = holder.getPostItem();
@@ -790,9 +808,19 @@ public class ViewUnit {
 		Context context = uiManager.getContext();
 		Chan chan = Chan.get(configurationSet.chanName);
 		List<AttachmentItem> attachmentItems = postItem.getAttachmentItems();
-		if (attachmentItems != null && !attachmentItems.isEmpty()) {
-			int size = attachmentItems.size();
-			if (size >= 2 && Preferences.isAllAttachments()) {
+		List<Integer> pendingPositions = postItem.getSoyjakPendingMediaPositions();
+		int attachmentCount = attachmentItems != null ? attachmentItems.size() : 0;
+		boolean showAll = Preferences.isAllAttachments();
+		int size = (showAll ? attachmentCount : Math.min(1, attachmentCount)) + pendingPositions.size();
+		if (size < 2 && holder.attachmentViewCount >= 2) {
+			for (AttachmentHolder attachmentHolder : holder.attachmentHolders) {
+				ImageLoader.getInstance().cancel(attachmentHolder.thumbnail);
+				attachmentHolder.thumbnail.resetImage(null);
+			}
+		}
+		if (size > 0) {
+			if (size >= 2) {
+				ImageLoader.getInstance().cancel(holder.thumbnail);
 				holder.thumbnail.resetImage(null);
 				holder.thumbnail.setVisibility(View.GONE);
 				holder.attachmentInfo.setText("");
@@ -816,8 +844,6 @@ public class ViewUnit {
 						attachmentHolder.thumbnail.setDrawTouching(true);
 						attachmentHolder.thumbnail.setPostVideoStyle(true);
 						attachmentHolder.thumbnail.applyRoundedCorners(postBackgroundColor);
-						attachmentHolder.thumbnail.setOnClickListener(attachmentHolder.thumbnailClickListener);
-						attachmentHolder.thumbnail.setOnLongClickListener(attachmentHolder.thumbnailLongClickListener);
 						attachmentHolder.attachmentInfo.getLayoutParams().width =
 								holder.dimensions.multipleAttachmentInfoWidth;
 						ViewGroup.LayoutParams thumbnailLayoutParams = attachmentHolder.thumbnail.getLayoutParams();
@@ -836,16 +862,34 @@ public class ViewUnit {
 					}
 				}
 				boolean sfwMode = Preferences.isSfwMode();
-				for (int i = 0; i < size; i++) {
-					AttachmentHolder attachmentHolder = attachmentHolders.get(i);
-					AttachmentItem attachmentItem = attachmentItems.get(i);
-					configurationSet.stackInstance.bindAttachment(attachmentItem, attachmentHolder.thumbnail, chan,
-							false, false, configurationSet.contextCacheOnly);
-					attachmentHolder.thumbnailClickListener.update(i, false, configurationSet.isDialog
-							? GalleryOverlay.NavigatePostMode.MANUALLY : GalleryOverlay.NavigatePostMode.ENABLED);
-					attachmentHolder.thumbnailLongClickListener.update(attachmentItem);
-					attachmentHolder.thumbnail.setSfwMode(sfwMode);
-					attachmentHolder.attachmentInfo.setText(attachmentItem.getDescription(AttachmentItem.FormatMode.THREE_LINES));
+				int row = 0;
+				int attachmentIndex = 0;
+				int pendingIndex = 0;
+				for (int position = 0; row < size; position++) {
+					boolean pending = pendingIndex < pendingPositions.size() && pendingPositions.get(pendingIndex) == position;
+					if (!pending && !showAll && attachmentIndex > 0) {
+						attachmentIndex++;
+						continue;
+					}
+					AttachmentHolder attachmentHolder = attachmentHolders.get(row++);
+					if (pending) {
+						pendingIndex++;
+						bindPendingMedia(attachmentHolder.thumbnail, attachmentHolder.attachmentInfo);
+					} else {
+						AttachmentItem attachmentItem = attachmentItems.get(attachmentIndex);
+						boolean group = !showAll && attachmentCount > 1;
+						configurationSet.stackInstance.bindAttachment(attachmentItem, attachmentHolder.thumbnail, chan,
+								group, false, configurationSet.contextCacheOnly);
+						attachmentHolder.thumbnailClickListener.update(attachmentIndex++, group, configurationSet.isDialog
+								? GalleryOverlay.NavigatePostMode.MANUALLY : GalleryOverlay.NavigatePostMode.ENABLED);
+						attachmentHolder.thumbnailLongClickListener.update(attachmentItem);
+						attachmentHolder.thumbnail.setOnClickListener(attachmentHolder.thumbnailClickListener);
+						attachmentHolder.thumbnail.setOnLongClickListener(attachmentHolder.thumbnailLongClickListener);
+						attachmentHolder.thumbnail.setSfwMode(sfwMode);
+						attachmentHolder.attachmentInfo.setText(group
+								? postItem.getAttachmentsDescription(context.getResources(), AttachmentItem.FormatMode.THREE_LINES)
+								: attachmentItem.getDescription(AttachmentItem.FormatMode.THREE_LINES));
+					}
 					attachmentHolder.container.setVisibility(View.VISIBLE);
 				}
 				for (int i = size; i < holders; i++) {
@@ -858,15 +902,22 @@ public class ViewUnit {
 				holder.attachments.setVisibility(View.VISIBLE);
 				holder.attachmentViewCount = size;
 			} else {
-				AttachmentItem attachmentItem = attachmentItems.get(0);
-				configurationSet.stackInstance.bindAttachment(attachmentItem, holder.thumbnail, chan, size > 1,
-						false, configurationSet.contextCacheOnly);
-				holder.thumbnailClickListener.update(0, true, configurationSet.isDialog
-						? GalleryOverlay.NavigatePostMode.MANUALLY : GalleryOverlay.NavigatePostMode.ENABLED);
-				holder.thumbnailLongClickListener.update(attachmentItem);
-				holder.thumbnail.setSfwMode(Preferences.isSfwMode());
+				if (!pendingPositions.isEmpty()) {
+					bindPendingMedia(holder.thumbnail, holder.attachmentInfo);
+				} else {
+					AttachmentItem attachmentItem = attachmentItems.get(0);
+					configurationSet.stackInstance.bindAttachment(attachmentItem, holder.thumbnail, chan,
+							attachmentCount > 1, false, configurationSet.contextCacheOnly);
+					holder.thumbnailClickListener.update(0, true, configurationSet.isDialog
+							? GalleryOverlay.NavigatePostMode.MANUALLY : GalleryOverlay.NavigatePostMode.ENABLED);
+					holder.thumbnailLongClickListener.update(attachmentItem);
+					holder.thumbnail.setOnClickListener(holder.thumbnailClickListener);
+					holder.thumbnail.setOnLongClickListener(holder.thumbnailLongClickListener);
+					holder.thumbnail.setSfwMode(Preferences.isSfwMode());
+					holder.attachmentInfo.setText(postItem.getAttachmentsDescription(context.getResources(),
+							AttachmentItem.FormatMode.LONG));
+				}
 				holder.thumbnail.setVisibility(View.VISIBLE);
-				holder.attachmentInfo.setText(postItem.getAttachmentsDescription(context.getResources(), AttachmentItem.FormatMode.LONG));
 				holder.attachmentInfo.setVisibility(View.VISIBLE);
 				holder.attachments.setVisibility(View.GONE);
 				holder.attachmentViewCount = 1;
