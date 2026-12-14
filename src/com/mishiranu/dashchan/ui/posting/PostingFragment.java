@@ -1172,12 +1172,21 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			view.removeCallbacks(fourchanCooldownRunnable);
 			FourchanBrowserSession.log("captcha_firewall_cancelled");
 		}
-		FourchanBrowserSession.log("captcha_firewall_scheduled ms=" + remaining);
+		FourchanBrowserSession.log("captcha_firewall_scheduled ms=" + remaining
+				+ " firewallAgeMs=" + FourchanBrowserSession.firewallAgeMillis());
 		fourchanCooldownRunnable = () -> {
 			fourchanCooldownRunnable = null;
-			FourchanBrowserSession.log("captcha_firewall_fire");
+			boolean freshFirewall = FourchanBrowserSession.firewallAgeMillis() < 60_000L;
+			FourchanBrowserSession.log("captcha_firewall_fire action="
+					+ (freshFirewall ? "captcha" : "firewall"));
 			if (!isAdded() || !allowPosting) return;
-			openFourchanFirewall();
+			if (freshFirewall) {
+				// The firewall page set _tcs recently; it is still fresh, so ask for the
+				// CAPTCHA without loading the firewall page again (that would reset the cd).
+				captchaController.refreshCaptcha(PostingFragment.this, false, false, true);
+			} else {
+				openFourchanFirewall();
+			}
 		};
 		view.postDelayed(fourchanCooldownRunnable, remaining + 1000L);
 	}

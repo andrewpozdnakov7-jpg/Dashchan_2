@@ -39,6 +39,7 @@ public final class FourchanBrowserSession {
 	private static final String PREF_CLEARANCE_HOST = "clearance.host";
 	private static final String PREF_WEBVIEW_UA = "webview.userAgent";
 	private static final String PREF_COOKIE_HEADER = "webview.cookies";
+	private static final String PREF_FIREWALL_AT = "webview.firewallAt";
 	private static final int MAX_COOKIE_HEADER = 8192;
 	private static final String SITE_URL = "https://sys.4chan.org/";
 	/** Page on the host that actually serves the CAPTCHA, so its clearance also covers sys. */
@@ -250,6 +251,17 @@ public final class FourchanBrowserSession {
 	/** Names of the forwarded session cookies, for the diagnostics log. */
 	public static String storedCookieNames() {
 		return cookieNames(getStoredCookies());
+	}
+
+	/** Records that the firewall page has finished loading and refreshed its cookies. */
+	public static void noteFirewallPage() {
+		preferences().edit().putLong(PREF_FIREWALL_AT, System.currentTimeMillis()).apply();
+	}
+
+	/** Age of the last firewall page load; Long.MAX_VALUE when it has not run yet. */
+	public static long firewallAgeMillis() {
+		long at = preferences().getLong(PREF_FIREWALL_AT, 0L);
+		return at > 0L ? Math.max(0L, System.currentTimeMillis() - at) : Long.MAX_VALUE;
 	}
 
 	private static void storeCookieHeader(String cookies) {

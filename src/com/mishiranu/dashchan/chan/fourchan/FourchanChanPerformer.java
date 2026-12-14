@@ -668,12 +668,20 @@ public class FourchanChanPerformer extends ChanPerformer {
 				handleFourchanPass(response, data.boardName);
 				String responseText = response.readString();
 				FourchanBrowserSession.log("captcha_payload len=" + responseText.length()
-						+ " head=" + printableBody(responseText, 64));
+						+ (responseText.length() <= 1200 ? " body=" + printableBody(responseText, 1200)
+						: " head=" + printableBody(responseText, 64)));
 				JSONObject jsonObject = parseCaptchaPayload(responseText);
 				String newCaptchaTicket = jsonObject.optString("ticket");
 				if (!newCaptchaTicket.isEmpty()) saveCaptchaTicket(newCaptchaTicket);
 				String error = jsonObject.optString("error");
-				int cooldownSeconds = jsonObject.optInt("cd", jsonObject.optInt("pcd", -1));
+				int cd = jsonObject.optInt("cd", -1);
+				int pcd = jsonObject.optInt("pcd", -1);
+				int cooldownSeconds = cd >= 0 ? cd : pcd;
+				if (!error.isEmpty() || cd >= 0 || pcd >= 0) {
+					FourchanBrowserSession.log("captcha_status error="
+							+ (error.isEmpty() ? "none" : plainText(error, 200))
+							+ " cd=" + cd + " pcd=" + pcd + " keys=" + jsonKeys(jsonObject));
+				}
 				if (cooldownSeconds >= 0
 						&& (!error.isEmpty() || jsonObject.has("pcd") || !jsonObject.has("challenge"))) {
 					int wait = cooldownSeconds < Integer.MAX_VALUE ? cooldownSeconds + 1 : cooldownSeconds;
@@ -683,9 +691,6 @@ public class FourchanChanPerformer extends ChanPerformer {
 							R.plurals.capthca_cooldown_message__format, wait, wait));
 				}
 				if (!error.isEmpty()) {
-					FourchanBrowserSession.log("captcha_error text=" + plainText(error, 200)
-							+ " cd=" + jsonObject.optInt("cd", -1)
-							+ " pcd=" + jsonObject.optInt("pcd", -1));
 					if (trace != null) trace.event("captcha_refused");
 					throw new HttpException(0, error);
 				}
