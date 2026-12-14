@@ -23,6 +23,8 @@ import chan.util.StringUtils;
 import com.mishiranu.dashchan.BuildConfig;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
+import com.mishiranu.dashchan.util.CrashReports;
+import com.mishiranu.dashchan.util.CrashReports.VideoSurfaceEvent;
 import dalvik.system.PathClassLoader;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -44,12 +46,14 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.BooleanSupplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 public class VideoPlayer implements AutoCloseable {
+	private static final AtomicInteger NEXT_CRASH_PLAYER_ID = new AtomicInteger();
 	private static final long SEEK_STALL_REPORT_DELAY = 5000L;
 	private static final long THUMBNAIL_MIN_POSITION = 250L;
 	private static final long THUMBNAIL_MAX_POSITION = 2000L;
@@ -241,6 +245,7 @@ public class VideoPlayer implements AutoCloseable {
 		}
 	}
 
+	private final int crashPlayerId = NEXT_CRASH_PLAYER_ID.incrementAndGet();
 	private volatile Listener listener;
 	private boolean playbackFailed; // Main-thread delivery, retained across gallery/PiP listener transfers.
 	private final boolean seekAnyFrame;
@@ -278,6 +283,10 @@ public class VideoPlayer implements AutoCloseable {
 
 	public VideoPlayer(Listener listener, boolean seekAnyFrame) {
 		this(listener, seekAnyFrame, true);
+	}
+
+	private void recordSurfaceEvent(VideoSurfaceEvent event, long generation, int detail) {
+		CrashReports.recordVideoSurface(event, crashPlayerId, generation, detail);
 	}
 
 	private VideoPlayer(Listener listener, boolean seekAnyFrame, boolean audioEnabled) {
@@ -374,6 +383,8 @@ public class VideoPlayer implements AutoCloseable {
 			SessionData initData = null;
 			synchronized (this) {
 				if (sessionData == null && initData == null && !consumed && !closing) {
+					recordSurfaceEvent(VideoSurfaceEvent.DECODER_OPEN, 0,
+							(audioEnabled && hardware ? 1 : 0) | (foreground ? 2 : 0));
 					long initPointer;
 					try (ParcelFileDescriptor descriptor = ParcelFileDescriptor
 							.open(file, ParcelFileDescriptor.MODE_READ_ONLY)) {
@@ -445,6 +456,7 @@ public class VideoPlayer implements AutoCloseable {
 			frame = player.orientDecodedFrame(frame);
 			if (frame == null || cancelled.getAsBoolean()) return null;
 			SurfaceTexture texture = output.takeTexture();
+			player.recordSurfaceEvent(VideoSurfaceEvent.PREPARED_TEXTURE, generation, 0);
 			synchronized (player) {
 				player.deferredSurfaceTextures.add(new DeferredSurfaceTexture(generation, texture));
 				player.transferableSurfaceGeneration = generation;
@@ -737,6 +749,7 @@ public class VideoPlayer implements AutoCloseable {
 		private int surfaceUpdates;
 		private VideoFrameReadiness frameReadiness;
 		private boolean firstFrameCommitted;
+		private boolean firstFrameSampleRecorded;
 		private FrameCommitProbe frameCommitProbe;
 		private int frameCommitSequence;
 		private int diagnosticCommitReports;
@@ -802,9 +815,7 @@ public class VideoPlayer implements AutoCloseable {
 				return;
 			}
 			updateVideoOrientation();
-			if (player.restoreTransferredSurface(this, width, height)) {
-				return;
-			}
+			player.recordSurfaceEvent(VideoSurfaceEvent.TEXTURE_AVAILABLE, 0, 0);
 			playerSurface = new Surface(surface);
 			playerSurfaceTexture = surface;
 			surfaceUpdates = 0;
@@ -824,10 +835,14 @@ public class VideoPlayer implements AutoCloseable {
 
 		@Override
 		public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
+			VideoPlayer owner = player.get();
+			long generation = playerSurfaceGeneration;
+			if (owner != null) owner.recordSurfaceEvent(VideoSurfaceEvent.TEXTURE_DESTROY_CALLBACK, generation, 0);
 			VideoDiagnostics.surfaceDestroyed(diagnosticsId);
 			VideoDiagnostics.recordUi("texture=" + diagnosticsId + " surface_destroyed"
 					+ " updates=" + surfaceUpdates);
 			boolean retained = releasePlayerSurface(surface);
+			if (owner != null) owner.recordSurfaceEvent(VideoSurfaceEvent.TEXTURE_DESTROY_RESULT, generation, retained ? 1 : 0);
 			VideoDiagnostics.recordUi("texture=" + diagnosticsId + " surface_destroyed"
 					+ " retained_until_replacement=" + retained);
 			// Returning false transfers SurfaceTexture ownership to VideoPlayer. It releases the
@@ -893,6 +908,7 @@ public class VideoPlayer implements AutoCloseable {
 			long timestamp = surface.getTimestamp();
 			frameReadiness = new VideoFrameReadiness(timestamp, transform, retainedFrame);
 			firstFrameCommitted = false;
+			firstFrameSampleRecorded = false;
 			if (VideoDiagnostics.isExtendedRecording()) {
 				VideoDiagnostics.recordUi("texture=" + diagnosticsId + " startup_buffer_baseline schema=1"
 						+ " timestamp_ns=" + timestamp + " retained_frame=" + retainedFrame
@@ -949,53 +965,47 @@ public class VideoPlayer implements AutoCloseable {
 			}
 
 			@Override public void run() {
-				// Sample at the commit boundary, before posting to the UI thread. Reading during
-				// onSurfaceTextureUpdated can observe the layer's previous, empty image.
-				boolean hasBuffer = false;
-				long timestamp = 0L;
-				float[] transform = null;
-				boolean sampled = false;
-				try {
-					if (!surface.isReleased()) {
-						transform = new float[16];
-						surface.getTransformMatrix(transform);
-						timestamp = surface.getTimestamp();
-						hasBuffer = readiness.hasBuffer(timestamp, transform);
-						sampled = true;
-					}
-				} catch (RuntimeException e) {
-					// A concurrent detach may abandon the surface before this already-submitted frame.
-					VideoDiagnostics.recordUi("texture_commit_unavailable error=" + e.getClass().getSimpleName());
-				}
 				long committedAtMs = SystemClock.elapsedRealtime();
-				if (diagnostics) {
-					VideoDiagnostics.recordUi("texture=" + diagnosticsId + " startup_commit_sample schema=1"
-							+ " generation=" + generation + " probe=" + sequence
-							+ " registered_updates=" + updates + " commit_latency_ms=" + (committedAtMs - registeredAtMs)
-							+ " sampled=" + sampled + " has_buffer=" + hasBuffer + " timestamp_ns=" + timestamp
-							+ " sampling_transform=" + Arrays.toString(transform));
-				}
-				boolean committedBuffer = hasBuffer;
-				post(() -> completeFrameCommit(this, committedBuffer, committedAtMs));
+				ConcurrentUtils.HANDLER.post(() -> completeFrameCommit(this, committedAtMs));
 			}
 		}
 
-		private void completeFrameCommit(FrameCommitProbe probe, boolean hasBuffer, long committedAtMs) {
-			if (probe.diagnostics) {
-				VideoDiagnostics.recordUi("texture=" + diagnosticsId + " startup_commit_ui_delivery schema=1"
-						+ " generation=" + probe.generation + " probe=" + probe.sequence
-						+ " ui_queue_delay_ms=" + (SystemClock.elapsedRealtime() - committedAtMs)
-						+ " pending_match=" + (frameCommitProbe == probe)
-						+ " surface_match=" + (playerSurfaceTexture == probe.surface)
-						+ " generation_match=" + (playerSurfaceGeneration == probe.generation)
-						+ " attached=" + isAttachedToWindow() + " has_buffer=" + hasBuffer);
-			}
-			if (frameCommitProbe != probe) return;
-			frameCommitProbe = null;
+		private void completeFrameCommit(FrameCommitProbe probe, long committedAtMs) {
+			boolean current = frameCommitProbe == probe;
+			if (current) frameCommitProbe = null;
 			VideoPlayer owner = player.get();
-			if (!isAttachedToWindow() || playerSurfaceTexture != probe.surface
-					|| playerSurfaceGeneration != probe.generation || owner == null
-					|| !owner.isVideoView(this)) return;
+			if (owner == null) return;
+			if (!current || !isAttachedToWindow() || playerSurfaceTexture != probe.surface
+					|| playerSurfaceGeneration != probe.generation || !owner.isVideoView(this) || probe.surface.isReleased()) {
+				owner.recordSurfaceEvent(VideoSurfaceEvent.STALE_FRAME_CALLBACK, probe.generation, 0);
+				return;
+			}
+
+			// Check ownership before touching the texture. A commit can arrive after this view detached.
+			if (!firstFrameSampleRecorded) {
+				firstFrameSampleRecorded = true;
+				owner.recordSurfaceEvent(VideoSurfaceEvent.FIRST_FRAME_SAMPLE, probe.generation, 0);
+			}
+			long timestamp = 0L;
+			float[] transform = null;
+			boolean hasBuffer = false, sampled = false;
+			try {
+				transform = new float[16];
+				probe.surface.getTransformMatrix(transform);
+				timestamp = probe.surface.getTimestamp();
+				hasBuffer = probe.readiness.hasBuffer(timestamp, transform);
+				sampled = true;
+			} catch (RuntimeException e) {
+				VideoDiagnostics.recordUi("texture_commit_unavailable error=" + e.getClass().getSimpleName());
+			}
+			if (probe.diagnostics) {
+				VideoDiagnostics.recordUi("texture=" + diagnosticsId + " startup_commit_sample schema=1"
+						+ " generation=" + probe.generation + " probe=" + probe.sequence
+						+ " registered_updates=" + probe.updates + " commit_latency_ms=" + (committedAtMs - probe.registeredAtMs)
+						+ " ui_queue_delay_ms=" + (SystemClock.elapsedRealtime() - committedAtMs)
+						+ " sampled=" + sampled + " has_buffer=" + hasBuffer + " timestamp_ns=" + timestamp
+						+ " sampling_transform=" + Arrays.toString(transform));
+			}
 			if (!hasBuffer) {
 				if (surfaceUpdates <= 2) VideoDiagnostics.recordUi("texture=" + diagnosticsId
 						+ " surface_commit_waiting generation=" + probe.generation + " reason=empty_buffer");
@@ -1008,6 +1018,7 @@ public class VideoPlayer implements AutoCloseable {
 				if (!owner.isInitialized() || probe.generation != owner.latestSurfaceGeneration) return;
 				if (!firstFrameCommitted) {
 					firstFrameCommitted = true;
+					owner.recordSurfaceEvent(VideoSurfaceEvent.FIRST_FRAME_COMMITTED, probe.generation, 0);
 					owner.onSurfaceFrameRendered(probe.generation);
 					VideoDiagnostics.recordUi("texture=" + diagnosticsId + " surface_buffer_committed"
 							+ " generation=" + probe.generation + " updates=" + surfaceUpdates);
@@ -1024,6 +1035,12 @@ public class VideoPlayer implements AutoCloseable {
 		@Override
 		protected void onAttachedToWindow() {
 			super.onAttachedToWindow();
+			VideoPlayer owner = player.get();
+			if (owner != null && owner.isVideoView(this)) {
+				owner.recordSurfaceEvent(VideoSurfaceEvent.VIEW_ATTACHED, playerSurfaceGeneration, 0);
+				// Install a retained texture before TextureView creates a layer for its own texture.
+				if (getSurfaceTexture() == null) owner.restoreTransferredSurface(this);
+			}
 			scheduleFrameCommitProbe();
 			VideoDiagnostics.recordUi("texture=" + diagnosticsId + " attached"
 					+ " visibility=" + getVisibility());
@@ -1031,6 +1048,8 @@ public class VideoPlayer implements AutoCloseable {
 
 		@Override
 		protected void onDetachedFromWindow() {
+			VideoPlayer owner = player.get();
+			if (owner != null) owner.recordSurfaceEvent(VideoSurfaceEvent.VIEW_DETACHING, playerSurfaceGeneration, 0);
 			cancelFrameCommitProbe();
 			removeCallbacks(recordSettledGeometry);
 			VideoDiagnostics.recordUi("texture=" + diagnosticsId + " detached"
@@ -1167,26 +1186,27 @@ public class VideoPlayer implements AutoCloseable {
 		releaseVideoView();
 	}
 
-	private boolean restoreTransferredSurface(PlayerTextureView target, int width, int height) {
+	private void restoreTransferredSurface(PlayerTextureView target) {
 		synchronized (this) {
 			long generation = transferableSurfaceGeneration;
 			transferableSurfaceGeneration = 0L;
 			if (!isInitialized() || generation == 0L || generation != latestSurfaceGeneration
 					|| generation != latestAppliedSurfaceGeneration) {
-				return false;
+				return;
 			}
 			for (int i = 0; i < deferredSurfaceTextures.size(); i++) {
 				DeferredSurfaceTexture deferred = deferredSurfaceTextures.get(i);
 				if (deferred.generation != generation || deferred.surfaceTexture.isReleased()) continue;
+				recordSurfaceEvent(VideoSurfaceEvent.TRANSFER_START, generation, 0);
 				try {
-					// The old TextureView has detached from its GL context. This replaces only
-					// the new view's unused texture, not MediaCodec's existing output surface.
-					// setSurfaceTexture does not invoke onSurfaceTextureAvailable for it.
+					// The destination has no SurfaceTexture or rendered layer yet.
+					// setSurfaceTexture does not invoke onSurfaceTextureAvailable for this texture.
 					target.setSurfaceTexture(deferred.surfaceTexture);
 				} catch (RuntimeException e) {
+					recordSurfaceEvent(VideoSurfaceEvent.TRANSFER_FAILED, generation, 0);
 					VideoDiagnostics.recordUi("surface_transfer_fallback generation=" + generation
 							+ " error=" + e.getClass().getSimpleName());
-					return false;
+					return;
 				}
 				deferredSurfaceTextures.remove(i); // Ownership now belongs to the attached view.
 				target.playerSurfaceTexture = deferred.surfaceTexture;
@@ -1195,18 +1215,16 @@ public class VideoPlayer implements AutoCloseable {
 				target.updateVideoOrientation();
 				target.resetFrameReadiness(deferred.surfaceTexture, true);
 				target.transferredSurfaceStartedMs = surfaceTransferStartedMs;
+				recordSurfaceEvent(VideoSurfaceEvent.TRANSFERRED, generation, 0);
+				int width = target.getWidth(), height = target.getHeight();
 				setSurfaceSize(width, height);
 				VideoDiagnostics.surfaceAvailable(target.diagnosticsId);
 				VideoDiagnostics.recordUi("surface_transfer_reused generation=" + generation
 						+ " texture=" + target.diagnosticsId + " size=" + width + "x" + height);
-				// A prepared/paused surface already contains an image and need not produce
-				// another update. Commit that retained buffer even before Play is pressed.
-				target.scheduleFrameCommitProbe();
-				return true;
+				return;
 			}
 			VideoDiagnostics.recordUi("surface_transfer_fallback generation=" + generation
 					+ " reason=texture_not_retained");
-			return false;
 		}
 	}
 
@@ -1236,6 +1254,7 @@ public class VideoPlayer implements AutoCloseable {
 				surfaceRequests.add(new SurfaceRequest(generation, surface));
 				VideoDiagnostics.recordUi("surface_request generation=" + generation
 						+ " valid=" + surface.isValid() + " size=" + width + "x" + height);
+				recordSurfaceEvent(VideoSurfaceEvent.OUTPUT_REQUESTED, generation, 0);
 				holder.requestSurface(sessionData.pointer, surface, generation, width, height);
 				// Surface-only changes may not reset the codec or trigger a recovery seek.
 				// Never abandon a cancelled transaction after its decoder was flushed.
@@ -1260,6 +1279,7 @@ public class VideoPlayer implements AutoCloseable {
 	}
 
 	private void onSurfaceApplied(SurfaceApplied surfaceApplied) {
+		recordSurfaceEvent(VideoSurfaceEvent.OUTPUT_APPLIED, surfaceApplied.generation, surfaceApplied.decoderReset ? 1 : 0);
 		synchronized (this) {
 			releaseSurfaceRequestsLocked(surfaceApplied.generation);
 			latestAppliedSurfaceGeneration = Math.max(latestAppliedSurfaceGeneration,
@@ -1315,9 +1335,7 @@ public class VideoPlayer implements AutoCloseable {
 			long safeReplacementGeneration = playing
 					? latestRenderedSurfaceGeneration : latestAppliedSurfaceGeneration;
 			if (generation < safeReplacementGeneration) {
-				surfaceTexture.release();
-				VideoDiagnostics.recordUi("surface_texture_released generation=" + generation
-						+ " reason=replacement_already_safe");
+				queueTextureRelease(surfaceTexture, generation, "replacement_already_safe");
 				return true;
 			}
 			deferredSurfaceTextures.add(new DeferredSurfaceTexture(generation, surfaceTexture));
@@ -1345,12 +1363,23 @@ public class VideoPlayer implements AutoCloseable {
 		for (int i = deferredSurfaceTextures.size() - 1; i >= 0; i--) {
 			DeferredSurfaceTexture deferred = deferredSurfaceTextures.get(i);
 			if (releaseAll || deferred.generation < renderedGeneration) {
-				deferred.surfaceTexture.release();
 				deferredSurfaceTextures.remove(i);
-				VideoDiagnostics.recordUi("surface_texture_released generation=" + deferred.generation
-						+ " reason=" + (releaseAll ? "player_destroyed" : "replacement_safe"));
+				queueTextureRelease(deferred.surfaceTexture, deferred.generation,
+						releaseAll ? "player_destroyed" : "replacement_safe");
 			}
 		}
+	}
+
+	private void queueTextureRelease(SurfaceTexture texture, long generation, String reason) {
+		recordSurfaceEvent(VideoSurfaceEvent.TEXTURE_RELEASE_QUEUED, generation, 0);
+		// Finish TextureView's current detach/draw callback before abandoning its texture.
+		// Use a main handler independent of player.handler, which is cleared on close.
+		ConcurrentUtils.HANDLER.post(() -> {
+			recordSurfaceEvent(VideoSurfaceEvent.TEXTURE_RELEASE_BEGIN, generation, 0);
+			texture.release();
+			recordSurfaceEvent(VideoSurfaceEvent.TEXTURE_RELEASED, generation, 0);
+			VideoDiagnostics.recordUi("surface_texture_released generation=" + generation + " reason=" + reason);
+		});
 	}
 
 	public void setPlaying(boolean playing) {
@@ -1531,6 +1560,7 @@ public class VideoPlayer implements AutoCloseable {
 			if (!consumed) {
 				consumed = true;
 				listener = null;
+				recordSurfaceEvent(VideoSurfaceEvent.DECODER_CLOSE_BEGIN, latestSurfaceGeneration, 0);
 				try {
 					if (initData != null) {
 						holder.destroy(initData.pointer, true);
@@ -1545,6 +1575,7 @@ public class VideoPlayer implements AutoCloseable {
 						try { holder.destroy(sessionData.pointer, false); }
 						finally { nativeReadAccess.writeLock().unlock(); }
 					}
+					recordSurfaceEvent(VideoSurfaceEvent.DECODER_CLOSED, latestSurfaceGeneration, 0);
 				} finally {
 					handler.removeCallbacksAndMessages(null);
 					transferableSurfaceGeneration = 0L;

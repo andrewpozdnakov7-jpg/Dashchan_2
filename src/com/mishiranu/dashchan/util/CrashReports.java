@@ -44,6 +44,13 @@ public final class CrashReports {
 		private final char code;
 		Event(char code) { this.code = code; }
 	}
+	/** Append new values to preserve the on-disk event codes. */
+	public enum VideoSurfaceEvent {
+		DECODER_OPEN, PREPARED_TEXTURE, VIEW_ATTACHED, VIEW_DETACHING, TEXTURE_AVAILABLE,
+		TRANSFER_START, TRANSFERRED, TRANSFER_FAILED, OUTPUT_REQUESTED, OUTPUT_APPLIED, FIRST_FRAME_SAMPLE,
+		FIRST_FRAME_COMMITTED, TEXTURE_DESTROY_CALLBACK, TEXTURE_DESTROY_RESULT, TEXTURE_RELEASE_QUEUED,
+		TEXTURE_RELEASE_BEGIN, TEXTURE_RELEASED, DECODER_CLOSE_BEGIN, DECODER_CLOSED, STALE_FRAME_CALLBACK
+	}
 	private record Breadcrumb(Event event, long elapsed, String label) {}
 	private static final long SUMMARY_INTERVAL = 1000;
 	private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> new Thread(r, "CrashReports"));
@@ -59,6 +66,7 @@ public final class CrashReports {
 	private final Thread.UncaughtExceptionHandler previous;
 	private CrashReportStore store;
 	private volatile boolean ready;
+	private volatile CrashVideoSurfaceTrace videoSurfaceTrace;
 	private long lastSummary = Long.MIN_VALUE;
 	private boolean summaryPending;
 	private byte[] emergencyMemory = new byte[16 * 1024];
@@ -80,6 +88,11 @@ public final class CrashReports {
 			@Override public void onActivityDestroyed(Activity a) {}
 		});
 		if (mainProcess) execute(() -> {
+			try {
+				if (store != null && !PrivacyReset.requiresRecovery(application)) {
+					videoSurfaceTrace = new CrashVideoSurfaceTrace(store.videoSurfaceTrace(session));
+				}
+			} catch (IOException | RuntimeException ignored) { /* General crash reports are still available. */ }
 			try { collectPrevious(); pruneShares(application); }
 			catch (IOException | RuntimeException ignored) { /* Optional diagnostics must never break startup. */ }
 			finally { ready = true; for (Runnable listener : LISTENERS) MAIN.post(listener); }
@@ -97,6 +110,14 @@ public final class CrashReports {
 	public static void listen(Runnable listener) { LISTENERS.add(listener); }
 	public static void unlisten(Runnable listener) { LISTENERS.remove(listener); }
 	private static void changed() { for (Runnable listener : LISTENERS) MAIN.post(listener); }
+	public static void recordVideoSurface(VideoSurfaceEvent event, int player, long generation, int detail) {
+		CrashReports current = instance;
+		CrashVideoSurfaceTrace trace = current != null && !current.crashing.get() ? current.videoSurfaceTrace : null;
+		if (trace != null) {
+			try { trace.record(SystemClock.elapsedRealtime(), event, player, generation, detail); }
+			catch (RuntimeException ignored) { /* Optional context must not interfere with playback. */ }
+		}
+	}
 	public static void record(Event event) { record(event, null); }
 	/** Typed events and Class objects only; cannot accept UI text, filenames, URLs or exception messages. */
 	public static void record(Event event, Class<?> component) {
@@ -203,6 +224,7 @@ public final class CrashReports {
 					for (Breadcrumb event : events) text.append("Event: ").append(event.elapsed).append(' ').append(event.label).append('\n');
 				}
 				text.append(CrashReportPolicy.stack(error));
+				appendVideoSurfaceTrace(text, session);
 				store.write("report-" + Math.max(0, now) + "-" + session.substring(0, 12) + ".txt", text.toString(), now);
 			}
 		} catch (Throwable ignored) {
@@ -238,7 +260,10 @@ public final class CrashReports {
 								.append(exit.getStatus()).append("\nPID: ").append(exit.getPid())
 								.append("\nProcess importance: ").append(exit.getImportance())
 								.append("\nLast sampled PSS/RSS KB: ").append(exit.getPss()).append('/').append(exit.getRss()).append('\n');
-						if (state != null) appendHistory(text, state);
+						if (state != null) {
+							appendHistory(text, state);
+							appendVideoSurfaceTrace(text, state[1]);
+						}
 						appendSystemTrace(text, exit);
 						String suffix = String.format(java.util.Locale.US, "%012x", ((long) exit.getPid() << 8) | exit.getReason());
 						store.write("report-" + Math.max(0, timestamp) + "-" + suffix + ".txt", text.toString(), System.currentTimeMillis());
@@ -246,8 +271,15 @@ public final class CrashReports {
 				}
 				cursor = Math.max(cursor, timestamp);
 			}
-			store.advanceCursor(cursor); store.prune(System.currentTimeMillis());
+			store.advanceCursor(cursor);
+			long now = System.currentTimeMillis();
+			store.prune(now);
+			store.pruneVideoSurfaceTraces(session, now);
 		} finally { lock.unlock(); }
+	}
+	private void appendVideoSurfaceTrace(StringBuilder report, String session) {
+		try { CrashVideoSurfaceTrace.append(report, store.videoSurfaceTrace(session)); }
+		catch (IOException | RuntimeException ignored) { /* Optional context must not prevent a crash report. */ }
 	}
 	private static String exitKind(ApplicationExitInfo exit, boolean hasSummary) {
 		return switch (exit.getReason()) {

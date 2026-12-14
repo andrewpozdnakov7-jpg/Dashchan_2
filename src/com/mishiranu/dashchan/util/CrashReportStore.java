@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.UUID;
 
@@ -101,6 +102,23 @@ public final class CrashReportStore {
 		atomicWrite("system-cursor", Long.toString(now)); return now;
 	}
 	public void advanceCursor(long timestamp) throws IOException { atomicWrite("system-cursor", Long.toString(timestamp)); }
+	File videoSurfaceTrace(String session) throws IOException {
+		if (session == null || !session.matches("[a-f0-9]{32}")) throw new IOException("Invalid crash session");
+		return owned("video-surface-" + session + ".bin");
+	}
+	void pruneVideoSurfaceTraces(String activeSession, long now) throws IOException {
+		File current = videoSurfaceTrace(activeSession);
+		File[] traces = root.listFiles((dir, name) -> name.matches("video-surface-[a-f0-9]{32}\\.bin"));
+		if (traces == null) return;
+		Arrays.sort(traces, Comparator.comparingLong(File::lastModified).reversed());
+		int retained = 0;
+		for (File trace : traces) {
+			if (!trace.equals(current) && (++retained > CrashReportPolicy.MAX_REPORTS
+					|| now - trace.lastModified() > CrashReportPolicy.MAX_AGE)) {
+				Files.deleteIfExists(owned(trace.getName()).toPath());
+			}
+		}
+	}
 	public void prune(long now) throws IOException {
 		ArrayList<File> reports = list();
 		for (int i = 0; i < reports.size(); i++) {
