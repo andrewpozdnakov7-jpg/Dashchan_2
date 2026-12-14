@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import okhttp3.Headers;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -188,6 +189,7 @@ final class OkHttpTransport implements HttpTransport {
 				}
 			}
 			diagnostics.event("native_request_headers", headerLog.toString());
+			diagnostics.event("native_request_headers_all", headersLog(okRequest.headers(), false));
 		}
 		Response response;
 		try {
@@ -207,6 +209,9 @@ final class OkHttpTransport implements HttpTransport {
 					+ " cfMitigated=" + (response.header("CF-Mitigated") != null)
 					+ " cfRay=" + (response.header("CF-RAY") != null)
 					+ " type=" + (contentType != null ? contentType : "none"));
+			if ("fourchan".equalsIgnoreCase(chanName)) {
+				diagnostics.event("native_response_headers", headersLog(response.headers(), true));
+			}
 		}
 		if (code == 304) {
 			response.close();
@@ -245,6 +250,37 @@ final class OkHttpTransport implements HttpTransport {
 			}
 		}
 		return result;
+	}
+
+	/** One-line dump of all headers for the 4chan diagnostics log. */
+	private static String headersLog(Headers headers, boolean response) {
+		StringBuilder builder = new StringBuilder();
+		for (int i = 0; i < headers.size(); i++) {
+			String name = headers.name(i);
+			String value = headers.value(i);
+			if (builder.length() > 0) builder.append(" | ");
+			builder.append(name).append(": ");
+			if (!response && "cookie".equalsIgnoreCase(name)) {
+				// Request cookies are dumped by the 4chan bridge with value fingerprints;
+				// keep only names here (the value may contain secrets).
+				builder.append(cookieNamesOnly(value));
+			} else {
+				builder.append(value.length() > 500 ? value.substring(0, 500) + "…" : value);
+			}
+		}
+		return builder.length() == 0 ? "none" : builder.toString();
+	}
+
+	private static String cookieNamesOnly(String cookies) {
+		StringBuilder builder = new StringBuilder();
+		for (String pair : cookies.split(";\\s*")) {
+			int equals = pair.indexOf('=');
+			String name = equals > 0 ? pair.substring(0, equals).trim() : pair.trim();
+			if (name.isEmpty()) continue;
+			if (builder.length() > 0) builder.append(", ");
+			builder.append(name);
+		}
+		return builder.length() == 0 ? "none" : builder.toString();
 	}
 
 	private String buildCookies(HttpRequest request, Chan chan) {

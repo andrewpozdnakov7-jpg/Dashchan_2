@@ -702,6 +702,11 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 				readyDocument = null;
 				loadingDocument = url;
 				mainFrameFailed = false;
+				if (isFourchanSite()) {
+					Uri uri = Uri.parse(url);
+					FourchanBrowserSession.log("webview_started host=" + uri.getHost()
+							+ " path=" + uri.getPath() + " query=" + uri.getQueryParameterNames());
+				}
 			}
 		}
 
@@ -733,9 +738,18 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 					+ " challengeTitle=" + challengeTitle + " firewall=" + isFourchanFirewall()
 					+ " title=" + pageTitle);
 			if (isFourchanFirewall()) {
-				// The firewall page is short and opaque, so record what it actually shows.
-				view.evaluateJavascript("(document.body ? document.body.innerText : '').slice(0, 240)",
-						value -> FourchanBrowserSession.log("firewall_page text=" + value));
+				// The firewall page is short and opaque; keep its markup and scripts so the
+				// anti-bot page and the cookies it sets can be understood from the log.
+				view.evaluateJavascript("(function(){var d=document;"
+						+ "var h=d.documentElement?d.documentElement.outerHTML:'';"
+						+ "var s=d.scripts||[];var a=[];for(var i=0;i<s.length;i++){"
+						+ "a.push({src:s[i].src||'',len:(s[i].text||'').length,"
+						+ "text:(s[i].text||'').slice(0,800)});}"
+						+ "return JSON.stringify({url:location.href,title:d.title,ready:d.readyState,"
+						+ "mcl:h.indexOf('mcl.spur.us')>=0,post:h.indexOf('postMessage')>=0,"
+						+ "scripts:a,text:(d.body?d.body.innerText:'').slice(0,300),"
+						+ "html:h.slice(0,2500)});})()",
+						value -> FourchanBrowserSession.log("firewall_page " + value));
 				FourchanBrowserSession.noteFirewallPage();
 			}
 			// The firewall page may have no title, but a non-empty Cloudflare interstitial
@@ -798,6 +812,12 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		@Override
 		public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
 			mainFrameError(view, request);
+			if (isFourchanSite()) {
+				FourchanBrowserSession.log("webview_http_error mainFrame=" + request.isForMainFrame()
+						+ " host=" + request.getUrl().getHost() + " path=" + request.getUrl().getPath()
+						+ " status=" + response.getStatusCode()
+						+ " reason=" + response.getReasonPhrase());
+			}
 			if (isFourchanEmail() && request.isForMainFrame()) {
 				PostingFormDiagnostics.recordNetwork(PostingFormDiagnostics.captureId(),
 						"fourchan_email_http_error status=" + response.getStatusCode());
@@ -921,6 +941,17 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		@Override
 		public void onProgressChanged(WebView view, int newProgress) {
 			if (view == webView && progressView != null) progressView.setProgress(newProgress);
+		}
+
+		@Override
+		public void onConsoleMessage(String message, int lineNumber, String sourceId) {
+			if (isFourchanSite()) {
+				FourchanBrowserSession.log("webview_console line=" + lineNumber
+						+ " source=" + (sourceId != null && sourceId.length() > 120
+						? sourceId.substring(0, 120) + "…" : sourceId)
+						+ " message=" + (message != null && message.length() > 500
+						? message.substring(0, 500) + "…" : message));
+			}
 		}
 	}
 

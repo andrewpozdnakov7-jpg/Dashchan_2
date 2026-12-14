@@ -186,6 +186,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	// Screen-level posting permission; send results and draft guards live in their controllers.
 	private boolean allowPosting;
 	private Runnable fourchanCooldownRunnable;
+	private long fourchanLastCaptchaRequestAt;
 
 	private CommentEditor commentEditor;
 
@@ -936,6 +937,16 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			scheduleFourchanCooldownRefresh();
 			return;
 		}
+		if ("fourchan".equals(getChanName())) {
+			long since = android.os.SystemClock.elapsedRealtime() - fourchanLastCaptchaRequestAt;
+			if (fourchanLastCaptchaRequestAt > 0L && since < 2000L) {
+				// A tap right as the delayed request fires must not start a second CAPTCHA.
+				FourchanBrowserSession.log("captcha_refresh_throttled ms=" + since);
+				return;
+			}
+			fourchanLastCaptchaRequestAt = android.os.SystemClock.elapsedRealtime();
+			cancelFourchanCooldownRefresh("refresh_now");
+		}
 		captchaController.refreshCaptcha(this, forceRefresh, false, true);
 	}
 
@@ -1150,7 +1161,8 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		if (getThreadNumber() == null) return false;
 		Uri firewallUri = FourchanBrowserSession.firewallUri(getBoardName(), getThreadNumber());
 		FourchanBrowserSession.log("fourchan_firewall_uri " + firewallUri
-				+ " cookies=" + FourchanBrowserSession.storedCookieNames(firewallUri.getHost()));
+				+ " cookies=" + FourchanBrowserSession.storedCookieNames(firewallUri.getHost())
+				+ " cookieValues=" + FourchanBrowserSession.storedCookieValues(firewallUri.getHost()));
 		saveDraftIfNeeded();
 		PostingFormDiagnostics.recordNetwork(PostingFormDiagnostics.captureId(),
 				"fourchan_firewall_opened");
@@ -1168,18 +1180,22 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		if (remaining <= 0L || !"fourchan".equals(getChanName()) || !allowPosting) return;
 		View view = getView();
 		if (view == null) return;
-		if (fourchanCooldownRunnable != null) {
-			view.removeCallbacks(fourchanCooldownRunnable);
-			FourchanBrowserSession.log("captcha_firewall_cancelled");
-		}
+		cancelFourchanCooldownRefresh("reschedule");
 		FourchanBrowserSession.log("captcha_firewall_scheduled ms=" + remaining
 				+ " firewallAgeMs=" + FourchanBrowserSession.firewallAgeMillis());
 		fourchanCooldownRunnable = () -> {
 			fourchanCooldownRunnable = null;
+			long since = android.os.SystemClock.elapsedRealtime() - fourchanLastCaptchaRequestAt;
+			if (fourchanLastCaptchaRequestAt > 0L && since < 2000L) {
+				FourchanBrowserSession.log("captcha_firewall_fire_skipped reason=recent ms=" + since);
+				return;
+			}
 			boolean freshFirewall = FourchanBrowserSession.firewallAgeMillis() < 60_000L;
 			FourchanBrowserSession.log("captcha_firewall_fire action="
-					+ (freshFirewall ? "captcha" : "firewall"));
+					+ (freshFirewall ? "captcha" : "firewall")
+					+ " firewallAgeMs=" + FourchanBrowserSession.firewallAgeMillis());
 			if (!isAdded() || !allowPosting) return;
+			fourchanLastCaptchaRequestAt = android.os.SystemClock.elapsedRealtime();
 			if (freshFirewall) {
 				// The firewall page set _tcs recently; it is still fresh, so ask for the
 				// CAPTCHA without loading the firewall page again (that would reset the cd).
@@ -1189,6 +1205,14 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			}
 		};
 		view.postDelayed(fourchanCooldownRunnable, remaining + 1000L);
+	}
+
+	private void cancelFourchanCooldownRefresh(String reason) {
+		if (fourchanCooldownRunnable == null) return;
+		View view = getView();
+		if (view != null) view.removeCallbacks(fourchanCooldownRunnable);
+		fourchanCooldownRunnable = null;
+		FourchanBrowserSession.log("captcha_firewall_cancelled reason=" + reason);
 	}
 
 	private boolean showFourchanBrowserChallenge(ErrorItem errorItem) {

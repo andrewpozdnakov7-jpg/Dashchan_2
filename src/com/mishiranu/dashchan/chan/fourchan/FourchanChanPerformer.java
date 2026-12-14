@@ -639,7 +639,13 @@ public class FourchanChanPerformer extends ChanPerformer {
 			if (trace != null) trace.event("captcha_bridge " + bridge);
 			FourchanBrowserSession.log("captcha_request board=" + data.boardName
 					+ " thread=" + (threadNumber != null) + " params=" + uri.getQueryParameterNames()
+					+ " ticket=" + ticketReport(captchaTicket)
+					+ " email=" + (data.requirement == null ? "reply" : data.requirement)
+					+ " epoch=" + (System.currentTimeMillis() / 1000L)
+					+ " tz=" + java.util.TimeZone.getDefault().getID()
+					+ " locale=" + java.util.Locale.getDefault().toLanguageTag()
 					+ " storedCookies=" + FourchanBrowserSession.storedCookieNames(uri.getHost())
+					+ " cookieValues=" + FourchanBrowserSession.storedCookieValues(uri.getHost())
 					+ " " + bridge);
 			try (HttpHolder.Use direct = reply ? data.getHolder().use() : null) {
 				HttpRequest captchaRequest = new HttpRequest(uri, data)
@@ -662,6 +668,10 @@ public class FourchanChanPerformer extends ChanPerformer {
 				FourchanBrowserSession.log("captcha_response status=" + status
 						+ " browserCheck=" + browserCheck
 						+ " cfMitigated=" + hasHeader(response, "cf-mitigated"));
+				FourchanBrowserSession.log("captcha_response_headers " + headerReport(response));
+				FourchanBrowserSession.applyResponseCookies(uri.getHost(), response.getHeaderFields());
+				FourchanBrowserSession.log("captcha_cookie_values host=" + uri.getHost()
+						+ " values=" + FourchanBrowserSession.storedCookieValues(uri.getHost()));
 				if (browserCheck) throw new HttpException(ErrorItem.Type.BROWSER_CHALLENGE, true, false);
 				if (reply && (status < 200 || status >= 300) && status != 429) {
 					throw new HttpException(status, "4chan");
@@ -669,11 +679,19 @@ public class FourchanChanPerformer extends ChanPerformer {
 				handleFourchanPass(response, data.boardName);
 				String responseText = response.readString();
 				FourchanBrowserSession.log("captcha_payload len=" + responseText.length()
-						+ (responseText.length() <= 1200 ? " body=" + printableBody(responseText, 1200)
-						: " head=" + printableBody(responseText, 64)));
+						+ (responseText.length() <= 4096 ? " body=" + printableBody(responseText, 4096)
+						: " head=" + printableBody(responseText, 512)));
 				JSONObject jsonObject = parseCaptchaPayload(responseText);
 				String newCaptchaTicket = jsonObject.optString("ticket");
-				if (!newCaptchaTicket.isEmpty()) saveCaptchaTicket(newCaptchaTicket);
+				String oldCaptchaTicket = getCaptchaTicket();
+				if (!newCaptchaTicket.isEmpty()) {
+					saveCaptchaTicket(newCaptchaTicket);
+					FourchanBrowserSession.log("captcha_ticket old=" + ticketReport(oldCaptchaTicket)
+							+ " new=" + ticketReport(newCaptchaTicket));
+				} else if (!StringUtils.isEmpty(oldCaptchaTicket)) {
+					FourchanBrowserSession.log("captcha_ticket kept=" + ticketReport(oldCaptchaTicket)
+							+ " responseTicket=none");
+				}
 				String error = jsonObject.optString("error");
 				int cd = jsonObject.optInt("cd", -1);
 				int pcd = jsonObject.optInt("pcd", -1);
@@ -892,7 +910,12 @@ public class FourchanChanPerformer extends ChanPerformer {
 		if (trace != null) trace.event("reply_bridge " + bridge);
 		FourchanBrowserSession.log("reply_request board=" + data.boardName
 				+ " attachment=" + (attachment != null)
+				+ " comment=" + (data.comment != null ? data.comment.length() : 0)
+				+ " options=" + (data.optionSage ? "sage," : "") + (data.optionSpoiler ? "spoiler," : "")
+				+ " ticket=" + ticketReport(getCaptchaTicket())
+				+ " epoch=" + (System.currentTimeMillis() / 1000L)
 				+ " storedCookies=" + FourchanBrowserSession.storedCookieNames(uri.getHost())
+				+ " cookieValues=" + FourchanBrowserSession.storedCookieValues(uri.getHost())
 				+ " " + bridge);
 		// Use a nested HTTP session so posting never imports a firewall resolver's browser cookies.
 		try (HttpHolder.Use direct = data.getHolder().use()) {
@@ -915,6 +938,8 @@ public class FourchanChanPerformer extends ChanPerformer {
 			FourchanBrowserSession.log("reply_response status=" + response.getResponseCode()
 					+ " browserCheck=" + browserCheck
 					+ " cfMitigated=" + hasHeader(response, "cf-mitigated"));
+			FourchanBrowserSession.log("reply_response_headers " + headerReport(response));
+			FourchanBrowserSession.applyResponseCookies(uri.getHost(), response.getHeaderFields());
 			if (browserCheck) throw new HttpException(ErrorItem.Type.BROWSER_CHALLENGE, true, false);
 			handleFourchanPass(response, data.boardName);
 			SendPostResult result = readReplyResponse(locator, data, response);
@@ -1017,6 +1042,46 @@ public class FourchanChanPerformer extends ChanPerformer {
 			if (name.equalsIgnoreCase(key)) return true;
 		}
 		return false;
+	}
+
+	/** One-line dump of every response header, for the shared diagnostics log. */
+	private static String headerReport(HttpResponse response) {
+		StringBuilder builder = new StringBuilder();
+		boolean includeStatus = true;
+		for (Map.Entry<String, List<String>> entry : response.getHeaderFields().entrySet()) {
+			String name = entry.getKey();
+			if (name == null) {
+				// OkHttp keeps the status line under a null key.
+				if (includeStatus && entry.getValue() != null) {
+					for (String value : entry.getValue()) {
+						appendReport(builder, "status", value, 200);
+					}
+					includeStatus = false;
+				}
+				continue;
+			}
+			if (entry.getValue() == null) continue;
+			for (String value : entry.getValue()) {
+				boolean setCookie = "Set-Cookie".equalsIgnoreCase(name);
+				appendReport(builder, name, value, setCookie ? 500 : 240);
+			}
+		}
+		return builder.length() == 0 ? "none" : builder.toString();
+	}
+
+	private static void appendReport(StringBuilder builder, String name, String value, int limit) {
+		if (builder.length() > 0) builder.append(" | ");
+		builder.append(name).append(": ");
+		builder.append(value.length() > limit ? value.substring(0, limit) + "…" : value);
+	}
+
+	/** Short report of the CAPTCHA ticket: its timestamp prefix, length and fingerprint. */
+	private static String ticketReport(String ticket) {
+		if (StringUtils.isEmpty(ticket)) return "none";
+		int dot = ticket.indexOf('.');
+		String prefix = dot > 0 ? ticket.substring(0, dot) : ticket;
+		return "prefix=" + prefix + " len=" + ticket.length()
+				+ " fp=" + FourchanBrowserSession.fingerprint(ticket);
 	}
 
 	/**
@@ -1200,6 +1265,8 @@ public class FourchanChanPerformer extends ChanPerformer {
 			}
 		}
 		String responseText = response.readString();
+		FourchanBrowserSession.log("reply_payload len=" + responseText.length()
+				+ " body=" + printableBody(responseText, 600));
 		if (responseCode >= 200 && responseCode < 300) {
 			Matcher matcher = PATTERN_POST_SUCCESS.matcher(responseText);
 			if (matcher.find() && data.threadNumber.equals(matcher.group(1))) {

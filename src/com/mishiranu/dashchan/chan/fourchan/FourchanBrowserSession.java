@@ -269,13 +269,17 @@ public final class FourchanBrowserSession {
 		String[] pairs = cookies.split(";\\s*");
 		long now = System.currentTimeMillis() / 1000L;
 		boolean changed = false;
+		String oldValue = null;
+		String newValue = null;
 		for (int i = 0; i < pairs.length; i++) {
 			int equals = pairs[i].indexOf('=');
 			if (equals <= 0) continue;
 			String name = pairs[i].substring(0, equals).trim();
 			if (!"_tcs".equals(name)) continue;
-			String updated = refreshTcsValue(pairs[i].substring(equals + 1), now);
+			oldValue = pairs[i].substring(equals + 1);
+			String updated = refreshTcsValue(oldValue, now);
 			if (updated != null) {
+				newValue = updated;
 				pairs[i] = name + "=" + updated;
 				changed = true;
 			}
@@ -283,10 +287,16 @@ public final class FourchanBrowserSession {
 		}
 		if (changed) {
 			storeCookieHeader(host, String.join("; ", pairs));
-			log("tcs_refreshed host=" + host + " t=" + now);
+			log("tcs_refreshed host=" + host + " t=" + now
+					+ " old=" + truncate(oldValue, 200) + " new=" + truncate(newValue, 200));
 		} else {
 			log("tcs_refresh_skipped host=" + host + " cookies=" + cookieNames(cookies));
 		}
+	}
+
+	private static String truncate(String value, int limit) {
+		if (value == null) return "null";
+		return value.length() > limit ? value.substring(0, limit) + "…" : value;
 	}
 
 	private static String refreshTcsValue(String value, long now) {
@@ -306,6 +316,105 @@ public final class FourchanBrowserSession {
 	/** Names of the forwarded session cookies of a host, for the diagnostics log. */
 	public static String storedCookieNames(String host) {
 		return cookieNames(getStoredCookies(host));
+	}
+
+	/**
+	 * Values of the forwarded session cookies for the diagnostics log. Secrets
+	 * (CloudFlare clearance, the 4chan pass, the pass id) are reduced to length and
+	 * fingerprint; every other cookie value is logged in full so that format changes
+	 * (for example _tcs timestamps or csrf) are visible in a shared log.
+	 */
+	public static String storedCookieValues(String host) {
+		String cookies = getStoredCookies(host);
+		if (StringUtils.isEmpty(cookies)) return "none";
+		StringBuilder builder = new StringBuilder();
+		for (String pair : cookies.split(";\\s*")) {
+			int equals = pair.indexOf('=');
+			if (equals <= 0) continue;
+			String name = pair.substring(0, equals).trim();
+			String value = pair.substring(equals + 1);
+			if (builder.length() > 0) builder.append("; ");
+			builder.append(name).append('=');
+			if (isSecretCookie(name)) {
+				builder.append("len:").append(value.length()).append(":fp:")
+						.append(fingerprint(value));
+			} else {
+				builder.append(value.length() > 200 ? value.substring(0, 200) + "…" : value);
+			}
+		}
+		return builder.length() == 0 ? "none" : builder.toString();
+	}
+
+	private static boolean isSecretCookie(String name) {
+		return "cf_clearance".equals(name) || "4chan_pass".equals(name)
+				|| "pass_id".equals(name) || "pass_enabled".equals(name);
+	}
+
+	/**
+	 * Merges the Set-Cookie headers of a native response into the stored cookie set of the
+	 * host. 4chan (or its anti-bot layer) can rotate csrf/_tcs/__cf_bm on any response, and
+	 * those already saved values would otherwise stay stale for the following request.
+	 */
+	public static void applyResponseCookies(String host,
+			java.util.Map<String, java.util.List<String>> headers) {
+		if (headers == null) return;
+		java.util.List<String> setCookies = null;
+		for (java.util.Map.Entry<String, java.util.List<String>> entry : headers.entrySet()) {
+			if (entry.getKey() != null && "Set-Cookie".equalsIgnoreCase(entry.getKey())) {
+				setCookies = entry.getValue();
+				break;
+			}
+		}
+		if (setCookies == null || setCookies.isEmpty()) return;
+		String cookies = getStoredCookies(host);
+		java.util.List<String> pairs = new java.util.ArrayList<>();
+		if (!StringUtils.isEmpty(cookies)) {
+			for (String pair : cookies.split(";\\s*")) {
+				if (!pair.isEmpty()) pairs.add(pair);
+			}
+		}
+		StringBuilder changed = new StringBuilder();
+		for (String header : setCookies) {
+			if (StringUtils.isEmpty(header)) continue;
+			int semicolon = header.indexOf(';');
+			String pair = semicolon >= 0 ? header.substring(0, semicolon).trim() : header.trim();
+			int equals = pair.indexOf('=');
+			if (equals <= 0) continue;
+			String name = pair.substring(0, equals).trim();
+			String value = pair.substring(equals + 1);
+			boolean removed = value.isEmpty();
+			int index = -1;
+			for (int i = 0; i < pairs.size(); i++) {
+				int pairEquals = pairs.get(i).indexOf('=');
+				if (pairEquals > 0 && name.equals(pairs.get(i).substring(0, pairEquals).trim())) {
+					index = i;
+					break;
+				}
+			}
+			if (removed) {
+				if (index >= 0) {
+					pairs.remove(index);
+					appendChange(changed, name, "removed");
+				}
+			} else if (index >= 0) {
+				if (!pairs.get(index).equals(name + "=" + value)) {
+					pairs.set(index, name + "=" + value);
+					appendChange(changed, name, "updated");
+				}
+			} else {
+				pairs.add(name + "=" + value);
+				appendChange(changed, name, "added");
+			}
+		}
+		if (changed.length() == 0) return;
+		storeCookieHeader(host, String.join("; ", pairs));
+		log("cookies_from_response host=" + normalizeHost(host) + " set=" + changed
+				+ " now=" + cookieNames(String.join("; ", pairs)));
+	}
+
+	private static void appendChange(StringBuilder builder, String name, String action) {
+		if (builder.length() > 0) builder.append(',');
+		builder.append(name).append(':').append(action);
 	}
 
 	private static String normalizeHost(String host) {
@@ -370,11 +479,15 @@ public final class FourchanBrowserSession {
 				: " clearance=present len=" + clearance.length() + " fp=" + fingerprint(clearance))
 				+ " cookies=" + cookieNames(cookies));
 		if (!StringUtils.isEmpty(cookies)) storeCookieHeader(host, cookies);
+		log("webview_cookie_values host=" + host + " values=" + storedCookieValues(host));
 		if (!"sys.4chan.org".equals(host)) {
 			// Keep the sys set fresh too: the CAPTCHA and the reply POST go to sys.4chan.org.
 			try {
 				String sysCookies = CookieManager.getInstance().getCookie("https://sys.4chan.org/");
-				if (!StringUtils.isEmpty(sysCookies)) storeCookieHeader("sys.4chan.org", sysCookies);
+				if (!StringUtils.isEmpty(sysCookies)) {
+					storeCookieHeader("sys.4chan.org", sysCookies);
+					log("sys_cookie_values values=" + storedCookieValues("sys.4chan.org"));
+				}
 			} catch (RuntimeException e) {
 				// CookieManager access is best effort here.
 			}
