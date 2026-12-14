@@ -1224,6 +1224,11 @@
 	<string name="fourchan_open_link">Open</string>
 	<string name="fourchan_invalid_email_link">Use an HTTPS link from sys.4chan.org.</string>
 	<string name="fourchan_native_replies_summary">Reply in existing threads with a manual CAPTCHA. You can attach one image or WebM.</string>
+	<string name="fourchan_web_post_title">Posting via the 4chan page</string>
+	<string name="fourchan_web_post_hint">Solve the CAPTCHA on the page and press Post.</string>
+	<string name="fourchan_web_post_ready">Form filled. Solve the CAPTCHA on the page and press Post.</string>
+	<string name="fourchan_web_post_form_missing">The reply form was not found on the page.</string>
+	<string name="fourchan_web_post_failed">The post was not sent: %1$s</string>
 	<string name="fourchan_attachment_disabled">Attachments are disabled on this board.</string>
 	<string name="fourchan_attachment_size_limit">This board allows files up to %1$s.</string>
 	<string name="fourchan_attachment_dimensions">This board requires images of at least %1$d × %2$d pixels.</string>

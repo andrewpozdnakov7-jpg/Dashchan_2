@@ -258,6 +258,12 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 						onSoyjakPostComplete(postId);
 					}
 				});
+		getParentFragmentManager().setFragmentResultListener(FourchanPostChallenge.RESULT_KEY, this,
+				(requestKey, result) -> {
+					if (result.getBoolean(FourchanPostChallenge.RESULT_SUCCESS, false)) {
+						onFourchanWebPostComplete(result.getString(FourchanPostChallenge.RESULT_POST_ID));
+					}
+				});
 
 		Chan chan = Chan.get(getChanName());
 		postingConfiguration = chan.configuration.safe().obtainPosting(getBoardName(), getThreadNumber() == null);
@@ -624,7 +630,13 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			captchaForm.showCaptcha(ReadCaptchaTask.CaptchaState.SKIP, null, null, false, false);
 			footerContainer.findViewById(R.id.captcha_block_parent).setVisibility(View.GONE);
 		} else if (!captchaRestoreSuccess) {
-			if (!refreshFourchanCaptchaDelayed(true)) {
+			if (isFourchanWebPosting()) {
+				// The reply is sent from the real thread page in a WebView; the native CAPTCHA
+				// is not requested at all unless an attachment needs the native upload.
+				captchaForm.showCaptcha(ReadCaptchaTask.CaptchaState.SKIP, null, null, false, false);
+				View captchaBlock = footerContainer.findViewById(R.id.captcha_block_parent);
+				if (captchaBlock != null) captchaBlock.setVisibility(View.GONE);
+			} else if (!refreshFourchanCaptchaDelayed(true)) {
 				captchaController.refreshCaptcha(this, false, true, false);
 			}
 		}
@@ -804,9 +816,11 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		super.onResume();
 		if (allowPosting && "fourchan".equals(getChanName())
 				&& FourchanBrowserSession.consumeRetryPosting()) {
-			// The user has just passed the 4chan verification in the visible browser.
-			// Refresh the manual CAPTCHA with the clearance the browser stored.
-			if (!refreshFourchanCaptchaDelayed(false)) {
+			if (isFourchanWebPosting()) {
+				FourchanBrowserSession.log("fourchan_retry_ignored web=true");
+			} else if (!refreshFourchanCaptchaDelayed(false)) {
+				// The user has just passed the 4chan verification in the visible browser.
+				// Refresh the manual CAPTCHA with the clearance the browser stored.
 				captchaController.refreshCaptcha(this, false, false, true);
 			}
 		}
@@ -1194,7 +1208,14 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			FourchanBrowserSession.log("captcha_firewall_fire action="
 					+ (freshFirewall ? "captcha" : "firewall")
 					+ " firewallAgeMs=" + FourchanBrowserSession.firewallAgeMillis());
-			if (!isAdded() || !allowPosting) return;
+			if (!isAdded() || !allowPosting) {
+				// The reply form was left (for example the thread is opened in a browser).
+				// Keep the retry for the next onResume instead of dropping this cooldown.
+				FourchanBrowserSession.log("captcha_firewall_deferred added=" + isAdded()
+						+ " allowPosting=" + allowPosting);
+				FourchanBrowserSession.requestRetryAfterBrowser(true);
+				return;
+			}
 			fourchanLastCaptchaRequestAt = android.os.SystemClock.elapsedRealtime();
 			if (freshFirewall) {
 				// The firewall page set _tcs recently; it is still fresh, so ask for the
@@ -1391,10 +1412,19 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		commentView.setSelection(contentStart, contentStart + selectedText.length());
 	}
 
+	private boolean isFourchanWebPosting() {
+		return "fourchan".equals(getChanName()) && websiteFormPreferenceCookie == null && allowPosting;
+	}
+
 	private void updateSendButtonState() {
 		if (sendButton == null) return;
 		boolean available = sendButtonEnabled && !attachmentController.isAttachmentImportInProgress();
-		if (websiteFormPreferenceCookie != null) {
+		if (isFourchanWebPosting() && !attachmentController.hasSendAttachments()) {
+			// The CAPTCHA is solved on the real 4chan page in the posting dialog.
+			boolean content = commentView != null && !commentView.getText().toString().trim().isEmpty();
+			sendButton.setEnabled(available && content
+					&& (postingAppearance == null || postingAppearance.canActivatePrimary()));
+		} else if (websiteFormPreferenceCookie != null) {
 			sendButton.setEnabled(allowPosting && available && !attachmentController.isCompressionInProgress());
 		} else if (postingAppearance != null) {
 			boolean solve = postingAppearance.needsCaptchaSolution();
@@ -1416,6 +1446,24 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		if ("soyjak".equals(getChanName())) {
 			if (sendButton.isEnabled()) showSoyjakPostChallenge();
 			return;
+		}
+		if (isFourchanWebPosting()) {
+			if (!sendButton.isEnabled()) return;
+			if (attachmentController.hasSendAttachments()) {
+				// Attachments still use the native upload; load its CAPTCHA and continue there.
+				if (!captchaController.canSend()) {
+					View captchaBlock = getView() != null
+							? getView().findViewById(R.id.captcha_block_parent) : null;
+					if (captchaBlock != null) captchaBlock.setVisibility(View.VISIBLE);
+					if (!refreshFourchanCaptchaDelayed(false)) {
+						captchaController.refreshCaptcha(this, false, false, true);
+					}
+					return;
+				}
+			} else {
+				showFourchanPostChallenge();
+				return;
+			}
 		}
 		if (postingAppearance != null) {
 			// Always re-read real captcha/input state; a painted success accent is not validation.
@@ -1524,6 +1572,39 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		if (getActivity() instanceof MainActivity activity) {
 			activity.onSoyjakPostSent(getChanName(), getBoardName(), getThreadNumber(), postId);
 		}
+		sendCoordinator.completeExternalSuccess();
+	}
+
+	private void showFourchanPostChallenge() {
+		if (attachmentController.isImportInProgress()) {
+			ClickableToast.show(R.string.processing_data__ellipsis);
+			return;
+		}
+		String comment = commentView != null ? commentView.getText().toString() : "";
+		if (StringUtils.isEmpty(comment.trim())) return;
+		String name = getTextIfVisible(nameView);
+		String email = getTextIfVisible(emailView);
+		String password = getTextIfVisible(passwordView);
+		boolean sage = isCheckedIfVisible(sageCheckBox);
+		draftController.storePostDraft(capturePostDraft());
+		FourchanBrowserSession.log("fourchan_web_request board=" + getBoardName()
+				+ " thread=" + getThreadNumber() + " commentLen=" + comment.length()
+				+ " name=" + (name != null) + " email=" + (email != null)
+				+ " password=" + (password != null) + " sage=" + sage);
+		FourchanPostChallenge.show(getParentFragmentManager(), getBoardName(), getThreadNumber(),
+				comment, name, email, password, sage);
+	}
+
+	private void onFourchanWebPostComplete(String postId) {
+		FourchanBrowserSession.log("fourchan_web_post_complete pid="
+				+ (StringUtils.isEmpty(postId) ? "none" : postId)
+				+ " board=" + getBoardName() + " thread=" + getThreadNumber());
+		DraftsStorage draftsStorage = DraftsStorage.getInstance();
+		draftsStorage.removePostDraft(getChanName(), getBoardName(), getThreadNumber());
+		draftsStorage.removeCaptchaDraft();
+		ClickableToast.show(R.string.post_sent);
+		// Match the normal success path: close the posting screen; the thread page refreshes
+		// on its own or on the next manual refresh.
 		sendCoordinator.completeExternalSuccess();
 	}
 

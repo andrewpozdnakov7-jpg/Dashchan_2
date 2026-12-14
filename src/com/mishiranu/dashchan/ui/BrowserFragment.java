@@ -979,6 +979,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 			if (isFourchanSite()) {
 				String source = consoleMessage.sourceId();
 				String message = consoleMessage.message();
+				if (isConsoleNoise(source, message)) return false;
 				FourchanBrowserSession.log("webview_console line=" + consoleMessage.lineNumber()
 						+ " source=" + (source != null && source.length() > 120
 						? source.substring(0, 120) + "…" : source)
@@ -986,6 +987,16 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 						? message.substring(0, 500) + "…" : message));
 			}
 			return false;
+		}
+
+		/** Cloudflare Turnstile logs dozens of harmless lines per page; keep the log readable. */
+		private static boolean isConsoleNoise(String source, String message) {
+			if (source != null && (source.contains("challenges.cloudflare.com")
+					|| source.contains("cdn-cgi/challenge-platform"))) {
+				return true;
+			}
+			return message != null && (message.startsWith("Error with Permissions-Policy header")
+					|| message.startsWith("Unrecognized feature"));
 		}
 	}
 
