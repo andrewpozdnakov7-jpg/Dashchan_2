@@ -116,7 +116,6 @@ public final class FourchanPostChallenge extends DialogFragment {
 		WebSettings settings = view.getSettings();
 		settings.setJavaScriptEnabled(true);
 		settings.setDomStorageEnabled(true);
-		settings.setDatabaseEnabled(true);
 		settings.setAllowFileAccess(false);
 		settings.setAllowContentAccess(false);
 		String userAgent = FourchanBrowserSession.webViewUserAgent();
@@ -159,7 +158,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 				FourchanBrowserSession.log("fourchan_web_error url="
 						+ truncate(request.getUrl().toString(), 200)
 						+ " code=" + error.getErrorCode()
-						+ " desc=" + truncate(error.getDescription(), 200));
+						+ " desc=" + truncate(String.valueOf(error.getDescription()), 200));
 			}
 
 			@Override
