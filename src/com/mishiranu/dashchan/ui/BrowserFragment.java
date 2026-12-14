@@ -736,6 +736,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 				// The firewall page is short and opaque, so record what it actually shows.
 				view.evaluateJavascript("(document.body ? document.body.innerText : '').slice(0, 240)",
 						value -> FourchanBrowserSession.log("firewall_page text=" + value));
+				probeFourchanFirewallFetch(view);
 			}
 			// The firewall page has no title of its own, so it is accepted without that check.
 			if (challengeTitle && !isFourchanFirewall()) return;
@@ -761,6 +762,30 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		}
 
 		/**
+		 * Probe: run the CAPTCHA request from the firewall page itself, with the browser
+		 * context and cookies, and record what the server answers. The page keeps the result
+		 * in localStorage because evaluateJavascript does not await promises.
+		 */
+		private void probeFourchanFirewallFetch(WebView view) {
+			String script = "(function(){try{localStorage.removeItem('dsh_probe');"
+					+ "var t=Date.now();"
+					+ "fetch(location.href,{credentials:'include',headers:{"
+					+ "'Accept':'application/json, text/javascript, */*; q=0.01',"
+					+ "'X-Requested-With':'XMLHttpRequest'}})"
+					+ ".then(function(r){return r.text().then(function(b){"
+					+ "localStorage.setItem('dsh_probe','status='+r.status+' ms='+(Date.now()-t)"
+					+ "+' len='+b.length+' body='+b.slice(0,160));});})"
+					+ ".catch(function(e){localStorage.setItem('dsh_probe','error='+e);});"
+					+ "}catch(e){localStorage.setItem('dsh_probe','thrown='+e);}})();";
+			view.evaluateJavascript(script, null);
+			view.postDelayed(() -> {
+				if (webView != view) return;
+				view.evaluateJavascript("localStorage.getItem('dsh_probe')||'pending'",
+						value -> FourchanBrowserSession.log("firewall_fetch " + value));
+			}, 1500L);
+		}
+
+		/**
 		 * The firewall page runs its scripts after the main document is loaded, so give it
 		 * a moment before returning to the reply and retrying the native CAPTCHA.
 		 */
@@ -772,7 +797,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 			view.postDelayed(() -> {
 				if (!isAdded() || webView != view) return;
 				((FragmentHandler) requireActivity()).removeFragment();
-			}, 2500L);
+			}, 3500L);
 		}
 
 		private void maybeCloseFourchanBrowser(WebView view, String url) {
