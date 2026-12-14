@@ -651,6 +651,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 						.addHeader("Referer", refererValue)
 						.setRedirectHandler(HttpRequest.RedirectHandler.NONE)
 						.setSuccessOnly(!reply);
+				FourchanBrowserSession.refreshTcsCookie(uri.getHost());
 				addSessionCookies(captchaRequest, uri.getHost());
 				HttpResponse response = captchaRequest.perform();
 				int status = response.getResponseCode();
@@ -904,6 +905,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 					.setPostMethod(entity)
 					.setRedirectHandler(HttpRequest.RedirectHandler.NONE)
 					.setSuccessOnly(false);
+			FourchanBrowserSession.refreshTcsCookie(uri.getHost());
 			addSessionCookies(replyRequest, uri.getHost());
 			HttpResponse response = replyRequest.perform();
 			boolean browserCheck = isBrowserChallenge(response);

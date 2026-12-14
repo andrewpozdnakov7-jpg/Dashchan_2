@@ -256,6 +256,53 @@ public final class FourchanBrowserSession {
 		return preferences().getString(PREF_COOKIE_PREFIX + normalizeHost(host), "");
 	}
 
+	/**
+	 * Refreshes the timestamps of the {@code _tcs} anti-bot cookie while keeping the browser
+	 * fingerprint fields unchanged. 4chan's page sets it as
+	 * {@code <now>.<timezone>.<serverTime>.<evalLength>..<headChildren>..} with a short
+	 * lifetime, about as long as the CAPTCHA request cooldown, so a stored copy is already
+	 * stale when the cooldown ends.
+	 */
+	public static void refreshTcsCookie(String host) {
+		String cookies = getStoredCookies(host);
+		if (StringUtils.isEmpty(cookies)) return;
+		String[] pairs = cookies.split(";\\s*");
+		long now = System.currentTimeMillis() / 1000L;
+		boolean changed = false;
+		for (int i = 0; i < pairs.length; i++) {
+			int equals = pairs[i].indexOf('=');
+			if (equals <= 0) continue;
+			String name = pairs[i].substring(0, equals).trim();
+			if (!"_tcs".equals(name)) continue;
+			String updated = refreshTcsValue(pairs[i].substring(equals + 1), now);
+			if (updated != null) {
+				pairs[i] = name + "=" + updated;
+				changed = true;
+			}
+			break;
+		}
+		if (changed) {
+			storeCookieHeader(host, String.join("; ", pairs));
+			log("tcs_refreshed host=" + host + " t=" + now);
+		} else {
+			log("tcs_refresh_skipped host=" + host + " cookies=" + cookieNames(cookies));
+		}
+	}
+
+	private static String refreshTcsValue(String value, long now) {
+		String[] parts = value.split("\\.", -1);
+		// <t1>.<timezone>.<t2>.<evalLen>..<headLen>..
+		if (parts.length < 5 || !parts[0].matches("[0-9]{9,11}")
+				|| !parts[2].matches("[0-9]{9,11}")) return null;
+		StringBuilder builder = new StringBuilder();
+		builder.append(now);
+		for (int i = 1; i < parts.length; i++) {
+			builder.append('.');
+			builder.append(i == 2 ? Long.toString(now) : parts[i]);
+		}
+		return builder.toString();
+	}
+
 	/** Names of the forwarded session cookies of a host, for the diagnostics log. */
 	public static String storedCookieNames(String host) {
 		return cookieNames(getStoredCookies(host));
