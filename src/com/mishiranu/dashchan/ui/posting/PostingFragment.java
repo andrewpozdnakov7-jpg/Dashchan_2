@@ -1150,7 +1150,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		if (getThreadNumber() == null) return false;
 		Uri firewallUri = FourchanBrowserSession.firewallUri(getBoardName(), getThreadNumber());
 		FourchanBrowserSession.log("fourchan_firewall_uri " + firewallUri
-				+ " cookies=" + FourchanBrowserSession.storedCookieNames());
+				+ " cookies=" + FourchanBrowserSession.storedCookieNames(firewallUri.getHost()));
 		saveDraftIfNeeded();
 		PostingFormDiagnostics.recordNetwork(PostingFormDiagnostics.captureId(),
 				"fourchan_firewall_opened");

@@ -639,7 +639,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 			if (trace != null) trace.event("captcha_bridge " + bridge);
 			FourchanBrowserSession.log("captcha_request board=" + data.boardName
 					+ " thread=" + (threadNumber != null) + " params=" + uri.getQueryParameterNames()
-					+ " storedCookies=" + FourchanBrowserSession.storedCookieNames()
+					+ " storedCookies=" + FourchanBrowserSession.storedCookieNames(uri.getHost())
 					+ " " + bridge);
 			try (HttpHolder.Use direct = reply ? data.getHolder().use() : null) {
 				HttpRequest captchaRequest = new HttpRequest(uri, data)
@@ -651,7 +651,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 						.addHeader("Referer", refererValue)
 						.setRedirectHandler(HttpRequest.RedirectHandler.NONE)
 						.setSuccessOnly(!reply);
-				addSessionCookies(captchaRequest);
+				addSessionCookies(captchaRequest, uri.getHost());
 				HttpResponse response = captchaRequest.perform();
 				int status = response.getResponseCode();
 				boolean browserCheck = reply && isBrowserChallenge(response);
@@ -891,7 +891,8 @@ public class FourchanChanPerformer extends ChanPerformer {
 		if (trace != null) trace.event("reply_bridge " + bridge);
 		FourchanBrowserSession.log("reply_request board=" + data.boardName
 				+ " attachment=" + (attachment != null)
-				+ " storedCookies=" + FourchanBrowserSession.storedCookieNames() + " " + bridge);
+				+ " storedCookies=" + FourchanBrowserSession.storedCookieNames(uri.getHost())
+				+ " " + bridge);
 		// Use a nested HTTP session so posting never imports a firewall resolver's browser cookies.
 		try (HttpHolder.Use direct = data.getHolder().use()) {
 			HttpRequest replyRequest = new HttpRequest(uri, data)
@@ -903,7 +904,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 					.setPostMethod(entity)
 					.setRedirectHandler(HttpRequest.RedirectHandler.NONE)
 					.setSuccessOnly(false);
-			addSessionCookies(replyRequest);
+			addSessionCookies(replyRequest, uri.getHost());
 			HttpResponse response = replyRequest.perform();
 			boolean browserCheck = isBrowserChallenge(response);
 			if (trace != null) trace.event("reply_http status=" + response.getResponseCode() + " browserCheck=" + browserCheck);
@@ -1137,8 +1138,8 @@ public class FourchanChanPerformer extends ChanPerformer {
 	 * (spur.us / mcl.io) stores its own cookies, so a native request that carries only the
 	 * CloudFlare clearance is refused. Explicitly added cookies are skipped.
 	 */
-	private static void addSessionCookies(HttpRequest request) {
-		String cookies = FourchanBrowserSession.getStoredCookies();
+	private static void addSessionCookies(HttpRequest request, String host) {
+		String cookies = FourchanBrowserSession.getStoredCookies(host);
 		if (StringUtils.isEmpty(cookies)) return;
 		for (String pair : cookies.split(";\\s*")) {
 			int equals = pair.indexOf('=');
