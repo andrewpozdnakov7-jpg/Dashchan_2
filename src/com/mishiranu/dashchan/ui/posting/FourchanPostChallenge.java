@@ -2,9 +2,13 @@ package com.mishiranu.dashchan.ui.posting;
 
 import android.app.Dialog;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -21,7 +25,9 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.DialogFragment;
@@ -31,24 +37,31 @@ import androidx.webkit.WebViewFeature;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.fourchan.FourchanBrowserSession;
+import com.mishiranu.dashchan.ui.ForegroundManager;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
+import com.mishiranu.dashchan.widget.ThemeEngine;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import org.json.JSONTokener;
 
 /**
- * Posts a 4chan reply from the real thread page in a WebView.
+ * Posts a 4chan reply from the real thread page in a background WebView.
  *
  * <p>Native requests to the 4chan CAPTCHA endpoint are answered by an anti-bot layer with
  * a JS-only firewall page or a short-lived cooldown, while the site page itself receives
- * the CAPTCHA and posts it normally. This dialog loads the thread page in the background
+ * the CAPTCHA and posts normally. This dialog loads the thread page in a hidden WebView
  * (the same idea as the Soyjak posting dialog), lets the site scripts run, fills the reply
- * form with the draft and shows the page so the user can solve the CAPTCHA and press the
- * site's Post button. The result is read from the page and from the XHR/fetch traffic of
- * the page itself; everything is written to the shared diagnostics log.</p>
+ * form with the draft and requests the CAPTCHA. The challenge arrives as a twister
+ * {@code tasks} payload; it is solved in the regular image-choice dialog, then the answer
+ * is posted from the page context with the reply form's own FormData. Legacy image-slider
+ * challenges fall back to showing the page. Everything is written to the shared diagnostics
+ * log.</p>
  */
 public final class FourchanPostChallenge extends DialogFragment {
 	private static final String EXTRA_BOARD = "board";
@@ -66,9 +79,12 @@ public final class FourchanPostChallenge extends DialogFragment {
 
 	private WebView webView;
 	private TextView statusView;
+	private LinearLayout progressCard;
 	private boolean finished;
 	private boolean submitted;
 	private boolean hookInstalled;
+	private boolean captchaSolving;
+	private String captchaChallenge;
 
 	public static void show(FragmentManager manager, String board, String thread, String comment,
 			String name, String email, String password, boolean sage) {
@@ -94,22 +110,37 @@ public final class FourchanPostChallenge extends DialogFragment {
 		dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 		dialog.setCanceledOnTouchOutside(false);
 		float density = context.getResources().getDisplayMetrics().density;
-		int padding = Math.round(12f * density);
-		LinearLayout root = new LinearLayout(context);
-		root.setOrientation(LinearLayout.VERTICAL);
-		LinearLayout bar = new LinearLayout(context);
-		bar.setGravity(Gravity.CENTER_VERTICAL);
-		bar.setPadding(padding, 0, padding, 0);
+		int padding = Math.round(16f * density);
+		FrameLayout frame = new FrameLayout(context);
+		LinearLayout card = new LinearLayout(context);
+		card.setOrientation(LinearLayout.VERTICAL);
+		card.setGravity(Gravity.CENTER_HORIZONTAL);
+		card.setPadding(padding, padding, padding, padding);
+		GradientDrawable cardBackground = new GradientDrawable();
+		cardBackground.setColor(ThemeEngine.getTheme(context).card);
+		cardBackground.setCornerRadius(16f * density);
+		card.setBackground(cardBackground);
+		card.setElevation(8f * density);
 		statusView = new TextView(context);
-		statusView.setText(R.string.fourchan_web_post_hint);
-		bar.addView(statusView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+		statusView.setGravity(Gravity.CENTER);
+		statusView.setText(R.string.fourchan_web_sending);
+		card.addView(statusView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT));
+		ProgressBar progress = new ProgressBar(context);
+		LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		progressParams.topMargin = (int) (12f * density);
+		card.addView(progress, progressParams);
 		Button close = new Button(context);
 		close.setText(R.string.close);
 		close.setOnClickListener(v -> dismissAllowingStateLoss());
-		bar.addView(close, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-				ViewGroup.LayoutParams.WRAP_CONTENT));
-		root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-				ViewGroup.LayoutParams.WRAP_CONTENT));
+		LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		closeParams.topMargin = (int) (8f * density);
+		card.addView(close, closeParams);
+		progressCard = card;
+		frame.addView(card, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
 
 		WebView view = new WebView(context);
 		webView = view;
@@ -195,8 +226,10 @@ public final class FourchanPostChallenge extends DialogFragment {
 				+ " email=" + (args.getString(EXTRA_EMAIL) != null)
 				+ " password=" + (args.getString(EXTRA_PASSWORD) != null)
 				+ " sage=" + args.getBoolean(EXTRA_SAGE));
-		root.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-		dialog.setContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+		view.setAlpha(0f);
+		frame.addView(view, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.MATCH_PARENT));
+		dialog.setContentView(frame, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
 				ViewGroup.LayoutParams.MATCH_PARENT));
 		Window window = dialog.getWindow();
 		if (window != null) {
@@ -292,7 +325,8 @@ public final class FourchanPostChallenge extends DialogFragment {
 		FourchanBrowserSession.log("fourchan_web_event name=" + event
 				+ " details=" + truncate(details, 6000));
 		if ("form_filled".equals(event)) {
-			if (statusView != null) statusView.setText(R.string.fourchan_web_post_ready);
+			if (statusView != null) statusView.setText(R.string.fourchan_web_captcha_loading);
+			clickCaptchaLoad();
 		} else if ("form_missing".equals(event)) {
 			if (statusView != null) statusView.setText(R.string.fourchan_web_post_form_missing);
 		} else if ("form_submit".equals(event)) {
@@ -310,6 +344,14 @@ public final class FourchanPostChallenge extends DialogFragment {
 			} catch (JSONException e) {
 				FourchanBrowserSession.log("fourchan_web_event_bad");
 			}
+		} else if ("answer_submit_response".equals(event)) {
+			try {
+				JSONObject object = new JSONObject(details != null ? details : "{}");
+				handlePostResponse("answer_submit", object.optInt("status", -1),
+						object.optString("text"));
+			} catch (JSONException e) {
+				FourchanBrowserSession.log("fourchan_web_event_bad");
+			}
 		} else if ("postmessage".equals(event)) {
 			try {
 				JSONObject twister = new JSONObject(details != null ? details : "{}");
@@ -317,11 +359,167 @@ public final class FourchanPostChallenge extends DialogFragment {
 				if (!StringUtils.isEmpty(error)) {
 					FourchanBrowserSession.log("fourchan_web_twister_error text="
 							+ truncate(error, 300));
+					showWebError(plainText(error));
+				} else if (!StringUtils.isEmpty(twister.optString("challenge"))) {
+					startCaptcha(twister);
 				}
 			} catch (JSONException ignored) {
 				// A framed response that is not a twister; already logged above.
 			}
 		}
+	}
+
+	private void clickCaptchaLoad() {
+		WebView view = webView;
+		if (view == null || finished) return;
+		view.evaluateJavascript("(function(){"
+				+ "var b=window.FourchanPost;"
+				+ "function r(n,d){try{if(b)b.event(n,JSON.stringify(d));}catch(e){}}"
+				+ "var fg=document.getElementById('t-fg');"
+				+ "var load=document.getElementById('t-load');"
+				+ "if(load&&(!fg||!fg.style.backgroundImage)){"
+				+ "try{load.click();}catch(e){}"
+				+ "r('captcha_load_clicked',{text:(load.textContent||'').trim().slice(0,30)});"
+				+ "return 'clicked';}"
+				+ "r('captcha_load_skipped',{load:!!load,fg:!!fg});return 'skipped';})()",
+				value -> FourchanBrowserSession.log("fourchan_web_captcha_load "
+						+ truncate(value, 120)));
+	}
+
+	private void startCaptcha(JSONObject twister) {
+		WebView view = webView;
+		if (finished || view == null || captchaSolving) return;
+		String challenge = twister.optString("challenge");
+		if (StringUtils.isEmpty(challenge)) return;
+		JSONArray tasks = twister.optJSONArray("tasks");
+		int ttl = twister.optInt("ttl", -1);
+		int cd = twister.optInt("cd", -1);
+		if (tasks == null || tasks.length() == 0) {
+			// Legacy image slider CAPTCHA: show the page so the user can solve it there.
+			FourchanBrowserSession.log("fourchan_web_captcha legacy ttl=" + ttl
+					+ " cd=" + cd + " img=" + twister.has("img") + " bg=" + twister.has("bg"));
+			showPageForCaptcha();
+			return;
+		}
+		captchaSolving = true;
+		captchaChallenge = challenge;
+		FourchanBrowserSession.log("fourchan_web_captcha tasks=" + tasks.length()
+				+ " ttl=" + ttl + " cd=" + cd + " challengeLen=" + challenge.length()
+				+ " challengeFp=" + FourchanBrowserSession.fingerprint(challenge));
+		if (statusView != null) statusView.setText(R.string.fourchan_web_captcha_solving);
+		String taskText = tasks.toString();
+		ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> solveCaptchaWorker(challenge, taskText));
+	}
+
+	private void solveCaptchaWorker(String challenge, String taskText) {
+		try {
+			JSONArray tasks = new JSONArray(taskText);
+			StringBuilder answer = new StringBuilder();
+			for (int i = 0; i < tasks.length(); i++) {
+				JSONObject task = tasks.getJSONObject(i);
+				String question = plainText(task.optString("str"));
+				Bitmap questionImage = decodeBitmap(task.optString("img"));
+				List<Bitmap> items = new ArrayList<>();
+				JSONArray itemArray = task.optJSONArray("items");
+				if (itemArray != null) {
+					for (int j = 0; j < itemArray.length(); j++) {
+						Bitmap bitmap = decodeBitmap(itemArray.optString(j));
+						if (bitmap != null) items.add(bitmap);
+					}
+				}
+				FourchanBrowserSession.log("fourchan_web_task index=" + i
+						+ " items=" + items.size() + " question=" + truncate(question, 120));
+				if (items.isEmpty()) {
+					recycleBitmaps(items, questionImage);
+					FourchanBrowserSession.log("fourchan_web_task_empty index=" + i);
+					ConcurrentUtils.HANDLER.post(this::cancelCaptcha);
+					return;
+				}
+				Integer choice;
+				try {
+					choice = ForegroundManager.getInstance().requireUserImageSingleChoice(3, -1,
+							items.toArray(new Bitmap[0]), question, questionImage);
+				} finally {
+					recycleBitmaps(items, questionImage);
+				}
+				if (choice == null || choice < 0) {
+					FourchanBrowserSession.log("fourchan_web_task_cancelled index=" + i);
+					ConcurrentUtils.HANDLER.post(this::cancelCaptcha);
+					return;
+				}
+				FourchanBrowserSession.log("fourchan_web_task_choice index=" + i
+						+ " choice=" + choice);
+				answer.append(choice);
+			}
+			String answerText = answer.toString();
+			FourchanBrowserSession.log("fourchan_web_captcha_solved answer=" + answerText);
+			ConcurrentUtils.HANDLER.post(() -> submitCaptchaAnswer(challenge, answerText));
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			FourchanBrowserSession.log("fourchan_web_task_interrupted");
+			ConcurrentUtils.HANDLER.post(this::cancelCaptcha);
+		} catch (JSONException | RuntimeException e) {
+			FourchanBrowserSession.log("fourchan_web_task_failed type="
+					+ e.getClass().getSimpleName());
+			ConcurrentUtils.HANDLER.post(this::cancelCaptcha);
+		}
+	}
+
+	private void cancelCaptcha() {
+		if (finished) return;
+		captchaSolving = false;
+		captchaChallenge = null;
+		FourchanBrowserSession.log("fourchan_web_captcha_cancelled");
+		dismissAllowingStateLoss();
+	}
+
+	private void showPageForCaptcha() {
+		WebView view = webView;
+		if (view == null) return;
+		if (progressCard != null) progressCard.setVisibility(View.GONE);
+		view.setAlpha(1f);
+		if (statusView != null) statusView.setText(R.string.fourchan_web_post_hint);
+		FourchanBrowserSession.log("fourchan_web_page_shown reason=captcha");
+	}
+
+	private void submitCaptchaAnswer(String challenge, String answer) {
+		WebView view = webView;
+		if (finished || view == null) return;
+		Bundle args = requireArguments();
+		String board = args.getString(EXTRA_BOARD, "");
+		String thread = args.getString(EXTRA_THREAD, "");
+		FourchanBrowserSession.log("fourchan_web_answer_submit board=" + board
+				+ " challengeLen=" + challenge.length() + " answer=" + answer);
+		if (statusView != null) statusView.setText(R.string.fourchan_web_sending);
+		view.evaluateJavascript(buildSubmitScript(challenge, answer, board, thread),
+				value -> FourchanBrowserSession.log("fourchan_web_answer_submit_js "
+						+ truncate(value, 200)));
+	}
+
+	private String buildSubmitScript(String challenge, String answer, String board,
+			String thread) {
+		return SUBMIT_SCRIPT
+				.replace("__CHALLENGE__", JSONObject.quote(challenge))
+				.replace("__ANSWER__", JSONObject.quote(answer))
+				.replace("__BOARD__", JSONObject.quote(board))
+				.replace("__THREAD__", JSONObject.quote(thread));
+	}
+
+	private static Bitmap decodeBitmap(String base64) {
+		if (StringUtils.isEmpty(base64)) return null;
+		try {
+			byte[] bytes = Base64.decode(base64, 0);
+			return bytes.length == 0 ? null : BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+		} catch (IllegalArgumentException e) {
+			return null;
+		}
+	}
+
+	private static void recycleBitmaps(List<Bitmap> items, Bitmap questionImage) {
+		for (Bitmap bitmap : items) {
+			bitmap.recycle();
+		}
+		if (questionImage != null) questionImage.recycle();
 	}
 
 	private void handlePostResponse(String url, int status, String text) {
@@ -580,4 +778,32 @@ public final class FourchanPostChallenge extends DialogFragment {
 			+ "try{ta.scrollIntoView({block:'center'});ta.focus();}catch(e){}"
 			+ "report('form_filled',result);}"
 			+ "fill();})();";
+
+	private static final String SUBMIT_SCRIPT = "(function(){"
+			+ "var b=window.FourchanPost;"
+			+ "function report(n,d){try{if(b)b.event(n,typeof d==='string'?d:JSON.stringify(d));}catch(e){}}"
+			+ "function all(sel){try{return Array.prototype.slice.call("
+			+ "document.querySelectorAll(sel));}catch(e){return [];}}"
+			+ "function visible(el){if(!el)return false;try{var r=el.getBoundingClientRect();"
+			+ "return r.width>0&&r.height>0;}catch(e){return false;}}"
+			+ "function findTa(){var l=all('textarea[name=\"com\"],#com');"
+			+ "for(var i=0;i<l.length;i++){if(visible(l[i]))return l[i];}return l[0]||null;}"
+			+ "var ta=findTa();"
+			+ "var form=ta?(ta.form||(ta.closest?ta.closest('form'):null)):null;"
+			+ "if(!form){report('answer_submit_error',{reason:'no-form'});return;}"
+			+ "var fd=new FormData(form);"
+			+ "try{if(!fd.has('mode'))fd.set('mode','regist');"
+			+ "if(!fd.has('resto'))fd.set('resto',__THREAD__);"
+			+ "fd.set('t-challenge',__CHALLENGE__);"
+			+ "fd.set('t-response',__ANSWER__);}catch(e){}"
+			+ "var names=[];try{fd.forEach(function(v,k){"
+			+ "names.push(k+':'+(typeof v==='string'?v.length:0));});}catch(e){}"
+			+ "report('answer_submit_start',{fields:names});"
+			+ "fetch('https://sys.4chan.org/'+__BOARD__+'/post',{method:'POST',body:fd,"
+			+ "credentials:'include',headers:{'Accept':'application/json'}})"
+			+ ".then(function(r){return r.text().then(function(t){"
+			+ "report('answer_submit_response',{status:r.status,len:t.length,"
+			+ "text:t.slice(0,4000)});});})"
+			+ ".catch(function(e){report('answer_submit_failed',{error:String(e)});});"
+			+ "})();";
 }

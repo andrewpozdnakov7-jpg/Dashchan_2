@@ -1245,6 +1245,9 @@
 	<string name="fourchan_invalid_email_link">Вставьте HTTPS-ссылку с sys.4chan.org.</string>
 	<string name="fourchan_native_replies_summary">Ответы в существующих тредах с ручным вводом капчи. Можно прикрепить одну картинку или WebM.</string>
 	<string name="fourchan_web_post_hint">Разгадайте капчу на странице и нажмите «Отправить».</string>
+	<string name="fourchan_web_sending">Отправка на 4chan…</string>
+	<string name="fourchan_web_captcha_loading">Загрузка капчи…</string>
+	<string name="fourchan_web_captcha_solving">Разгадайте капчу</string>
 	<string name="fourchan_web_post_ready">Форма заполнена. Разгадайте капчу на странице и нажмите «Отправить».</string>
 	<string name="fourchan_web_post_form_missing">Форма ответа на странице не найдена.</string>
 	<string name="fourchan_web_post_failed">Ответ не отправлен: %1$s</string>
