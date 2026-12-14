@@ -23,6 +23,7 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.webkit.ConsoleMessage;
 import android.webkit.DownloadListener;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
@@ -944,14 +945,17 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		}
 
 		@Override
-		public void onConsoleMessage(String message, int lineNumber, String sourceId) {
+		public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
 			if (isFourchanSite()) {
-				FourchanBrowserSession.log("webview_console line=" + lineNumber
-						+ " source=" + (sourceId != null && sourceId.length() > 120
-						? sourceId.substring(0, 120) + "…" : sourceId)
+				String source = consoleMessage.sourceId();
+				String message = consoleMessage.message();
+				FourchanBrowserSession.log("webview_console line=" + consoleMessage.lineNumber()
+						+ " source=" + (source != null && source.length() > 120
+						? source.substring(0, 120) + "…" : source)
 						+ " message=" + (message != null && message.length() > 500
 						? message.substring(0, 500) + "…" : message));
 			}
+			return false;
 		}
 	}
 
