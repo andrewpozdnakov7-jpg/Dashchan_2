@@ -738,8 +738,9 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 						value -> FourchanBrowserSession.log("firewall_page text=" + value));
 				probeFourchanFirewallFetch(view);
 			}
-			// The firewall page has no title of its own, so it is accepted without that check.
-			if (challengeTitle && !isFourchanFirewall()) return;
+			// The firewall page may have no title, but a non-empty Cloudflare interstitial
+			// title means the check is still running.
+			if (challengeTitle && (!isFourchanFirewall() || !StringUtils.isEmpty(pageTitle))) return;
 			boolean stored = FourchanBrowserSession.storeCookies(url);
 			if (stored) {
 				ClickableToast.show(R.string.fourchan_access_saved);

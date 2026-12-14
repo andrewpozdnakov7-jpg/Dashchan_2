@@ -179,8 +179,15 @@ public final class FourchanBrowserSession {
 	/** True while the WebView still shows a Cloudflare interstitial instead of the site. */
 	public static boolean isChallengeTitle(String title) {
 		if (StringUtils.isEmpty(title)) return true;
-		return "Just a moment...".equals(title)
-				|| "Attention Required! | Cloudflare".equals(title);
+		String normalized = title.trim().toLowerCase(Locale.ROOT);
+		// Cloudflare localizes the interstitial: "Just a moment...", "Один момент…",
+		// "Einen Moment...", "Un instant...", etc.
+		return normalized.contains("just a moment") || normalized.contains("moment")
+				|| normalized.contains("момент") || normalized.contains("instant")
+				|| normalized.contains("attention required")
+				|| normalized.contains("checking your browser")
+				|| normalized.contains("проверка браузера")
+				|| normalized.contains("cf-challenge");
 	}
 
 	/** Requests one automatic retry when the verification browser is closed. */
