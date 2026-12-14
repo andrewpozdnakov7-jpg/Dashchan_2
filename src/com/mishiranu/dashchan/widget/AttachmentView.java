@@ -9,6 +9,7 @@ import android.graphics.ColorMatrixColorFilter;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.util.AttributeSet;
@@ -501,14 +502,14 @@ public class AttachmentView extends View {
 			}
 		}
 		if (overlay == Overlay.PENDING_APPROVAL && overlayDrawable != null) {
-			if (!hasImage) {
+			if (!hasImage || sfwMode) {
 				if (pendingMediaPlaceholder == null) {
-					pendingMediaPlaceholder = ResourceUtils.getDrawable(getContext(), R.drawable.ic_photo_library).mutate();
-					ThemeEngine.Theme theme = ThemeEngine.getTheme(getContext());
-					pendingMediaPlaceholder.setTint(OpaqueColors.readable(theme.meta, backgroundColor | 0xff000000,
-							3.0, OpaqueColors.Policy.DRAWER_DIRECT));
+					pendingMediaPlaceholder = ResourceUtils.getDrawable(getContext(), R.drawable.soyjak_pending_placeholder);
+					if (pendingMediaPlaceholder instanceof BitmapDrawable bitmapDrawable) {
+						bitmapDrawable.setFilterBitmap(false);
+					}
 				}
-				int imageSize = Math.min(pendingMediaPlaceholder.getIntrinsicWidth(), Math.min(vw, vh));
+				int imageSize = Math.min(vw, vh);
 				int left = (vw - imageSize) / 2, top = (vh - imageSize) / 2;
 				pendingMediaPlaceholder.setBounds(left, top, left + imageSize, top + imageSize);
 				pendingMediaPlaceholder.draw(canvas);

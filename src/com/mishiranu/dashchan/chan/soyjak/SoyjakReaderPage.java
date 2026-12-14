@@ -177,7 +177,7 @@ public final class SoyjakReaderPage {
 		HashSet<Element> pendingFiles = new HashSet<>();
 		for (Element entry : container.select(".file, a[href]")) {
 			if (entry.closest(".body, blockquote") != null) continue;
-			if (entry.hasClass("file") && entry.selectFirst("img[alt=Unapproved media]") != null) {
+			if (entry.hasClass("file") && hasPendingPlaceholder(entry)) {
 				pendingFiles.add(entry);
 				pendingPositions.add(files.size() + pendingPositions.size());
 				continue;
@@ -195,6 +195,15 @@ public final class SoyjakReaderPage {
 			if (thumb != null) attachment.setThumbnailUri(locator, thumb);
 			if (isSpoiler(image)) attachment.setSpoiler(true);
 		}
+	}
+
+	private static boolean hasPendingPlaceholder(Element file) {
+		for (Element image : file.select("img[src], img[alt]")) {
+			if ("Unapproved media".equalsIgnoreCase(image.attr("alt").trim())) return true;
+			Uri uri = Uri.parse(image.absUrl("src"));
+			if (isSite(uri) && "/static/approval/default.png".equals(uri.getEncodedPath())) return true;
+		}
+		return false;
 	}
 
 	private static boolean isSpoiler(Element image) {

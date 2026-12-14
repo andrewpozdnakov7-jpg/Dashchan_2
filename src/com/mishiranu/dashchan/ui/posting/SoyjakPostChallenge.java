@@ -43,6 +43,8 @@ import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
 import com.mishiranu.dashchan.content.AdvancedPreferences;
 import com.mishiranu.dashchan.content.MainApplication;
+import com.mishiranu.dashchan.content.model.PostNumber;
+import com.mishiranu.dashchan.content.storage.SoyjakPendingMediaStorage;
 import com.mishiranu.dashchan.ui.MainActivity;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
@@ -1075,6 +1077,14 @@ public final class SoyjakPostChallenge extends DialogFragment {
 				Activity activity = getActivity();
 				String boardName = requireArguments().getString(EXTRA_BOARD);
 				String threadNumber = requireArguments().getString(EXTRA_THREAD);
+				if (!attachments.isEmpty()) {
+					ArrayList<SoyjakPendingMediaStorage.SentFile> sentFiles = new ArrayList<>(attachments.size());
+					for (AttachmentSpec attachment : attachments) {
+						sentFiles.add(new SoyjakPendingMediaStorage.SentFile(new File(attachment.path), attachment.mime));
+					}
+					SoyjakPendingMediaStorage.remember(boardName, threadNumber != null ? threadNumber : id,
+							PostNumber.parseNullable(id), sentFiles);
+				}
 				Runnable finished = activity instanceof MainActivity main
 						? main.holdSoyjakPostRefresh(boardName, threadNumber, id) : () -> {};
 				boolean animated = finished != null && activity != null && SoyjakPostSuccessOverlay.show(activity,

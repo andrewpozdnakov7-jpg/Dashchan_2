@@ -279,6 +279,7 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 
 	private HashSet<String> collectAttachmentDraftHashes() {
 		HashSet<String> hashes = new HashSet<>(retainedAttachmentDraftHashes.keySet());
+		SoyjakPendingMediaStorage.collectActiveHashes(hashes);
 		for (PostDraft postDraft : postDrafts.values()) {
 			if (postDraft.attachmentDrafts != null) {
 				for (AttachmentDraft attachmentDraft : postDraft.attachmentDrafts) {
@@ -310,6 +311,10 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 				}
 			}
 		}
+		deleteUnreferencedAttachmentFiles(hashes);
+	}
+
+	void deleteUnreferencedAttachmentFiles(Collection<String> hashes) {
 		File[] directories = getAttachmentDraftsDirectories();
 		HashSet<String> referencedHashes = collectAttachmentDraftHashes();
 		for (String hash : hashes) {

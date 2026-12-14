@@ -1707,6 +1707,7 @@ public class PagerUnit implements PagerInstance.Callback {
 	}
 
 	private DialogMenu buildPopupMenu(Context dialogContext) {
+		if (galleryInstance.callback.isSoyjakPendingImage()) return null;
 		PagerInstance.ViewHolder holder = getPopupHolder();
 		if (holder == null) return null;
 		GalleryItem galleryItem = holder.galleryItem;

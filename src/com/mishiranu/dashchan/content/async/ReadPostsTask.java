@@ -28,6 +28,8 @@ import com.mishiranu.dashchan.content.model.Post;
 import com.mishiranu.dashchan.content.model.PostNumber;
 import com.mishiranu.dashchan.content.push.ReplyPushManager;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
+import com.mishiranu.dashchan.content.storage.SoyjakPendingMediaStorage;
+import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.Logger;
 import com.mishiranu.dashchan.util.NetworkDiagnostics;
 import java.io.IOException;
@@ -359,6 +361,9 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 			} catch (IOException e) {
 				if (recovered == null) updateMeta = new UpdateMeta(false, true);
 				return new Result.Fail(new ErrorItem(ErrorItem.Type.NO_ACCESS_TO_MEMORY));
+			}
+			if ("soyjak".equals(chan.name)) {
+				ConcurrentUtils.HANDLER.post(() -> SoyjakPendingMediaStorage.reconcile(boardName, threadNumber, posts));
 			}
 			return new Result.Success(insertResult.cacheState, removedPendingUserPosts,
 					insertResult.replies, insertResult.newCount);

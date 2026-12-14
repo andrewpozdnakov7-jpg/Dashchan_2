@@ -45,6 +45,7 @@ import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.ViewModelProvider;
 import chan.content.Chan;
+import com.mishiranu.dashchan.content.storage.SoyjakPendingMediaStorage;
 import com.mishiranu.dashchan.util.NavigationUtils;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
@@ -68,6 +69,7 @@ import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.InterfaceMotion;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.InsetsLayout;
+import com.mishiranu.dashchan.widget.SoyjakPendingMediaNotice;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import com.mishiranu.dashchan.widget.ViewFactory;
 import com.mishiranu.dashchan.widget.ClickableToast;
@@ -104,6 +106,7 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 	private static final String EXTRA_ATTACHMENT_VIDEO_KEY = "attachmentVideoKey";
 	private static final String EXTRA_ATTACHMENT_IMAGE_KEY = "attachmentImageKey";
 	private static final String EXTRA_DRAFT_PHOTO = "draftPhoto";
+	private static final String EXTRA_SOYJAK_PENDING_IMAGE = "soyjakPendingImage";
 	private static final String EXTRA_CHAN_NAME = "chanName";
 	private static final String EXTRA_IMAGE_INDEX = "imageIndex";
 	private static final String EXTRA_THREAD_TITLE = "threadTitle";
@@ -346,6 +349,18 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 		return overlay;
 	}
 
+	public static GalleryOverlay forSoyjakPendingImage(SoyjakPendingMediaStorage.LocalImage image, View thumbnail) {
+		GalleryOverlay overlay = new GalleryOverlay(Uri.fromFile(image.file()), image.fileName(),
+				null, null, 0, null, thumbnail, NavigatePostMode.DISABLED, false, null);
+		overlay.requireArguments().putString(EXTRA_SOYJAK_PENDING_IMAGE, image.hash());
+		return overlay;
+	}
+
+	@Override
+	public boolean isSoyjakPendingImage() {
+		return requireArguments().containsKey(EXTRA_SOYJAK_PENDING_IMAGE);
+	}
+
 	private boolean isDraftPhoto() {
 		return requireArguments().getBoolean(EXTRA_DRAFT_PHOTO);
 	}
@@ -424,6 +439,7 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 		super.onCreate(savedInstanceState);
 		com.mishiranu.dashchan.util.CrashReports.record(com.mishiranu.dashchan.util.CrashReports.Event.GALLERY_OPEN);
 		galleryState = new ViewModelProvider(this).get(GalleryStateViewModel.class);
+		galleryState.retainSoyjakImage(requireArguments().getString(EXTRA_SOYJAK_PENDING_IMAGE));
 		viewportState = new ViewModelProvider(requireActivity()).get(GalleryViewportViewModel.class);
 		if (savedInstanceState != null) {
 			restorationState = new Bundle(savedInstanceState);
@@ -602,6 +618,10 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 			// Android may have restored the menu before the gallery units existed.
 			// Rebuild it now that all callbacks can use the new window's state.
 			dialog.invalidateOptionsMenu();
+			if (isSoyjakPendingImage() && !galleryState.soyjakPendingStatusShown && rootView != null) {
+				galleryState.soyjakPendingStatusShown = true;
+				SoyjakPendingMediaNotice.show(rootView);
+			}
 		}
 		if (dialog != null && hiddenForPictureInPicture) {
 			dialog.hide();
@@ -1505,7 +1525,7 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 		for (int i = 0; i < menu.size(); i++) {
 			menu.getItem(i).setVisible(false);
 		}
-		if (!isGalleryMenuReady()) {
+		if (!isGalleryMenuReady() || isSoyjakPendingImage()) {
 			return;
 		}
 		if (isDraftPhoto()) {
@@ -1552,7 +1572,7 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 			return true;
 		}
 		// Ignore stale menu actions during creation/teardown or in an empty gallery.
-		if (!isGalleryMenuReady()) {
+		if (!isGalleryMenuReady() || isSoyjakPendingImage()) {
 			return false;
 		}
 		if (item.getItemId() == R.id.menu_draft_photo_options && isDraftPhoto()) {
@@ -2113,7 +2133,7 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 
 	@Override
 	public void navigateGalleryOrFinish(boolean enableGalleryMode) {
-		if (enableGalleryMode && !galleryWindow) {
+		if (enableGalleryMode && !galleryWindow && !isSoyjakPendingImage()) {
 			galleryWindow = true;
 		}
 		if (!returnToGallery()) {

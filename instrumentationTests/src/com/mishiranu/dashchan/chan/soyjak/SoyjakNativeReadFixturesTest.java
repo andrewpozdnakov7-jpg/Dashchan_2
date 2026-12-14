@@ -173,7 +173,7 @@ public class SoyjakNativeReadFixturesTest {
 				<div class="file"><a href="/soy/src/42.webm"><img src="/soy/thumb/42.jpg"></a></div></div>
 				<div class="post op" id="op_41"><div class="body">OP</div></div>
 				<div class="post reply" id="reply_42"><div class="files"><div class="file">
-				<img alt="Unapproved media"></div></div><div class="body">Reply</div></div>
+				<img src="/static/approval/default.png"></div></div><div class="body">Reply</div></div>
 				</div>
 				""";
 		List<Posts> rows = SoyjakReaderPage.from(url).read(html, url, locator());

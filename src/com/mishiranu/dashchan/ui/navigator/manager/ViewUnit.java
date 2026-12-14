@@ -39,6 +39,7 @@ import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.onechan.OnechanChanConfiguration;
 import com.mishiranu.dashchan.chan.dvach.DvachChanConfiguration;
+import com.mishiranu.dashchan.content.CacheManager;
 import com.mishiranu.dashchan.content.ImageLoader;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.WallpaperManager;
@@ -46,6 +47,7 @@ import com.mishiranu.dashchan.content.model.AttachmentItem;
 import com.mishiranu.dashchan.content.model.Post;
 import com.mishiranu.dashchan.content.model.PostItem;
 import com.mishiranu.dashchan.content.model.PostNumber;
+import com.mishiranu.dashchan.content.storage.SoyjakPendingMediaStorage;
 import com.mishiranu.dashchan.graphics.ColorScheme;
 import com.mishiranu.dashchan.text.style.LinkSpan;
 import com.mishiranu.dashchan.text.style.LightSpan;
@@ -59,7 +61,6 @@ import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.AttachmentView;
 import com.mishiranu.dashchan.widget.CardView;
-import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.widget.CommentTextView;
 import com.mishiranu.dashchan.widget.InlineSmileys;
 import com.mishiranu.dashchan.widget.LinebreakLayout;
@@ -67,6 +68,7 @@ import com.mishiranu.dashchan.util.OpaqueColors;
 import com.mishiranu.dashchan.widget.OnechanCardFooter;
 import com.mishiranu.dashchan.widget.PostLinearLayout;
 import com.mishiranu.dashchan.widget.PostMarksColorProvider;
+import com.mishiranu.dashchan.widget.SoyjakPendingMediaNotice;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import com.mishiranu.dashchan.widget.ThreadDescriptionView;
 import java.lang.ref.WeakReference;
@@ -788,17 +790,46 @@ public class ViewUnit {
 		return configurationSet.isDialog ? colorScheme.dialogBackgroundColor : colorScheme.windowBackgroundColor;
 	}
 
-	private static final View.OnClickListener PENDING_MEDIA_CLICK =
-			view -> ClickableToast.show(R.string.soyjak_media_pending_approval);
+	private static SoyjakPendingMediaStorage.LocalImage findPendingImage(PostItem postItem, int position) {
+		return SoyjakPendingMediaStorage.find(postItem.getBoardName(), postItem.getThreadNumber(),
+				postItem.getPostNumber(), position, postItem.getSoyjakAttachmentSlotCount());
+	}
 
-	private static void bindPendingMedia(AttachmentView thumbnail, TextView attachmentInfo) {
-		ImageLoader.getInstance().cancel(thumbnail);
-		thumbnail.resetImage(null, AttachmentView.Overlay.PENDING_APPROVAL);
-		thumbnail.setSfwMode(false);
-		thumbnail.setOnClickListener(PENDING_MEDIA_CLICK);
+	private static void bindPendingMedia(PostItem postItem, int position, UiManager.ConfigurationSet configurationSet,
+			AttachmentView thumbnail, TextView attachmentInfo) {
+		ImageLoader loader = ImageLoader.getInstance();
+		loader.cancel(thumbnail);
+		SoyjakPendingMediaStorage.LocalImage image = findPendingImage(postItem, position);
+		boolean sfwMode = image != null && Preferences.isSfwMode();
+		Uri uri = image != null && !sfwMode ? Uri.fromFile(image.file()) : null;
+		String key = uri != null ? CacheManager.getInstance().getCachedFileKey(uri) : null;
+		thumbnail.resetImage(key, AttachmentView.Overlay.PENDING_APPROVAL);
+		thumbnail.setMediaResource(uri != null ? uri.toString() : null);
+		thumbnail.setSfwMode(sfwMode);
+		if (key != null) {
+			loader.loadImage(Chan.get(configurationSet.chanName), uri, key, configurationSet.contextCacheOnly, thumbnail);
+		}
+		thumbnail.setOnClickListener(view -> {
+			SoyjakPendingMediaStorage.LocalImage current = findPendingImage(postItem, position);
+			if (current == null || Preferences.isSfwMode()) {
+				SoyjakPendingMediaNotice.showInWindow(view);
+			} else if (!configurationSet.fragmentManager.isStateSaved() &&
+					configurationSet.fragmentManager.findFragmentByTag("soyjak-pending-image") == null) {
+				GalleryOverlay.forSoyjakPendingImage(current, view).show(configurationSet.fragmentManager,
+						"soyjak-pending-image");
+			}
+		});
 		thumbnail.setOnLongClickListener(null);
 		thumbnail.setLongClickable(false);
-		attachmentInfo.setText(R.string.soyjak_media_pending_approval);
+		CharSequence status = attachmentInfo.getResources().getText(R.string.soyjak_media_pending_approval);
+		if (image != null) {
+			String format = image.extension().toUpperCase(Locale.ROOT);
+			if ("JPG".equals(format)) format = "JPEG";
+			attachmentInfo.setText(format + " " + StringUtils.formatFileSize(image.file().length(), false) +
+					"\n" + status);
+		} else {
+			attachmentInfo.setText(status);
+		}
 	}
 
 	@SuppressLint("InflateParams")
@@ -809,6 +840,13 @@ public class ViewUnit {
 		Chan chan = Chan.get(configurationSet.chanName);
 		List<AttachmentItem> attachmentItems = postItem.getAttachmentItems();
 		List<Integer> pendingPositions = postItem.getSoyjakPendingMediaPositions();
+		ViewGroup.LayoutParams thumbnailLayout = holder.thumbnail.getLayoutParams();
+		int thumbnailHeight = !pendingPositions.isEmpty() || Preferences.getThumbnailsScale() != 1f
+				? thumbnailLayout.width : ViewGroup.LayoutParams.MATCH_PARENT;
+		if (thumbnailLayout.height != thumbnailHeight) {
+			thumbnailLayout.height = thumbnailHeight;
+			holder.thumbnail.setLayoutParams(thumbnailLayout);
+		}
 		int attachmentCount = attachmentItems != null ? attachmentItems.size() : 0;
 		boolean showAll = Preferences.isAllAttachments();
 		int size = (showAll ? attachmentCount : Math.min(1, attachmentCount)) + pendingPositions.size();
@@ -874,7 +912,8 @@ public class ViewUnit {
 					AttachmentHolder attachmentHolder = attachmentHolders.get(row++);
 					if (pending) {
 						pendingIndex++;
-						bindPendingMedia(attachmentHolder.thumbnail, attachmentHolder.attachmentInfo);
+						bindPendingMedia(postItem, position, configurationSet,
+								attachmentHolder.thumbnail, attachmentHolder.attachmentInfo);
 					} else {
 						AttachmentItem attachmentItem = attachmentItems.get(attachmentIndex);
 						boolean group = !showAll && attachmentCount > 1;
@@ -903,8 +942,12 @@ public class ViewUnit {
 				holder.attachmentViewCount = size;
 			} else {
 				if (!pendingPositions.isEmpty()) {
-					bindPendingMedia(holder.thumbnail, holder.attachmentInfo);
+					holder.attachmentInfo.setSingleLine(false);
+					holder.attachmentInfo.setMaxLines(3);
+					bindPendingMedia(postItem, pendingPositions.get(0), configurationSet,
+							holder.thumbnail, holder.attachmentInfo);
 				} else {
+					holder.attachmentInfo.setSingleLine(true);
 					AttachmentItem attachmentItem = attachmentItems.get(0);
 					configurationSet.stackInstance.bindAttachment(attachmentItem, holder.thumbnail, chan,
 							attachmentCount > 1, false, configurationSet.contextCacheOnly);
