@@ -100,6 +100,11 @@ public final class FourchanPostChallenge extends DialogFragment {
 	private long answerSubmitAt;
 	private final AtomicInteger blockedResources = new AtomicInteger();
 	private int captchaLoadMissingRetries;
+	private String captchaTaskHeader;
+	private String statusPrefix;
+	private long captchaExpiresAt;
+	private long captchaNextRequestAt;
+	private Runnable captchaCountdown;
 
 	public static void show(FragmentManager manager, String board, String thread, String comment,
 			String name, String email, String password, boolean sage) {
@@ -294,6 +299,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 	@Override
 	public void onDestroyView() {
 		cancelCaptchaRetry();
+		cancelCaptchaCountdown();
 		WebView view = webView;
 		webView = null;
 		if (view != null) {
@@ -391,6 +397,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 			handleDomReady(details);
 		} else if ("form_filled".equals(event)) {
 			if (statusView != null) statusView.setText(R.string.fourchan_web_captcha_loading);
+			statusPrefix = null;
 			captchaLoadMissingRetries = 0;
 			FourchanBrowserSession.log("fourchan_web_timing form_filled_ms="
 					+ (SystemClock.elapsedRealtime() - dialogStartedAt)
@@ -423,9 +430,10 @@ public final class FourchanPostChallenge extends DialogFragment {
 							+ truncate(error, 300) + " cd=" + cd);
 					showWebError(plainText(error));
 					if (cd > 0) {
+						captchaNextRequestAt = SystemClock.elapsedRealtime() + cd * 1000L;
 						scheduleCaptchaRetry(cd, "twister_error");
 					}
-				} else if (!StringUtils.isEmpty(twister.optString("challenge"))) {
+				} else {
 					startCaptcha(twister);
 				}
 			} catch (JSONException ignored) {
@@ -448,6 +456,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 				if (matcher.find()) {
 					int seconds = Integer.parseInt(matcher.group(1));
 					if (seconds > 0) {
+						captchaNextRequestAt = SystemClock.elapsedRealtime() + seconds * 1000L;
 						scheduleCaptchaRetry(Math.min(seconds + 1, 300), "load_countdown");
 					}
 				}
@@ -461,6 +470,8 @@ public final class FourchanPostChallenge extends DialogFragment {
 		WebView view = webView;
 		if (view == null || finished) return;
 		captchaRequestedAt = SystemClock.elapsedRealtime();
+		cancelCaptchaCountdown();
+		statusPrefix = null;
 		if (statusView != null) statusView.setText(R.string.fourchan_web_captcha_loading);
 		view.evaluateJavascript("(function(){"
 				+ "var b=window.FourchanPost;"
@@ -480,26 +491,56 @@ public final class FourchanPostChallenge extends DialogFragment {
 		WebView view = webView;
 		if (finished || view == null || captchaSolving) return;
 		String challenge = twister.optString("challenge");
-		if (StringUtils.isEmpty(challenge)) return;
 		cancelCaptchaRetry();
+		cancelCaptchaCountdown();
+		captchaExpiresAt = 0L;
 		JSONArray tasks = twister.optJSONArray("tasks");
 		int ttl = twister.optInt("ttl", -1);
 		int cd = twister.optInt("cd", -1);
+		long now = SystemClock.elapsedRealtime();
+		if (cd > 0) {
+			captchaNextRequestAt = now + cd * 1000L;
+		}
 		FourchanBrowserSession.log("fourchan_web_timing captcha_ms="
-				+ (SystemClock.elapsedRealtime() - captchaRequestedAt)
-				+ " ttl=" + ttl + " cd=" + cd);
-		if (tasks == null || tasks.length() == 0) {
+				+ (now - captchaRequestedAt) + " ttl=" + ttl + " cd=" + cd);
+		int pcd = twister.optInt("pcd", -1);
+		if (pcd > 0) {
+			String pcdMessage = plainText(twister.optString("pcd_msg"));
+			FourchanBrowserSession.log("fourchan_web_captcha pcd=" + pcd
+					+ " message=" + truncate(pcdMessage, 200));
+			showStatus(StringUtils.isEmpty(pcdMessage)
+					? getString(R.string.fourchan_web_captcha_loading) : pcdMessage);
+			captchaNextRequestAt = now + pcd * 1000L;
+			scheduleCaptchaRetry(pcd, "pcd");
+			return;
+		}
+		boolean hasTasks = tasks != null && tasks.length() > 0
+				&& !StringUtils.isEmpty(challenge);
+		if (!hasTasks && (twister.has("img") || twister.has("bg"))) {
 			// Legacy image slider CAPTCHA: show the page so the user can solve it there.
 			FourchanBrowserSession.log("fourchan_web_captcha legacy ttl=" + ttl
 					+ " cd=" + cd + " img=" + twister.has("img") + " bg=" + twister.has("bg"));
 			showPageForCaptcha();
 			return;
 		}
+		if (!hasTasks) {
+			// 4chan Pass / verification not required: send the reply without captcha fields.
+			FourchanBrowserSession.log("fourchan_web_captcha noop ttl=" + ttl + " cd=" + cd
+					+ " tasks=" + (tasks != null ? tasks.length() : 0)
+					+ " challengeLen=" + challenge.length());
+			statusPrefix = null;
+			submitCaptchaAnswer("", "");
+			return;
+		}
 		captchaSolving = true;
 		captchaChallenge = challenge;
+		captchaExpiresAt = ttl > 0 ? now + Math.max(1, ttl - 2) * 1000L : 0L;
+		captchaTaskHeader = getString(R.string.fourchan_web_captcha_task_header);
+		statusPrefix = null;
 		FourchanBrowserSession.log("fourchan_web_captcha tasks=" + tasks.length()
 				+ " ttl=" + ttl + " cd=" + cd + " challengeLen=" + challenge.length()
-				+ " challengeFp=" + FourchanBrowserSession.fingerprint(challenge));
+				+ " challengeFp=" + FourchanBrowserSession.fingerprint(challenge)
+				+ " expiresInMs=" + (captchaExpiresAt > 0 ? captchaExpiresAt - now : -1));
 		if (statusView != null) statusView.setText(R.string.fourchan_web_captcha_solving);
 		String taskText = tasks.toString();
 		ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> solveCaptchaWorker(challenge, taskText));
@@ -510,6 +551,11 @@ public final class FourchanPostChallenge extends DialogFragment {
 			JSONArray tasks = new JSONArray(taskText);
 			StringBuilder answer = new StringBuilder();
 			for (int i = 0; i < tasks.length(); i++) {
+				if (captchaExpiresAt > 0 && SystemClock.elapsedRealtime() > captchaExpiresAt) {
+					FourchanBrowserSession.log("fourchan_web_captcha_expired index=" + i);
+					ConcurrentUtils.HANDLER.post(this::reloadExpiredCaptcha);
+					return;
+				}
 				JSONObject task = tasks.getJSONObject(i);
 				String rawQuestion = task.optString("str");
 				String question = plainText(rawQuestion);
@@ -532,6 +578,14 @@ public final class FourchanPostChallenge extends DialogFragment {
 						columns = 1;
 					}
 				}
+				String description = question;
+				if (!StringUtils.isEmpty(captchaTaskHeader)) {
+					long remaining = captchaExpiresAt > 0
+							? Math.max(0L, (captchaExpiresAt - SystemClock.elapsedRealtime()) / 1000L) : 0L;
+					String header = String.format(captchaTaskHeader, i + 1, tasks.length(),
+							String.format(Locale.ROOT, "%d:%02d", remaining / 60, remaining % 60));
+					description = StringUtils.isEmpty(question) ? header : header + "\n" + question;
+				}
 				FourchanBrowserSession.log("fourchan_web_task index=" + i
 						+ " items=" + items.size() + " columns=" + columns
 						+ " questionImage=" + (questionImage != null)
@@ -545,7 +599,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 				Integer choice;
 				try {
 					choice = ForegroundManager.getInstance().requireUserImageSingleChoice(columns, -1,
-							items.toArray(new Bitmap[0]), question, questionImage);
+							items.toArray(new Bitmap[0]), description, questionImage);
 				} finally {
 					recycleBitmaps(items, questionImage);
 				}
@@ -557,6 +611,11 @@ public final class FourchanPostChallenge extends DialogFragment {
 				FourchanBrowserSession.log("fourchan_web_task_choice index=" + i
 						+ " choice=" + choice);
 				answer.append(choice);
+			}
+			if (captchaExpiresAt > 0 && SystemClock.elapsedRealtime() > captchaExpiresAt) {
+				FourchanBrowserSession.log("fourchan_web_captcha_expired answer=" + answer);
+				ConcurrentUtils.HANDLER.post(this::reloadExpiredCaptcha);
+				return;
 			}
 			String answerText = answer.toString();
 			FourchanBrowserSession.log("fourchan_web_captcha_solved answer=" + answerText);
@@ -575,16 +634,22 @@ public final class FourchanPostChallenge extends DialogFragment {
 	private void cancelCaptcha() {
 		if (finished) return;
 		cancelCaptchaRetry();
+		cancelCaptchaCountdown();
 		captchaSolving = false;
 		captchaChallenge = null;
+		captchaExpiresAt = 0;
 		FourchanBrowserSession.log("fourchan_web_captcha_cancelled");
 		dismissAllowingStateLoss();
 	}
 
 	private void scheduleCaptchaRetry(int seconds, String reason) {
+		scheduleCaptchaRetryAt(Math.max(1, seconds) * 1000L + 1000L, reason);
+	}
+
+	private void scheduleCaptchaRetryAt(long delayMs, String reason) {
 		cancelCaptchaRetry();
-		long delay = Math.max(1, seconds) * 1000L + 1000L;
-		FourchanBrowserSession.log("fourchan_web_captcha_retry_scheduled seconds=" + seconds
+		long delay = Math.max(1000L, delayMs);
+		FourchanBrowserSession.log("fourchan_web_captcha_retry_scheduled delayMs=" + delay
 				+ " reason=" + reason);
 		captchaRetry = () -> {
 			captchaRetry = null;
@@ -597,6 +662,14 @@ public final class FourchanPostChallenge extends DialogFragment {
 			clickCaptchaLoad();
 		};
 		ConcurrentUtils.HANDLER.postDelayed(captchaRetry, delay);
+		startCaptchaCountdown(SystemClock.elapsedRealtime() + delay);
+	}
+
+	/** A new captcha may be requested only after the server cooldown elapsed. */
+	private void scheduleCaptchaReload(String reason) {
+		long now = SystemClock.elapsedRealtime();
+		long delay = captchaNextRequestAt > now ? captchaNextRequestAt - now : 0L;
+		scheduleCaptchaRetryAt(Math.max(1000L, delay + 1000L), reason);
 	}
 
 	private void cancelCaptchaRetry() {
@@ -604,6 +677,33 @@ public final class FourchanPostChallenge extends DialogFragment {
 		captchaRetry = null;
 		if (retry != null) {
 			ConcurrentUtils.HANDLER.removeCallbacks(retry);
+		}
+	}
+
+	private void startCaptchaCountdown(long deadline) {
+		cancelCaptchaCountdown();
+		if (deadline - SystemClock.elapsedRealtime() < 2500L) return;
+		captchaCountdown = new Runnable() {
+			@Override
+			public void run() {
+				captchaCountdown = null;
+				if (finished) return;
+				long remaining = deadline - SystemClock.elapsedRealtime();
+				if (remaining <= 0) return;
+				int seconds = (int) ((remaining + 999L) / 1000L);
+				showStatusAppend(getString(R.string.fourchan_web_captcha_waiting, seconds));
+				captchaCountdown = this;
+				ConcurrentUtils.HANDLER.postDelayed(this, 1000L);
+			}
+		};
+		ConcurrentUtils.HANDLER.post(captchaCountdown);
+	}
+
+	private void cancelCaptchaCountdown() {
+		Runnable countdown = captchaCountdown;
+		captchaCountdown = null;
+		if (countdown != null) {
+			ConcurrentUtils.HANDLER.removeCallbacks(countdown);
 		}
 	}
 
@@ -619,6 +719,12 @@ public final class FourchanPostChallenge extends DialogFragment {
 	private void submitCaptchaAnswer(String challenge, String answer) {
 		WebView view = webView;
 		if (finished || view == null) return;
+		if (captchaExpiresAt > 0 && SystemClock.elapsedRealtime() > captchaExpiresAt) {
+			reloadExpiredCaptcha();
+			return;
+		}
+		cancelCaptchaCountdown();
+		statusPrefix = null;
 		answerSubmitAt = SystemClock.elapsedRealtime();
 		Bundle args = requireArguments();
 		String board = args.getString(EXTRA_BOARD, "");
@@ -696,7 +802,32 @@ public final class FourchanPostChallenge extends DialogFragment {
 		showWebError(message);
 		captchaSolving = false;
 		captchaChallenge = null;
-		scheduleCaptchaRetry(3, "post_error");
+		captchaExpiresAt = 0;
+		scheduleCaptchaReload("post_error");
+	}
+
+	private void reloadExpiredCaptcha() {
+		if (finished) return;
+		captchaSolving = false;
+		captchaChallenge = null;
+		captchaExpiresAt = 0;
+		showStatus(getString(R.string.fourchan_web_captcha_expired));
+		scheduleCaptchaReload("captcha_expired");
+	}
+
+	private void showStatus(String text) {
+		statusPrefix = text;
+		if (statusView != null) statusView.setText(text);
+		FourchanBrowserSession.log("fourchan_web_status " + truncate(text.replace('\n', ' '), 300));
+	}
+
+	private void showStatusAppend(String line) {
+		if (finished) return;
+		statusViewSetText(StringUtils.isEmpty(statusPrefix) ? line : statusPrefix + "\n" + line);
+	}
+
+	private void statusViewSetText(String text) {
+		if (statusView != null) statusView.setText(text);
 	}
 
 	private void finish(String postId) {
@@ -718,9 +849,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 		if (finished) return;
 		String text = StringUtils.isEmpty(message) ? getString(R.string.unknown_error) : message;
 		FourchanBrowserSession.log("fourchan_web_error_text " + truncate(text, 400));
-		if (statusView != null) {
-			statusView.setText(getString(R.string.fourchan_web_post_failed, text));
-		}
+		showStatus(getString(R.string.fourchan_web_post_failed, text));
 	}
 
 	private final class Bridge {
@@ -995,8 +1124,8 @@ public final class FourchanPostChallenge extends DialogFragment {
 			+ "var fd=new FormData(form);"
 			+ "try{if(!fd.has('mode'))fd.set('mode','regist');"
 			+ "if(!fd.has('resto'))fd.set('resto',__THREAD__);"
-			+ "fd.set('t-challenge',__CHALLENGE__);"
-			+ "fd.set('t-response',__ANSWER__);}catch(e){}"
+			+ "if(__CHALLENGE__)fd.set('t-challenge',__CHALLENGE__);"
+			+ "if(__ANSWER__)fd.set('t-response',__ANSWER__);}catch(e){}"
 			+ "var names=[];try{fd.forEach(function(v,k){"
 			+ "names.push(k+':'+(typeof v==='string'?v.length:0));});}catch(e){}"
 			+ "report('answer_submit_start',{fields:names});"

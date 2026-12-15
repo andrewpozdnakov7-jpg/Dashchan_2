@@ -1233,6 +1233,9 @@
 	<string name="fourchan_web_post_ready">Form filled. Solve the CAPTCHA on the page and press Post.</string>
 	<string name="fourchan_web_post_form_missing">The reply form was not found on the page.</string>
 	<string name="fourchan_web_post_failed">The post was not sent: %1$s</string>
+	<string name="fourchan_web_captcha_task_header">Task %1$d/%2$d · %3$s left</string>
+	<string name="fourchan_web_captcha_waiting">New CAPTCHA in %1$d s</string>
+	<string name="fourchan_web_captcha_expired">The CAPTCHA expired, loading a new one…</string>
 	<string name="fourchan_attachment_disabled">Attachments are disabled on this board.</string>
 	<string name="fourchan_attachment_size_limit">This board allows files up to %1$s.</string>
 	<string name="fourchan_attachment_dimensions">This board requires images of at least %1$d × %2$d pixels.</string>
