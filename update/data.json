@@ -5,14 +5,14 @@
 	"client": [
 		{
 			"title": "Release",
-			"name": "3.2.102",
-			"code": 11820,
+			"name": "3.2.103",
+			"code": 11830,
 			"minVersion": 1,
 			"maxVersion": 1,
 			"minSdk": 30,
-			"length": 47710247,
-			"sha256sum": "80f8b23d1fc69915cbefa498d2e7108236c884bfc27fa4b97ad17931d15b818e",
-			"source": "https://github.com/andrewpozdnakov7-jpg/Dashchan_2/releases/download/3.2.102/Slooop-3.2.102-11820-ffmpeg8-all-abi-signed.apk",
+			"length": 47874355,
+			"sha256sum": "235b51dcdee9fb35bd09187ffaeb784cb451432c377586144ad445119fec2ecc",
+			"source": "https://github.com/andrewpozdnakov7-jpg/Dashchan_2/releases/download/3.2.103/Slooop-3.2.103-11830-ffmpeg8-all-abi-signed.apk",
 			"fingerprint": "a9fbac6c498f7ad8e7c56849afe43881966bed2ed2bc1dd1c73d0ffe0b9ebeba"
 		}
 	],
