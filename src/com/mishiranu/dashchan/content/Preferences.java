@@ -2444,6 +2444,37 @@ public class Preferences {
 		PREFERENCES.edit().put(KEY_ATTACHMENT_GALLERY_LAST_ALBUM, album).close();
 	}
 
+	public enum AttachmentGalleryDownloadsView {
+		ALL_FILES("all", R.string.attachment_gallery_downloads_view_all),
+		FOLDERS("folders", R.string.attachment_gallery_downloads_view_folders);
+
+		public final String value;
+		public final int titleResId;
+
+		AttachmentGalleryDownloadsView(String value, int titleResId) {
+			this.value = value;
+			this.titleResId = titleResId;
+		}
+	}
+
+	public static final String KEY_ATTACHMENT_GALLERY_DOWNLOADS_VIEW = "attachment_gallery_downloads_view";
+	public static final AttachmentGalleryDownloadsView DEFAULT_ATTACHMENT_GALLERY_DOWNLOADS_VIEW =
+			AttachmentGalleryDownloadsView.ALL_FILES;
+	private static final String KEY_ATTACHMENT_GALLERY_LAST_DOWNLOADS_FOLDER = "attachment_gallery_last_downloads_folder";
+
+	public static AttachmentGalleryDownloadsView getAttachmentGalleryDownloadsView() {
+		return getEnumValue(KEY_ATTACHMENT_GALLERY_DOWNLOADS_VIEW, AttachmentGalleryDownloadsView.values(),
+				DEFAULT_ATTACHMENT_GALLERY_DOWNLOADS_VIEW, view -> view.value);
+	}
+
+	public static String getAttachmentGalleryLastDownloadsFolder() {
+		return PREFERENCES.getString(KEY_ATTACHMENT_GALLERY_LAST_DOWNLOADS_FOLDER, null);
+	}
+
+	public static void setAttachmentGalleryLastDownloadsFolder(String folder) {
+		PREFERENCES.edit().put(KEY_ATTACHMENT_GALLERY_LAST_DOWNLOADS_FOLDER, folder).close();
+	}
+
 	public enum AttachmentGalleryAttachSide {
 		LEFT("left", R.string.player_buttons_zone_left),
 		RIGHT("right", R.string.player_buttons_zone_right);

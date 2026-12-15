@@ -8,6 +8,7 @@ import android.view.View;
 import android.widget.TextView;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.mishiranu.dashchan.widget.ThemeEngine;
 import java.util.List;
 import java.util.Locale;
 import org.junit.Test;
@@ -76,6 +77,40 @@ public class AttachmentGalleryPresentationTest {
 			view.bind(null,null);
 			assertEquals(View.GONE, view.getVisibility());
 			assertEquals(0, size.length()); assertEquals(0, clock.length());
+		});
+	}
+
+	@Test public void folderLabelsStayInsideTheSquareAsTheFontGrows() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			int standardFolderHeight = 0;
+			for (float scale : new float[] {1f, 2f}) {
+				Context context = ThemeEngine.attach(localized(scale));
+				ThemeEngine.applyTheme(context);
+				var tile = new AttachmentGalleryFolderContent(context, ThemeEngine.getTheme(context));
+				tile.setLabels("Материалы для нового треда", "128 файлов", 128);
+				int side = AttachmentGalleryAlbums.dp(context, 120);
+				int spec = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY);
+				tile.measure(spec, spec);
+				tile.layout(0, 0, side, side);
+				View folder = tile.getChildAt(0);
+				TextView title = (TextView) tile.getChildAt(2);
+				TextView count = (TextView) tile.getChildAt(3);
+				assertEquals(side, tile.getMeasuredWidth());
+				assertEquals(side, tile.getMeasuredHeight());
+				assertTrue(folder.getHeight() > 0);
+				assertTrue(folder.getBottom() <= title.getTop());
+				assertTrue(title.getHeight() >= title.getLineHeight());
+				assertTrue(title.getBottom() < count.getTop());
+				assertTrue(count.getBottom() < side);
+				assertTrue(count.getText().toString().startsWith("128"));
+				assertEquals(0, count.getLayout().getEllipsisCount(0));
+				if (scale == 1f) {
+					standardFolderHeight = folder.getHeight();
+					assertTrue(tile.hasRoomForPreview());
+				} else {
+					assertTrue(folder.getHeight() < standardFolderHeight);
+				}
+			}
 		});
 	}
 

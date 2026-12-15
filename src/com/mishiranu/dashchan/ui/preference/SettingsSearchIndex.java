@@ -715,6 +715,8 @@ public final class SettingsSearchIndex {
 				R.string.attachment_gallery_summary, Preferences.KEY_ATTACHMENT_GALLERY);
 		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_start, 0,
 				Preferences.KEY_ATTACHMENT_GALLERY_START);
+		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_downloads_view, 0,
+				Preferences.KEY_ATTACHMENT_GALLERY_DOWNLOADS_VIEW);
 		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_attach_side, 0,
 				Preferences.KEY_ATTACHMENT_GALLERY_ATTACH_SIDE);
 		add(context, entries, Screen.THREAD_FAB, R.string.thread_fab_menu,
