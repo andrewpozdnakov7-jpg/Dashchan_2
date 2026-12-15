@@ -3858,6 +3858,15 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	}
 
 	public void onSoyjakPostSent(String chanName, String boardName, String threadNumber, String postNumber) {
+		onExternalPostSent(chanName, boardName, threadNumber, postNumber);
+	}
+
+	/**
+	 * A post sent outside the standard posting service (Soyjak or the 4chan WebView
+	 * dialog). Registers it as own and refreshes the thread once its page is visible.
+	 */
+	public void onExternalPostSent(String chanName, String boardName, String threadNumber,
+			String postNumber) {
 		PostNumber number = PostNumber.parseNullable(postNumber);
 		InstanceViewModel model = instanceViewModel;
 		if (model == null || threadNumber == null || number == null) return;

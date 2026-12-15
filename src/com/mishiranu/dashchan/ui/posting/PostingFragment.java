@@ -1603,8 +1603,11 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		draftsStorage.removePostDraft(getChanName(), getBoardName(), getThreadNumber());
 		draftsStorage.removeCaptchaDraft();
 		ClickableToast.show(R.string.post_sent);
-		// Match the normal success path: close the posting screen; the thread page refreshes
-		// on its own or on the next manual refresh.
+		if (getActivity() instanceof MainActivity activity) {
+			activity.onExternalPostSent(getChanName(), getBoardName(), getThreadNumber(), postId);
+		}
+		FourchanBrowserSession.log("fourchan_web_refresh_queued pid="
+				+ (StringUtils.isEmpty(postId) ? "none" : postId));
 		sendCoordinator.completeExternalSuccess();
 	}
 
