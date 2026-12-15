@@ -1419,9 +1419,11 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	private void updateSendButtonState() {
 		if (sendButton == null) return;
 		boolean available = sendButtonEnabled && !attachmentController.isAttachmentImportInProgress();
-		if (isFourchanWebPosting() && !attachmentController.hasSendAttachments()) {
-			// The CAPTCHA is solved on the real 4chan page in the posting dialog.
-			boolean content = commentView != null && !commentView.getText().toString().trim().isEmpty();
+		if (isFourchanWebPosting()) {
+			// The CAPTCHA is solved on the real 4chan page in the posting dialog; attachments
+			// are uploaded from that page as well.
+			boolean content = commentView != null && !commentView.getText().toString().trim().isEmpty()
+					|| attachmentController.hasSendAttachments();
 			sendButton.setEnabled(available && content
 					&& (postingAppearance == null || postingAppearance.canActivatePrimary()));
 		} else if (websiteFormPreferenceCookie != null) {
@@ -1448,22 +1450,8 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			return;
 		}
 		if (isFourchanWebPosting()) {
-			if (!sendButton.isEnabled()) return;
-			if (attachmentController.hasSendAttachments()) {
-				// Attachments still use the native upload; load its CAPTCHA and continue there.
-				if (!captchaController.canSend()) {
-					View captchaBlock = getView() != null
-							? getView().findViewById(R.id.captcha_block_parent) : null;
-					if (captchaBlock != null) captchaBlock.setVisibility(View.VISIBLE);
-					if (!refreshFourchanCaptchaDelayed(false)) {
-						captchaController.refreshCaptcha(this, false, false, true);
-					}
-					return;
-				}
-			} else {
-				showFourchanPostChallenge();
-				return;
-			}
+			if (sendButton.isEnabled()) showFourchanPostChallenge();
+			return;
 		}
 		if (postingAppearance != null) {
 			// Always re-read real captcha/input state; a painted success accent is not validation.
@@ -1581,7 +1569,39 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			return;
 		}
 		String comment = commentView != null ? commentView.getText().toString() : "";
-		if (StringUtils.isEmpty(comment.trim())) return;
+		String uploadPath = null;
+		String uploadName = null;
+		String uploadMime = null;
+		boolean uploadSpoiler = false;
+		boolean hasAttachments = attachmentController.hasSendAttachments();
+		if (hasAttachments) {
+			PostingAttachmentsController.SendAttachments sendAttachments;
+			try {
+				sendAttachments = attachmentController.createSendAttachments();
+			} catch (PostingAttachmentsController.CompressionUnavailableException e) {
+				attachmentController.handleCompressionUnavailable();
+				return;
+			}
+			if (sendAttachments.attachments != null && sendAttachments.attachments.length > 0) {
+				ChanPerformer.SendPostData.Attachment attachment = sendAttachments.attachments[0];
+				File file = DraftsStorage.getInstance()
+						.getAttachmentDraftFile(sendAttachments.hashes.get(0));
+				if (file == null || !file.isFile()) {
+					ClickableToast.show(R.string.fourchan_web_attachment_unavailable);
+					return;
+				}
+				uploadPath = file.getAbsolutePath();
+				uploadName = !StringUtils.isEmpty(attachment.fileName)
+						? attachment.fileName : attachment.fileHolder.getName();
+				String extension = StringUtils.getFileExtension(attachment.fileName);
+				if (StringUtils.isEmpty(extension)) {
+					extension = attachment.fileHolder.getExtension();
+				}
+				uploadMime = MimeTypes.forExtension(extension, "application/octet-stream");
+				uploadSpoiler = attachment.optionSpoiler;
+			}
+		}
+		if (StringUtils.isEmpty(comment.trim()) && uploadPath == null) return;
 		String name = getTextIfVisible(nameView);
 		String email = getTextIfVisible(emailView);
 		String password = getTextIfVisible(passwordView);
@@ -1590,9 +1610,12 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		FourchanBrowserSession.log("fourchan_web_request board=" + getBoardName()
 				+ " thread=" + getThreadNumber() + " commentLen=" + comment.length()
 				+ " name=" + (name != null) + " email=" + (email != null)
-				+ " password=" + (password != null) + " sage=" + sage);
+				+ " password=" + (password != null) + " sage=" + sage
+				+ " upload=" + (uploadPath != null) + " uploadName=" + uploadName
+				+ " uploadMime=" + uploadMime + " spoiler=" + uploadSpoiler);
 		FourchanPostChallenge.show(getParentFragmentManager(), getBoardName(), getThreadNumber(),
-				comment, name, email, password, sage);
+				comment, name, email, password, sage, uploadPath, uploadName, uploadMime,
+				uploadSpoiler);
 	}
 
 	private void onFourchanWebPostComplete(String postId) {

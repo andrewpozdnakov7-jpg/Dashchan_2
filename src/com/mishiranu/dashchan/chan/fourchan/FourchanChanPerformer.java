@@ -755,14 +755,13 @@ public class FourchanChanPerformer extends ChanPerformer {
 						}
 						Bitmap questionImage = decodeBase64Bitmap(task.optString("img"));
 						if (questionImage == null) {
-							questionImage = decodeInlineImage(rawQuestion);
+							questionImage = decodeBase64Bitmap(
+									FourchanCaptchaTasks.inlineImageBase64(rawQuestion));
 						}
 						int columns = 3;
 						if (!items.isEmpty()) {
 							Bitmap first = items.get(0);
-							if (first.getWidth() > first.getHeight() * 3 / 2) {
-								columns = 1;
-							}
+							columns = FourchanCaptchaTasks.columns(first.getWidth(), first.getHeight());
 						}
 						FourchanBrowserSession.log("captcha_task index=" + i
 								+ " items=" + items.size() + " columns=" + columns
@@ -922,9 +921,6 @@ public class FourchanChanPerformer extends ChanPerformer {
 	}
 
 	private static final Pattern PATTERN_POST_SUCCESS = Pattern.compile("<!-- thread:(\\d+),no:(\\d+) -->");
-	private static final Pattern INLINE_IMAGE = Pattern.compile(
-			"(?is)<img\\b[^>]*?src\\s*=\\s*[\"']?data:image/[^;\"'\\s]+;base64,([^\"'\\s>]+)");
-
 	private static final HashSet<String> FORBIDDEN_OPTIONS = new HashSet<>(Arrays.asList("nonoko", "nonokosage"));
 
 	@Override
@@ -1171,12 +1167,6 @@ public class FourchanChanPerformer extends ChanPerformer {
 		}
 	}
 
-	private static Bitmap decodeInlineImage(String html) {
-		if (StringUtils.isEmpty(html)) return null;
-		Matcher matcher = INLINE_IMAGE.matcher(html);
-		return matcher.find() ? decodeBase64Bitmap(matcher.group(1)) : null;
-	}
-
 	private static void recycleBitmaps(List<Bitmap> items, Bitmap questionImage) {
 		for (Bitmap bitmap : items) {
 			bitmap.recycle();
@@ -1328,12 +1318,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 
 	/** Strips markup and whitespace runs from a short server message for the log. */
 	private static String plainText(String text, int limit) {
-		return printableHead(text.replaceAll("(?is)<img\\b[^>]*>", " ")
-				.replaceAll("(?is)</?(?:div|p|br|li|tr|td|ul|ol)\\b[^>]*>", " ")
-				.replaceAll("(?is)<[^>]*>", "")
-				.replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
-				.replace("&gt;", ">").replace("&quot;", "\"").replace("&#039;", "'")
-				.replaceAll("\\s+", " ").trim(), limit);
+		return printableHead(FourchanCaptchaTasks.plainText(text), limit);
 	}
 
 	private static String printableHead(String text, int limit) {
