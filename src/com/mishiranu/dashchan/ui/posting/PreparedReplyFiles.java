@@ -67,6 +67,19 @@ final class PreparedReplyFiles {
 		DraftsStorage.getInstance().retainAttachmentDrafts(lease.hashes);
 	}
 
+	/**
+	 * The caller retains the prepared hashes until the dialog is created. Take over that hold
+	 * once, then let the dialog's ViewModel release it when the dialog really goes away.
+	 */
+	static void handoff(Fragment dialog, List<String> paths, boolean releaseCallerHold) {
+		if (paths == null || paths.isEmpty()) return;
+		retain(dialog, paths);
+		if (!releaseCallerHold) return;
+		ArrayList<String> hashes = new ArrayList<>();
+		for (String path : paths) hashes.add(new File(path).getName());
+		DraftsStorage.getInstance().releaseAttachmentDrafts(hashes);
+	}
+
 	public static final class Lease extends ViewModel {
 		private final ArrayList<String> hashes = new ArrayList<>();
 

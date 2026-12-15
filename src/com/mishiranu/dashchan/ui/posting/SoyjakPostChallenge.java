@@ -403,7 +403,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		attachmentTooManyMessage = context.getString(R.string.soyjak_attachment_too_many);
 		ArrayList<String> retainedPaths = getArguments() != null
 				? getArguments().getStringArrayList(EXTRA_ATTACHMENT_PATHS) : null;
-		PreparedReplyFiles.retain(this, retainedPaths);
+		PreparedReplyFiles.handoff(this, retainedPaths, savedInstanceState == null);
 		readAttachments(getArguments());
 
 		Bundle arguments = getArguments();

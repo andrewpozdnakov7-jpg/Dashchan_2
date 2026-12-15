@@ -1623,6 +1623,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				ConcurrentUtils.HANDLER.post(() -> {
 					// Acquire before releasing the sources. The result can share a digest with a source.
 					storage.retainAttachmentDrafts(files.hashes);
+					boolean handedOff = false;
 					try {
 						if (getView() != owner) return;
 						preparingReply = false;
@@ -1643,8 +1644,9 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 							return;
 						}
 						openReply(draft, fingerprint, form, files, fourchan, selection.attachments[0].optionSpoiler);
+						handedOff = true;
 					} finally {
-						storage.releaseAttachmentDrafts(files.hashes);
+						if (!handedOff) storage.releaseAttachmentDrafts(files.hashes);
 						storage.releaseAttachmentDrafts(selection.hashes);
 					}
 				});

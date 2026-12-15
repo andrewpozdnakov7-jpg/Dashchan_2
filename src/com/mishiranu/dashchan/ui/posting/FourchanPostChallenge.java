@@ -384,7 +384,8 @@ public final class FourchanPostChallenge extends DialogFragment {
 		String thread = args.getString(EXTRA_THREAD, "");
 		String comment = args.getString(EXTRA_COMMENT, "");
 		uploadPath = args.getString(EXTRA_UPLOAD_PATH);
-		if (uploadPath != null) PreparedReplyFiles.retain(this, Collections.singletonList(uploadPath));
+		if (uploadPath != null) PreparedReplyFiles.handoff(this, Collections.singletonList(uploadPath),
+				savedInstanceState == null);
 		uploadName = args.getString(EXTRA_UPLOAD_NAME);
 		uploadMime = args.getString(EXTRA_UPLOAD_MIME);
 		uploadSpoiler = args.getBoolean(EXTRA_UPLOAD_SPOILER, false);
