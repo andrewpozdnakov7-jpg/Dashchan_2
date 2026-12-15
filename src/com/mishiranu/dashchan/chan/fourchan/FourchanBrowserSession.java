@@ -333,15 +333,11 @@ public final class FourchanBrowserSession {
 		if (changed) {
 			storeCookieHeader(host, String.join("; ", pairs));
 			log("tcs_refreshed host=" + host + " t=" + now
-					+ " old=" + truncate(oldValue, 200) + " new=" + truncate(newValue, 200));
+					+ " oldLen=" + (oldValue != null ? oldValue.length() : -1)
+					+ " newLen=" + (newValue != null ? newValue.length() : -1));
 		} else {
 			log("tcs_refresh_skipped host=" + host + " cookies=" + cookieNames(cookies));
 		}
-	}
-
-	private static String truncate(String value, int limit) {
-		if (value == null) return "null";
-		return value.length() > limit ? value.substring(0, limit) + "…" : value;
 	}
 
 	private static String refreshTcsValue(String value, long now) {
@@ -364,10 +360,8 @@ public final class FourchanBrowserSession {
 	}
 
 	/**
-	 * Values of the forwarded session cookies for the diagnostics log. Secrets
-	 * (CloudFlare clearance, the 4chan pass, the pass id) are reduced to length and
-	 * fingerprint; every other cookie value is logged in full so that format changes
-	 * (for example _tcs timestamps or csrf) are visible in a shared log.
+	 * Cookie names with their value lengths only. Values (including the anti-bot _tcs
+	 * and csrf tokens) stay inside the operation and never reach an exported log.
 	 */
 	public static String storedCookieValues(String host) {
 		String cookies = getStoredCookies(host);
@@ -379,20 +373,9 @@ public final class FourchanBrowserSession {
 			String name = pair.substring(0, equals).trim();
 			String value = pair.substring(equals + 1);
 			if (builder.length() > 0) builder.append("; ");
-			builder.append(name).append('=');
-			if (isSecretCookie(name)) {
-				builder.append("len:").append(value.length()).append(":fp:")
-						.append(fingerprint(value));
-			} else {
-				builder.append(value.length() > 200 ? value.substring(0, 200) + "…" : value);
-			}
+			builder.append(name).append("=len:").append(value.length());
 		}
 		return builder.length() == 0 ? "none" : builder.toString();
-	}
-
-	private static boolean isSecretCookie(String name) {
-		return "cf_clearance".equals(name) || "4chan_pass".equals(name)
-				|| "pass_id".equals(name) || "pass_enabled".equals(name);
 	}
 
 	/**

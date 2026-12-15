@@ -737,19 +737,17 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 			boolean challengeTitle = FourchanBrowserSession.isChallengeTitle(pageTitle);
 			FourchanBrowserSession.log("webview_finished host=" + Uri.parse(url).getHost()
 					+ " challengeTitle=" + challengeTitle + " firewall=" + isFourchanFirewall()
-					+ " title=" + pageTitle);
+					+ " titleLen=" + (pageTitle != null ? pageTitle.length() : 0));
 			if (isFourchanFirewall()) {
-				// The firewall page is short and opaque; keep its markup and scripts so the
-				// anti-bot page and the cookies it sets can be understood from the log.
+				// Summarize the anti-bot page: its markup and scripts can contain session
+				// tokens, so only structure, sizes and the known markers reach the log.
 				view.evaluateJavascript("(function(){var d=document;"
 						+ "var h=d.documentElement?d.documentElement.outerHTML:'';"
-						+ "var s=d.scripts||[];var a=[];for(var i=0;i<s.length;i++){"
-						+ "a.push({src:s[i].src||'',len:(s[i].text||'').length,"
-						+ "text:(s[i].text||'').slice(0,800)});}"
+						+ "var s=d.scripts||[];"
 						+ "return JSON.stringify({url:location.href,title:d.title,ready:d.readyState,"
 						+ "mcl:h.indexOf('mcl.spur.us')>=0,post:h.indexOf('postMessage')>=0,"
-						+ "scripts:a,text:(d.body?d.body.innerText:'').slice(0,300),"
-						+ "html:h.slice(0,2500)});})()",
+						+ "scripts:s.length,textLen:(d.body?d.body.innerText:'').length,"
+						+ "htmlLen:h.length});})()",
 						value -> FourchanBrowserSession.log("firewall_page " + value));
 				// A browser navigation gets the real CAPTCHA challenge where a native XHR is
 				// refused. Keep the twister JSON so the reply can use it without another request.

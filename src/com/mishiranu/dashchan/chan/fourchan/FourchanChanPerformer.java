@@ -688,9 +688,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 					handleFourchanPass(response, data.boardName);
 					responseText = response.readString();
 				}
-				FourchanBrowserSession.log("captcha_payload len=" + responseText.length()
-						+ (responseText.length() <= 4096 ? " body=" + printableBody(responseText, 4096)
-						: " head=" + printableBody(responseText, 512)));
+				FourchanBrowserSession.log("captcha_payload len=" + responseText.length());
 				JSONObject jsonObject = parseCaptchaPayload(responseText);
 				String newCaptchaTicket = jsonObject.optString("ticket");
 				String oldCaptchaTicket = getCaptchaTicket();
@@ -788,8 +786,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 					captchaData.put(CAPTCHA_DATA_KEY_TYPE, captchaType);
 					captchaData.put(CaptchaData.CHALLENGE, challenge);
 					captchaData.put(CaptchaData.INPUT, answer.toString());
-					FourchanBrowserSession.log("captcha_tasks_solved answer=" + answer
-							+ " answerLen=" + answer.length());
+					FourchanBrowserSession.log("captcha_tasks_solved answerLen=" + answer.length());
 					if (trace != null) trace.event("captcha_tasks_solved answerLen=" + answer.length());
 					return new ReadCaptchaResult(CaptchaState.SKIP, captchaData);
 				}
@@ -1136,10 +1133,26 @@ public class FourchanChanPerformer extends ChanPerformer {
 			if (entry.getValue() == null) continue;
 			for (String value : entry.getValue()) {
 				boolean setCookie = "Set-Cookie".equalsIgnoreCase(name);
-				appendReport(builder, name, value, setCookie ? 500 : 240);
+				if (setCookie) {
+					appendReport(builder, name, cookieHeaderReport(value), 160);
+				} else {
+					appendReport(builder, name, value, 240);
+				}
 			}
 		}
 		return builder.length() == 0 ? "none" : builder.toString();
+	}
+
+	/** Cookie name with value length and fingerprint; the value itself never leaves the app. */
+	private static String cookieHeaderReport(String header) {
+		if (header == null) return "none";
+		int semicolon = header.indexOf(';');
+		String pair = semicolon >= 0 ? header.substring(0, semicolon) : header;
+		int equals = pair.indexOf('=');
+		String name = equals > 0 ? pair.substring(0, equals).trim() : "cookie";
+		String value = equals >= 0 ? pair.substring(equals + 1) : "";
+		return name + " len=" + value.length()
+				+ " fp=" + FourchanBrowserSession.fingerprint(value);
 	}
 
 	private static void appendReport(StringBuilder builder, String name, String value, int limit) {
@@ -1148,12 +1161,10 @@ public class FourchanChanPerformer extends ChanPerformer {
 		builder.append(value.length() > limit ? value.substring(0, limit) + "…" : value);
 	}
 
-	/** Short report of the CAPTCHA ticket: its timestamp prefix, length and fingerprint. */
+	/** Short report of the CAPTCHA ticket: only its length and fingerprint. */
 	private static String ticketReport(String ticket) {
 		if (StringUtils.isEmpty(ticket)) return "none";
-		int dot = ticket.indexOf('.');
-		String prefix = dot > 0 ? ticket.substring(0, dot) : ticket;
-		return "prefix=" + prefix + " len=" + ticket.length()
+		return "len=" + ticket.length()
 				+ " fp=" + FourchanBrowserSession.fingerprint(ticket);
 	}
 
@@ -1262,39 +1273,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 			}
 		}
 		FourchanBrowserSession.log("captcha_body len=" + text.length()
-				+ " head=" + printableHead(text, 24) + " html=" + html + " title=" + title
-				+ " text=" + (html ? htmlText(text, scan) : "none")
-				+ " body=" + printableBody(text, 1800));
-	}
-
-	/** Single-line, printable excerpt of a short response body, used for diagnostics only. */
-	private static String printableBody(String text, int limit) {
-		StringBuilder builder = new StringBuilder(Math.min(text.length(), limit));
-		for (int i = 0; i < text.length() && builder.length() < limit; i++) {
-			char c = text.charAt(i);
-			builder.append(c >= 0x20 && c != 0x7f ? c : ' ');
-		}
-		return builder.toString().replaceAll("\\s+", " ").trim();
-	}
-
-	/** First printable words of an HTML page, with tags removed. Used only for diagnostics. */
-	private static String htmlText(String text, int scan) {
-		String chunk = text.substring(0, scan);
-		int body = chunk.toLowerCase(Locale.ROOT).indexOf("<body");
-		if (body >= 0) chunk = chunk.substring(body);
-		StringBuilder plain = new StringBuilder();
-		boolean inTag = false;
-		for (int i = 0; i < chunk.length() && plain.length() < 160; i++) {
-			char c = chunk.charAt(i);
-			if (c == '<') {
-				inTag = true;
-			} else if (c == '>') {
-				inTag = false;
-			} else if (!inTag && c >= 0x20 && c != 0x7f) {
-				plain.append(c);
-			}
-		}
-		return printableHead(plain.toString().replaceAll("\\s+", " ").trim(), 120);
+				+ " html=" + html + " title=" + title);
 	}
 
 	/**
@@ -1361,8 +1340,7 @@ public class FourchanChanPerformer extends ChanPerformer {
 			}
 		}
 		String responseText = response.readString();
-		FourchanBrowserSession.log("reply_payload len=" + responseText.length()
-				+ " body=" + printableBody(responseText, 600));
+		FourchanBrowserSession.log("reply_payload len=" + responseText.length());
 		if (responseCode >= 200 && responseCode < 300) {
 			Matcher matcher = PATTERN_POST_SUCCESS.matcher(responseText);
 			if (matcher.find() && data.threadNumber.equals(matcher.group(1))) {

@@ -264,6 +264,8 @@ final class OkHttpTransport implements HttpTransport {
 				// Request cookies are dumped by the 4chan bridge with value fingerprints;
 				// keep only names here (the value may contain secrets).
 				builder.append(cookieNamesOnly(value));
+			} else if (response && "set-cookie".equalsIgnoreCase(name)) {
+				builder.append(cookieHeaderSummary(value));
 			} else {
 				builder.append(value.length() > 500 ? value.substring(0, 500) + "…" : value);
 			}
@@ -281,6 +283,17 @@ final class OkHttpTransport implements HttpTransport {
 			builder.append(name);
 		}
 		return builder.length() == 0 ? "none" : builder.toString();
+	}
+
+	/** Name and value length of a Set-Cookie header; the value itself is not logged. */
+	private static String cookieHeaderSummary(String header) {
+		if (header == null) return "none";
+		int semicolon = header.indexOf(';');
+		String pair = semicolon >= 0 ? header.substring(0, semicolon) : header;
+		int equals = pair.indexOf('=');
+		String name = equals > 0 ? pair.substring(0, equals).trim() : "cookie";
+		String value = equals >= 0 ? pair.substring(equals + 1) : "";
+		return name + " len=" + value.length();
 	}
 
 	private String buildCookies(HttpRequest request, Chan chan) {

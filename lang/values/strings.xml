@@ -1239,6 +1239,9 @@
 	<string name="fourchan_web_attachment_unavailable">The selected file is unavailable. The draft was kept.</string>
 	<string name="fourchan_web_upload_failed">The attachment could not be uploaded to the page.</string>
 	<string name="fourchan_web_captcha_direct_failed">The CAPTCHA page could not be requested.</string>
+	<string name="fourchan_web_attachment_prepare_failed">The attachment could not be prepared for sending. The draft was kept.</string>
+	<string name="fourchan_web_result_unconfirmed">The post could not be confirmed. Check the thread before sending again.</string>
+	<string name="fourchan_web_open_thread">Open thread</string>
 	<string name="fourchan_attachment_disabled">Attachments are disabled on this board.</string>
 	<string name="fourchan_attachment_size_limit">This board allows files up to %1$s.</string>
 	<string name="fourchan_attachment_dimensions">This board requires images of at least %1$d × %2$d pixels.</string>

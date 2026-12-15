@@ -697,6 +697,7 @@ public class ForegroundManager implements Handler.Callback {
 		private static final String EXTRA_REFRESHING = "refreshing";
 		private Runnable timerTick;
 		private TextView timerTitleView;
+		private boolean timerExpired;
 
 		private Button actionButton(int which) {
 			return appearance != null ? appearance.button(which) : getDialog() instanceof AlertDialog
@@ -965,11 +966,14 @@ public class ForegroundManager implements Handler.Callback {
 				public void run() {
 					timerTick = null;
 					if (timerTitleView == null) return;
-					timerTitleView.setText(buildTimerTitle(description, format, deadline));
-					if (SystemClock.elapsedRealtime() < deadline + 60000L) {
-						timerTick = this;
-						ConcurrentUtils.HANDLER.postDelayed(this, 1000L);
+					long remaining = deadline - SystemClock.elapsedRealtime();
+					if (remaining <= 0L) {
+						expireChoice(description, format, deadline);
+						return;
 					}
+					timerTitleView.setText(buildTimerTitle(description, format, deadline));
+					timerTick = this;
+					ConcurrentUtils.HANDLER.postDelayed(this, Math.min(1000L, remaining));
 				}
 			};
 			ConcurrentUtils.HANDLER.postDelayed(timerTick, 1000L);
@@ -1047,6 +1051,7 @@ public class ForegroundManager implements Handler.Callback {
 
 		@Override
 		public void onClick(View v) {
+			if (timerExpired) return;
 			if (keepOpen() && (waiting || requireArguments().getBoolean(EXTRA_RETRY_ERROR))) {
 				return;
 			}
@@ -1076,6 +1081,7 @@ public class ForegroundManager implements Handler.Callback {
 
 		@Override
 		public void onClick(DialogInterface dialog, int which) {
+			if (timerExpired) return;
 			if (keepOpen() && which != AlertDialog.BUTTON_NEGATIVE) {
 				if (waiting) {
 					return;
@@ -1100,12 +1106,28 @@ public class ForegroundManager implements Handler.Callback {
 		}
 
 		private void publishResult(boolean success) {
+			if (timerExpired) return;
 			notifyResult(pendingData -> {
 				pendingData.result = success ? selected.clone() : null;
 				if (keepOpen() && !success) {
 					pendingData.cancelled = true;
 				}
 			});
+		}
+
+		private void expireChoice(String description, String format, long deadline) {
+			if (timerExpired) return;
+			timerExpired = true;
+			TextView titleView = timerTitleView;
+			stopChoiceTimer();
+			if (titleView != null) titleView.setText(buildTimerTitle(description, format, deadline));
+			setWaiting(true);
+			notifyResult(pendingData -> {
+				pendingData.timedOut = true;
+				pendingData.result = null;
+				if (keepOpen()) pendingData.cancelled = true;
+			});
+			dismissAllowingStateLoss();
 		}
 	}
 
@@ -1369,11 +1391,14 @@ public class ForegroundManager implements Handler.Callback {
 	}
 
 	public static final int IMAGE_CHOICE_REFRESH = -2;
+	public static final int IMAGE_CHOICE_TIMEOUT = -3;
 	private static final boolean[] REFRESH_IMAGE_CHOICE_RESULT = new boolean[0];
+	private static final boolean[] TIMEOUT_IMAGE_CHOICE_RESULT = new boolean[0];
 
 	private static class ChoicePendingData extends PendingData {
 		public boolean[] result;
 		public boolean cancelled;
+		public boolean timedOut;
 	}
 
 	/** One manually operated captcha window across successive server keyboard responses. */
@@ -1408,6 +1433,9 @@ public class ForegroundManager implements Handler.Callback {
 			handler.obtainMessage(MESSAGE_REQUIRE_USER_CHOICE, request).sendToTarget();
 			pending.await(handler, request);
 			synchronized (pending) {
+				if (pending.timedOut) {
+					return IMAGE_CHOICE_TIMEOUT;
+				}
 				if (pending.cancelled || pending.result == null) {
 					return null;
 				}
@@ -1563,6 +1591,8 @@ public class ForegroundManager implements Handler.Callback {
 	/**
 	 * Same as above with a live countdown in the title. {@code timerFormat} must contain one
 	 * {@code %s} placeholder for the remaining time; the title is rebuilt every second.
+	 * When the deadline passes without a choice the dialog closes and this returns
+	 * {@link #IMAGE_CHOICE_TIMEOUT} instead of a selection or {@code null} (cancel).
 	 */
 	public Integer requireUserImageSingleChoice(int columns, int selected, Bitmap[] images,
 			String descriptionText, Bitmap descriptionImage, long timerDeadline, String timerFormat)
@@ -1600,6 +1630,9 @@ public class ForegroundManager implements Handler.Callback {
 		}
 		boolean[] result = requireUserChoice(columns, selectedArray, items, images, descriptionText, descriptionImage,
 				false, imageChoice, allowRefresh, timerDeadline, timerFormat);
+		if (result == TIMEOUT_IMAGE_CHOICE_RESULT) {
+			return IMAGE_CHOICE_TIMEOUT;
+		}
 		if (allowRefresh && result == REFRESH_IMAGE_CHOICE_RESULT) {
 			return IMAGE_CHOICE_REFRESH;
 		}
@@ -1645,7 +1678,9 @@ public class ForegroundManager implements Handler.Callback {
 			handlerData.timerDeadline = timerDeadline;
 			handlerData.timerFormat = timerFormat;
 			handler.obtainMessage(MESSAGE_REQUIRE_USER_CHOICE, handlerData).sendToTarget();
-			return pendingData.await(handler, handlerData) ? pendingData.result : null;
+			if (!pendingData.await(handler, handlerData)) return null;
+			if (pendingData.timedOut && pendingData.result == null) return TIMEOUT_IMAGE_CHOICE_RESULT;
+			return pendingData.result;
 		} finally {
 			removePendingData(pendingDataId);
 		}

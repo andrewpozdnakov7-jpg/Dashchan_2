@@ -34,6 +34,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.FragmentManager;
+import androidx.webkit.WebMessageCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import chan.util.StringUtils;
@@ -41,6 +42,7 @@ import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.fourchan.FourchanBrowserSession;
 import com.mishiranu.dashchan.chan.fourchan.FourchanCaptchaTasks;
 import com.mishiranu.dashchan.chan.fourchan.FourchanCaptchaTiming;
+import com.mishiranu.dashchan.chan.fourchan.FourchanPostTemplate;
 import com.mishiranu.dashchan.ui.ForegroundManager;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.widget.ThemeEngine;
@@ -50,8 +52,11 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -85,16 +90,34 @@ public final class FourchanPostChallenge extends DialogFragment {
 	private static final String EXTRA_UPLOAD_NAME = "uploadName";
 	private static final String EXTRA_UPLOAD_MIME = "uploadMime";
 	private static final String EXTRA_UPLOAD_SPOILER = "uploadSpoiler";
+	private static final String EXTRA_DRAFT_FINGERPRINT = "draftFingerprint";
+	private static final String STATE_UNCONFIRMED = "unconfirmed";
+	private static final String STATE_SUBMIT_ATTEMPTED = "submitAttempted";
+
+	private static final String TRUSTED_BRIDGE = "FourchanBridge";
+	private static final String LEGACY_BRIDGE = "FourchanPost";
+	private static final String PAGE_ORIGIN = "https://boards.4chan.org";
 
 	public static final String RESULT_KEY = "fourchan_post_result";
 	public static final String RESULT_SUCCESS = "success";
 	public static final String RESULT_POST_ID = "post_id";
 	public static final String RESULT_ERROR = "error";
+	public static final String RESULT_OPEN_THREAD = "open_thread";
+	public static final String RESULT_DRAFT_FINGERPRINT = "draft_fingerprint";
 
 	private WebView webView;
 	private TextView statusView;
 	private LinearLayout progressCard;
+	private ProgressBar progressBar;
+	private Button openThreadButton;
 	private boolean finished;
+	private boolean stopped;
+	private boolean resultDelivered;
+	private boolean trustedBridgeInstalled;
+	private boolean submitInFlight;
+	private boolean submitSettled;
+	private boolean submitAttempted;
+	private String submitNonce;
 	private boolean submitted;
 	private boolean hookInstalled;
 	private boolean captchaSolving;
@@ -118,13 +141,15 @@ public final class FourchanPostChallenge extends DialogFragment {
 	private boolean uploadSpoiler;
 
 	public static void show(FragmentManager manager, String board, String thread, String comment,
-			String name, String email, String password, boolean sage) {
-		show(manager, board, thread, comment, name, email, password, sage, null, null, null, false);
+			String name, String email, String password, boolean sage, String draftFingerprint) {
+		show(manager, board, thread, comment, name, email, password, sage,
+				null, null, null, false, draftFingerprint);
 	}
 
 	public static void show(FragmentManager manager, String board, String thread, String comment,
 			String name, String email, String password, boolean sage,
-			String uploadPath, String uploadName, String uploadMime, boolean uploadSpoiler) {
+			String uploadPath, String uploadName, String uploadMime, boolean uploadSpoiler,
+			String draftFingerprint) {
 		if (manager.isStateSaved()) return;
 		FourchanPostChallenge dialog = new FourchanPostChallenge();
 		Bundle args = new Bundle();
@@ -139,6 +164,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 		args.putString(EXTRA_UPLOAD_NAME, uploadName);
 		args.putString(EXTRA_UPLOAD_MIME, uploadMime);
 		args.putBoolean(EXTRA_UPLOAD_SPOILER, uploadSpoiler);
+		args.putString(EXTRA_DRAFT_FINGERPRINT, draftFingerprint);
 		dialog.setArguments(args);
 		dialog.show(manager, "fourchan-post-challenge");
 	}
@@ -168,13 +194,26 @@ public final class FourchanPostChallenge extends DialogFragment {
 		card.addView(statusView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
 				ViewGroup.LayoutParams.WRAP_CONTENT));
 		ProgressBar progress = new ProgressBar(context);
+		progressBar = progress;
 		LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 		progressParams.topMargin = (int) (12f * density);
 		card.addView(progress, progressParams);
+		Button openThread = new Button(context);
+		openThread.setText(R.string.fourchan_web_open_thread);
+		openThread.setVisibility(View.GONE);
+		openThread.setOnClickListener(v -> openThreadForCheck());
+		LinearLayout.LayoutParams openThreadParams = new LinearLayout.LayoutParams(
+				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		openThreadParams.topMargin = (int) (8f * density);
+		card.addView(openThread, openThreadParams);
+		openThreadButton = openThread;
 		Button close = new Button(context);
 		close.setText(R.string.close);
-		close.setOnClickListener(v -> dismissAllowingStateLoss());
+		close.setOnClickListener(v -> {
+			stopped = true;
+			dismissAllowingStateLoss();
+		});
 		LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(
 				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 		closeParams.topMargin = (int) (8f * density);
@@ -182,6 +221,23 @@ public final class FourchanPostChallenge extends DialogFragment {
 		progressCard = card;
 		frame.addView(card, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
 				ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+		// A rotation after the POST started must not start another post. Restore the
+		// unknown-result card instead of loading the page again.
+		boolean restoredUnconfirmed = savedInstanceState != null
+				&& (savedInstanceState.getBoolean(STATE_UNCONFIRMED, false)
+				|| savedInstanceState.getBoolean(STATE_SUBMIT_ATTEMPTED, false));
+		if (restoredUnconfirmed) {
+			stopped = true;
+			submitSettled = true;
+			statusView.setText(R.string.fourchan_web_result_unconfirmed);
+			progress.setVisibility(View.GONE);
+			openThread.setVisibility(View.VISIBLE);
+			dialog.setContentView(frame, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+					ViewGroup.LayoutParams.MATCH_PARENT));
+			applyDialogWindow(dialog);
+			return dialog;
+		}
 
 		WebView view = new WebView(context);
 		webView = view;
@@ -195,7 +251,27 @@ public final class FourchanPostChallenge extends DialogFragment {
 		CookieManager cookies = CookieManager.getInstance();
 		cookies.setAcceptCookie(true);
 		cookies.setAcceptThirdPartyCookies(view, true);
-		view.addJavascriptInterface(new Bridge(), "FourchanPost");
+		if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+			try {
+				WebViewCompat.addWebMessageListener(view, TRUSTED_BRIDGE, Collections.singleton(PAGE_ORIGIN),
+						(webView, message, sourceOrigin, isMainFrame, replyProxy) -> {
+							if (webView != this.webView || !isMainFrame) return;
+							if (message.getType() != WebMessageCompat.TYPE_STRING) return;
+							onBridgeMessage(message.getData());
+						});
+				trustedBridgeInstalled = true;
+			} catch (RuntimeException e) {
+				FourchanBrowserSession.log("fourchan_web_bridge_failed type="
+						+ e.getClass().getSimpleName());
+			}
+		}
+		if (!trustedBridgeInstalled) {
+			// Old WebViews without the message listener. Source checks fall back to the
+			// per-operation checks below, since this object is visible to every frame.
+			view.addJavascriptInterface(new Bridge(), LEGACY_BRIDGE);
+		}
+		FourchanBrowserSession.log("fourchan_web_bridge " + (trustedBridgeInstalled
+				? "webmessage" : "interface"));
 		view.setWebChromeClient(new WebChromeClient() {
 			@Override
 			public boolean onConsoleMessage(ConsoleMessage consoleMessage) {
@@ -221,7 +297,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 			public void onPageFinished(WebView view, String url) {
 				if (view != webView || url == null) return;
 				FourchanBrowserSession.log("fourchan_web_finished url=" + truncate(url, 200)
-						+ " title=" + truncate(view.getTitle(), 120)
+						+ " titleLen=" + (view.getTitle() != null ? view.getTitle().length() : 0)
 						+ " loadMs=" + (SystemClock.elapsedRealtime() - pageLoadStartedAt)
 						+ " blocked=" + blockedResources.get());
 				probePage(view, url);
@@ -268,7 +344,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 		});
 		if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
 			try {
-				WebViewCompat.addDocumentStartJavaScript(view, HOOK_JS, Collections.singleton("*"));
+				WebViewCompat.addDocumentStartJavaScript(view, HOOK_JS, Collections.singleton(PAGE_ORIGIN));
 				hookInstalled = true;
 			} catch (RuntimeException e) {
 				FourchanBrowserSession.log("fourchan_web_hook_failed type="
@@ -300,6 +376,16 @@ public final class FourchanPostChallenge extends DialogFragment {
 				ViewGroup.LayoutParams.MATCH_PARENT));
 		dialog.setContentView(frame, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
 				ViewGroup.LayoutParams.MATCH_PARENT));
+		applyDialogWindow(dialog);
+		String url = "https://boards.4chan.org/" + board + "/thread/" + thread;
+		dialogStartedAt = SystemClock.elapsedRealtime();
+		pageLoadStartedAt = dialogStartedAt;
+		FourchanBrowserSession.log("fourchan_web_load url=" + url);
+		view.loadUrl(url);
+		return dialog;
+	}
+
+	private void applyDialogWindow(Dialog dialog) {
 		Window window = dialog.getWindow();
 		if (window != null) {
 			window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -308,12 +394,13 @@ public final class FourchanPostChallenge extends DialogFragment {
 			window.setAttributes(attributes);
 			window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
 		}
-		String url = "https://boards.4chan.org/" + board + "/thread/" + thread;
-		dialogStartedAt = SystemClock.elapsedRealtime();
-		pageLoadStartedAt = dialogStartedAt;
-		FourchanBrowserSession.log("fourchan_web_load url=" + url);
-		view.loadUrl(url);
-		return dialog;
+	}
+
+	@Override
+	public void onSaveInstanceState(@NonNull Bundle outState) {
+		super.onSaveInstanceState(outState);
+		outState.putBoolean(STATE_UNCONFIRMED, stopped && !finished && !resultDelivered);
+		outState.putBoolean(STATE_SUBMIT_ATTEMPTED, submitAttempted && !finished && !resultDelivered);
 	}
 
 	@Override
@@ -328,6 +415,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 
 	@Override
 	public void onDestroyView() {
+		stopped = true;
 		cancelCaptchaRetry();
 		cancelCaptchaCountdown();
 		WebView view = webView;
@@ -337,7 +425,11 @@ public final class FourchanPostChallenge extends DialogFragment {
 				view.stopLoading();
 				view.setWebChromeClient(null);
 				view.setWebViewClient(new WebViewClient());
-				view.removeJavascriptInterface("FourchanPost");
+				if (trustedBridgeInstalled) {
+					WebViewCompat.removeWebMessageListener(view, TRUSTED_BRIDGE);
+					trustedBridgeInstalled = false;
+				}
+				view.removeJavascriptInterface(LEGACY_BRIDGE);
 				if (view.getParent() instanceof ViewGroup) {
 					((ViewGroup) view.getParent()).removeView(view);
 				}
@@ -350,10 +442,12 @@ public final class FourchanPostChallenge extends DialogFragment {
 		FourchanBrowserSession.log("fourchan_web_dialog_closed success=" + finished
 				+ " submitted=" + submitted + " blocked=" + blockedResources.get());
 		super.onDestroyView();
+		progressBar = null;
+		openThreadButton = null;
 	}
 
 	private void evaluateFill(WebView view, String url) {
-		if (finished || submitted || webView != view) return;
+		if (finished || stopped || submitted || webView != view) return;
 		if (url == null || url.indexOf("/thread/") < 0) return;
 		if (url.equals(fillStartedUrl)) return;
 		fillStartedUrl = url;
@@ -367,23 +461,23 @@ public final class FourchanPostChallenge extends DialogFragment {
 	}
 
 	private void probePage(WebView view, String url) {
-		if (finished || webView != view) return;
+		if (finished || stopped || webView != view) return;
 		view.evaluateJavascript(PROBE_JS, value -> {
 			String decoded = decodeJavascriptString(value);
 			if (decoded == null) return;
-			FourchanBrowserSession.log("fourchan_web_probe " + truncate(decoded, 700));
+			FourchanBrowserSession.log("fourchan_web_probe " + summarizeProbe(decoded));
 			try {
 				JSONObject object = new JSONObject(decoded);
 				String no = object.optString("no");
 				String err = object.optString("err");
 				String pageUrl = object.optString("url");
 				boolean successText = object.optBoolean("successText");
-				if (!StringUtils.isEmpty(no)) {
+				if (!StringUtils.isEmpty(no) && submitted && isPostNumber(no)) {
 					finish(no);
 					return;
 				}
 				if (successText) {
-					finish("");
+					FourchanBrowserSession.log("fourchan_web_probe_success without_pid");
 					return;
 				}
 				if (!StringUtils.isEmpty(err) && (submitted || pageUrl.contains("/post"))) {
@@ -397,7 +491,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 
 	private void handleDomReady(String details) {
 		WebView view = webView;
-		if (view == null || finished || submitted) return;
+		if (view == null || finished || stopped || submitted) return;
 		String url = view.getUrl();
 		if (url == null || url.indexOf("/thread/") < 0) return;
 		try {
@@ -414,6 +508,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 	}
 
 	private void onBridgeEvent(String name, String details) {
+		if (finished || stopped || webView == null) return;
 		String event = name != null ? name : "";
 		if ("postmessage".equals(event)) {
 			// The twister carries base64 task images; log a summary instead of the whole blob.
@@ -421,7 +516,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 					+ describeTwister(details));
 		} else {
 			FourchanBrowserSession.log("fourchan_web_event name=" + event
-					+ " details=" + truncate(details, 6000));
+					+ " details=" + truncate(summarizeEventDetails(event, details), 2000));
 		}
 		if ("dom_ready".equals(event)) {
 			handleDomReady(details);
@@ -449,7 +544,29 @@ public final class FourchanPostChallenge extends DialogFragment {
 				String url = object.optString("url");
 				if (url.contains("/post")) {
 					submitted = true;
-					handlePostResponse(url, object.optInt("status", -1), object.optString("text"));
+					handlePostResponse(url, object.optInt("status", -1), object.optString("text"),
+							object.optString("nonce"));
+				}
+			} catch (JSONException e) {
+				FourchanBrowserSession.log("fourchan_web_event_bad");
+			}
+		} else if ("answer_submit_response".equals(event)) {
+			try {
+				JSONObject object = new JSONObject(details != null ? details : "{}");
+				handlePostResponse("", object.optInt("status", -1), object.optString("text"),
+						object.optString("nonce"));
+			} catch (JSONException e) {
+				FourchanBrowserSession.log("fourchan_web_event_bad");
+			}
+		} else if ("answer_submit_failed".equals(event)) {
+			try {
+				JSONObject object = new JSONObject(details != null ? details : "{}");
+				String nonce = object.optString("nonce");
+				if (submitInFlight && !submitSettled && nonce.equals(submitNonce)) {
+					submitSettled = true;
+					submitInFlight = false;
+					FourchanBrowserSession.log("fourchan_web_answer_submit_failed");
+					showUnconfirmed("fetch_failed");
 				}
 			} catch (JSONException e) {
 				FourchanBrowserSession.log("fourchan_web_event_bad");
@@ -509,14 +626,14 @@ public final class FourchanPostChallenge extends DialogFragment {
 
 	private void clickCaptchaLoad() {
 		WebView view = webView;
-		if (view == null || finished) return;
+		if (view == null || finished || stopped) return;
 		captchaRequestedAt = SystemClock.elapsedRealtime();
 		cancelCaptchaCountdown();
 		statusPrefix = null;
 		if (statusView != null) statusView.setText(R.string.fourchan_web_captcha_loading);
 		view.evaluateJavascript("(function(){"
-				+ "var b=window.FourchanPost;"
-				+ "function r(n,d){try{if(b)b.event(n,JSON.stringify(d));}catch(e){}}"
+				+ "function r(n,d){try{if(window.__dshReport)window.__dshReport(n,JSON.stringify(d));}"
+				+ "catch(e){}}"
 				+ "var load=document.getElementById('t-load');"
 				+ "if(!load){r('captcha_load_skipped',{load:false});return 'missing';}"
 				+ "if(load.disabled){r('captcha_load_skipped',{load:true,disabled:true,"
@@ -534,7 +651,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 	 */
 	private void requestCaptchaDirect() {
 		WebView view = webView;
-		if (view == null || finished) return;
+		if (view == null || finished || stopped) return;
 		Bundle args = requireArguments();
 		String board = args.getString(EXTRA_BOARD, "");
 		String thread = args.getString(EXTRA_THREAD, "");
@@ -545,12 +662,12 @@ public final class FourchanPostChallenge extends DialogFragment {
 		String url = "https://sys.4chan.org/captcha?ext=1&board=" + board + "&thread_id=" + thread;
 		FourchanBrowserSession.log("fourchan_web_captcha_direct_request url=" + url);
 		view.evaluateJavascript("(function(){"
+				+ "function rep(d){try{if(window.__dshReport)window.__dshReport('captcha_direct',"
+				+ "JSON.stringify(d));}catch(e){}}"
 				+ "fetch(" + JSONObject.quote(url) + ",{credentials:'include'})"
 				+ ".then(function(r){return r.text().then(function(t){"
-				+ "try{window.FourchanPost.event('captcha_direct',JSON.stringify({status:r.status,"
-				+ "len:t.length,text:t.slice(0,20000)}));}catch(e){}});})"
-				+ ".catch(function(e){try{window.FourchanPost.event('captcha_direct',"
-				+ "JSON.stringify({error:String(e)}));}catch(e2){}});})()",
+				+ "rep({status:r.status,len:t.length,text:t.slice(0,20000)});});})"
+				+ ".catch(function(e){rep({error:String(e)});});})()",
 				value -> FourchanBrowserSession.log("fourchan_web_captcha_direct_js "
 						+ truncate(value, 80)));
 	}
@@ -580,7 +697,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 
 	private void startCaptcha(JSONObject twister) {
 		WebView view = webView;
-		if (finished || view == null || captchaSolving) return;
+		if (finished || stopped || view == null || captchaSolving) return;
 		String challenge = twister.optString("challenge");
 		cancelCaptchaRetry();
 		cancelCaptchaCountdown();
@@ -687,22 +804,26 @@ public final class FourchanPostChallenge extends DialogFragment {
 				} finally {
 					recycleBitmaps(items, questionImage);
 				}
+				if (choice != null && choice == ForegroundManager.IMAGE_CHOICE_TIMEOUT) {
+					FourchanBrowserSession.log("fourchan_web_task_timeout index=" + i);
+					ConcurrentUtils.HANDLER.post(this::reloadExpiredCaptcha);
+					return;
+				}
 				if (choice == null || choice < 0) {
 					FourchanBrowserSession.log("fourchan_web_task_cancelled index=" + i);
 					ConcurrentUtils.HANDLER.post(this::cancelCaptcha);
 					return;
 				}
-				FourchanBrowserSession.log("fourchan_web_task_choice index=" + i
-						+ " choice=" + choice);
+				FourchanBrowserSession.log("fourchan_web_task_choice index=" + i);
 				answer.append(choice);
 			}
 			if (captchaExpiresAt > 0 && SystemClock.elapsedRealtime() > captchaExpiresAt) {
-				FourchanBrowserSession.log("fourchan_web_captcha_expired answer=" + answer);
+				FourchanBrowserSession.log("fourchan_web_captcha_expired answerLen=" + answer.length());
 				ConcurrentUtils.HANDLER.post(this::reloadExpiredCaptcha);
 				return;
 			}
 			String answerText = answer.toString();
-			FourchanBrowserSession.log("fourchan_web_captcha_solved answer=" + answerText);
+			FourchanBrowserSession.log("fourchan_web_captcha_solved answerLen=" + answerText.length());
 			ConcurrentUtils.HANDLER.post(() -> submitCaptchaAnswer(challenge, answerText));
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -716,7 +837,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 	}
 
 	private void cancelCaptcha() {
-		if (finished) return;
+		if (finished || stopped) return;
 		cancelCaptchaRetry();
 		cancelCaptchaCountdown();
 		captchaSolving = false;
@@ -737,7 +858,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 				+ " reason=" + reason);
 		captchaRetry = () -> {
 			captchaRetry = null;
-			if (finished) return;
+			if (finished || stopped) return;
 			WebView view = webView;
 			if (view == null) return;
 			FourchanBrowserSession.log("fourchan_web_captcha_retry reason=" + reason);
@@ -771,7 +892,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 			@Override
 			public void run() {
 				captchaCountdown = null;
-				if (finished) return;
+				if (finished || stopped) return;
 				long remaining = deadline - SystemClock.elapsedRealtime();
 				if (remaining <= 0) return;
 				int seconds = (int) ((remaining + 999L) / 1000L);
@@ -802,7 +923,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 
 	private void submitCaptchaAnswer(String challenge, String answer) {
 		WebView view = webView;
-		if (finished || view == null) return;
+		if (finished || stopped || view == null) return;
 		if (captchaExpiresAt > 0 && SystemClock.elapsedRealtime() > captchaExpiresAt) {
 			reloadExpiredCaptcha();
 			return;
@@ -810,40 +931,47 @@ public final class FourchanPostChallenge extends DialogFragment {
 		cancelCaptchaCountdown();
 		statusPrefix = null;
 		answerSubmitAt = SystemClock.elapsedRealtime();
+		submitNonce = UUID.randomUUID().toString();
+		submitAttempted = true;
+		submitInFlight = true;
+		submitSettled = false;
+		submitted = true;
 		Bundle args = requireArguments();
 		String board = args.getString(EXTRA_BOARD, "");
 		String thread = args.getString(EXTRA_THREAD, "");
 		FourchanBrowserSession.log("fourchan_web_answer_submit board=" + board
-				+ " challengeLen=" + challenge.length() + " answer=" + answer);
+				+ " challengeLen=" + challenge.length() + " answerLen=" + answer.length());
 		if (statusView != null) statusView.setText(R.string.fourchan_web_sending);
-		view.evaluateJavascript(buildSubmitScript(challenge, answer, board, thread),
+		view.evaluateJavascript(buildSubmitScript(challenge, answer, board, thread, submitNonce),
 				value -> FourchanBrowserSession.log("fourchan_web_answer_submit_js "
 						+ truncate(value, 200)));
 	}
 
 	private String buildSubmitScript(String challenge, String answer, String board,
-			String thread) {
+			String thread, String nonce) {
 		Bundle args = requireArguments();
 		String comment = args.getString(EXTRA_COMMENT, "");
 		String name = args.getString(EXTRA_NAME, "");
 		String email = args.getString(EXTRA_EMAIL, "");
 		String password = args.getString(EXTRA_PASSWORD, "");
 		boolean upload = !StringUtils.isEmpty(uploadPath);
-		return SUBMIT_SCRIPT
-				.replace("__CHALLENGE__", JSONObject.quote(challenge))
-				.replace("__ANSWER__", JSONObject.quote(answer))
-				.replace("__BOARD__", JSONObject.quote(board))
-				.replace("__THREAD__", JSONObject.quote(thread))
-				.replace("__COMMENT__", JSONObject.quote(comment != null ? comment : ""))
-				.replace("__PASSWORD__", JSONObject.quote(password != null ? password : ""))
-				.replace("__EMAIL__", JSONObject.quote(email != null ? email : ""))
-				.replace("__UPLOAD_NAME__", JSONObject.quote(upload && !StringUtils.isEmpty(uploadName)
-						? uploadName : "file"))
-				.replace("__UPLOAD_MIME__", JSONObject.quote(upload && !StringUtils.isEmpty(uploadMime)
-						? uploadMime : "application/octet-stream"))
-				.replace("__NAME__", JSONObject.quote(name != null ? name : ""))
-				.replace("__HAS_UPLOAD__", upload ? "true" : "false")
-				.replace("__SPOILER__", upload && uploadSpoiler ? "true" : "false");
+		Map<String, String> values = new HashMap<>();
+		values.put("__CHALLENGE__", JSONObject.quote(challenge));
+		values.put("__ANSWER__", JSONObject.quote(answer));
+		values.put("__BOARD__", JSONObject.quote(board));
+		values.put("__THREAD__", JSONObject.quote(thread));
+		values.put("__COMMENT__", JSONObject.quote(comment != null ? comment : ""));
+		values.put("__PASSWORD__", JSONObject.quote(password != null ? password : ""));
+		values.put("__EMAIL__", JSONObject.quote(email != null ? email : ""));
+		values.put("__UPLOAD_NAME__", JSONObject.quote(upload && !StringUtils.isEmpty(uploadName)
+				? uploadName : "file"));
+		values.put("__UPLOAD_MIME__", JSONObject.quote(upload && !StringUtils.isEmpty(uploadMime)
+				? uploadMime : "application/octet-stream"));
+		values.put("__NAME__", JSONObject.quote(name != null ? name : ""));
+		values.put("__HAS_UPLOAD__", upload ? "true" : "false");
+		values.put("__SPOILER__", upload && uploadSpoiler ? "true" : "false");
+		values.put("__NONCE__", JSONObject.quote(nonce != null ? nonce : ""));
+		return FourchanPostTemplate.substitute(SUBMIT_SCRIPT, values);
 	}
 
 	private static Bitmap decodeBitmap(String base64) {
@@ -863,8 +991,14 @@ public final class FourchanPostChallenge extends DialogFragment {
 		if (questionImage != null) questionImage.recycle();
 	}
 
-	private void handlePostResponse(String url, int status, String text) {
-		if (finished) return;
+	private void handlePostResponse(String url, int status, String text, String nonce) {
+		if (finished || stopped || !submitInFlight || submitSettled) return;
+		if (nonce == null || !nonce.equals(submitNonce)) {
+			FourchanBrowserSession.log("fourchan_web_response_ignored");
+			return;
+		}
+		submitSettled = true;
+		submitInFlight = false;
 		if (answerSubmitAt > 0) {
 			FourchanBrowserSession.log("fourchan_web_timing post_ms="
 					+ (SystemClock.elapsedRealtime() - answerSubmitAt));
@@ -872,7 +1006,10 @@ public final class FourchanPostChallenge extends DialogFragment {
 		}
 		FourchanBrowserSession.log("fourchan_web_post_response status=" + status
 				+ " len=" + (text != null ? text.length() : -1));
-		if (StringUtils.isEmpty(text)) return;
+		if (StringUtils.isEmpty(text)) {
+			showUnconfirmed("empty");
+			return;
+		}
 		JSONObject payload = parsePostPayload(text);
 		if (payload != null) {
 			String error = payload.optString("error");
@@ -888,17 +1025,20 @@ public final class FourchanPostChallenge extends DialogFragment {
 			}
 		}
 		Matcher matcher = Pattern.compile("thread:(\\d+),no:(\\d+)").matcher(text);
-		if (matcher.find()) {
+		if (matcher.find() && isPostNumber(matcher.group(2))) {
 			finish(matcher.group(2));
 			return;
 		}
 		String error = extractErrorSpan(text);
 		if (!StringUtils.isEmpty(error)) {
 			handlePostFailure(error);
+			return;
 		}
+		showUnconfirmed("unparsed");
 	}
 
 	private void handlePostFailure(String message) {
+		if (finished || stopped) return;
 		showWebError(message);
 		captchaSolving = false;
 		captchaChallenge = null;
@@ -907,7 +1047,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 	}
 
 	private void reloadExpiredCaptcha() {
-		if (finished) return;
+		if (finished || stopped) return;
 		captchaSolving = false;
 		captchaChallenge = null;
 		captchaExpiresAt = 0;
@@ -922,7 +1062,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 	}
 
 	private void showStatusAppend(String line) {
-		if (finished) return;
+		if (finished || stopped) return;
 		statusViewSetText(StringUtils.isEmpty(statusPrefix) ? line : statusPrefix + "\n" + line);
 	}
 
@@ -931,13 +1071,21 @@ public final class FourchanPostChallenge extends DialogFragment {
 	}
 
 	private void finish(String postId) {
-		if (finished) return;
+		if (finished || resultDelivered || stopped) return;
+		if (!isPostNumber(postId)) {
+			FourchanBrowserSession.log("fourchan_web_invalid_pid");
+			showUnconfirmed("invalid_pid");
+			return;
+		}
 		finished = true;
+		stopped = true;
+		resultDelivered = true;
 		FourchanBrowserSession.log("fourchan_web_posted pid=" + postId);
 		try {
 			Bundle result = new Bundle();
 			result.putBoolean(RESULT_SUCCESS, true);
 			result.putString(RESULT_POST_ID, postId);
+			result.putString(RESULT_DRAFT_FINGERPRINT, requireArguments().getString(EXTRA_DRAFT_FINGERPRINT));
 			getParentFragmentManager().setFragmentResult(RESULT_KEY, result);
 		} catch (IllegalStateException e) {
 			FourchanBrowserSession.log("fourchan_web_result_failed");
@@ -946,10 +1094,107 @@ public final class FourchanPostChallenge extends DialogFragment {
 	}
 
 	private void showWebError(String message) {
-		if (finished) return;
+		if (finished || stopped) return;
 		String text = StringUtils.isEmpty(message) ? getString(R.string.unknown_error) : message;
 		FourchanBrowserSession.log("fourchan_web_error_text " + truncate(text, 400));
 		showStatus(getString(R.string.fourchan_web_post_failed, text));
+	}
+
+	private void showUnconfirmed(String reason) {
+		if (finished || resultDelivered || stopped) return;
+		stopped = true;
+		submitInFlight = false;
+		submitSettled = true;
+		cancelCaptchaRetry();
+		cancelCaptchaCountdown();
+		captchaSolving = false;
+		captchaChallenge = null;
+		captchaExpiresAt = 0;
+		FourchanBrowserSession.log("fourchan_web_result_unconfirmed reason=" + reason);
+		showStatus(getString(R.string.fourchan_web_result_unconfirmed));
+		if (progressBar != null) progressBar.setVisibility(View.GONE);
+		if (openThreadButton != null) openThreadButton.setVisibility(View.VISIBLE);
+	}
+
+	private void openThreadForCheck() {
+		if (resultDelivered) return;
+		stopped = true;
+		resultDelivered = true;
+		cancelCaptchaRetry();
+		cancelCaptchaCountdown();
+		try {
+			Bundle result = new Bundle();
+			result.putBoolean(RESULT_OPEN_THREAD, true);
+			result.putString(RESULT_DRAFT_FINGERPRINT, requireArguments().getString(EXTRA_DRAFT_FINGERPRINT));
+			getParentFragmentManager().setFragmentResult(RESULT_KEY, result);
+		} catch (IllegalStateException e) {
+			FourchanBrowserSession.log("fourchan_web_result_failed");
+		}
+		dismissAllowingStateLoss();
+	}
+
+	private void onBridgeMessage(String data) {
+		if (data == null) return;
+		try {
+			JSONObject object = new JSONObject(data);
+			String name = object.optString("n");
+			String details = object.optString("d", "");
+			ConcurrentUtils.HANDLER.post(() -> onBridgeEvent(name, details));
+		} catch (JSONException e) {
+			FourchanBrowserSession.log("fourchan_web_event_bad");
+		}
+	}
+
+	private static String summarizeEventDetails(String event, String details) {
+		if (details == null) return "null";
+		switch (event != null ? event : "") {
+			case "fetch_start":
+			case "xhr_start":
+			case "fetch_done":
+			case "xhr_done":
+			case "answer_submit_response":
+			case "answer_submit_failed":
+			case "captcha_direct": {
+				try {
+					JSONObject object = new JSONObject(details);
+					StringBuilder builder = new StringBuilder();
+					if (object.has("url")) builder.append("url=").append(truncate(object.optString("url"), 200));
+					if (object.has("status")) {
+						if (builder.length() > 0) builder.append(' ');
+						builder.append("status=").append(object.optInt("status", -1));
+					}
+					if (object.has("len")) {
+						if (builder.length() > 0) builder.append(' ');
+						builder.append("len=").append(object.optInt("len", -1));
+					}
+					if (object.has("error")) {
+						if (builder.length() > 0) builder.append(' ');
+						builder.append("error=").append(truncate(object.optString("error"), 120));
+					}
+					return builder.toString();
+				} catch (JSONException e) {
+					return "len=" + details.length();
+				}
+			}
+			default: {
+				return details;
+			}
+		}
+	}
+
+	/** The probe answer can carry the thread subject; only shape and flags are logged. */
+	private static String summarizeProbe(String decoded) {
+		try {
+			JSONObject object = new JSONObject(decoded);
+			return "url=" + truncate(object.optString("url"), 160)
+					+ " titleLen=" + object.optString("title").length()
+					+ " errLen=" + object.optString("err").length()
+					+ " thread=" + (StringUtils.isEmpty(object.optString("thread")) ? "none" : "present")
+					+ " no=" + (StringUtils.isEmpty(object.optString("no")) ? "none" : "present")
+					+ " successText=" + object.optBoolean("successText");
+		} catch (JSONException e) {
+			return "unparsed len=" + (decoded != null ? decoded.length() : 0);
+		}
 	}
 
 	private final class Bridge {
@@ -1074,8 +1319,8 @@ public final class FourchanPostChallenge extends DialogFragment {
 			File file = new File(path);
 			FileInputStream stream = new FileInputStream(file);
 			String mime = StringUtils.isEmpty(uploadMime) ? "application/octet-stream" : uploadMime;
-			FourchanBrowserSession.log("fourchan_web_upload_served name=" + truncate(uploadName, 120)
-					+ " mime=" + mime + " size=" + file.length());
+			FourchanBrowserSession.log("fourchan_web_upload_served mime=" + mime
+					+ " size=" + file.length());
 			return new WebResourceResponse(mime, null, 200, "OK",
 					Collections.singletonMap("Cache-Control", "no-store"), stream);
 		} catch (IOException | RuntimeException e) {
@@ -1122,45 +1367,49 @@ public final class FourchanPostChallenge extends DialogFragment {
 
 	private static final String HOOK_JS = "(function(){"
 			+ "if(window.__dshFourchanHook)return;window.__dshFourchanHook=true;"
-			+ "function report(n,d){try{var b=window.FourchanPost;if(!b)return;"
-			+ "b.event(n,typeof d==='string'?d:JSON.stringify(d));}catch(e){}}"
+			+ "window.__dshReport=function(n,d){try{var s=typeof d==='string'?d:JSON.stringify(d);"
+			+ "var t=window.FourchanBridge;if(t&&t.postMessage){t.postMessage(JSON.stringify({n:n,d:s}));return;}"
+			+ "var b=window.FourchanPost;if(b)b.event(n,s);}catch(e){}};"
 			+ "function watch(u){return !!u&&(u.indexOf('/captcha')>=0||u.indexOf('/post')>=0);}"
 			+ "var xo=XMLHttpRequest.prototype.open;"
 			+ "XMLHttpRequest.prototype.open=function(m,u){"
 			+ "this.__dshUrl=String(u||'');this.__dshMethod=m;return xo.apply(this,arguments);};"
 			+ "var xs=XMLHttpRequest.prototype.send;"
 			+ "XMLHttpRequest.prototype.send=function(b){var x=this,u=x.__dshUrl||'';"
-			+ "if(watch(u)){report('xhr_start',{url:u,method:x.__dshMethod||'',"
-			+ "bodyLen:b?String(b).length:0});"
+			+ "if(watch(u)){var nonce=window.__dshSubmitNonce||'';"
+			+ "__dshReport('xhr_start',{url:u,method:x.__dshMethod||'',"
+			+ "bodyLen:b?String(b).length:0,nonce:nonce});"
 			+ "x.addEventListener('loadend',function(){var t='';"
 			+ "try{t=x.responseText||'';}catch(e){}"
-			+ "report('xhr_done',{url:u,status:x.status,len:t.length,"
-			+ "text:t.slice(0,12000)});});}"
+			+ "__dshReport('xhr_done',{url:u,status:x.status,len:t.length,"
+			+ "text:t.slice(0,12000),nonce:nonce});});}"
 			+ "return xs.apply(this,arguments);};"
 			+ "var wf=window.fetch;"
 			+ "if(wf){window.fetch=function(i,n){"
 			+ "var u=typeof i==='string'?i:(i&&i.url)||'';"
 			+ "if(!watch(u))return wf.apply(this,arguments);"
-			+ "report('fetch_start',{url:u,method:(n&&n.method)||'GET'});"
+			+ "var nonce=window.__dshSubmitNonce||'';"
+			+ "__dshReport('fetch_start',{url:u,method:(n&&n.method)||'GET',nonce:nonce});"
 			+ "return wf.apply(this,arguments).then(function(r){"
-			+ "try{r.clone().text().then(function(t){report('fetch_done',{url:u,"
-			+ "status:r.status,len:t.length,text:t.slice(0,12000)});}).catch(function(){});"
+			+ "try{r.clone().text().then(function(t){__dshReport('fetch_done',{url:u,"
+			+ "status:r.status,len:t.length,text:t.slice(0,12000),nonce:nonce});}).catch(function(){});"
 			+ "}catch(e){}return r;});};}"
 			+ "window.addEventListener('message',function(e){try{var d=e.data;"
-			+ "if(d&&d.twister)report('postmessage',d.twister);}catch(e){}},true);"
+			+ "var o=(e.origin||'').replace(/^https?:\\/\\//,'');"
+			+ "if(d&&d.twister&&/(^|\\.)4chan\\.org(:\\d+)?$/.test(o))__dshReport('postmessage',d.twister);"
+			+ "}catch(e){}},true);"
 			+ "document.addEventListener('submit',function(e){try{var f=e.target;"
-			+ "report('form_submit',{id:f.id||'',action:f.action||'',"
+			+ "__dshReport('form_submit',{id:f.id||'',action:f.action||'',"
 			+ "method:f.method||''});}catch(e){}},true);"
 			+ "if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',"
-			+ "function(){try{report('dom_ready',{url:location.href});}catch(e){}});}"
-			+ "else{try{report('dom_ready',{url:location.href});}catch(e){}}"
-			+ "report('hook_ready',{ua:navigator.userAgent});"
+			+ "function(){try{__dshReport('dom_ready',{url:location.href});}catch(e){}});}"
+			+ "else{try{__dshReport('dom_ready',{url:location.href});}catch(e){}}"
+			+ "__dshReport('hook_ready',{ua:navigator.userAgent});"
 			+ "})();";
 
 	private static final String FILL_SCRIPT = "(function(){"
 			+ "var v=__VALUES__;var attempts=0;"
-			+ "function report(n,d){try{var b=window.FourchanPost;if(!b)return;"
-			+ "b.event(n,typeof d==='string'?d:JSON.stringify(d));}catch(e){}}"
+			+ "function report(n,d){try{if(window.__dshReport)window.__dshReport(n,d);}catch(e){}}"
 			+ "function all(sel){try{return Array.prototype.slice.call("
 			+ "document.querySelectorAll(sel));}catch(e){return [];}}"
 			+ "function visible(el){if(!el)return false;try{var r=el.getBoundingClientRect();"
@@ -1225,8 +1474,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 			+ "fill();})();";
 
 	private static final String SUBMIT_SCRIPT = "(function(){"
-			+ "var b=window.FourchanPost;"
-			+ "function report(n,d){try{if(b)b.event(n,typeof d==='string'?d:JSON.stringify(d));}catch(e){}}"
+			+ "function report(n,d){try{if(window.__dshReport)window.__dshReport(n,d);}catch(e){}}"
 			+ "function all(sel){try{return Array.prototype.slice.call("
 			+ "document.querySelectorAll(sel));}catch(e){return [];}}"
 			+ "function visible(el){if(!el)return false;try{var r=el.getBoundingClientRect();"
@@ -1247,12 +1495,13 @@ public final class FourchanPostChallenge extends DialogFragment {
 			+ "var names=[];try{fd.forEach(function(v,k){names.push(k+':'+"
 			+ "(typeof v==='string'?v.length:(v&&v.size!==undefined?v.size:0)));});}catch(e){}"
 			+ "report('answer_submit_start',{fields:names});"
+			+ "window.__dshSubmitNonce=__NONCE__;"
 			+ "fetch('https://sys.4chan.org/'+__BOARD__+'/post',{method:'POST',body:fd,"
 			+ "credentials:'include',headers:{'Accept':'application/json'}})"
 			+ ".then(function(r){return r.text().then(function(t){"
-			+ "report('answer_submit_response',{status:r.status,len:t.length,text:t.slice(0,4000)});"
+			+ "report('answer_submit_response',{status:r.status,len:t.length,text:t.slice(0,4000),nonce:__NONCE__});"
 			+ "});})"
-			+ ".catch(function(e){report('answer_submit_failed',{error:String(e)});});}"
+			+ ".catch(function(e){report('answer_submit_failed',{error:String(e),nonce:__NONCE__});});}"
 			+ "function send(fd){"
 			+ "if(!__HAS_UPLOAD__){attach(fd);return;}"
 			+ "fetch('/__dsh_upload__',{cache:'no-store'})"
@@ -1260,7 +1509,7 @@ public final class FourchanPostChallenge extends DialogFragment {
 			+ ".then(function(blob){var f=new File([blob],__UPLOAD_NAME__,{type:__UPLOAD_MIME__});"
 			+ "try{fd.delete('upfile');}catch(e){}"
 			+ "fd.append('upfile',f,__UPLOAD_NAME__);"
-			+ "report('upload_attached',{name:f.name,size:f.size,type:f.type});attach(fd);})"
+			+ "report('upload_attached',{size:f.size,type:f.type});attach(fd);})"
 			+ ".catch(function(e){report('upload_failed',{error:String(e)});});}"
 			+ "var ta=findTa();"
 			+ "var form=ta?(ta.form||(ta.closest?ta.closest('form'):null)):null;"
