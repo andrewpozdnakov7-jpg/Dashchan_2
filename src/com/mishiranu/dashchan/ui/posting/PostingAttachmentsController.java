@@ -252,8 +252,15 @@ public final class PostingAttachmentsController {
 		return signature.toString();
 	}
 	/** Restore the whole accepted transaction; never mix stale results with a changed attachment set. */
+	private boolean acceptsConvertedVideo() {
+		if (postingConfiguration == null) return false;
+		if (!"fourchan".equals(compressionChan) && !"soyjak".equals(compressionChan)) return true;
+		Collection<String> types = postingConfiguration.attachmentMimeTypes;
+		return types.contains("video/mp4") || types.contains("video/*") || types.contains("*/*");
+	}
+
 	private boolean restoreCompressionDraft() {
-		if (!CompressionSettings.enabled() || postingConfiguration == null) return false;
+		if (!CompressionSettings.enabled() || !acceptsConvertedVideo()) return false;
 		String signature = compressionSignature();
 		ArrayList<VideoCompressionJob.Source> sources = new ArrayList<>();
 		java.util.Map<String, VideoCompressionJob.Result> results = new java.util.LinkedHashMap<>();
@@ -289,7 +296,7 @@ public final class PostingAttachmentsController {
 	}
 	public boolean canConvertVideoAttachment(int index) {
 		AttachmentHolder holder = getAttachmentHolder(index);
-		return CompressionSettings.enabled() && compressionModel != null && !isImportInProgress() && !isCompressionInProgress()
+		return acceptsConvertedVideo() && CompressionSettings.enabled() && compressionModel != null && !isImportInProgress() && !isCompressionInProgress()
 				&& holder != null && Chan.getFallback().locator.isVideoExtension(holder.name);
 	}
 	public VideoSizeSummary getVideoSizeSummary(int index, String hash, String name) {
@@ -371,7 +378,7 @@ public final class PostingAttachmentsController {
 	}
 	private void scheduleCompression() {
 		if (host == null || compressionModel == null || attachmentImportInProgress) return;
-		if (!CompressionSettings.enabled()) {
+		if (!CompressionSettings.enabled() || !acceptsConvertedVideo()) {
 			compressionModel.forcedVideos.clear();
 			compressionModel.clear(); if (compressionStatus != null) compressionStatus.setVisibility(View.GONE); return;
 		}
@@ -400,7 +407,7 @@ public final class PostingAttachmentsController {
 	}
 	private VideoCompressionJob.Result compressed(AttachmentHolder holder) {
 		if (compressionModel == null || compressionModel.job == null
-				|| !CompressionSettings.enabled()
+				|| !acceptsConvertedVideo() || !CompressionSettings.enabled()
 				|| !compressionSignature().equals(compressionModel.signature)) return null;
 		VideoCompressionJob job = compressionModel.job;
 		return job.phase == VideoCompressionJob.Phase.DONE ? job.results.get(holder.hash) : null;
@@ -586,11 +593,7 @@ public final class PostingAttachmentsController {
 			if (attachmentOptions) {
 				attachmentRatingItems = posting.attachmentRatings.size() > 0 ? posting.attachmentRatings : null;
 			}
-			if (attachmentCount) {
-				if (attachments.size() > posting.attachmentCount) {
-					attachments.subList(posting.attachmentCount, attachments.size()).clear();
-				}
-			}
+			// A reduced limit must leave the entire draft visible for an explicit choice.
 			invalidateAttachments(attachmentCount);
 			if (attachmentCount) {
 				host.invalidateOptionsMenu();
@@ -601,7 +604,7 @@ public final class PostingAttachmentsController {
 
 	private void updateAttachmentSummary() {
 		if (host == null || attachmentSummary == null || postingConfiguration == null) return;
-		boolean visible = postingConfiguration.attachmentCount > 0 && !attachments.isEmpty();
+		boolean visible = !attachments.isEmpty();
 		if (visible) {
 			int max = postingConfiguration.attachmentCount;
 			String count = getResources().getQuantityString(R.plurals.posting_attachment_count,
@@ -688,6 +691,14 @@ public final class PostingAttachmentsController {
 			this.hashes = hashes;
 		}
 	}
+	static final class AttachmentSelectionException extends IllegalStateException {
+		private static final long serialVersionUID = 1L;
+		final int message;
+		AttachmentSelectionException(int message) {
+			this.message = message;
+		}
+	}
+
 	static final class CompressionUnavailableException extends IllegalStateException {
 		private static final long serialVersionUID = 1L;
 	}
@@ -703,6 +714,9 @@ public final class PostingAttachmentsController {
 
 	// A single snapshot keeps the payload and successful-file hashes in exactly the same order.
 	public SendAttachments createSendAttachments() {
+		if (attachments.size() > postingConfiguration.attachmentCount) {
+			throw new AttachmentSelectionException(R.string.posting_selection_over_limit);
+		}
 		ArrayList<ChanPerformer.SendPostData.Attachment> array = new ArrayList<>();
 		ArrayList<String> attachmentHashes = new ArrayList<>();
 		for (int i = 0; i < attachments.size(); i++) {
@@ -726,16 +740,17 @@ public final class PostingAttachmentsController {
 				rating = attachmentRatingItems.get(0).first;
 			}
 			FileHolder fileHolder = resolveAttachmentFile(data.hash);
-			if (fileHolder != null) {
-				VideoCompressionJob.Result converted = compressed(data);
-				if (converted != null && !compressionModel.job.current()) throw new CompressionUnavailableException();
-				if (converted != null) fileHolder = resolveAttachmentFile(converted.hash);
-				if (fileHolder == null) throw new CompressionUnavailableException();
-				attachmentHashes.add(converted != null ? converted.hash : data.hash);
-				array.add(new ChanPerformer.SendPostData.Attachment(fileHolder, converted != null ? converted.name : data.name, rating,
-						data.optionUniqueHash, data.optionRemoveMetadata, data.optionRemoveFileName,
-						postingConfiguration.attachmentSpoiler && data.optionSpoiler, data.photoOptions != null ? data.photoOptions.pending(data.hash) : data.reencoding));
+			if (fileHolder == null) {
+				throw new AttachmentSelectionException(R.string.posting_selection_missing);
 			}
+			VideoCompressionJob.Result converted = compressed(data);
+			if (converted != null && !compressionModel.job.current()) throw new CompressionUnavailableException();
+			if (converted != null) fileHolder = resolveAttachmentFile(converted.hash);
+			if (fileHolder == null) throw new CompressionUnavailableException();
+			attachmentHashes.add(converted != null ? converted.hash : data.hash);
+			array.add(new ChanPerformer.SendPostData.Attachment(fileHolder, converted != null ? converted.name : data.name, rating,
+					data.optionUniqueHash, data.optionRemoveMetadata, data.optionRemoveFileName,
+					postingConfiguration.attachmentSpoiler && data.optionSpoiler, data.photoOptions != null ? data.photoOptions.pending(data.hash) : data.reencoding));
 		}
 		ChanPerformer.SendPostData.Attachment[] attachments = null;
 		if (array.size() > 0) {

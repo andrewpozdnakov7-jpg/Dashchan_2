@@ -14,7 +14,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Reads the site's {@code data-max-images} value from the board reply form once per board
+ * Reads the site's {@code data-max-images} value from the board reply form when the cache is stale
  * and keeps it in {@link SoyjakChanConfiguration}. The value is the same server-side limit
  * that js/file-selector.js uses for the drop zone.
  */
@@ -25,7 +25,6 @@ public final class SoyjakPostingLimitsModel extends ViewModel {
 	final MutableLiveData<Integer> maxFiles = new MutableLiveData<>();
 	private HttpHolderTask<Void, Integer> task;
 	private String chanName, boardName;
-	private boolean loaded;
 
 	void load(Chan chan, String board) {
 		if (chan == null || board == null || !(chan.configuration instanceof SoyjakChanConfiguration)) return;
@@ -34,16 +33,16 @@ public final class SoyjakPostingLimitsModel extends ViewModel {
 		if (cached >= 0) {
 			SoyjakDiagnostics.event("posting_limit", "source=cache max=" + cached);
 			maxFiles.setValue(cached);
-			return;
+			if (configuration.hasRecentLimit(board)) return;
 		}
-		if (loaded && Objects.equals(chanName, chan.name) && Objects.equals(boardName, board)) return;
+		if (task != null && Objects.equals(chanName, chan.name) && Objects.equals(boardName, board)) return;
 		if (task != null) {
 			task.cancel();
 			task = null;
 		}
 		chanName = chan.name;
 		boardName = board;
-		loaded = true;
+		int initial = cached;
 		HttpHolderTask<Void, Integer> next = new HttpHolderTask<Void, Integer>(chan) {
 			@Override
 			protected Integer run(HttpHolder holder) {
@@ -64,14 +63,16 @@ public final class SoyjakPostingLimitsModel extends ViewModel {
 			protected void onComplete(Integer value) {
 				if (task != this) return;
 				task = null;
-				if (value != null) {
+				if (configuration.getCachedMaxImages(board) != initial || configuration.hasRecentLimit(board)) {
+					// The active form may already have supplied a newer limit.
+					maxFiles.setValue(configuration.getCachedMaxImages(board));
+				} else if (value != null) {
 					configuration.setMaxImages(board, value);
 					configuration.commit();
 					SoyjakDiagnostics.event("posting_limit", "source=page max=" + value);
 					maxFiles.setValue(value);
 				} else {
 					// Allow a later composer open to retry; the safe default stays in place.
-					loaded = false;
 					SoyjakDiagnostics.event("posting_limit", "source=page result=missing");
 				}
 			}
@@ -82,7 +83,6 @@ public final class SoyjakPostingLimitsModel extends ViewModel {
 		} catch (RuntimeException e) {
 			task = null;
 			next.cancel();
-			loaded = false;
 		}
 	}
 

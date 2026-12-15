@@ -275,8 +275,8 @@ public class GraphicsUtils {
 					}
 					boolean png = Reencoding.FORMAT_PNG.equals(reencoding.format);
 					ByteArrayOutputStream output = new ByteArrayOutputStream();
-					bitmap.compress(Reencoding.FORMAT_PNG.equals(reencoding.format) ? Bitmap.CompressFormat.PNG
-							: Bitmap.CompressFormat.JPEG, reencoding.quality, output);
+					if (!bitmap.compress(png ? Bitmap.CompressFormat.PNG
+							: Bitmap.CompressFormat.JPEG, reencoding.quality, output)) return null;
 					decodedBytes = output.toByteArray();
 					int index = fileName.lastIndexOf('.');
 					newFileName = (index >= 0 ? fileName.substring(0, index) : fileName) + (png ? ".png" : ".jpeg");

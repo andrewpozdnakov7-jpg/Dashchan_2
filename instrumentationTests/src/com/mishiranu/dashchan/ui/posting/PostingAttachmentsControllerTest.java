@@ -215,7 +215,7 @@ public class PostingAttachmentsControllerTest {
 		});
 	}
 
-	@Test public void sendSnapshotKeepsOrderHashesRatingFallbackMissingFilesAndOptions() throws Exception {
+	@Test public void sendSnapshotKeepsOrderHashesRatingFallbackAndOptions() throws Exception {
 		Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
 		File file = File.createTempFile("posting-controller-", ".txt", context.getCacheDir());
 		try {
@@ -230,7 +230,11 @@ public class PostingAttachmentsControllerTest {
 					f.controller.updateConfiguration(f.posting, true, false);
 					GraphicsUtils.Reencoding encoding = new GraphicsUtils.Reencoding("png", 81, 2);
 					f.restore(draft(1, "obsolete", 15, encoding), draft(2, "safe", 0, null), draft(3, "other", 0, null));
-					f.controller.moveAttachment(f.controller.getAttachmentHolder(2), 0);
+					assertSelectionBlocked(f, R.string.posting_selection_missing);
+					assertEquals(3, f.controller.createAttachmentDrafts().size());
+					assertTrue(lastTaggedClickable(f.controller.getAttachmentHolder(1).view,
+							f.controller.getAttachmentHolder(1)).performClick());
+					f.controller.moveAttachment(f.controller.getAttachmentHolder(1), 0);
 					PostingAttachmentsController.SendAttachments result = f.controller.createSendAttachments();
 					assertEquals(Arrays.asList(draft(3, null, 0, null).hash, draft(1, null, 0, null).hash), result.hashes);
 					assertEquals(2, result.attachments.length);
@@ -251,13 +255,25 @@ public class PostingAttachmentsControllerTest {
 		} finally { Files.deleteIfExists(file.toPath()); }
 	}
 
-	@Test public void missingFilesProduceNullPayloadAndNoHashes() {
+	private static void assertSelectionBlocked(Fixture f, int message) {
+		try {
+			f.controller.createSendAttachments();
+			fail("A partial selection must not be sent");
+		} catch (PostingAttachmentsController.AttachmentSelectionException e) {
+			assertEquals(message, e.message);
+		}
+	}
+
+	@Test public void missingFileAndLowerLimitKeepTheDraft() {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			Fixture f = new Fixture(1, hash -> null);
 			try {
 				f.restore(draft(1, null, 0, null));
-				assertNull(f.controller.createSendAttachments().attachments);
-				assertTrue(f.controller.createSendAttachments().hashes.isEmpty());
+				assertSelectionBlocked(f, R.string.posting_selection_missing);
+				f.posting.attachmentCount = 0;
+				f.controller.updateConfiguration(f.posting, false, true);
+				assertSelectionBlocked(f, R.string.posting_selection_over_limit);
+				assertEquals(1, f.controller.createAttachmentDrafts().size());
 			} finally { f.controller.detachView(); }
 		});
 	}

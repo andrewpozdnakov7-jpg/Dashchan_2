@@ -153,35 +153,57 @@ public final class SoyjakReaderPage {
 				}
 			}
 			LinkedHashMap<Uri, FileAttachment> attachments = new LinkedHashMap<>();
-			collectFiles(element, locator, attachments);
+			ArrayList<Integer> pendingPositions = new ArrayList<>();
+			Element first = element;
 			if (original) {
 				for (Element prev = element.previousElementSibling(); prev != null
 						&& (prev.hasClass("files") || prev.hasClass("file")); prev = prev.previousElementSibling()) {
-					collectFiles(prev, locator, attachments);
+					first = prev;
 				}
 			}
-			post.setAttachments(attachments.values());
+			for (Element part = first; part != element; part = part.nextElementSibling()) {
+				collectFiles(part, locator, attachments, pendingPositions);
+			}
+			collectFiles(element, locator, attachments, pendingPositions);
+			post.setAttachments(attachments.values()).setSoyjakPendingMediaPositions(pendingPositions);
 			rows.add(new Posts(post));
 		}
 		if (!originalSeen) throw new JSONException("Thread not present");
 		return rows;
 	}
 
-	private void collectFiles(Element container, SoyjakChanLocator locator, LinkedHashMap<Uri, FileAttachment> files) {
-		for (Element link : container.select("a[href]")) {
-			if (link.closest(".body, blockquote") != null) continue;
-			Uri file = mediaUri(link, "href", "src");
+	private void collectFiles(Element container, SoyjakChanLocator locator, LinkedHashMap<Uri, FileAttachment> files,
+			List<Integer> pendingPositions) {
+		HashSet<Element> pendingFiles = new HashSet<>();
+		for (Element entry : container.select(".file, a[href]")) {
+			if (entry.closest(".body, blockquote") != null) continue;
+			if (entry.hasClass("file") && hasPendingPlaceholder(entry)) {
+				pendingFiles.add(entry);
+				pendingPositions.add(files.size() + pendingPositions.size());
+				continue;
+			}
+			if (!"a".equals(entry.normalName()) || pendingFiles.contains(entry.closest(".file"))) continue;
+			Uri file = mediaUri(entry, "href", "src");
 			if (file == null) continue;
 			FileAttachment attachment = files.get(file);
 			if (attachment == null) {
 				attachment = new FileAttachment().setFileUri(locator, file).setOriginalName(file.getLastPathSegment());
 				files.put(file, attachment);
 			}
-			Element image = link.selectFirst("img[src]");
+			Element image = entry.selectFirst("img[src]");
 			Uri thumb = mediaUri(image, "src", "thumb");
 			if (thumb != null) attachment.setThumbnailUri(locator, thumb);
 			if (isSpoiler(image)) attachment.setSpoiler(true);
 		}
+	}
+
+	private static boolean hasPendingPlaceholder(Element file) {
+		for (Element image : file.select("img[src], img[alt]")) {
+			if ("Unapproved media".equalsIgnoreCase(image.attr("alt").trim())) return true;
+			Uri uri = Uri.parse(image.absUrl("src"));
+			if (isSite(uri) && "/static/approval/default.png".equals(uri.getEncodedPath())) return true;
+		}
+		return false;
 	}
 
 	private static boolean isSpoiler(Element image) {

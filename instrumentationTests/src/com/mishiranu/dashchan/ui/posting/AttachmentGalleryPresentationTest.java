@@ -8,6 +8,7 @@ import android.view.View;
 import android.widget.TextView;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.mishiranu.dashchan.widget.ThemeEngine;
 import java.util.List;
 import java.util.Locale;
 import org.junit.Test;
@@ -76,6 +77,88 @@ public class AttachmentGalleryPresentationTest {
 			view.bind(null,null);
 			assertEquals(View.GONE, view.getVisibility());
 			assertEquals(0, size.length()); assertEquals(0, clock.length());
+		});
+	}
+
+	@Test public void folderUsesAvailableSpaceAndRecoversAfterRebinding() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			Context context = ThemeEngine.attach(localized(1f));
+			ThemeEngine.applyTheme(context);
+			var tile = new AttachmentGalleryFolderContent(context, ThemeEngine.getTheme(context));
+			View folder = tile.getChildAt(0);
+			View title = tile.getChildAt(2);
+			View count = tile.getChildAt(3);
+			int max = AttachmentGalleryAlbums.dp(context, 72);
+			int frame = AttachmentGalleryAlbums.dp(context, 4);
+			for (int sideDp : new int[] {152, 118, 94, 152}) {
+				boolean compact = sideDp == 94;
+				tile.setLabels(compact ? "Материалы для нового треда" : "src",
+						compact ? "128 файлов" : "5 файлов", compact ? 128 : 5);
+				int side = AttachmentGalleryAlbums.dp(context, sideDp);
+				int spec = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY);
+				tile.measure(spec, spec);
+				tile.layout(0, 0, side, side);
+				assertEquals(side, tile.getWidth());
+				assertEquals(side, tile.getHeight());
+				assertTrue(folder.getHeight() <= max);
+				assertEquals(folder.getHeight() * 4f / 3, folder.getWidth(), 1f);
+				assertTrue(folder.getLeft() >= tile.getPaddingLeft());
+				assertTrue(folder.getRight() <= side - tile.getPaddingRight());
+				assertTrue(folder.getBottom() <= title.getTop());
+				assertTrue(title.getBottom() < count.getTop());
+				if (sideDp == 152) {
+					assertEquals(max, folder.getHeight());
+					assertTrue(tile.hasRoomForPreview());
+					assertEquals(AttachmentGalleryAlbums.dp(context, 76), tile.preview.getWidth(), 2f);
+					assertEquals(AttachmentGalleryAlbums.dp(context, 37), tile.preview.getHeight(), 2f);
+					assertEquals(frame, tile.preview.getTop() - folder.getTop() - Math.round(max * 7f / 24));
+				} else if (compact) {
+					assertTrue(folder.getHeight() < max);
+				}
+				if (tile.hasRoomForPreview()) {
+					assertTrue(tile.preview.getLeft() > folder.getLeft());
+					assertTrue(tile.preview.getRight() < folder.getRight());
+					assertTrue(tile.preview.getTop() > folder.getTop());
+					assertTrue(tile.preview.getBottom() < folder.getBottom());
+				} else {
+					assertEquals(0, tile.preview.getWidth());
+					assertEquals(0, tile.preview.getHeight());
+				}
+			}
+		});
+	}
+
+	@Test public void folderLabelsStayInsideTheSquareAsTheFontGrows() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			int standardFolderHeight = 0;
+			for (float scale : new float[] {1f, 2f}) {
+				Context context = ThemeEngine.attach(localized(scale));
+				ThemeEngine.applyTheme(context);
+				var tile = new AttachmentGalleryFolderContent(context, ThemeEngine.getTheme(context));
+				tile.setLabels("Материалы для нового треда", "128 файлов", 128);
+				int side = AttachmentGalleryAlbums.dp(context, 120);
+				int spec = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY);
+				tile.measure(spec, spec);
+				tile.layout(0, 0, side, side);
+				View folder = tile.getChildAt(0);
+				TextView title = (TextView) tile.getChildAt(2);
+				TextView count = (TextView) tile.getChildAt(3);
+				assertEquals(side, tile.getMeasuredWidth());
+				assertEquals(side, tile.getMeasuredHeight());
+				assertTrue(folder.getHeight() > 0);
+				assertTrue(folder.getBottom() <= title.getTop());
+				assertTrue(title.getHeight() >= title.getLineHeight());
+				assertTrue(title.getBottom() < count.getTop());
+				assertTrue(count.getBottom() < side);
+				assertTrue(count.getText().toString().startsWith("128"));
+				assertEquals(0, count.getLayout().getEllipsisCount(0));
+				if (scale == 1f) {
+					standardFolderHeight = folder.getHeight();
+					assertTrue(tile.hasRoomForPreview());
+				} else {
+					assertTrue(folder.getHeight() < standardFolderHeight);
+				}
+			}
 		});
 	}
 

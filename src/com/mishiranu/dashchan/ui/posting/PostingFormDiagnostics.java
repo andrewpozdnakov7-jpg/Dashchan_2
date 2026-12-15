@@ -95,6 +95,10 @@ public final class PostingFormDiagnostics {
 		if (recording && generation == capture) record("network " + details, false);
 	}
 
+	static synchronized void recordAttachmentGallery(long capture, String details) {
+		if (recording && generation == capture) record("attachment_gallery " + details, false);
+	}
+
 	private static synchronized void record(String message) {
 		record(message, true);
 	}

@@ -31,6 +31,11 @@ final class ExperimentalPreferenceDescriptors {
 				true, R.string.compact_dialogs, R.string.compact_dialogs_summary);
 	}
 
+	static Toggle pixel8Android17VideoFix() {
+		return new Toggle(Preferences.KEY_PIXEL_8_ANDROID_17_VIDEO_FIX, Preferences.DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX,
+				true, R.string.pixel_8_android_17_video_fix, R.string.pixel_8_android_17_video_fix_summary);
+	}
+
 	static Toggle lenovoTb375fcBackFix() {
 		return new Toggle(Preferences.KEY_LENOVO_TB375FC_BACK_FIX, Preferences.DEFAULT_LENOVO_TB375FC_BACK_FIX,
 				true, R.string.lenovo_tb375fc_back_fix, R.string.lenovo_tb375fc_back_fix_summary);

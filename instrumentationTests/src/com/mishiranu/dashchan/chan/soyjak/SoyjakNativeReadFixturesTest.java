@@ -8,8 +8,10 @@ import chan.content.model.Board;
 import chan.content.model.FileAttachment;
 import chan.content.model.Post;
 import chan.content.model.Posts;
+import chan.text.JsonSerial;
 import com.mishiranu.dashchan.content.model.GalleryItem;
 import com.mishiranu.dashchan.content.model.PostItem;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -49,6 +51,35 @@ public class SoyjakNativeReadFixturesTest {
 
 	private static SoyjakChanLocator locator() {
 		return (SoyjakChanLocator) Chan.get("soyjak").locator;
+	}
+
+	@Test
+	public void opMarkerCannotConsumeLineBreaksOrUnrelatedMarkup() {
+		String quote = "<a>&gt;&gt;101</a>";
+		for (String tail : new String[] {" (OP)", "&nbsp;<small>(OP)</small>",
+				"<span class=\"op\"> (OP) </span>", " <em>(OP)</em>"}) {
+			assertEquals(quote, SoyjakChanMarkup.cleanComment(quote + tail, "101"));
+		}
+		assertEquals(quote, SoyjakChanMarkup.cleanComment("<a>&gt;&gt;101 (OP)</a>", "101"));
+		for (String tail : new String[] {"<br>(OP) text", "\n(OP)", " <i>(OP)</i>", " <em>(OP)</span>"}) {
+			assertEquals(quote + tail, SoyjakChanMarkup.cleanComment(quote + tail, "101"));
+		}
+		assertEquals(quote + " (OP)", SoyjakChanMarkup.cleanComment(quote + " (OP)", "102"));
+	}
+
+	@Test
+	public void spoilerStaysOutOfGalleryUntilRevealed() throws Exception {
+		Chan chan = Chan.get("soyjak");
+		JSONObject starter = new JSONObject(OP).put("spoiler", 1);
+		JSONObject data = new JSONObject().put("posts", new JSONArray().put(starter));
+		com.mishiranu.dashchan.content.model.Post post =
+				SoyjakChanPerformer.parseThread(data, locator(), "tech", "101").get(0).build();
+		PostItem item = PostItem.createPost(post, chan, "tech", "101", post.number);
+		GalleryItem.Set gallery = new GalleryItem.Set(true);
+		gallery.put(item.getPostNumber(), item.getAttachmentItems());
+		assertTrue(gallery.createList().isEmpty());
+		assertEquals(1, gallery.withRevealedImages(java.util.Collections.singleton(
+				item.getAttachmentItems().get(0).getHiddenImageKey())).createList().size());
 	}
 
 	@Test
@@ -108,6 +139,103 @@ public class SoyjakNativeReadFixturesTest {
 		assertEquals("/tech/thumb/1700000000000a.png", file.getThumbnailUri(locator).getPath());
 		assertThrows(JSONException.class,
 				() -> SoyjakChanPerformer.parseThread(new JSONObject("{\"posts\":[" + OP + "]}"), locator, "tech", "103"));
+	}
+
+	@Test
+	public void moderationStatusPersistsAndChangesForTheSamePost() throws Exception {
+		Chan chan = Chan.get("soyjak");
+		JSONObject pendingExtra = new JSONObject().put("pending_approval", true);
+		JSONObject approvedExtra = new JSONObject().put("tim", "clip").put("ext", ".mp4");
+		JSONObject starter = new JSONObject(OP).put("pending_approval", 1)
+				.put("extra_files", new JSONArray().put(approvedExtra).put(pendingExtra));
+		JSONObject document = new JSONObject().put("posts",
+				new JSONArray().put(starter).put(new JSONObject(REPLY)));
+		Post wirePost = SoyjakChanPerformer.parseThread(document, locator(), "tech", "101").get(0);
+		assertEquals(1, wirePost.getAttachmentsCount());
+		com.mishiranu.dashchan.content.model.Post pending = wirePost.build();
+		assertEquals(List.of(0, 2), pending.soyjakPendingMediaPositions);
+
+		byte[] bytes;
+		try (JsonSerial.Writer writer = JsonSerial.writer()) {
+			pending.serialize(writer);
+			bytes = writer.build();
+		}
+		try (JsonSerial.Reader reader = JsonSerial.reader(bytes)) {
+			com.mishiranu.dashchan.content.model.Post cached =
+					com.mishiranu.dashchan.content.model.Post.deserialize(pending.number, false, reader);
+			assertTrue(pending.isContentEqual(cached, "soyjak"));
+			PostItem item = PostItem.createPost(cached, chan, "tech", "101", cached.number);
+			assertEquals(List.of(0, 2), item.getSoyjakPendingMediaPositions());
+			GalleryItem.Set gallery = new GalleryItem.Set(true);
+			gallery.put(item.getPostNumber(), item.getAttachmentItems());
+			assertEquals(1, gallery.createList().size());
+			assertEquals("/tech/src/clip.mp4", gallery.createList().get(0).getFileUri(chan).getPath());
+		}
+		try (JsonSerial.Reader reader = JsonSerial.reader("{}".getBytes(StandardCharsets.UTF_8))) {
+			assertTrue(com.mishiranu.dashchan.content.model.Post.deserialize(pending.number, false, reader)
+					.soyjakPendingMediaPositions.isEmpty());
+		}
+
+		starter.put("pending_approval", false);
+		com.mishiranu.dashchan.content.model.Post approved =
+				SoyjakChanPerformer.parseThread(document, locator(), "tech", "101").get(0).build();
+		assertEquals(pending.number, approved.number);
+		assertEquals(List.of(2), approved.soyjakPendingMediaPositions);
+		assertEquals(2, approved.attachments.size());
+		assertFalse(pending.isContentEqual(approved, "soyjak"));
+
+		pendingExtra.put("filedeleted", 1);
+		com.mishiranu.dashchan.content.model.Post removed =
+				SoyjakChanPerformer.parseThread(document, locator(), "tech", "101").get(0).build();
+		assertTrue(removed.soyjakPendingMediaPositions.isEmpty());
+		assertEquals(2, removed.attachments.size());
+		assertFalse(approved.isContentEqual(removed, "soyjak"));
+	}
+
+	@Test
+	public void renderedThreadKeepsThePublicPlaceholderOutOfTheGallery() throws JSONException {
+		Uri url = Uri.parse("https://soyjak.st/soy/thread/41.html");
+		String html = """
+				<div class="thread" id="thread_41">
+				<div class="files"><div class="file"><a href="/soy/src/41.png">Filename</a>
+				<a href="/soy/src/41.png"><img alt="Unapproved media" src="/soy/thumb/41.jpg"></a></div>
+				<div class="file"><a href="/soy/src/42.webm"><img src="/soy/thumb/42.jpg"></a></div></div>
+				<div class="post op" id="op_41"><div class="body">OP</div></div>
+				<div class="post reply" id="reply_42"><div class="files"><div class="file">
+				<img src="/static/approval/default.png"></div></div><div class="body">Reply</div></div>
+				</div>
+				""";
+		List<Posts> rows = SoyjakReaderPage.from(url).read(html, url, locator());
+		Post op = rows.get(0).getPosts()[0];
+		assertEquals(List.of(0), op.build().soyjakPendingMediaPositions);
+		assertEquals(1, op.getAttachmentsCount());
+		assertEquals("/soy/src/42.webm", ((FileAttachment) op.getAttachmentAt(0)).getFileUri(locator()).getPath());
+		Post reply = rows.get(1).getPosts()[0];
+		assertEquals(List.of(0), reply.build().soyjakPendingMediaPositions);
+		assertEquals(0, reply.getAttachmentsCount());
+	}
+
+	@Test
+	public void foregroundRecoveryRefreshesModerationWithoutReplacingCachedTextAndMetadata() throws JSONException {
+		Uri url = Uri.parse("https://soyjak.st/tech/thread/101.html");
+		JSONObject pendingExtra = new JSONObject().put("pending_approval", true);
+		JSONObject starter = new JSONObject(OP).put("extra_files", new JSONArray().put(pendingExtra));
+		JSONObject document = new JSONObject().put("posts", new JSONArray().put(starter));
+		var cached = SoyjakChanPerformer.parseThread(document, locator(), "tech", "101").get(0).build();
+		String html = """
+				<div class="thread" id="thread_101"><div class="files">
+				<div class="file"><a href="/tech/src/1700000000000a.png"><img src="/tech/thumb/1700000000000a.png"></a></div>
+				<div class="file"><a href="/tech/src/second.png"><img src="/tech/thumb/second.jpg"></a></div></div>
+				<div class="post op" id="op_101"><div class="body">A shortened HTML excerpt</div></div></div>
+				""";
+		var approved = SoyjakReaderPage.from(url).read(html, url, locator()).get(0).getPosts()[0].build();
+		var recovered = cached.mergeRecoveredSoyjakMedia(approved);
+		assertEquals(cached.comment, recovered.comment);
+		assertEquals(cached.subject, recovered.subject);
+		assertTrue(recovered.soyjakPendingMediaPositions.isEmpty());
+		assertEquals(2, recovered.attachments.size());
+		assertTrue(cached.attachments.get(0) == recovered.attachments.get(0));
+		assertTrue(recovered == recovered.mergeRecoveredSoyjakMedia(approved));
 	}
 
 	@Test

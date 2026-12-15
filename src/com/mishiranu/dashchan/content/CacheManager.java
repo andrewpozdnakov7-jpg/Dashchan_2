@@ -5,6 +5,7 @@ import android.content.IntentFilter;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Environment;
+import android.os.SystemClock;
 import android.util.Pair;
 import androidx.annotation.NonNull;
 import chan.content.Chan;
@@ -19,6 +20,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -30,6 +33,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 
 public class CacheManager implements Runnable {
+	public static final String ATTACHMENT_THUMBNAIL_PREFIX = "attachment-v1-";
+
 	private static final int MAX_THUMBNAILS_PART = 1;
 	private static final int MAX_MEDIA_PART = 4;
 
@@ -157,6 +162,8 @@ public class CacheManager implements Runnable {
 	private final CacheScanChanges<CacheItem> mediaScan = new CacheScanChanges<>();
 
 	private volatile long thumbnailsCacheSize;
+	private volatile long thumbnailCacheGeneration;
+	private volatile long attachmentThumbnailCacheGeneration;
 	private volatile long mediaCacheSize;
 
 	private void fillCache(LinkedHashMap<String, CacheItem> cacheItems, CacheItem.Type type)
@@ -496,7 +503,7 @@ public class CacheManager implements Runnable {
 		}
 	}
 
-	private void eraseCache(LinkedHashMap<String, CacheItem> cacheItems, CacheItem.Type type)
+	private boolean eraseCache(LinkedHashMap<String, CacheItem> cacheItems, CacheItem.Type type, DeleteCondition condition)
 			throws InterruptedException {
 		// This explicit operation runs on the clearing worker. Rescan its directory
 		// so a failed/startup index never silently leaves unindexed files behind.
@@ -505,29 +512,48 @@ public class CacheManager implements Runnable {
 			fillCache(snapshot, type);
 		} catch (IOException e) {
 			cacheScanFailed = true;
-			return;
+			return false;
 		}
 		cacheItems.clear();
 		cacheItems.putAll(snapshot);
+		boolean success = true;
 		Iterator<CacheItem> iterator = cacheItems.values().iterator();
 		while (iterator.hasNext()) {
 			if (Thread.interrupted()) throw new InterruptedException();
 			CacheItem cacheItem = iterator.next();
+			if (condition != null && !condition.allowDeleteCacheItem(cacheItem)) continue;
 			File file = cacheItem.file;
 			if (file.delete() || !file.exists()) {
 				iterator.remove();
 				getCacheScan(type).record(cacheItem.key, null);
 			} else {
 				getCacheScan(type).record(cacheItem.key, cacheItem);
+				success = false;
 			}
 		}
+		return success;
 	}
 
 	public void eraseThumbnailsCache() throws InterruptedException {
 		awaitCacheScanForErase();
 		synchronized (thumbnailsCache) {
+			thumbnailCacheGeneration++;
+			attachmentThumbnailCacheGeneration++;
 			try {
-				eraseCache(thumbnailsCache, CacheItem.Type.THUMBNAILS);
+				eraseCache(thumbnailsCache, CacheItem.Type.THUMBNAILS, null);
+			} finally {
+				thumbnailsCacheSize = sumCacheSize(thumbnailsCache);
+			}
+		}
+	}
+
+	public boolean eraseAttachmentThumbnailsCache() throws InterruptedException {
+		awaitCacheScanForErase();
+		synchronized (thumbnailsCache) {
+			attachmentThumbnailCacheGeneration++;
+			try {
+				return eraseCache(thumbnailsCache, CacheItem.Type.THUMBNAILS,
+						item -> item.file.getName().startsWith(ATTACHMENT_THUMBNAIL_PREFIX));
 			} finally {
 				thumbnailsCacheSize = sumCacheSize(thumbnailsCache);
 			}
@@ -538,7 +564,7 @@ public class CacheManager implements Runnable {
 		awaitCacheScanForErase();
 		synchronized (mediaCache) {
 			try {
-				eraseCache(mediaCache, CacheItem.Type.MEDIA);
+				eraseCache(mediaCache, CacheItem.Type.MEDIA, null);
 			} finally {
 				mediaCacheSize = sumCacheSize(mediaCache);
 			}
@@ -633,16 +659,18 @@ public class CacheManager implements Runnable {
 	}
 
 	public Bitmap loadThumbnailExternal(String thumbnailKey, int targetSize) {
+		return loadThumbnailExternal(thumbnailKey, targetSize, null);
+	}
+
+	public Bitmap loadThumbnailExternal(String thumbnailKey, int targetSize, ThumbnailDecoder.ReadTiming timing) {
+		long started = timing != null ? SystemClock.elapsedRealtimeNanos() : 0;
 		File file = getThumbnailFile(thumbnailKey);
-		if (file == null) {
-			return null;
-		}
-		if (!isFileExistsInCache(file, CacheItem.Type.THUMBNAILS)) {
-			return null;
-		}
+		boolean cached = file != null && isFileExistsInCache(file, CacheItem.Type.THUMBNAILS);
+		if (timing != null) timing.lookupNanos = SystemClock.elapsedRealtimeNanos() - started;
+		if (!cached) return null;
 		Bitmap bitmap;
 		try {
-			bitmap = ThumbnailDecoder.decode(file, targetSize);
+			bitmap = ThumbnailDecoder.decode(file, targetSize, timing);
 			if (bitmap == null) {
 				if (!Thread.currentThread().isInterrupted()) {
 					file.delete();
@@ -650,7 +678,9 @@ public class CacheManager implements Runnable {
 				}
 				return null;
 			}
+			started = timing != null ? SystemClock.elapsedRealtimeNanos() : 0;
 			updateCachedFileLastModified(file, CacheItem.Type.THUMBNAILS);
+			if (timing != null) timing.touchNanos = SystemClock.elapsedRealtimeNanos() - started;
 			return bitmap;
 		} catch (RuntimeException | OutOfMemoryError e) {
 			return null;
@@ -658,19 +688,41 @@ public class CacheManager implements Runnable {
 	}
 
 	public void storeThumbnailExternal(String thumbnailKey, Bitmap data) {
+		storeThumbnailExternal(thumbnailKey, data, getThumbnailWriteGeneration(thumbnailKey));
+	}
+
+	public long getAttachmentThumbnailCacheGeneration() {
+		return attachmentThumbnailCacheGeneration;
+	}
+
+	private long getThumbnailWriteGeneration(String thumbnailKey) {
+		return thumbnailKey.startsWith(ATTACHMENT_THUMBNAIL_PREFIX)
+				? attachmentThumbnailCacheGeneration : thumbnailCacheGeneration;
+	}
+
+	public boolean storeThumbnailExternal(String thumbnailKey, Bitmap data, long generation) {
+		if (generation != getThumbnailWriteGeneration(thumbnailKey)) return false;
 		File directory = getWritableCacheDirectory(CacheItem.Type.THUMBNAILS);
-		if (directory == null) {
-			return;
-		}
-		boolean success = false;
+		if (directory == null) return false;
 		File file = new File(directory, thumbnailKey);
-		try (FileOutputStream output = new FileOutputStream(file)) {
-			data.compress(Bitmap.CompressFormat.PNG, 100, output);
-			success = true;
+		File temporary = null;
+		try {
+			// Keep partial writes out of the thumbnail directory and its index.
+			temporary = File.createTempFile("thumbnail-", ".tmp", directory.getParentFile());
+			try (FileOutputStream output = new FileOutputStream(temporary)) {
+				if (!data.compress(Bitmap.CompressFormat.PNG, 100, output)) return false;
+			}
+			synchronized (thumbnailsCache) {
+				if (generation != getThumbnailWriteGeneration(thumbnailKey)) return false;
+				Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE,
+						StandardCopyOption.REPLACE_EXISTING);
+				validateNewCachedFile(file, CacheItem.Type.THUMBNAILS, true);
+			}
+			return true;
 		} catch (IOException e) {
-			e.printStackTrace();
+			return false;
 		} finally {
-			validateNewCachedFile(file, CacheItem.Type.THUMBNAILS, success);
+			if (temporary != null) temporary.delete();
 		}
 	}
 

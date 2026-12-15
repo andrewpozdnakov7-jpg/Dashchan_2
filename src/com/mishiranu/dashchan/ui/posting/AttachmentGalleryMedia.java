@@ -13,18 +13,38 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.MediaStore;
 import androidx.core.content.ContextCompat;
+import java.text.Collator;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 final class AttachmentGalleryMedia {
 	private AttachmentGalleryMedia() {}
 
-	record Item(Uri uri, String name, String albumId, String album, long added, boolean video, long duration, int width, int height, long sizeBytes) {}
+	record Item(Uri uri, String name, String albumId, String album, long added, boolean video, long duration,
+			int width, int height, long sizeBytes, long modified, long revision) {}
+
+	static final class Folder {
+		final String key, name, parentKey;
+		final List<Folder> children = new ArrayList<>();
+		final List<Item> items = new ArrayList<>();
+
+		Folder(String key, String name, String parentKey) {
+			this.key = key;
+			this.name = name;
+			this.parentKey = parentKey;
+		}
+	}
+
+	record Downloads(Folder root, Map<String, Folder> folders, List<Item> items) {
+		Folder folder(String key) { return key == null ? root : folders.get(key); }
+	}
 
 	static boolean supports(Collection<String> mimeTypes, String group) {
 		if (mimeTypes.isEmpty()) return true;
@@ -76,22 +96,34 @@ final class AttachmentGalleryMedia {
 		return items;
 	}
 
-	static List<Item> readDownloads(Context context, Uri tree, Collection<String> mimeTypes,
+	static Downloads readDownloads(Context context, Uri tree, Collection<String> mimeTypes,
 			CancellationSignal cancellation) {
 		ContentResolver resolver = context.getContentResolver();
-		ArrayDeque<String> directories = new ArrayDeque<>();
+		ArrayDeque<Folder> directories = new ArrayDeque<>();
 		HashSet<String> visited = new HashSet<>();
+		Map<String, Folder> folders = new HashMap<>();
 		List<Item> items = new ArrayList<>();
-		directories.add(DocumentsContract.getTreeDocumentId(tree));
+		Folder root = new Folder(DocumentsContract.buildDocumentUriUsingTree(tree,
+				DocumentsContract.getTreeDocumentId(tree)).toString(), null, null);
+		directories.add(root);
+		Comparator<Item> byDate = Comparator.comparingLong(Item::added).reversed().thenComparing(item -> item.uri().toString());
+		Collator collator = Collator.getInstance();
+		Comparator<Folder> byName = Comparator.comparing((Folder folder) -> folder.name, collator)
+				.thenComparing(folder -> folder.key);
 		String[] projection = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
 				Document.COLUMN_MIME_TYPE, Document.COLUMN_LAST_MODIFIED, Document.COLUMN_SIZE};
 		while (!directories.isEmpty()) {
 			cancellation.throwIfCanceled();
-			String directory = directories.removeFirst();
-			if (!visited.add(directory)) continue;
-			Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, directory);
+			Folder folder = directories.removeFirst();
+			if (!visited.add(folder.key)) continue;
+			Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree,
+					DocumentsContract.getDocumentId(Uri.parse(folder.key)));
+			List<Folder> discovered = new ArrayList<>();
 			try (Cursor cursor = resolver.query(children, projection, null, null, null, cancellation)) {
-				if (cursor == null) throw new IllegalStateException("Downloads folder query failed");
+				if (cursor == null) {
+					if (folder == root) throw new IllegalStateException("Downloads folder query failed");
+					continue;
+				}
 				int sizeColumn = cursor.getColumnIndex(Document.COLUMN_SIZE);
 				while (cursor.moveToNext()) {
 					cancellation.throwIfCanceled();
@@ -99,20 +131,32 @@ final class AttachmentGalleryMedia {
 					String mime = cursor.getString(2);
 					if (id == null || mime == null) continue;
 					if (Document.MIME_TYPE_DIR.equals(mime)) {
-						directories.addLast(id);
+						String name = cursor.getString(1);
+						String key = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString();
+						discovered.add(new Folder(key, name != null && !name.isEmpty() ? name : id, folder.key));
 					} else {
 						boolean video = mime.startsWith("video/");
 						if ((video || mime.startsWith("image/")) && allows(mimeTypes, mime, video)) {
 							Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, id);
-							items.add(new Item(uri, cursor.getString(1), null, null, cursor.getLong(3) / 1000,
-									video, 0, 0, 0, readSize(cursor, sizeColumn)));
+							long modified = cursor.getLong(3);
+							folder.items.add(new Item(uri, cursor.getString(1), null, null, modified / 1000,
+									video, 0, 0, 0, readSize(cursor, sizeColumn), modified, 0));
 						}
 					}
 				}
+			} catch (IllegalArgumentException | SecurityException e) {
+				if (folder == root) throw e;
+				continue;
 			}
+			folders.put(folder.key, folder);
+			if (folder.parentKey != null) folders.get(folder.parentKey).children.add(folder);
+			folder.items.sort(byDate);
+			items.addAll(folder.items);
+			directories.addAll(discovered);
 		}
-		items.sort(Comparator.comparingLong(Item::added).reversed().thenComparing(item -> item.uri().toString()));
-		return items;
+		for (Folder folder : folders.values()) folder.children.sort(byName);
+		items.sort(byDate);
+		return new Downloads(root, folders, items);
 	}
 
 	static boolean isInDownloadsTree(Uri tree, Uri uri) {
@@ -127,13 +171,19 @@ final class AttachmentGalleryMedia {
 		Uri collection = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
 		String[] projection = video ? new String[] {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
 				MediaStore.MediaColumns.BUCKET_ID, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
-				MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, MediaStore.Video.VideoColumns.DURATION, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.SIZE}
+				MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, MediaStore.Video.VideoColumns.DURATION,
+				MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.SIZE,
+				MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.GENERATION_MODIFIED}
 				: new String[] {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
 						MediaStore.MediaColumns.BUCKET_ID, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
-						MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.SIZE};
+						MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE,
+						MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.SIZE,
+						MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.GENERATION_MODIFIED};
 		try (Cursor cursor = resolver.query(collection, projection, null, null, null, cancellation)) {
 			if (cursor == null) return;
 			int sizeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE);
+			int modifiedColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED);
+			int revisionColumn = cursor.getColumnIndex(MediaStore.MediaColumns.GENERATION_MODIFIED);
 			while (cursor.moveToNext()) {
 				cancellation.throwIfCanceled();
 				String mimeType = cursor.getString(5);
@@ -141,7 +191,8 @@ final class AttachmentGalleryMedia {
 					items.add(new Item(ContentUris.withAppendedId(collection, cursor.getLong(0)), cursor.getString(1),
 							cursor.getString(2), cursor.getString(3), cursor.getLong(4), video, video ? cursor.getLong(6) : 0,
 							cursor.getInt(video ? 7 : 6), cursor.getInt(video ? 8 : 7),
-							readSize(cursor, sizeColumn)));
+							readSize(cursor, sizeColumn), modifiedColumn >= 0 ? cursor.getLong(modifiedColumn) * 1000L : 0,
+							revisionColumn >= 0 ? cursor.getLong(revisionColumn) : 0));
 				}
 			}
 		} catch (SecurityException ignored) {

@@ -32,6 +32,7 @@ final class AttachmentGalleryScrubber {
 	private final AttachmentGalleryMonth date;
 	private final Knob mark;
 	private final IntToLongFunction secondsAt;
+	private final Runnable onScrollChanged;
 	private final int slop, edge;
 	private final Runnable timeout;
 	private final RecyclerView.OnScrollListener scrollListener;
@@ -44,8 +45,9 @@ final class AttachmentGalleryScrubber {
 	private String spoken;
 
 	AttachmentGalleryScrubber(FrameLayout parent, RecyclerView grid, GridLayoutManager lm, ThemeEngine.Theme theme,
-			IntToLongFunction secondsAt) {
+			IntToLongFunction secondsAt, Runnable onScrollChanged) {
 		this.parent=parent; this.grid=grid; this.lm=lm; this.secondsAt=secondsAt;
+		this.onScrollChanged=onScrollChanged;
 		Context c=parent.getContext();
 		slop=ViewConfiguration.get(c).getScaledTouchSlop(); edge=dp(48);
 		int fill = ColorUtils.setAlphaComponent(ColorUtils.blendARGB(Color.rgb(45,57,68), theme.accent, .12f), 246);
@@ -113,6 +115,7 @@ final class AttachmentGalleryScrubber {
 				grid.stopScroll(); held=true; moved=false; targeting=true; finger=initial=start;
 				active=e.getPointerId(0); down=e.getRawY(); touch.removeCallbacks(timeout);
 				touch.getParent().requestDisallowInterceptTouchEvent(true);
+				onScrollChanged.run();
 				describe(rowAt(finger)); return true;
 			case MotionEvent.ACTION_MOVE: {
 				int i=e.findPointerIndex(active);
@@ -143,7 +146,12 @@ final class AttachmentGalleryScrubber {
 		cancelRejoin();
 		// Last MOVE can precede layout. Don't snap back to yesterday's visible row on UP.
 		settling=OneShotPreDrawListener.add(grid,() -> {
-			settling=null; if (!held) { targeting=false; paint(); }
+			settling=null;
+			if (!held) {
+				targeting=false;
+				paint();
+				onScrollChanged.run();
+			}
 		});
 		grid.invalidate();
 	}
@@ -245,11 +253,14 @@ final class AttachmentGalleryScrubber {
 	private void drawGrip(float p) {
 		grip=p; mark.invalidate(); date.setTranslationX(-dp(30)*p);
 	}
+	boolean isScrolling() { return held || targeting; }
 	void quiet() { touch.removeCallbacks(timeout); setDateVisible(false); }
 	void reset() {
+		boolean scrolling = isScrolling();
 		if (held && touch.getParent()!=null) touch.getParent().requestDisallowInterceptTouchEvent(false);
 		cancelRejoin(); targeting=held=moved=false; active=-1; lastPosition=-1; spoken=null;
 		ViewCompat.setStateDescription(touch,null); quiet(); setGrip(false);
+		if (scrolling && !disposed) onScrollChanged.run();
 	}
 	void dispose() {
 		disposed=true; reset();

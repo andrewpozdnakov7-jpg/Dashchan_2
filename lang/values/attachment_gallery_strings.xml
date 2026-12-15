@@ -3,6 +3,19 @@
 	<string name="attachment_gallery">Attachment gallery</string>
 	<string name="attachment_gallery_use">Use the built-in attachment gallery</string>
 	<string name="attachment_gallery_start">Open on launch</string>
+	<string name="attachment_gallery_downloads_view">Downloads folder view</string>
+	<string name="attachment_gallery_downloads_view_all">All files</string>
+	<string name="attachment_gallery_downloads_view_folders">By folder</string>
+	<string name="attachment_gallery_clear_cache">Clear thumbnail cache</string>
+	<string name="attachment_gallery_clear_cache_summary">Remove cached thumbnails for the attachment gallery.</string>
+	<string name="attachment_gallery_cache_cleared">Thumbnail cache cleared</string>
+	<string name="attachment_gallery_cache_clear_failed">Could not clear thumbnail cache</string>
+	<string name="attachment_gallery_folder_a11y">Folder: %1$s</string>
+	<string name="attachment_gallery_folder_no_media">No media</string>
+	<plurals name="attachment_gallery_folder_count">
+		<item quantity="one">%d folder</item>
+		<item quantity="other">%d folders</item>
+	</plurals>
 	<string name="attachment_gallery_attach_side">Attach button position</string>
 	<string name="attachment_gallery_last_album">Last album</string>
 	<string name="attachment_gallery_downloads">Downloads folder</string>

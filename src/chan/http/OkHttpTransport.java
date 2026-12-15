@@ -15,6 +15,7 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import okhttp3.Headers;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -176,9 +177,23 @@ final class OkHttpTransport implements HttpTransport {
 		}
 		OkHttpClient httpClient = request.redirectHandler == HttpRequest.RedirectHandler.NONE
 				? noRedirectClient : client;
+		Request okRequest = builder.build();
+		if (diagnostics != null && "fourchan".equalsIgnoreCase(chanName)) {
+			StringBuilder headerLog = new StringBuilder();
+			for (String name : new String[] {"Accept", "X-Requested-With", "Sec-Fetch-Site",
+					"Sec-Fetch-Mode", "Sec-Fetch-Dest", "Origin", "Referer", "Accept-Language", "User-Agent"}) {
+				String value = okRequest.header(name);
+				if (value != null) {
+					headerLog.append(name).append('=')
+							.append(value.length() > 48 ? value.substring(0, 48) + "…" : value).append("; ");
+				}
+			}
+			diagnostics.event("native_request_headers", headerLog.toString());
+			diagnostics.event("native_request_headers_all", headersLog(okRequest.headers(), false));
+		}
 		Response response;
 		try {
-			response = httpClient.newCall(builder.build()).execute();
+			response = httpClient.newCall(okRequest).execute();
 		} catch (IOException e) {
 			if (diagnostics != null) {
 				diagnostics.event("native_error", "transport=okhttp type=" + e.getClass().getSimpleName());
@@ -190,8 +205,13 @@ final class OkHttpTransport implements HttpTransport {
 		String contentType = response.header("Content-Type");
 		if (diagnostics != null) {
 			diagnostics.event("native_response", "transport=okhttp status=" + code
+					+ " protocol=" + response.protocol()
 					+ " cfMitigated=" + (response.header("CF-Mitigated") != null)
+					+ " cfRay=" + (response.header("CF-RAY") != null)
 					+ " type=" + (contentType != null ? contentType : "none"));
+			if ("fourchan".equalsIgnoreCase(chanName)) {
+				diagnostics.event("native_response_headers", headersLog(response.headers(), true));
+			}
 		}
 		if (code == 304) {
 			response.close();
@@ -232,6 +252,50 @@ final class OkHttpTransport implements HttpTransport {
 		return result;
 	}
 
+	/** One-line dump of all headers for the 4chan diagnostics log. */
+	private static String headersLog(Headers headers, boolean response) {
+		StringBuilder builder = new StringBuilder();
+		for (int i = 0; i < headers.size(); i++) {
+			String name = headers.name(i);
+			String value = headers.value(i);
+			if (builder.length() > 0) builder.append(" | ");
+			builder.append(name).append(": ");
+			if (!response && "cookie".equalsIgnoreCase(name)) {
+				// Request cookies are dumped by the 4chan bridge with value fingerprints;
+				// keep only names here (the value may contain secrets).
+				builder.append(cookieNamesOnly(value));
+			} else if (response && "set-cookie".equalsIgnoreCase(name)) {
+				builder.append(cookieHeaderSummary(value));
+			} else {
+				builder.append(value.length() > 500 ? value.substring(0, 500) + "…" : value);
+			}
+		}
+		return builder.length() == 0 ? "none" : builder.toString();
+	}
+
+	private static String cookieNamesOnly(String cookies) {
+		StringBuilder builder = new StringBuilder();
+		for (String pair : cookies.split(";\\s*")) {
+			int equals = pair.indexOf('=');
+			String name = equals > 0 ? pair.substring(0, equals).trim() : pair.trim();
+			if (name.isEmpty()) continue;
+			if (builder.length() > 0) builder.append(", ");
+			builder.append(name);
+		}
+		return builder.length() == 0 ? "none" : builder.toString();
+	}
+
+	/** Name and value length of a Set-Cookie header; the value itself is not logged. */
+	private static String cookieHeaderSummary(String header) {
+		if (header == null) return "none";
+		int semicolon = header.indexOf(';');
+		String pair = semicolon >= 0 ? header.substring(0, semicolon) : header;
+		int equals = pair.indexOf('=');
+		String name = equals > 0 ? pair.substring(0, equals).trim() : "cookie";
+		String value = equals >= 0 ? pair.substring(equals + 1) : "";
+		return name + " len=" + value.length();
+	}
+
 	private String buildCookies(HttpRequest request, Chan chan) {
 		String cookies = request.cookieBuilder != null ? request.cookieBuilder.build() : "";
 		String clearance = chan != null && chan.configuration != null
@@ -262,6 +326,9 @@ final class OkHttpTransport implements HttpTransport {
 		String path = uri.getPath();
 		path = path != null ? path.toLowerCase(Locale.ROOT) : "";
 		boolean json = path.endsWith(".json");
+		// A request that declares X-Requested-With is a script fetch, not a document
+		// navigation. CloudFlare-protected endpoints can answer the two differently.
+		boolean xhr = headerNames.contains("x-requested-with");
 		boolean image = path.contains("/thumb/") || path.contains("/src/")
 				|| path.contains("/captcha/") || path.contains("/uploads/")
 				|| path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg")
@@ -282,15 +349,15 @@ final class OkHttpTransport implements HttpTransport {
 			builder.header("Referer", "https://" + uri.getAuthority() + "/");
 		}
 		if (!headerNames.contains("sec-fetch-site")) {
-			builder.header("Sec-Fetch-Site", "same-origin");
+			builder.header("Sec-Fetch-Site", xhr ? "same-site" : "same-origin");
 		}
 		if (!headerNames.contains("sec-fetch-mode")) {
-			builder.header("Sec-Fetch-Mode", json ? "cors" : image ? "no-cors" : "navigate");
+			builder.header("Sec-Fetch-Mode", xhr || json ? "cors" : image ? "no-cors" : "navigate");
 		}
 		if (!headerNames.contains("sec-fetch-dest")) {
-			builder.header("Sec-Fetch-Dest", json ? "empty" : image ? "image" : "document");
+			builder.header("Sec-Fetch-Dest", xhr || json ? "empty" : image ? "image" : "document");
 		}
-		if (!json && !image) {
+		if (!xhr && !json && !image) {
 			if (!headerNames.contains("sec-fetch-user")) {
 				builder.header("Sec-Fetch-User", "?1");
 			}

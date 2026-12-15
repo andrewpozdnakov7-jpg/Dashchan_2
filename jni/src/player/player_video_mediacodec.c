@@ -651,6 +651,8 @@ int playerVideoFallbackMediaCodecToSoftware(Player * player, JNIEnv * env) {
 		PLAYER_SEND_MESSAGE(env, player, bridge, BRIDGE_MESSAGE_PLAYBACK_ERROR);
 	}
 	pthread_mutex_unlock(&player->video.sleepDrawMutex);
+	playerRecordCrashEvent(env, player, VIDEO_CRASH_BACKEND_FALLBACK,
+			0, outputPrepared ? 1 : 0);
 	diagnosticsIncrement(PLAYER_DIAGNOSTICS_SOFTWARE_FALLBACK);
 	diagnosticsLog("player=%u mediacodec_runtime_fallback output_prepared=%d",
 			player->meta.diagnosticsId, outputPrepared);
@@ -658,7 +660,7 @@ int playerVideoFallbackMediaCodecToSoftware(Player * player, JNIEnv * env) {
 	return outputPrepared;
 }
 #endif
-static int setPlayerSurfaceLocked(JNIEnv * env, Player * player, jobject surface) {
+static int setPlayerSurfaceLocked(JNIEnv * env, Player * player, jobject surface, int * backend) {
 	int decoderReset = 0;
 	player->video.hardwareLastFramePresentedAt = 0;
 	if (surface) {
@@ -677,10 +679,13 @@ static int setPlayerSurfaceLocked(JNIEnv * env, Player * player, jobject surface
 		decoderReset = configureMediaCodecSurface(player, env, surface);
 #endif
 		if (player->video.hardwareDecoderActive) {
+			*backend = 2;
 			pthread_cond_broadcast(&player->video.sleepCond);
 			return decoderReset;
 		}
-		if (!playerVideoSoftwarePrepareOutputLocked(player)) {
+		if (playerVideoSoftwarePrepareOutputLocked(player)) {
+			*backend = 1;
+		} else {
 			Bridge * bridge = playerObtainBridge(player, env);
 			PLAYER_SEND_MESSAGE(env, player, bridge, BRIDGE_MESSAGE_PLAYBACK_ERROR);
 		}
@@ -722,6 +727,7 @@ void playerVideoApplyPendingSurface(Player * player, JNIEnv * env) {
 			player->meta.diagnosticsId, generation, position, wasPlaying,
 			diagnosticsGetMediaCodecStageName(mediaCodecStage));
 
+	playerRecordCrashEvent(env, player, VIDEO_CRASH_OUTPUT_BEGIN, generation, 0);
 	pthread_mutex_lock(&player->decode.video.frameMutex);
 	pthread_mutex_lock(&player->video.sleepDrawMutex);
 	if (surfaceWidth > 0 && surfaceHeight > 0) {
@@ -730,7 +736,8 @@ void playerVideoApplyPendingSurface(Player * player, JNIEnv * env) {
 	}
 	jobject oldSurface = player->video.activeSurface;
 	playerVideoReleaseSurface(player);
-	int decoderReset = setPlayerSurfaceLocked(env, player, surface);
+	int backend = 0;
+	int decoderReset = setPlayerSurfaceLocked(env, player, surface, &backend);
 	int attached = player->video.window != NULL;
 	player->video.activeSurface = attached ? surface : NULL;
 	if (attached) {
@@ -749,6 +756,7 @@ void playerVideoApplyPendingSurface(Player * player, JNIEnv * env) {
 			" attached=%d decoder_reset=%d size=%dx%d elapsed_ms=%" PRId64,
 			player->meta.diagnosticsId, generation, attached, decoderReset,
 			surfaceWidth, surfaceHeight, getTime() - startedAt);
+	playerRecordCrashEvent(env, player, VIDEO_CRASH_OUTPUT_BACKEND, generation, backend);
 	Bridge * bridge = playerObtainBridge(player, env);
 	(*env)->CallVoidMethod(env, player->bridge.native, bridge->methodOnSurfaceApplied,
 			(jlong) generation, (jlong) position, (jboolean) !!decoderReset);

@@ -27,6 +27,8 @@ import chan.content.ChanManager;
 import chan.content.ChanPerformer;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.arhivach.ArhivachBrowserSession;
+import com.mishiranu.dashchan.chan.fourchan.FourchanBrowserSession;
+import com.mishiranu.dashchan.chan.fourchan.FourchanDiagnostics;
 import com.mishiranu.dashchan.chan.onechan.OnechanBrowserSession;
 import com.mishiranu.dashchan.chan.onechan.OnechanDiagnostics;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
@@ -308,7 +310,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		progressView = ViewFactory.createProgressLayout(layout, standardService);
 		// The same bounded service-page registry owns loading, error and page appearance.
 		errorHolder = ViewFactory.createErrorLayout(layout, standardService);
-		if (isSoyjakPage() || isArhivachPage() || isOnechanCaPage()) {
+		if (isSoyjakPage() || isArhivachPage() || isOnechanCaPage() || isFourchanPage()) {
 			browserChallengeActions = new LinearLayout(layout.getContext());
 			browserChallengeActions.setOrientation(LinearLayout.VERTICAL);
 			browserChallengeActions.setVisibility(View.GONE);
@@ -325,7 +327,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 				});
 				arhivachVerificationButton.setVisibility(View.GONE);
 				addBrowserChallengeButton(R.string.retry, this::retryArhivachPage);
-			} else {
+			} else if (isOnechanCaPage()) {
 				addBrowserChallengeButton(R.string.onechan_open_browser, this::openOnechanInBrowser);
 				onechanBrowserButton = browserChallengeActions.getChildAt(browserChallengeActions.getChildCount() - 1);
 				onechanVerificationButton = addBrowserChallengeButton(R.string.soyjak_open_page, () -> {
@@ -335,6 +337,13 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 				addBrowserChallengeButton(R.string.retry, this::retryOnechanPage);
 				addBrowserChallengeButton(R.string.onechan_diagnostics_title,
 						() -> OnechanDiagnostics.showReport(requireContext()));
+			} else {
+				addBrowserChallengeButton(R.string.fourchan_open_browser, this::openFourchanInBrowser);
+				addBrowserChallengeButton(R.string.fourchan_verify_email,
+						() -> ((FragmentHandler) requireActivity()).pushFragment(BrowserFragment.forFourchanEmail()));
+				addBrowserChallengeButton(R.string.retry, this::retryFourchanPage);
+				addBrowserChallengeButton(R.string.fourchan_diagnostics_title,
+						() -> FourchanDiagnostics.showReport(requireContext()));
 			}
 		}
 		if (standardService) com.mishiranu.dashchan.widget.InterfaceAppearance.standardPage(layout);
@@ -446,6 +455,9 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		listPage.resume();
 		if (isOnechanCaPage() && OnechanBrowserSession.consumeRetryAfterBrowser()) {
 			retryOnechanAfterBrowser();
+		}
+		if (isFourchanPage() && FourchanBrowserSession.consumeRetryPage()) {
+			retryFourchanPage();
 		}
 		if (quickNavigation != null) quickNavigation.refreshPreferences();
 		refreshThreadFabPreferences();
@@ -659,6 +671,11 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 			menu.add(0, R.id.menu_arhivach_open_browser, 0, R.string.arhivach_open_browser);
 			menu.add(0, R.id.menu_arhivach_reset_access, 0, R.string.arhivach_reset_access);
 		}
+		if (isFourchanPage()) {
+			menu.add(0, R.id.menu_fourchan_open_browser, 0, R.string.fourchan_open_browser);
+			menu.add(0, R.id.menu_fourchan_reset_access, 0, R.string.fourchan_reset_access);
+			menu.add(0, R.id.menu_fourchan_diagnostics, 0, R.string.fourchan_diagnostics_title);
+		}
 		if (primary) {
 			searchBackRevision++;
 			MenuItem searchMenuItem = menu.findItem(R.id.menu_search);
@@ -733,6 +750,19 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		}
 		if (item.getItemId() == R.id.menu_onechan_diagnostics && isOnechanCaChan()) {
 			OnechanDiagnostics.showReport(requireContext());
+			return true;
+		}
+		if (item.getItemId() == R.id.menu_fourchan_open_browser && isFourchanPage()) {
+			openFourchanInBrowser();
+			return true;
+		}
+		if (item.getItemId() == R.id.menu_fourchan_reset_access && isFourchanPage()) {
+			FourchanBrowserSession.resetAccess();
+			ClickableToast.show(R.string.fourchan_access_reset);
+			return true;
+		}
+		if (item.getItemId() == R.id.menu_fourchan_diagnostics && isFourchanPage()) {
+			FourchanDiagnostics.showReport(requireContext());
 			return true;
 		}
 		if (item.getItemId() == R.id.menu_soyjak_diagnostics && isSoyjakPage()) {
@@ -867,7 +897,8 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		errorHolder.layout.setVisibility(View.VISIBLE);
 		boolean arhivachVerification = isArhivachFirewallError(errorItem);
 		boolean onechanVerification = isOnechanCaFirewallError(errorItem);
-		errorHolder.text.setText(arhivachVerification || onechanVerification
+		boolean fourchanVerification = isFourchanFirewallError(errorItem);
+		errorHolder.text.setText(arhivachVerification || onechanVerification || fourchanVerification
 				? getString(R.string.soyjak_browser_challenge) : errorItem.toString());
 		boolean localNetworkError = errorItem.type == ErrorItem.Type.LOCAL_NETWORK_PERMISSION
 				&& getPage().chanName != null;
@@ -887,7 +918,8 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		}
 		setBrowserChallenge(errorItem.type == ErrorItem.Type.BROWSER_CHALLENGE
 				|| (isArhivachPage() && errorItem.type == ErrorItem.Type.FIREWALL_BLOCK)
-				|| (isOnechanCaPage() && errorItem.type == ErrorItem.Type.FIREWALL_BLOCK));
+				|| (isOnechanCaPage() && errorItem.type == ErrorItem.Type.FIREWALL_BLOCK)
+				|| (isFourchanPage() && errorItem.type == ErrorItem.Type.FIREWALL_BLOCK));
 		if (browserChallengeActions != null) {
 			browserChallengeActions.setVisibility(browserChallenge ? View.VISIBLE : View.GONE);
 		}
@@ -915,6 +947,13 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 			ClickableToast.show(getString(R.string.soyjak_browser_challenge), null,
 					new ClickableToast.Button(R.string.soyjak_open_page, true,
 							() -> openOnechanInBrowser(errorItem.specialType)));
+			return true;
+		}
+		if (isFourchanFirewallError(errorItem)) {
+			setBrowserChallenge(true);
+			ClickableToast.show(getString(R.string.soyjak_browser_challenge), null,
+					new ClickableToast.Button(R.string.fourchan_open_browser, true,
+							this::openFourchanInBrowser));
 			return true;
 		}
 		if (!isSoyjakPage() || errorItem.type != ErrorItem.Type.BROWSER_CHALLENGE) return false;
@@ -1006,6 +1045,36 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 
 	private boolean isOnechanCaFirewallError(ErrorItem errorItem) {
 		return errorItem.type == ErrorItem.Type.FIREWALL_BLOCK && isOnechanCaPage();
+	}
+
+	private boolean isFourchanPage() {
+		Page page = getPage();
+		return "fourchan".equals(page.chanName)
+				&& (page.content == Page.Content.THREADS || page.content == Page.Content.POSTS);
+	}
+
+	private void retryFourchanPage() {
+		if (isResumed() && listPage != null && listPage.isRunning()) listPage.retryBrowserChallenge();
+	}
+
+	private void openFourchanInBrowser() {
+		if (!isResumed() || !isFourchanPage()) return;
+		Page page = getPage();
+		ChanLocator locator = Chan.get(page.chanName).locator;
+		Uri uri = page.content == Page.Content.POSTS
+				? locator.safe(false).createThreadUri(page.boardName, page.threadNumber)
+				: locator.safe(false).createBoardUri(page.boardName, 0);
+		if (uri != null) {
+			FourchanBrowserSession.log("ui_open_browser path=" + uri.getPath());
+			((FragmentHandler) requireActivity()).pushFragment(BrowserFragment.forFourchanPage(uri));
+		} else {
+			ClickableToast.show(R.string.unknown_address);
+		}
+	}
+
+	private boolean isFourchanFirewallError(ErrorItem errorItem) {
+		return isFourchanPage() && (errorItem.type == ErrorItem.Type.BROWSER_CHALLENGE
+				|| errorItem.type == ErrorItem.Type.FIREWALL_BLOCK);
 	}
 
 	private void setBrowserChallenge(boolean value) {

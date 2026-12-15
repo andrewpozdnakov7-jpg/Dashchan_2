@@ -15,6 +15,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.os.Parcelable;
+import android.os.SystemClock;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -63,6 +64,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -682,6 +684,8 @@ public class ForegroundManager implements Handler.Callback {
 		private static final String EXTRA_SELECTED_IMAGES = "selectedImages";
 		private static final String EXTRA_RETRY_ERROR = "retryError";
 		private static final String EXTRA_MODERN = "modern";
+		private static final String EXTRA_TIMER_DEADLINE = "timerDeadline";
+		private static final String EXTRA_TIMER_FORMAT = "timerFormat";
 
 		private FrameLayout[] selectionViews;
 		private boolean[] selected;
@@ -691,6 +695,9 @@ public class ForegroundManager implements Handler.Callback {
 		private LinearLayout keyboardContainer;
 		private boolean refreshing;
 		private static final String EXTRA_REFRESHING = "refreshing";
+		private Runnable timerTick;
+		private TextView timerTitleView;
+		private boolean timerExpired;
 
 		private Button actionButton(int which) {
 			return appearance != null ? appearance.button(which) : getDialog() instanceof AlertDialog
@@ -762,6 +769,7 @@ public class ForegroundManager implements Handler.Callback {
 
 		@Override
 		public void onDestroyView() {
+			stopChoiceTimer();
 			if (appearance != null) { appearance.close(); appearance = null; }
 			super.onDestroyView();
 			taskImageView = null;
@@ -876,12 +884,20 @@ public class ForegroundManager implements Handler.Callback {
 			int outerPadding = container.getResources().getDimensionPixelOffset(R.dimen.dialog_padding_text);
 			int verticalPadding = landscape ? (int) (8f * density) : outerPadding;
 			if (appearance == null) container.setPadding(outerPadding, verticalPadding, outerPadding, verticalPadding);
-			if (appearance == null && !StringUtils.isEmpty(descriptionText)) {
-				TextView titleView = ChoiceDialogInstruction.create(container.getContext(), descriptionText, landscape);
+			long timerDeadline = requireArguments().getLong(EXTRA_TIMER_DEADLINE, 0L);
+			String timerFormat = requireArguments().getString(EXTRA_TIMER_FORMAT);
+			boolean timer = timerDeadline > 0L && timerFormat != null;
+			if (appearance == null && (timer || !StringUtils.isEmpty(descriptionText))) {
+				TextView titleView = ChoiceDialogInstruction.create(container.getContext(),
+						timer ? buildTimerTitle(descriptionText, timerFormat, timerDeadline) : descriptionText,
+						landscape);
 				LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(
 						LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
 				layoutParams.bottomMargin = landscape ? (int) (4f * density) : outerPadding;
 				container.addView(titleView, layoutParams);
+				if (timer) {
+					startChoiceTimer(titleView, descriptionText, timerFormat, timerDeadline);
+				}
 			}
 			if (descriptionImage != null) {
 				ImageView imageView;
@@ -931,11 +947,53 @@ public class ForegroundManager implements Handler.Callback {
 			return alertDialog;
 		}
 
+		private static String buildTimerTitle(String description, String format, long deadline) {
+			String header = String.format(format,
+					formatTimerRemaining(deadline - SystemClock.elapsedRealtime()));
+			return StringUtils.isEmpty(description) ? header : header + "\n" + description;
+		}
+
+		private static String formatTimerRemaining(long remainingMs) {
+			long seconds = Math.max(0L, (remainingMs + 999L) / 1000L);
+			return String.format(Locale.ROOT, "%d:%02d", seconds / 60L, seconds % 60L);
+		}
+
+		private void startChoiceTimer(TextView titleView, String description, String format, long deadline) {
+			stopChoiceTimer();
+			timerTitleView = titleView;
+			timerTick = new Runnable() {
+				@Override
+				public void run() {
+					timerTick = null;
+					if (timerTitleView == null) return;
+					long remaining = deadline - SystemClock.elapsedRealtime();
+					if (remaining <= 0L) {
+						expireChoice(description, format, deadline);
+						return;
+					}
+					timerTitleView.setText(buildTimerTitle(description, format, deadline));
+					timerTick = this;
+					ConcurrentUtils.HANDLER.postDelayed(this, Math.min(1000L, remaining));
+				}
+			};
+			ConcurrentUtils.HANDLER.postDelayed(timerTick, 1000L);
+		}
+
+		private void stopChoiceTimer() {
+			Runnable tick = timerTick;
+			timerTick = null;
+			timerTitleView = null;
+			if (tick != null) {
+				ConcurrentUtils.HANDLER.removeCallbacks(tick);
+			}
+		}
+
 		private void buildKeyboard(LinearLayout container, Bitmap[] images, boolean landscape, float density) {
 			int cornersRadius = (int) (2f * density);
 			int innerPadding = (int) (8f * density);
 			int requestedColumns = requireArguments().getInt(EXTRA_COLUMNS);
-			int columns = landscape && images.length > 0 ? images.length : requestedColumns;
+			int columns = landscape && images.length > 0 && requestedColumns > 1
+					? images.length : requestedColumns;
 			int rows = (images.length + columns - 1) / columns;
 			ensureArrays();
 			for (int i = 0; i < rows; i++) {
@@ -944,14 +1002,21 @@ public class ForegroundManager implements Handler.Callback {
 				container.addView(inner, LinearLayout.LayoutParams.MATCH_PARENT,
 						LinearLayout.LayoutParams.WRAP_CONTENT);
 				for (int j = 0; j < columns; j++) {
-					int index = columns * i + j;
+					final int index = columns * i + j;
+					final Bitmap cellImage = index < images.length ? images[index] : null;
 					// Geometry belongs to the cell. Keep the platform ImageView and its
 					// native theme behavior, without a custom ImageView subclass.
 					FrameLayout frameLayout = new FrameLayout(inner.getContext()) {
 						@Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
 							super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-							int side = getMeasuredWidth();
-							super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY));
+							int width = getMeasuredWidth();
+							int height = width;
+							if (cellImage != null && cellImage.getWidth() > 0 && cellImage.getHeight() > 0) {
+								height = Math.max(1, (int) ((long) width * cellImage.getHeight()
+										/ cellImage.getWidth()));
+							}
+							super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(height,
+									View.MeasureSpec.EXACTLY));
 						}
 					};
 					LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(0,
@@ -966,10 +1031,7 @@ public class ForegroundManager implements Handler.Callback {
 					if (index < images.length) {
 						selectionViews[index] = frameLayout;
 						ImageView imageView = new ImageView(frameLayout.getContext());
-						imageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-						if (keepOpen()) {
-							imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-						}
+						imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
 						imageView.setImageBitmap(images[index]);
 						ViewUtils.makeRoundedCorners(imageView, cornersRadius, false);
 						frameLayout.addView(imageView, FrameLayout.LayoutParams.MATCH_PARENT,
@@ -989,6 +1051,7 @@ public class ForegroundManager implements Handler.Callback {
 
 		@Override
 		public void onClick(View v) {
+			if (timerExpired) return;
 			if (keepOpen() && (waiting || requireArguments().getBoolean(EXTRA_RETRY_ERROR))) {
 				return;
 			}
@@ -1018,6 +1081,7 @@ public class ForegroundManager implements Handler.Callback {
 
 		@Override
 		public void onClick(DialogInterface dialog, int which) {
+			if (timerExpired) return;
 			if (keepOpen() && which != AlertDialog.BUTTON_NEGATIVE) {
 				if (waiting) {
 					return;
@@ -1042,12 +1106,28 @@ public class ForegroundManager implements Handler.Callback {
 		}
 
 		private void publishResult(boolean success) {
+			if (timerExpired) return;
 			notifyResult(pendingData -> {
 				pendingData.result = success ? selected.clone() : null;
 				if (keepOpen() && !success) {
 					pendingData.cancelled = true;
 				}
 			});
+		}
+
+		private void expireChoice(String description, String format, long deadline) {
+			if (timerExpired) return;
+			timerExpired = true;
+			TextView titleView = timerTitleView;
+			stopChoiceTimer();
+			if (titleView != null) titleView.setText(buildTimerTitle(description, format, deadline));
+			setWaiting(true);
+			notifyResult(pendingData -> {
+				pendingData.timedOut = true;
+				pendingData.result = null;
+				if (keepOpen()) pendingData.cancelled = true;
+			});
+			dismissAllowingStateLoss();
 		}
 	}
 
@@ -1172,6 +1252,12 @@ public class ForegroundManager implements Handler.Callback {
 								dialog.requireArguments().putBoolean(ImageChoiceDialog.EXTRA_MODERN,
 									choiceHandlerData.selectedImages != null && CaptchaDialogAppearance.isEnabled());
 								dialog.requireArguments().putBoolean(ImageChoiceDialog.EXTRA_RETRY_ERROR, choiceHandlerData.retryError);
+								if (choiceHandlerData.timerDeadline > 0L && choiceHandlerData.timerFormat != null) {
+									dialog.requireArguments().putLong(ImageChoiceDialog.EXTRA_TIMER_DEADLINE,
+											choiceHandlerData.timerDeadline);
+									dialog.requireArguments().putString(ImageChoiceDialog.EXTRA_TIMER_FORMAT,
+											choiceHandlerData.timerFormat);
+								}
 								dialog.show(activity);
 							} else {
 								new ItemChoiceDialog(handlerData.pendingDataId, choiceHandlerData.selected,
@@ -1239,6 +1325,8 @@ public class ForegroundManager implements Handler.Callback {
 		public boolean keepOpen;
 		public Bitmap[] selectedImages;
 		public boolean retryError;
+		public long timerDeadline;
+		public String timerFormat;
 
 		public ChoiceHandlerData(String pendingDataId, int columns, boolean[] selected, Bitmap[] images,
 				CharSequence[] items, String descriptionText, Bitmap descriptionImage, boolean multiple,
@@ -1303,11 +1391,14 @@ public class ForegroundManager implements Handler.Callback {
 	}
 
 	public static final int IMAGE_CHOICE_REFRESH = -2;
+	public static final int IMAGE_CHOICE_TIMEOUT = -3;
 	private static final boolean[] REFRESH_IMAGE_CHOICE_RESULT = new boolean[0];
+	private static final boolean[] TIMEOUT_IMAGE_CHOICE_RESULT = new boolean[0];
 
 	private static class ChoicePendingData extends PendingData {
 		public boolean[] result;
 		public boolean cancelled;
+		public boolean timedOut;
 	}
 
 	/** One manually operated captcha window across successive server keyboard responses. */
@@ -1342,6 +1433,9 @@ public class ForegroundManager implements Handler.Callback {
 			handler.obtainMessage(MESSAGE_REQUIRE_USER_CHOICE, request).sendToTarget();
 			pending.await(handler, request);
 			synchronized (pending) {
+				if (pending.timedOut) {
+					return IMAGE_CHOICE_TIMEOUT;
+				}
 				if (pending.cancelled || pending.result == null) {
 					return null;
 				}
@@ -1494,6 +1588,19 @@ public class ForegroundManager implements Handler.Callback {
 				true, allowRefresh);
 	}
 
+	/**
+	 * Same as above with a live countdown in the title. {@code timerFormat} must contain one
+	 * {@code %s} placeholder for the remaining time; the title is rebuilt every second.
+	 * When the deadline passes without a choice the dialog closes and this returns
+	 * {@link #IMAGE_CHOICE_TIMEOUT} instead of a selection or {@code null} (cancel).
+	 */
+	public Integer requireUserImageSingleChoice(int columns, int selected, Bitmap[] images,
+			String descriptionText, Bitmap descriptionImage, long timerDeadline, String timerFormat)
+			throws InterruptedException {
+		return requireUserSingleChoice(columns, selected, null, images, descriptionText, descriptionImage,
+				true, false, timerDeadline, timerFormat);
+	}
+
 	public boolean[] requireUserImageMultipleChoice(int columns, boolean[] selected, Bitmap[] images,
 			String descriptionText, Bitmap descriptionImage) throws InterruptedException {
 		return requireUserChoice(columns, selected, null, images, descriptionText, descriptionImage, true, true);
@@ -1508,6 +1615,13 @@ public class ForegroundManager implements Handler.Callback {
 	private Integer requireUserSingleChoice(int columns, int selected, CharSequence[] items, Bitmap[] images,
 			String descriptionText, Bitmap descriptionImage, boolean imageChoice, boolean allowRefresh)
 			throws InterruptedException {
+		return requireUserSingleChoice(columns, selected, items, images, descriptionText, descriptionImage,
+				imageChoice, allowRefresh, 0L, null);
+	}
+
+	private Integer requireUserSingleChoice(int columns, int selected, CharSequence[] items, Bitmap[] images,
+			String descriptionText, Bitmap descriptionImage, boolean imageChoice, boolean allowRefresh,
+			long timerDeadline, String timerFormat) throws InterruptedException {
 		boolean[] selectedArray = null;
 		int length = items != null ? items.length : images != null ? images.length : 0;
 		if (selected >= 0 && selected < length) {
@@ -1515,7 +1629,10 @@ public class ForegroundManager implements Handler.Callback {
 			selectedArray[selected] = true;
 		}
 		boolean[] result = requireUserChoice(columns, selectedArray, items, images, descriptionText, descriptionImage,
-				false, imageChoice, allowRefresh);
+				false, imageChoice, allowRefresh, timerDeadline, timerFormat);
+		if (result == TIMEOUT_IMAGE_CHOICE_RESULT) {
+			return IMAGE_CHOICE_TIMEOUT;
+		}
 		if (allowRefresh && result == REFRESH_IMAGE_CHOICE_RESULT) {
 			return IMAGE_CHOICE_REFRESH;
 		}
@@ -1540,6 +1657,13 @@ public class ForegroundManager implements Handler.Callback {
 	private boolean[] requireUserChoice(int columns, boolean[] selected, CharSequence[] items, Bitmap[] images,
 			String descriptionText, Bitmap descriptionImage, boolean multiple, boolean imageChoice,
 			boolean allowRefresh) throws InterruptedException {
+		return requireUserChoice(columns, selected, items, images, descriptionText, descriptionImage,
+				multiple, imageChoice, allowRefresh, 0L, null);
+	}
+
+	private boolean[] requireUserChoice(int columns, boolean[] selected, CharSequence[] items, Bitmap[] images,
+			String descriptionText, Bitmap descriptionImage, boolean multiple, boolean imageChoice,
+			boolean allowRefresh, long timerDeadline, String timerFormat) throws InterruptedException {
 		if (imageChoice && images == null) {
 			throw new NullPointerException("Images array is null");
 		}
@@ -1551,8 +1675,12 @@ public class ForegroundManager implements Handler.Callback {
 		try {
 			ChoiceHandlerData handlerData = new ChoiceHandlerData(pendingDataId, columns, selected, images, items,
 					descriptionText, descriptionImage, multiple, allowRefresh);
+			handlerData.timerDeadline = timerDeadline;
+			handlerData.timerFormat = timerFormat;
 			handler.obtainMessage(MESSAGE_REQUIRE_USER_CHOICE, handlerData).sendToTarget();
-			return pendingData.await(handler, handlerData) ? pendingData.result : null;
+			if (!pendingData.await(handler, handlerData)) return null;
+			if (pendingData.timedOut && pendingData.result == null) return TIMEOUT_IMAGE_CHOICE_RESULT;
+			return pendingData.result;
 		} finally {
 			removePendingData(pendingDataId);
 		}

@@ -2392,6 +2392,13 @@ public class Preferences {
 		return PREFERENCES.getBoolean(KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX, DEFAULT_S24_ULTRA_ONEUI9_TOOLBAR_FIX);
 	}
 
+	public static final String KEY_PIXEL_8_ANDROID_17_VIDEO_FIX = "experimental_pixel_8_android_17_video_fix";
+	public static final boolean DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX = false;
+
+	public static boolean isPixel8Android17VideoFixEnabled() {
+		return PREFERENCES.getBoolean(KEY_PIXEL_8_ANDROID_17_VIDEO_FIX, DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX);
+	}
+
 	public static final String KEY_LENOVO_TB375FC_BACK_FIX = "experimental_lenovo_tb375fc_back_fix";
 	public static final boolean DEFAULT_LENOVO_TB375FC_BACK_FIX = false;
 
@@ -2435,6 +2442,37 @@ public class Preferences {
 
 	public static void setAttachmentGalleryLastAlbum(String album) {
 		PREFERENCES.edit().put(KEY_ATTACHMENT_GALLERY_LAST_ALBUM, album).close();
+	}
+
+	public enum AttachmentGalleryDownloadsView {
+		ALL_FILES("all", R.string.attachment_gallery_downloads_view_all),
+		FOLDERS("folders", R.string.attachment_gallery_downloads_view_folders);
+
+		public final String value;
+		public final int titleResId;
+
+		AttachmentGalleryDownloadsView(String value, int titleResId) {
+			this.value = value;
+			this.titleResId = titleResId;
+		}
+	}
+
+	public static final String KEY_ATTACHMENT_GALLERY_DOWNLOADS_VIEW = "attachment_gallery_downloads_view";
+	public static final AttachmentGalleryDownloadsView DEFAULT_ATTACHMENT_GALLERY_DOWNLOADS_VIEW =
+			AttachmentGalleryDownloadsView.ALL_FILES;
+	private static final String KEY_ATTACHMENT_GALLERY_LAST_DOWNLOADS_FOLDER = "attachment_gallery_last_downloads_folder";
+
+	public static AttachmentGalleryDownloadsView getAttachmentGalleryDownloadsView() {
+		return getEnumValue(KEY_ATTACHMENT_GALLERY_DOWNLOADS_VIEW, AttachmentGalleryDownloadsView.values(),
+				DEFAULT_ATTACHMENT_GALLERY_DOWNLOADS_VIEW, view -> view.value);
+	}
+
+	public static String getAttachmentGalleryLastDownloadsFolder() {
+		return PREFERENCES.getString(KEY_ATTACHMENT_GALLERY_LAST_DOWNLOADS_FOLDER, null);
+	}
+
+	public static void setAttachmentGalleryLastDownloadsFolder(String folder) {
+		PREFERENCES.edit().put(KEY_ATTACHMENT_GALLERY_LAST_DOWNLOADS_FOLDER, folder).close();
 	}
 
 	public enum AttachmentGalleryAttachSide {

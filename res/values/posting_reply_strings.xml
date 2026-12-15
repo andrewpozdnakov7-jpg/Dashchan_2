@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="posting_selection_over_limit">Too many files for this board. Remove extra attachments and try again.</string>
+	<string name="posting_selection_missing">An attachment is unavailable. Attach it again or remove it.</string>
+	<string name="posting_prepare_failed">Could not prepare all files with the selected options. Check the attachments and try again.</string>
+	<string name="posting_reply_changed">The draft or board limits changed. Review the reply and send again.</string>
+	<string name="posting_secure_view_unavailable">This WebView cannot verify the page source. Open the thread on the site. Your draft is saved.</string>
+	<string name="posting_reply_uncertain">Could not confirm the post. Check the thread before sending again. Your draft is saved.</string>
+	<string name="posting_replies_only">You can reply to existing threads.</string>
+</resources>

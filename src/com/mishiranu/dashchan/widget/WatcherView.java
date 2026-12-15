@@ -61,6 +61,7 @@ public class WatcherView extends FrameLayout {
 	private long boundThreadId = Long.MIN_VALUE;
 	private boolean touchActionPending;
 	private long touchThreadId;
+	private int legacyRequiredWidth;
 
 	public WatcherView(Context context, ColorSet colorSet) {
 		this(context, colorSet, null);
@@ -174,6 +175,14 @@ public class WatcherView extends FrameLayout {
 		}
 	}
 
+	@Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+		if (style == null) {
+			int width = resolveSize(requiredLegacyWidth(text), widthMeasureSpec);
+			widthMeasureSpec = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY);
+		}
+		super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+	}
+
 	private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.LINEAR_TEXT_FLAG);
 	private final RectF rectF = new RectF();
 	private final Rect rect = new Rect();
@@ -182,19 +191,23 @@ public class WatcherView extends FrameLayout {
 				context.getResources().getDisplayMetrics()) + .5f);
 		return base * Preferences.getDrawerTextScalePercent() / 100f;
 	}
-	private static int legacyCapsuleWidth(Context context, Paint paint) {
+	/** The capsule follows the visible label: at least 32 dp and the text plus 4 dp. */
+	private static int legacyCapsuleWidth(Context context, Paint paint, String label) {
 		float density = ResourceUtils.obtainDensity(context);
 		int width = Math.round(LEGACY_CAPSULE_WIDTH * density);
-		if (Preferences.getDrawerTextScalePercent() != Preferences.DEFAULT_TEXT_SCALE) {
-			width = Math.max(width, (int) Math.ceil(paint.measureText("999K+X")) + Math.round(4 * density));
-		}
-		return width;
+		return Math.max(width, (int) Math.ceil(paint.measureText(label != null ? label : ""))
+				+ Math.round(4 * density));
 	}
-	public static int legacyActionWidth(Context context) {
+	/** The touch target is at least 48 dp, or the capsule plus its 8 dp side insets. */
+	private static int legacyTouchWidth(Context context, Paint paint, String label) {
 		float density = ResourceUtils.obtainDensity(context);
-		if (Preferences.getDrawerTextScalePercent() == Preferences.DEFAULT_TEXT_SCALE) return (int) (48f * density);
-		Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG); paint.setTextSize(legacyTextSize(context));
-		return Math.max(Math.round(48 * density), legacyCapsuleWidth(context, paint) + Math.round(16 * density));
+		return Math.max(Math.round(48 * density),
+				legacyCapsuleWidth(context, paint, label) + Math.round(16 * density));
+	}
+	private int requiredLegacyWidth(String label) {
+		Context context = getContext();
+		paint.setTextSize(legacyTextSize(context));
+		return legacyTouchWidth(context, paint, label);
 	}
 
 	/** Position may follow the host; visible size depends only on badge/font metrics. */
@@ -206,8 +219,14 @@ public class WatcherView extends FrameLayout {
 			paint.setTextSize(legacyTextSize(getContext()));
 			// A stable numeric glyph sample avoids size changes while the count/loader changes.
 			paint.getTextBounds("0X?", 0, 3, rect);
-			width = legacyCapsuleWidth(getContext(), paint);
+			width = legacyCapsuleWidth(getContext(), paint, text);
+			if (getWidth() > 0) {
+				width = Math.min(width, getWidth());
+			}
 			height = Math.max(Math.round(LEGACY_CAPSULE_MIN_HEIGHT * density), rect.height() + Math.round(2 * density));
+			if (getHeight() > 0) {
+				height = Math.min(height, getHeight());
+			}
 		}
 		int left = (getWidth() - width) / 2, top = (getHeight() - height) / 2;
 		out.set(left, top, left + width, top + height);
@@ -307,8 +326,14 @@ public class WatcherView extends FrameLayout {
 				text += "?";
 			}
 		}
+		int requiredWidth = requiredLegacyWidth(text);
+		boolean widthChanged = requiredWidth != legacyRequiredWidth;
+		this.legacyRequiredWidth = requiredWidth;
 		this.text = text;
 		this.hasNew = newCount > 0;
+		if (widthChanged) {
+			requestLayout();
+		}
 		invalidate();
 	}
 }

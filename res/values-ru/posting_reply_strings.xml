@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="posting_selection_over_limit">Превышен лимит доски. Уберите лишние вложения и повторите отправку.</string>
+	<string name="posting_selection_missing">Вложение недоступно. Прикрепите файл заново или уберите его.</string>
+	<string name="posting_prepare_failed">Не удалось подготовить все файлы с выбранными параметрами. Проверьте вложения и повторите отправку.</string>
+	<string name="posting_reply_changed">Черновик или лимит доски изменился. Проверьте ответ и отправьте ещё раз.</string>
+	<string name="posting_secure_view_unavailable">WebView не может проверить источник сообщения. Откройте тред на сайте. Черновик сохранён.</string>
+	<string name="posting_reply_uncertain">Не удалось подтвердить отправку. Перед повтором проверьте тред. Черновик сохранён.</string>
+	<string name="posting_replies_only">Можно отвечать в существующих тредах.</string>
+</resources>

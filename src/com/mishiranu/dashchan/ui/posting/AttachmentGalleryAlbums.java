@@ -2,7 +2,6 @@ package com.mishiranu.dashchan.ui.posting;
 
 import android.content.Context;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -28,12 +27,12 @@ import java.util.function.Consumer;
 final class AttachmentGalleryAlbums {
 	static final String VIDEOS = "$video";
 	static final String DOWNLOADS = "$downloads";
-	record Entry(String id, String label, int count, Uri cover) {}
+	record Entry(String id, String label, int count, AttachmentGalleryMedia.Item cover) {}
 	private static final class Bucket {
 		final String id, name;
-		final Uri cover;
+		final AttachmentGalleryMedia.Item cover;
 		int count;
-		Bucket(String id, String name, Uri cover) { this.id = id; this.name = name; this.cover = cover; }
+		Bucket(String id, String name, AttachmentGalleryMedia.Item cover) { this.id = id; this.name = name; this.cover = cover; }
 		Entry entry() { return new Entry(id, name, count, cover); }
 	}
 	private final LinkedHashMap<String, Entry> rows = new LinkedHashMap<>();
@@ -46,12 +45,12 @@ final class AttachmentGalleryAlbums {
 		LinkedHashMap<String, Bucket> real = new LinkedHashMap<>();
 		for (var item : library != null ? library : List.<AttachmentGalleryMedia.Item>of()) {
 			if (item.video()) {
-				if (video == null) video = new Bucket(VIDEOS, c.getString(R.string.attachment_gallery_all_videos), item.uri());
+				if (video == null) video = new Bucket(VIDEOS, c.getString(R.string.attachment_gallery_all_videos), item);
 				video.count++;
 			}
 			if (item.albumId() != null && !TextUtils.isEmpty(item.album())) {
 				String id = "bucket:" + item.albumId();
-				real.computeIfAbsent(id, k -> new Bucket(k, item.album(), item.uri())).count++;
+				real.computeIfAbsent(id, k -> new Bucket(k, item.album(), item)).count++;
 			}
 		}
 		if (video != null) rows.put(VIDEOS, video.entry());
@@ -60,7 +59,7 @@ final class AttachmentGalleryAlbums {
 
 	private static Entry root(Context context, String id, int title, List<AttachmentGalleryMedia.Item> items) {
 		int count = items != null ? items.size() : -1;
-		return new Entry(id, context.getString(title), count, count > 0 ? items.get(0).uri() : null);
+		return new Entry(id, context.getString(title), count, count > 0 ? items.get(0) : null);
 	}
 
 	Entry get(String id) { return rows.get(id); }
@@ -73,7 +72,7 @@ final class AttachmentGalleryAlbums {
 		return result;
 	}
 
-	PopupWindow popup(View anchor, String selected, ThemeEngine.Theme theme, BiConsumer<ImageView, Uri> load,
+	PopupWindow popup(View anchor, String selected, ThemeEngine.Theme theme, BiConsumer<ImageView, AttachmentGalleryMedia.Item> load,
 			Consumer<ImageView> cancel, Consumer<String> pick, Runnable changeAccess) {
 		Context c = anchor.getContext();
 		List<Entry> entries = new ArrayList<>(rows.values());

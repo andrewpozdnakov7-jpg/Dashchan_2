@@ -505,6 +505,7 @@ public final class SettingsSearchIndex {
 		add(context, entries, Screen.EXPERIMENTAL, R.string.s24_ultra_oneui9_toolbar_fix,
 				R.string.s24_ultra_oneui9_toolbar_fix_summary, Preferences.KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX);
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.lenovoTb375fcBackFix());
+		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.pixel8Android17VideoFix());
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.playerPreviewSpeedTypography());
 		add(context, entries, Screen.DIAGNOSTICS, R.string.crash_report_prompt_enabled,
 				R.string.crash_report_prompt_summary, Preferences.KEY_CRASH_REPORT_PROMPTS);
@@ -714,8 +715,12 @@ public final class SettingsSearchIndex {
 				R.string.attachment_gallery_summary, Preferences.KEY_ATTACHMENT_GALLERY);
 		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_start, 0,
 				Preferences.KEY_ATTACHMENT_GALLERY_START);
+		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_downloads_view, 0,
+				Preferences.KEY_ATTACHMENT_GALLERY_DOWNLOADS_VIEW);
 		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_attach_side, 0,
 				Preferences.KEY_ATTACHMENT_GALLERY_ATTACH_SIDE);
+		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_clear_cache,
+				R.string.attachment_gallery_clear_cache_summary, null);
 		add(context, entries, Screen.THREAD_FAB, R.string.thread_fab_menu,
 				R.string.thread_fab_menu_summary, Preferences.KEY_THREAD_FAB_MENU);
 		add(context, entries, Screen.THREAD_FAB, R.string.thread_fab_custom_order, R.string.thread_fab_order_summary,

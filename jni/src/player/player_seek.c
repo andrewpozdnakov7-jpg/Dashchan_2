@@ -301,6 +301,8 @@ void playerSeekSetPosition(JNIEnv * env, Player * player, int64_t position) {
 		position = min64(position, duration);
 	}
 	int64_t requestedPosition = position;
+	playerRecordCrashEvent(env, player, VIDEO_CRASH_SEEK_REQUEST, requestedPosition,
+			(HAS_STREAM(player, video) ? 1 : 0) | (HAS_STREAM(player, audio) ? 2 : 0));
 	diagnosticsLog("player=%u seek requested_position_ms=%" PRId64
 			" clamped_position_ms=%" PRId64 " duration_ms=%" PRId64,
 			player->meta.diagnosticsId, originalPosition, requestedPosition, duration);
@@ -412,7 +414,9 @@ void playerSeekSetPosition(JNIEnv * env, Player * player, int64_t position) {
 	if (requestedPosition == 0 && HAS_STREAM(player, video) && HAS_STREAM(player, audio)) {
 		// Some containers deliver the beginning of the audio track before the first video keyframe.
 		// At the start let the normal demux loop queue both streams, without consuming that audio in a probe.
+		playerRecordCrashEvent(env, player, VIDEO_CRASH_REWIND_BEGIN, 0, 0);
 		seekResult = seekFrame(player, 0, AVSEEK_FLAG_BACKWARD, &seekStreamIndex, NULL);
+		playerRecordCrashEvent(env, player, VIDEO_CRASH_REWIND_RESULT, 0, seekResult);
 		rewound = seekResult >= 0;
 		diagnosticsLog("player=%u seek_phase=rewind_start result=%d stream=%d preserve_audio=%d",
 				player->meta.diagnosticsId, seekResult, seekStreamIndex, rewound);
@@ -505,6 +509,7 @@ void playerSeekSetPosition(JNIEnv * env, Player * player, int64_t position) {
 					&seekStreamIndex, NULL);
 		}
 	}
+	playerRecordCrashEvent(env, player, VIDEO_CRASH_SEEK_RESULT, requestedPosition, seekResult);
 	diagnosticsLog("player=%u seek_phase=final_seek result=%d stream=%d requested_ms=%" PRId64
 			" resolved_ms=%" PRId64 " keyframe_ms=%" PRId64 " recovered=%d",
 			player->meta.diagnosticsId, seekResult, seekStreamIndex,

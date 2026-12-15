@@ -708,6 +708,14 @@ public class PostItem implements AttachmentItem.Master, ChanMarkup.MarkupExtra, 
 		return post.icons;
 	}
 
+	public int getSoyjakAttachmentSlotCount() {
+		return post.attachments.size() + post.soyjakPendingMediaPositions.size();
+	}
+
+	public List<Integer> getSoyjakPendingMediaPositions() {
+		return post.soyjakPendingMediaPositions;
+	}
+
 	public boolean hasAttachments() {
 		return attachmentItems != null;
 	}

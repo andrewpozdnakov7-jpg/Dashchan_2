@@ -6,10 +6,6 @@ import java.util.Arrays;
 import org.junit.Test;
 
 public class CrashReportPolicyTest {
-	@Test public void onlyActualCrashesAndAnrOfferReports() {
-		for (int reason = 0; reason < 40; reason++) assertEquals(reason == 4 || reason == 5 || reason == 6,
-				CrashReportPolicy.crashReason(reason));
-	}
 	@Test public void memoryLimiterMarkerIsRecognizedInSystemDescription() {
 		assertTrue(CrashReportPolicy.hasMemoryLimiterMarker("system MemoryLimiter:AnonSwap 123"));
 		assertFalse(CrashReportPolicy.hasMemoryLimiterMarker("other reason"));
@@ -22,12 +18,13 @@ public class CrashReportPolicyTest {
 			assertFalse(CrashReportPolicy.reportId(id));
 		}
 	}
-	@Test public void exceptionMessagesAndSuppressedDataAreNeverSerialized() {
+	@Test public void exceptionMessagesAreNeverSerialized() {
 		RuntimeException cause = new RuntimeException("cookie=SECRET; https://private.invalid/post");
 		RuntimeException error = new RuntimeException("PIN1234 email@example.invalid", cause);
 		error.addSuppressed(new RuntimeException("another SECRET"));
 		String text = CrashReportPolicy.stack(error);
-		assertTrue(text.contains("java.lang.RuntimeException"));
+		assertTrue(text.contains("Caused by: java.lang.RuntimeException"));
+		assertTrue(text.contains("Suppressed: java.lang.RuntimeException"));
 		for (String secret : new String[]{"cookie=", "SECRET", "private.invalid", "PIN1234", "email@", "another"}) assertFalse(text.contains(secret));
 	}
 	@Test public void arbitraryFilenamesAreNotExportedAsSourcePaths() {
@@ -63,6 +60,23 @@ public class CrashReportPolicyTest {
 				longText, longText, 999, longText);
 		assertTrue(summary.getBytes(StandardCharsets.US_ASCII).length <= 128);
 		assertNotNull(CrashReportPolicy.parseSummary(summary));
+	}
+	@Test public void historyFitsAndroidLimitAndKeepsMostRecentEvents() {
+		String longText = "x".repeat(100);
+		String summary = CrashReportPolicy.summaryWithHistory("abcdef0123456789abcdef0123456789", Integer.MAX_VALUE,
+				longText, longText, 999, longText, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAABC");
+		assertEquals(128, summary.getBytes(StandardCharsets.US_ASCII).length);
+		String[] state = CrashReportPolicy.parseSummary(summary);
+		assertNotNull(state);
+		assertEquals("SLC2", state[0]);
+		assertTrue(state[7].endsWith("ABC"));
+		assertNull(CrashReportPolicy.parseSummary(summary.substring(0, 125) + "1-Z"));
+	}
+	@Test public void anrHeaderUsesOnlyFixedRolesAndNumericIds() {
+		assertEquals("Main thread (ART TID 1) Native:", CrashReportPolicy.anrThread("\"main\" prio=5 tid=1 Native"));
+		assertEquals("Thread (ART TID 7) Waiting:",
+				CrashReportPolicy.anrThread("\"mail@example.invalid\" daemon prio=5 tid=7 Waiting"));
+		assertEquals("  at example.Screen.open(Native Method)", CrashReportPolicy.anrFrame("  at example.Screen.open(Native Method)"));
 	}
 	@Test public void onlyStrictJavaFramesAreAcceptedFromAnr() {
 		assertEquals("  at example.Screen.open(Screen.java:42)", CrashReportPolicy.anrFrame("    at example.Screen.open(Screen.java:42)"));

@@ -868,16 +868,19 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 			ChanConfiguration.Board board = chan.configuration.safe().obtainBoard(boardName);
 			ChanConfiguration.Posting posting = board.allowPosting
 					? chan.configuration.safe().obtainPosting(boardName, true) : null;
-			if (posting != null) {
-				int bumpLimit = chan.configuration.getBumpLimit(boardName);
-				if (bumpLimit != ChanConfiguration.BUMP_LIMIT_INVALID) {
-					layout.add(context.getString(R.string.bump_limit), context.getResources()
-							.getQuantityString(R.plurals.number_posts__format, bumpLimit, bumpLimit));
-				}
+			boolean replyOnly = board.allowPosting && posting == null;
+			if (replyOnly) posting = chan.configuration.safe().obtainPosting(boardName, false);
+			int bumpLimit = chan.configuration.getBumpLimit(boardName);
+			if (bumpLimit != ChanConfiguration.BUMP_LIMIT_INVALID) {
+				layout.add(context.getString(R.string.bump_limit), context.getResources()
+						.getQuantityString(R.plurals.number_posts__format, bumpLimit, bumpLimit));
 			}
 			layout.addDivider();
 			if (posting != null) {
 				StringBuilder builder = new StringBuilder();
+				if (replyOnly) {
+					builder.append(context.getString(R.string.posting_replies_only)).append('\n');
+				}
 				if (!posting.allowSubject) {
 					builder.append("\u2022 ").append(context.getString(R.string.subjects_are_disabled)).append('\n');
 				}

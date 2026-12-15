@@ -130,6 +130,10 @@ public class ChanFileOpenable implements MultipartEntity.Openable {
 		return mimeType;
 	}
 
+	public boolean hasEncodedImage() {
+		return decodedBytes != null && decodedBytes.length > 0;
+	}
+
 	public int getImageWidth() {
 		return imageWidth;
 	}

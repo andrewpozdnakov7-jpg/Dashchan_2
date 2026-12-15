@@ -174,6 +174,8 @@ final class SoyjakPostSuccessOverlay extends FrameLayout implements DefaultLifec
 		label = new TextView(getContext());
 		label.setGravity(Gravity.CENTER);
 		label.setText(R.string.soyjak_post_status_sent);
+		// Status label: accessibility services announce live-region changes themselves.
+		label.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
 		InterfaceAppearance.standardProgressText(label, false);
 		LinearLayout.LayoutParams caption = new LinearLayout.LayoutParams(
 				LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
@@ -200,7 +202,9 @@ final class SoyjakPostSuccessOverlay extends FrameLayout implements DefaultLifec
 
 	private void move() {
 		if (finished) return;
-		label.announceForAccessibility(label.getText());
+		// Changing the live-region description makes accessibility services announce the
+		// status. View.announceForAccessibility is deprecated since Android 16.
+		label.setContentDescription(label.getText());
 		animate(movesFromDialog ? MOVE_MS : 160, fraction -> {
 			place(fraction);
 			scrim.setAlpha(movesFromDialog ? DIALOG_DIM * (1f - fraction) : 0f);

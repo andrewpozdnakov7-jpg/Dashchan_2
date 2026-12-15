@@ -35,8 +35,27 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /** Local-only diagnostics. No network client, uploads, content text, URLs, account IDs or raw dumps. */
 public final class CrashReports {
-	public enum Event { START, ACTIVITY_RESUMED, ACTIVITY_PAUSED, SCREEN, GALLERY_OPEN, GALLERY_PAGE,
-		VIDEO_START, PIP_ENTER, POSTING_OPEN, TEST_CRASH }
+	/** Append new values to preserve the on-disk event codes. */
+	public enum Event {
+		START('A'), ACTIVITY_RESUMED('B'), ACTIVITY_PAUSED('C'), SCREEN('D'), GALLERY_OPEN('E'), GALLERY_PAGE('F'),
+		VIDEO_START('G'), PIP_ENTER('H'), POSTING_OPEN('I'), TEST_CRASH('J'), ATTACHMENT_GALLERY_OPEN('K'),
+		PHOTO_EDITOR_OPEN('L'), LOCAL_ARCHIVE_WRITE('M'), VIDEO_READY('N'), VIDEO_ERROR('O'), MEMORY_TRIM('P'), CONFIGURATION_CHANGED('Q');
+
+		// Codes are persisted by Android and are independent of enum order.
+		private final char code;
+		Event(char code) { this.code = code; }
+	}
+	/** Append new values to preserve the on-disk event codes. */
+	public enum VideoSurfaceEvent {
+		DECODER_OPEN, PREPARED_TEXTURE, VIEW_ATTACHED, VIEW_DETACHING, TEXTURE_AVAILABLE,
+		TRANSFER_START, TRANSFERRED, TRANSFER_FAILED, OUTPUT_REQUESTED, OUTPUT_APPLIED, FIRST_FRAME_SAMPLE,
+		FIRST_FRAME_COMMITTED, TEXTURE_DESTROY_CALLBACK, TEXTURE_DESTROY_RESULT, TEXTURE_RELEASE_QUEUED,
+		TEXTURE_RELEASE_BEGIN, TEXTURE_RELEASED, DECODER_CLOSE_BEGIN, DECODER_CLOSED, STALE_FRAME_CALLBACK,
+		PREPARED_FRESH_OUTPUT, OUTPUT_BACKEND, SEEK_REQUEST, SEEK_REWIND_BEGIN, SEEK_REWIND_RESULT, SEEK_RESULT,
+		BACKEND_FALLBACK, OUTPUT_CONFIGURE_BEGIN
+	}
+	private record Breadcrumb(Event event, long elapsed, String label, int detail) {}
+	private static final long SUMMARY_INTERVAL = 1000;
 	private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> new Thread(r, "CrashReports"));
 	private static final Handler MAIN = new Handler(Looper.getMainLooper());
 	private static final CopyOnWriteArrayList<Runnable> LISTENERS = new CopyOnWriteArrayList<>();
@@ -44,12 +63,15 @@ public final class CrashReports {
 	private final Application application;
 	private final String session = UUID.randomUUID().toString().replace("-", "");
 	private final ReentrantLock lock = new ReentrantLock();
-	private final ArrayDeque<String> events = new ArrayDeque<>();
+	private final ArrayDeque<Breadcrumb> events = new ArrayDeque<>();
+	private final Runnable flushSummary = this::writeProcessSummary;
 	private final AtomicBoolean crashing = new AtomicBoolean();
 	private final Thread.UncaughtExceptionHandler previous;
 	private CrashReportStore store;
 	private volatile boolean ready;
+	private volatile CrashEventJournal eventJournal;
 	private long lastSummary = Long.MIN_VALUE;
+	private boolean summaryPending;
 	private byte[] emergencyMemory = new byte[16 * 1024];
 	private CrashReports(Application application, boolean mainProcess) {
 		this.application = application;
@@ -69,6 +91,15 @@ public final class CrashReports {
 			@Override public void onActivityDestroyed(Activity a) {}
 		});
 		if (mainProcess) execute(() -> {
+			try {
+				if (store != null && !PrivacyReset.requiresRecovery(application)) {
+					CrashEventJournal journal = new CrashEventJournal(store.crashEventJournal(session));
+					synchronized (events) {
+						for (Breadcrumb event : events) journal.recordApp(event.elapsed, event.event, event.detail);
+						eventJournal = journal;
+					}
+				}
+			} catch (IOException | RuntimeException ignored) { /* General crash reports are still available. */ }
 			try { collectPrevious(); pruneShares(application); }
 			catch (IOException | RuntimeException ignored) { /* Optional diagnostics must never break startup. */ }
 			finally { ready = true; for (Runnable listener : LISTENERS) MAIN.post(listener); }
@@ -86,46 +117,111 @@ public final class CrashReports {
 	public static void listen(Runnable listener) { LISTENERS.add(listener); }
 	public static void unlisten(Runnable listener) { LISTENERS.remove(listener); }
 	private static void changed() { for (Runnable listener : LISTENERS) MAIN.post(listener); }
+	public static void recordVideoSurface(VideoSurfaceEvent event, int player, long value, int detail) {
+		CrashReports current = instance;
+		CrashEventJournal trace = current != null && !current.crashing.get() ? current.eventJournal : null;
+		if (trace != null) {
+			try { trace.recordVideo(SystemClock.elapsedRealtime(), event, player, value, detail); }
+			catch (RuntimeException ignored) { /* Optional context must not interfere with playback. */ }
+		}
+	}
 	public static void record(Event event) { record(event, null); }
 	/** Typed events and Class objects only; cannot accept UI text, filenames, URLs or exception messages. */
 	public static void record(Event event, Class<?> component) {
+		record(event, component, 0);
+	}
+
+	public static void recordMemoryTrim(int level) { record(Event.MEMORY_TRIM, null, level); }
+
+	private static void record(Event event, Class<?> component, int detail) {
 		CrashReports current = instance;
 		if (current == null || current.crashing.get()) return;
 		String label = event.name() + (component == null ? "" : ":" + CrashReportPolicy.token(component.getSimpleName(), 64));
 		synchronized (current.events) {
-			if (current.events.size() == 32) current.events.removeFirst();
-			current.events.addLast(SystemClock.elapsedRealtime() + " " + label);
+			if (current.events.size() == CrashReportPolicy.MAX_EVENTS) current.events.removeFirst();
+			long elapsed = SystemClock.elapsedRealtime();
+			current.events.addLast(new Breadcrumb(event, elapsed, label, detail));
+			CrashEventJournal journal = current.eventJournal;
+			if (journal != null) {
+				try { journal.recordApp(elapsed, event, detail); }
+				catch (RuntimeException ignored) { /* General crash summaries are still available. */ }
+			}
 		}
-		// Android retains this <=128-byte summary with the process exit record, even for native crashes.
+		current.writeProcessSummary();
+	}
+	private void writeProcessSummary() {
+		if (crashing.get()) return;
 		long now = SystemClock.uptimeMillis();
-		synchronized (current) {
-			if (current.lastSummary != Long.MIN_VALUE && now - current.lastSummary < 1000) return;
-			current.lastSummary = now;
+		synchronized (this) {
+			long due = Math.max(now, lastSummary + SUMMARY_INTERVAL);
+			// Publish on the main looper so worker hooks never block on a system service call.
+			if (Looper.myLooper() != Looper.getMainLooper() || due > now) {
+				if (!summaryPending) summaryPending = MAIN.postAtTime(flushSummary, due);
+				return;
+			}
+			if (summaryPending) {
+				MAIN.removeCallbacks(flushSummary);
+				summaryPending = false;
+			}
+			lastSummary = now;
+		}
+		String history, lastEvent;
+		synchronized (events) {
+			Breadcrumb last = events.peekLast();
+			if (last == null) return;
+			lastEvent = last.label;
+			StringBuilder codes = new StringBuilder(events.size());
+			for (Breadcrumb breadcrumb : events) codes.append(breadcrumb.event.code);
+			history = codes.toString();
 		}
 		try {
-			ActivityManager manager = current.application.getSystemService(ActivityManager.class);
-			if (manager != null) manager.setProcessStateSummary(CrashReportPolicy.summary(current.session,
-					BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, label, Build.VERSION.SDK_INT,
-					BuildConfig.FLAVOR + ":" + BuildConfig.BUILD_TYPE).getBytes(StandardCharsets.US_ASCII));
+			ActivityManager manager = application.getSystemService(ActivityManager.class);
+			if (manager != null) manager.setProcessStateSummary(CrashReportPolicy.summaryWithHistory(session,
+					BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME, lastEvent, Build.VERSION.SDK_INT,
+					BuildConfig.FLAVOR + ":" + BuildConfig.BUILD_TYPE, history).getBytes(StandardCharsets.US_ASCII));
 		} catch (RuntimeException ignored) { /* System rate limits and unavailable services are non-fatal. */ }
 	}
+	private static void appendHistory(StringBuilder text, String[] state) {
+		text.append("Last sampled event: ").append(state[4]).append('\n');
+		if (state.length < 8 || state[7].isEmpty()) return;
+		text.append("Sampled events (oldest first): ");
+		String separator = "";
+		Event[] knownEvents = Event.values();
+		for (int i = 0; i < state[7].length(); i++) {
+			for (Event event : knownEvents) {
+				if (event.code == state[7].charAt(i)) {
+					text.append(separator).append(event.name());
+					separator = " > ";
+					break;
+				}
+			}
+		}
+		text.append('\n');
+	}
 	private String header(String kind, long timestamp, String crashedSession, String version, String code, String sdk, String variant) {
-		StringBuilder text = new StringBuilder("Slooop local crash report v1\nKind: ").append(kind)
+		StringBuilder text = new StringBuilder("Slooop local crash report v2\nKind: ").append(kind)
 				.append("\nTimestamp: ").append(timestamp).append("\nSession: ").append(crashedSession)
 				.append("\nCrashed build: ").append(version).append(" / ").append(code)
 				.append("\nCrashed Android API: ").append(sdk).append("\nCrashed variant: ").append(variant)
 				.append("\nReporter build: ").append(CrashReportPolicy.token(BuildConfig.VERSION_NAME, 24))
 				.append(" / ").append(BuildConfig.VERSION_CODE).append("\nReporter variant: ")
 				.append(CrashReportPolicy.token(BuildConfig.FLAVOR + ":" + BuildConfig.BUILD_TYPE, 64))
-				.append("\nReporter feature: crash-reports-v1-20261026\nNative player: ")
+				.append("\nReporter feature: crash-reports-v3\nNative player: ")
 				.append(CrashReportPolicy.token(BuildConfig.NATIVE_PLAYER_FFMPEG_FLAVOR, 32)).append("\nPackaged native ABI: ")
 				.append(CrashReportPolicy.token(String.join(",", BuildConfig.NATIVE_PLAYER_ABIS), 100))
 				.append("\nReporter Android: ").append(CrashReportPolicy.token(Build.VERSION.RELEASE, 40))
 				.append(" / API ").append(Build.VERSION.SDK_INT).append("\nOS build: ")
-				.append(CrashReportPolicy.token(Build.ID, 100)).append("\nDevice: ")
+				.append(CrashReportPolicy.token(Build.ID, 100)).append("\nSecurity patch: ")
+				.append(CrashReportPolicy.token(Build.VERSION.SECURITY_PATCH, 32)).append("\nDevice: ")
 				.append(CrashReportPolicy.token(Build.MANUFACTURER, 64)).append(' ')
 				.append(CrashReportPolicy.token(Build.MODEL, 80)).append("\nABI: ")
-				.append(CrashReportPolicy.token(String.join(",", Build.SUPPORTED_ABIS), 100)).append('\n');
+				.append(CrashReportPolicy.token(String.join(",", Build.SUPPORTED_ABIS), 100))
+				.append("\nHardware: ").append(CrashReportPolicy.token(Build.HARDWARE, 64))
+				.append("\nReporter target SDK: ").append(application.getApplicationInfo().targetSdkVersion).append('\n');
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+			text.append("SoC: ").append(CrashReportPolicy.token(Build.SOC_MANUFACTURER, 64)).append(' ')
+					.append(CrashReportPolicy.token(Build.SOC_MODEL, 64)).append('\n');
+		}
 		return text.toString();
 	}
 	private void uncaught(Thread thread, Throwable error) {
@@ -138,8 +234,16 @@ public final class CrashReports {
 						session, CrashReportPolicy.token(BuildConfig.VERSION_NAME, 24), Integer.toString(BuildConfig.VERSION_CODE),
 						Integer.toString(Build.VERSION.SDK_INT), CrashReportPolicy.token(BuildConfig.FLAVOR + ":" + BuildConfig.BUILD_TYPE, 64)));
 				text.append("Main thread: ").append(thread == Looper.getMainLooper().getThread()).append('\n');
-				synchronized (events) { for (String event : events) text.append("Event: ").append(event).append('\n'); }
+				Runtime runtime = Runtime.getRuntime();
+				text.append("PID/TID: ").append(Process.myPid()).append('/').append(Process.myTid())
+						.append("\nProcess 64-bit: ").append(Process.is64Bit())
+						.append("\nJava heap used/total/limit KB: ").append((runtime.totalMemory() - runtime.freeMemory()) / 1024)
+						.append('/').append(runtime.totalMemory() / 1024).append('/').append(runtime.maxMemory() / 1024).append('\n');
+				synchronized (events) {
+					for (Breadcrumb event : events) text.append("Event: ").append(event.elapsed).append(' ').append(event.label).append('\n');
+				}
 				text.append(CrashReportPolicy.stack(error));
+				appendCrashEventJournal(text, session);
 				store.write("report-" + Math.max(0, now) + "-" + session.substring(0, 12) + ".txt", text.toString(), now);
 			}
 		} catch (Throwable ignored) {
@@ -162,50 +266,95 @@ public final class CrashReports {
 			for (ApplicationExitInfo exit : exits) {
 				long timestamp = exit.getTimestamp();
 				if (timestamp <= cutoff) continue;
-				boolean memoryLimited = exit.getReason() == ApplicationExitInfo.REASON_OTHER
-						&& CrashReportPolicy.hasMemoryLimiterMarker(exit.getDescription());
-				if ((CrashReportPolicy.crashReason(exit.getReason()) || memoryLimited)
-						&& System.currentTimeMillis() - timestamp <= CrashReportPolicy.MAX_AGE) {
+				if (System.currentTimeMillis() - timestamp <= CrashReportPolicy.MAX_AGE) {
 					byte[] summary = exit.getProcessStateSummary();
 					String[] state = summary != null ? CrashReportPolicy.parseSummary(new String(summary, StandardCharsets.US_ASCII)) : null;
-					if (state == null || exit.getReason() != ApplicationExitInfo.REASON_CRASH || !store.containsSession(state[1])) {
-						String kind = memoryLimited ? "MEMORY_LIMIT"
-								: exit.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE ? "NATIVE"
-								: exit.getReason() == ApplicationExitInfo.REASON_ANR ? "ANR" : "SYSTEM_JAVA";
+					String kind = exitKind(exit, state != null);
+					if (kind != null && (state == null || exit.getReason() != ApplicationExitInfo.REASON_CRASH
+							|| !store.containsSession(state[1]))) {
 						StringBuilder text = new StringBuilder(header(kind, timestamp, state != null ? state[1] : "unknown",
 								state != null ? state[3] : "unknown", state != null ? state[2] : "unknown",
 								state != null ? state[5] : "unknown", state != null ? state[6] : "unknown"));
 						text.append("System reason: ").append(exit.getReason()).append("\nStatus/signal: ")
 								.append(exit.getStatus()).append("\nPID: ").append(exit.getPid())
-								.append("\nMemory PSS/RSS KB: ").append(exit.getPss()).append('/').append(exit.getRss()).append('\n');
-						if (state != null) text.append("Last sampled event: ").append(state[4]).append('\n');
-						if (!memoryLimited) appendSystemTrace(text, exit);
+								.append("\nProcess importance: ").append(exit.getImportance())
+								.append("\nLast sampled PSS/RSS KB: ").append(exit.getPss()).append('/').append(exit.getRss()).append('\n');
+						if (state != null) {
+							appendHistory(text, state);
+							appendCrashEventJournal(text, state[1]);
+						}
+						appendSystemTrace(text, exit);
 						String suffix = String.format(java.util.Locale.US, "%012x", ((long) exit.getPid() << 8) | exit.getReason());
 						store.write("report-" + Math.max(0, timestamp) + "-" + suffix + ".txt", text.toString(), System.currentTimeMillis());
 					}
 				}
 				cursor = Math.max(cursor, timestamp);
 			}
-			store.advanceCursor(cursor); store.prune(System.currentTimeMillis());
+			store.advanceCursor(cursor);
+			long now = System.currentTimeMillis();
+			store.prune(now);
+			store.pruneCrashEventJournals(session, now);
 		} finally { lock.unlock(); }
+	}
+	private void appendCrashEventJournal(StringBuilder report, String session) {
+		try { CrashEventJournal.append(report, store.crashEventJournal(session)); }
+		catch (IOException | RuntimeException ignored) { /* Optional context must not prevent a crash report. */ }
+	}
+	private static String exitKind(ApplicationExitInfo exit, boolean hasSummary) {
+		return switch (exit.getReason()) {
+			case ApplicationExitInfo.REASON_CRASH_NATIVE -> "NATIVE";
+			case ApplicationExitInfo.REASON_ANR -> "ANR";
+			case ApplicationExitInfo.REASON_CRASH -> "SYSTEM_JAVA";
+			case ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE";
+			case ApplicationExitInfo.REASON_OTHER ->
+					CrashReportPolicy.hasMemoryLimiterMarker(exit.getDescription()) ? "MEMORY_LIMIT" : null;
+			case ApplicationExitInfo.REASON_LOW_MEMORY, ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE ->
+					hasSummary && exit.getImportance() == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+							? "FOREGROUND_RESOURCE_EXIT" : null;
+			default -> null;
+		};
 	}
 	private static void appendSystemTrace(StringBuilder text, ApplicationExitInfo exit) {
 		try (InputStream input = exit.getTraceInputStream()) {
 			if (input == null) { text.append("System trace: unavailable\n"); return; }
-			if (exit.getReason() != ApplicationExitInfo.REASON_ANR) {
-				text.append("System trace available; raw tombstone/memory is not attached for privacy.\n"); return;
-			}
-			ByteArrayOutputStream bytes = new ByteArrayOutputStream(); byte[] buffer = new byte[2048]; int read;
-			while (bytes.size() < 128 * 1024 && (read = input.read(buffer, 0, Math.min(buffer.length, 128 * 1024 - bytes.size()))) > 0) {
-				bytes.write(buffer, 0, read);
-			}
-			text.append("Filtered ANR Java frames (no thread names, messages or raw trace):\n");
-			for (String line : new String(bytes.toByteArray(), StandardCharsets.UTF_8).split("\n")) {
-				if (text.length() > 28000) break;
-				String frame = CrashReportPolicy.anrFrame(line);
-				if (frame != null) text.append(frame).append('\n');
+			if (exit.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+				text.append(NativeCrashTrace.read(input));
+			} else {
+				appendAnrTrace(text, input);
 			}
 		} catch (IOException | RuntimeException ignored) { text.append("System trace: unavailable\n"); }
+	}
+	private static void appendAnrTrace(StringBuilder text, InputStream input) throws IOException {
+		final int maxInput = 256 * 1024;
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		byte[] buffer = new byte[4096];
+		int read;
+		while (bytes.size() < maxInput && (read = input.read(buffer, 0, Math.min(buffer.length, maxInput - bytes.size()))) > 0) {
+			bytes.write(buffer, 0, read);
+		}
+		text.append("Filtered ANR frames:\n");
+		boolean hasFrames = false, outputLimit = false;
+		String thread = null;
+		for (String line : new String(bytes.toByteArray(), StandardCharsets.UTF_8).split("\n")) {
+			if (text.length() >= 40000) { outputLimit = true; break; }
+			String header = CrashReportPolicy.anrThread(line);
+			if (header != null) {
+				thread = header;
+				continue;
+			}
+			String frame = CrashReportPolicy.anrFrame(line);
+			if (frame == null) frame = NativeCrashTrace.anrFrame(line);
+			if (frame != null) {
+				if (thread != null) {
+					text.append(thread).append('\n');
+					thread = null;
+				}
+				text.append(frame).append('\n');
+				hasFrames = true;
+			}
+		}
+		if (!hasFrames) text.append("No readable frames.\n");
+		if (outputLimit || bytes.size() == maxInput) text.append("ANR trace is partial.\n");
 	}
 	private static CrashReports available() throws IOException {
 		CrashReports current = instance;

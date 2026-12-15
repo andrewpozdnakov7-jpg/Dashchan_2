@@ -51,6 +51,7 @@ import com.mishiranu.dashchan.ui.InstanceDialog;
 import com.mishiranu.dashchan.ui.preference.PlaybackSpeedDialog;
 import com.mishiranu.dashchan.util.AnimationUtils;
 import com.mishiranu.dashchan.util.AudioFocus;
+import com.mishiranu.dashchan.util.CrashReports;
 import com.mishiranu.dashchan.util.InterfaceMotion;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import com.mishiranu.dashchan.util.ResourceUtils;
@@ -1119,7 +1120,7 @@ public class VideoUnit {
 	}
 
 	private void initializePlayer(Bitmap preparedFrame) {
-		com.mishiranu.dashchan.util.CrashReports.record(com.mishiranu.dashchan.util.CrashReports.Event.VIDEO_START);
+		CrashReports.record(CrashReports.Event.VIDEO_START);
 		Object motionOwner = instance.currentHolder.photoView.getTag(com.mishiranu.dashchan.R.id.gallery_motion_owner);
 		boolean animateEntrance = !(motionOwner instanceof com.mishiranu.dashchan.widget.PhotoView.GalleryVideoReplacementOwner)
 				&& !predictiveBackActive && !controlsBinding.retainsControls();
@@ -1219,6 +1220,7 @@ public class VideoUnit {
 		playPauseButton.setEnabled(true);
 		seekBar.setEnabled(true);
 		initialized = true;
+		CrashReports.record(CrashReports.Event.VIDEO_READY);
 		updateMediaControlReadiness(true);
 		if (zoomGestures && !tikTokModeCallback.isEnabled()) {
 			videoView.post(() -> captureAndApplyVideoTransform(holder, videoView));
@@ -2035,7 +2037,7 @@ public class VideoUnit {
 		}
 		endPlaybackSpeedHold();
 		nextVideoPreparation.stop();
-		com.mishiranu.dashchan.util.CrashReports.record(com.mishiranu.dashchan.util.CrashReports.Event.PIP_ENTER);
+		CrashReports.record(CrashReports.Event.PIP_ENTER);
 		clearStartupPreview();
 		cancelScrubbing();
 		boolean playing = player.isPlaying();
@@ -2813,6 +2815,7 @@ public class VideoUnit {
 		@Override
 		public void onError(VideoPlayer player) {
 			if (player != VideoUnit.this.player || pictureInPictureTransferred) return;
+			CrashReports.record(CrashReports.Event.VIDEO_ERROR);
 			PagerInstance.ViewHolder holder = instance.currentHolder;
 			if (holder != null) {
 				instance.callback.showError(holder, new ErrorItem(ErrorItem.Type.UNKNOWN).toString());

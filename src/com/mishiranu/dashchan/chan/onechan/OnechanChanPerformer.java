@@ -62,6 +62,9 @@ public class OnechanChanPerformer extends ChanPerformer {
 	private static final Pattern DATE = Pattern.compile(
 			"([0-9]{1,2})\\s+([а-яА-ЯёЁ]+)(?:\\s+([0-9]{4}))?\\s*@\\s*([0-9]{2}):([0-9]{2}):([0-9]{2})");
 	private static final Pattern MEDIA = Pattern.compile("(?i).*\\.(?:jpe?g|png|gif|webp|webm|mp4)$");
+	// Easter-egg smileys whose HTML has no class or text label.
+	private static final Map<String, String> UNMARKED_SMILEYS = Map.of(
+			"/img/lips.png", ":lips:", "/img/ssaksa.png", ":ssaksa:");
 	private static final String[] MONTHS = {"января", "февраля", "марта", "апреля", "мая", "июня",
 			"июля", "августа", "сентября", "октября", "ноября", "декабря"};
 	private volatile NewsSession bumpSession;
@@ -540,9 +543,10 @@ public class OnechanChanPerformer extends ChanPerformer {
 		}
 		for (Element image : comment.select("img[src]")) {
 			Uri src = Uri.parse(image.absUrl("src"));
-			// The site's :lips: easter egg omits the normal smiley class.
-			if ("/img/lips.png".equals(src.getEncodedPath()) && OnechanChanMarkup.isSmileySource(locator(), src)) {
-				image.addClass("smiley").attr("alt", ":lips:");
+			String path = src.getEncodedPath();
+			String smiley = path != null ? UNMARKED_SMILEYS.get(path) : null;
+			if (smiley != null && OnechanChanMarkup.isSmileySource(locator(), src)) {
+				image.addClass("smiley").attr("alt", smiley);
 			}
 			if (image.hasClass("smiley")) {
 				if (OnechanChanMarkup.isSmileySource(locator(), src)) image.attr("src", src.toString());

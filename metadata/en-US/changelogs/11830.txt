@@ -1,0 +1,7 @@
+- 4chan. You can now send replies with text and attachments: the app solves the CAPTCHA, posts from the thread page, and refreshes the thread after sending.
+- 4chan. Attachments follow board rules and limits; board flags, forced anonymity, spoilers, and board pages are supported.
+- Attachment gallery. Folder navigation with previews, thumbnail cache in memory and on disk, and a "Clear thumbnail cache" button in gallery settings.
+- Video. Fixed video surface handling on Pixel 8 and expanded diagnostics.
+- Crash reports. Native traces and an event journal were added.
+- Soyjak. Local previews and placeholders for files awaiting moderation.
+- 1chan. Added the :ssaksa: smiley.

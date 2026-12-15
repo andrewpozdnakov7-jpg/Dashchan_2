@@ -39,9 +39,10 @@ public class SoyjakChanMarkup extends ChanMarkup {
 	 */
 	static String cleanComment(String comment, String originalPostNumber) {
 		if (StringUtils.isEmpty(comment) || StringUtils.isEmpty(originalPostNumber)) return comment;
-		String quote = "((?:&gt;&gt;|>>)\\s*" + Pattern.quote(originalPostNumber) + ")";
-		String gap = "(?:\\s|&nbsp;)*";
-		String marker = "(?:<[^>]{1,64}>\\s*)?\\(OP\\)(?:\\s*</[^>]{1,64}>)?";
+		String gap = "(?:[ \\t\\u00a0]|&nbsp;)*";
+		String quote = "((?:&gt;&gt;|>>)" + gap + Pattern.quote(originalPostNumber) + ")";
+		String marker = "(?:\\(OP\\)|<(span|small|em)(?:[ \\t]+[^<>\\r\\n]{0,96})?>"
+				+ gap + "\\(OP\\)" + gap + "</\\2>)";
 		comment = comment.replaceAll("(?i)" + quote + gap + marker + "(?=</a>)", "$1");
 		comment = comment.replaceAll("(?i)" + quote + "</a>" + gap + marker, "$1</a>");
 		return comment;

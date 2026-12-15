@@ -21,6 +21,7 @@ import com.mishiranu.dashchan.content.push.ReplyPushManager;
 import com.mishiranu.dashchan.content.service.BackgroundWatcherWorker;
 import com.mishiranu.dashchan.content.security.AppSecurity;
 import com.mishiranu.dashchan.content.security.PrivacyReset;
+import com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnailCache;
 import com.mishiranu.dashchan.util.IOUtils;
 import com.mishiranu.dashchan.util.Logger;
 import com.mishiranu.dashchan.util.PerformanceDiagnostics;
@@ -127,7 +128,11 @@ public class MainApplication extends Application {
 	public void onConfigurationChanged(Configuration newConfig) {
 		super.onConfigurationChanged(newConfig);
 		if (securityRecoveryProcess) return;
-		if (isMainProcess()) LocaleManager.getInstance().onConfigurationChanged(newConfig);
+		if (isMainProcess()) {
+			com.mishiranu.dashchan.util.CrashReports.record(
+					com.mishiranu.dashchan.util.CrashReports.Event.CONFIGURATION_CHANGED);
+			LocaleManager.getInstance().onConfigurationChanged(newConfig);
+		}
 	}
 
 	@Override
@@ -135,9 +140,11 @@ public class MainApplication extends Application {
 		super.onTrimMemory(level);
 		if (securityRecoveryProcess) return;
 		if (isMainProcess()) {
+			com.mishiranu.dashchan.util.CrashReports.recordMemoryTrim(level);
 			// PreviewMemoryPolicy owns the single process callback for predictive caches.
 			PostsWindowCache.getInstance().onTrimMemory(level);
 			ImageLoader.getInstance().onTrimMemory(level);
+			AttachmentGalleryThumbnailCache.onTrimMemory(level);
 		}
 	}
 

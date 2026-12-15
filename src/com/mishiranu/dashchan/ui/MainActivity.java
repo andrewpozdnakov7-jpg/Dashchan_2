@@ -56,6 +56,7 @@ import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
 import chan.content.Chan;
+import chan.text.CommentEditor;
 import chan.content.ChanConfiguration;
 import chan.content.ChanLocator;
 import chan.content.ChanManager;
@@ -76,7 +77,10 @@ import com.mishiranu.dashchan.content.service.AudioPlayerService;
 import com.mishiranu.dashchan.content.service.DownloadService;
 import com.mishiranu.dashchan.content.service.PostingService;
 import com.mishiranu.dashchan.content.service.WatcherService;
+import com.mishiranu.dashchan.content.OwnPostRegistration;
 import com.mishiranu.dashchan.content.storage.FavoritesStorage;
+import com.mishiranu.dashchan.content.storage.MyPostsStorage;
+import com.mishiranu.dashchan.content.storage.StatisticsStorage;
 import com.mishiranu.dashchan.content.storage.CombinedFeedStorage;
 import com.mishiranu.dashchan.content.storage.RedditPageStorage;
 import com.mishiranu.dashchan.content.update.UpdateDialogHelper;
@@ -3857,7 +3861,9 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		};
 	}
 
-	public void onSoyjakPostSent(String chanName, String boardName, String threadNumber, String postNumber) {
+	/** Confirmed reply from a forum dialog. Apply local policy once, before queuing the refresh. */
+	public void onExternalPostSent(String chanName, String boardName, String threadNumber,
+			String postNumber, String sentComment, boolean sage) {
 		PostNumber number = PostNumber.parseNullable(postNumber);
 		InstanceViewModel model = instanceViewModel;
 		if (model == null || threadNumber == null || number == null) return;
@@ -3869,11 +3875,23 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			oldest.next();
 			oldest.remove();
 		}
-		if (Preferences.isShowMyPosts()) {
-			CommonDatabase.getInstance().getPosts().registerOwnPost(true, thread, number);
-		}
 		model.soyjakPending.add(key);
 		requestSoyjakRefreshDrain();
+		OwnPostRegistration.register(Preferences.isShowMyPosts(), Preferences.isTrackMyPostsEnabled(),
+				() -> CommonDatabase.getInstance().getPosts().registerOwnPost(true, thread, number),
+				() -> {
+					String comment = sentComment;
+					if (comment != null) {
+						CommentEditor editor = Chan.get(chanName).markup.safe().obtainCommentEditor(boardName);
+						if (editor != null) comment = editor.removeTags(comment);
+					}
+					MyPostsStorage.getInstance().add(chanName, boardName, threadNumber,
+							number, comment, System.currentTimeMillis());
+				});
+		if (Preferences.getFavoriteOnReply().isEnabled(sage)) {
+			FavoritesStorage.getInstance().add(chanName, boardName, threadNumber, null, true);
+		}
+		StatisticsStorage.getInstance().incrementPostsSent(chanName, false);
 	}
 
 	private void requestSoyjakRefreshDrain() {

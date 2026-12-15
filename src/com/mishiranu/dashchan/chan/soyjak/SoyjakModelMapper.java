@@ -78,33 +78,33 @@ final class SoyjakModelMapper {
 				.setSticky(flag(value, "sticky")).setClosed(flag(value, "locked") || flag(value, "closed"))
 				.setCyclical(flag(value, "cyclical"));
 		ArrayList<FileAttachment> attachments = new ArrayList<>();
-		addAttachment(attachments, value, locator, boardName, number);
+		ArrayList<Integer> pendingPositions = new ArrayList<>();
+		addAttachment(attachments, pendingPositions, value, locator, boardName, number);
 		JSONArray extra = value.optJSONArray("extra_files");
 		if (extra != null) {
 			for (int i = 0; i < extra.length(); i++) {
 				JSONObject file = extra.optJSONObject(i);
 				if (file != null) {
-					addAttachment(attachments, file, locator, boardName, number);
+					addAttachment(attachments, pendingPositions, file, locator, boardName, number);
 				}
 			}
 		}
-		return post.setAttachments(attachments);
+		return post.setAttachments(attachments).setSoyjakPendingMediaPositions(pendingPositions);
 	}
 
-	private static void addAttachment(ArrayList<FileAttachment> attachments, JSONObject file,
-			SoyjakChanLocator locator, String boardName, String postNumber) {
+	private static void addAttachment(List<FileAttachment> attachments, List<Integer> pendingPositions,
+			JSONObject file, SoyjakChanLocator locator, String boardName, String postNumber) {
+		if (flag(file, "filedeleted")) {
+			SoyjakDiagnostics.event("post_deleted_attachment", "no=" + postNumber);
+			return;
+		}
+		if (flag(file, "pending_approval")) {
+			pendingPositions.add(attachments.size() + pendingPositions.size());
+			SoyjakDiagnostics.event("post_pending_attachment", "no=" + postNumber);
+			return;
+		}
 		String mediaId = file.optString("tim");
 		String extension = file.optString("ext");
-		if (flag(file, "pending_approval")) {
-			SoyjakDiagnostics.event("post_pending_attachment", "no=" + postNumber
-					+ " ext=" + extension + " size=" + Math.max(0, file.optInt("fsize")));
-			return;
-		}
-		if (flag(file, "filedeleted")) {
-			SoyjakDiagnostics.event("post_deleted_attachment", "no=" + postNumber
-					+ " ext=" + extension + " size=" + Math.max(0, file.optInt("fsize")));
-			return;
-		}
 		if (!MEDIA_ID.matcher(mediaId).matches() || !EXTENSION.matcher(extension).matches()) {
 			return;
 		}

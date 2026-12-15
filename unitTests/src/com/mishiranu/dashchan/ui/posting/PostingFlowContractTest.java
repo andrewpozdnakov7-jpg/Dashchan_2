@@ -199,7 +199,7 @@ public class PostingFlowContractTest {
 		assertFalse(collect.contains("getTextIfVisible(passwordView)"));
 		containsAll(attachment("createSendAttachments"),
 				"for (int i = 0; i < attachments.size(); i++)", "AttachmentHolder data = attachments.get(i)",
-				"if (!found)", "rating = null", "attachmentRatingItems.get(0).first", "if (fileHolder != null)",
+				"if (!found)", "rating = null", "attachmentRatingItems.get(0).first", "if (fileHolder == null)",
 				"attachmentHashes.add(converted != null ? converted.hash : data.hash)",
 				"fileHolder, converted != null ? converted.name : data.name, rating",
 				"data.optionUniqueHash, data.optionRemoveMetadata, data.optionRemoveFileName",

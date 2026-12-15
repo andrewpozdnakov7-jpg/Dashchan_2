@@ -43,6 +43,8 @@ import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
 import com.mishiranu.dashchan.content.AdvancedPreferences;
 import com.mishiranu.dashchan.content.MainApplication;
+import com.mishiranu.dashchan.content.model.PostNumber;
+import com.mishiranu.dashchan.content.storage.SoyjakPendingMediaStorage;
 import com.mishiranu.dashchan.ui.MainActivity;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
@@ -115,13 +117,14 @@ public final class SoyjakPostChallenge extends DialogFragment {
 	public static void show(FragmentManager manager, String board, String thread, String subject,
 			String comment, String email, String password, boolean sage) {
 		show(manager, board, thread, subject, comment, email, password, sage,
-				null, null, null, null);
+				null, null, null, null, null, null);
 	}
 
 	public static void show(FragmentManager manager, String board, String thread, String subject,
 			String comment, String email, String password, boolean sage,
 			ArrayList<String> attachmentPaths, ArrayList<String> attachmentNames,
-			ArrayList<String> attachmentMimes, long[] attachmentSizes) {
+			ArrayList<String> attachmentMimes, long[] attachmentSizes,
+			String fingerprint, String attempt) {
 		if (manager.isStateSaved()) return;
 		SoyjakPostChallenge dialog = new SoyjakPostChallenge();
 		Bundle args = new Bundle();
@@ -138,6 +141,8 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			args.putStringArrayList(EXTRA_ATTACHMENT_NAMES, attachmentNames);
 			args.putStringArrayList(EXTRA_ATTACHMENT_MIMES, attachmentMimes);
 			args.putLongArray(EXTRA_ATTACHMENT_SIZES, attachmentSizes);
+			args.putString(ReplyReceipt.FINGERPRINT, fingerprint);
+			args.putString(ReplyReceipt.ATTEMPT, attempt);
 		}
 		dialog.setArguments(args);
 		dialog.show(manager, "soyjak-post-challenge");
@@ -181,7 +186,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 
 	// Manual stock-WebView test, controlled by the Soyjak forum setting.
 	// Never report success to the native composer.
-	private static boolean isManualWebViewControl() {
+	static boolean isManualWebViewControl() {
 		Chan chan = Chan.get(SoyjakDiagnostics.CHAN_NAME);
 		return chan != null && chan.configuration instanceof SoyjakChanConfiguration
 				&& ((SoyjakChanConfiguration) chan.configuration).isManualWebViewControlEnabled();
@@ -340,6 +345,17 @@ public final class SoyjakPostChallenge extends DialogFragment {
 
 	@Override
 	public void onDestroyView() {
+		terminal = true;
+		WebView posting = postView;
+		postView = null;
+		if (posting != null) {
+			posting.stopLoading();
+			posting.setWebChromeClient(null);
+			posting.setWebViewClient(new WebViewClient());
+			posting.removeJavascriptInterface("SoyjakPost");
+			if (posting.getParent() instanceof ViewGroup parent) parent.removeView(posting);
+			posting.destroy();
+		}
 		WebView view = manualView;
 		manualView = null;
 		if (view != null) {
@@ -354,7 +370,6 @@ public final class SoyjakPostChallenge extends DialogFragment {
 			sceneView.release();
 			sceneView = null;
 		}
-		postView = null;
 		progressCard = null;
 		failureMessageView = null;
 		failureCloseButton = null;
@@ -386,6 +401,9 @@ public final class SoyjakPostChallenge extends DialogFragment {
 		attachmentUnavailableMessage = context.getString(R.string.soyjak_attachment_unavailable);
 		attachmentNotAllowedMessage = context.getString(R.string.soyjak_attachment_not_allowed);
 		attachmentTooManyMessage = context.getString(R.string.soyjak_attachment_too_many);
+		ArrayList<String> retainedPaths = getArguments() != null
+				? getArguments().getStringArrayList(EXTRA_ATTACHMENT_PATHS) : null;
+		PreparedReplyFiles.handoff(this, retainedPaths, savedInstanceState == null);
 		readAttachments(getArguments());
 
 		Bundle arguments = getArguments();
@@ -900,18 +918,6 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					boolean withAttachments = attachmentCount > 0;
 					SoyjakDiagnostics.event("post_native_limit", "max=" + maxImages
 							+ " fields=" + (fileFields != null ? fileFields.length() : -1));
-					if (withAttachments && StringUtils.isEmpty(fileField)) {
-						throw new IllegalArgumentException(attachmentNotAllowedMessage);
-					}
-					if (withAttachments && maxImages == 0) {
-						throw new IllegalArgumentException(attachmentNotAllowedMessage);
-					}
-					if (withAttachments && maxImages > 0 && attachmentCount > maxImages) {
-						throw new IllegalArgumentException(attachmentTooManyMessage);
-					}
-					if (withAttachments && (attachments.isEmpty() || attachmentCount > attachments.size())) {
-						throw new IllegalArgumentException(attachmentUnavailableMessage);
-					}
 					if (maxImages >= 0 && maxImages <= 16 && !StringUtils.isEmpty(boardName)) {
 						ConcurrentUtils.HANDLER.post(() -> {
 							Chan chan = Chan.get(SoyjakDiagnostics.CHAN_NAME);
@@ -923,6 +929,18 @@ public final class SoyjakPostChallenge extends DialogFragment {
 								}
 							}
 						});
+					}
+					if (withAttachments && StringUtils.isEmpty(fileField)) {
+						throw new IllegalArgumentException(attachmentNotAllowedMessage);
+					}
+					if (withAttachments && maxImages == 0) {
+						throw new IllegalArgumentException(attachmentNotAllowedMessage);
+					}
+					if (withAttachments && maxImages > 0 && attachmentCount > maxImages) {
+						throw new IllegalArgumentException(attachmentTooManyMessage);
+					}
+					if (withAttachments && (attachments.isEmpty() || attachmentCount > attachments.size())) {
+						throw new IllegalArgumentException(attachmentUnavailableMessage);
 					}
 					MultipartBody.Builder body = new MultipartBody.Builder().setType(MultipartBody.FORM);
 					if (fields != null) {
@@ -1069,12 +1087,26 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					+ " redirect=" + (StringUtils.isEmpty(redirect) ? "none" : "present"));
 			ConcurrentUtils.HANDLER.post(() -> {
 				if (terminal) return;
+				String boardName = requireArguments().getString(EXTRA_BOARD);
+				String threadNumber = requireArguments().getString(EXTRA_THREAD);
+				if (!ReplyReceipt.isReply(id, threadNumber)
+						|| !ReplyReceipt.matchesLink(true, redirect, boardName, threadNumber, id)) {
+					SoyjakDiagnostics.event("post_complete_invalid", "id=rejected");
+					fail(getString(R.string.posting_reply_uncertain));
+					return;
+				}
 				terminal = true;
 				terminalFailed = false;
 				if (!isAdded()) return;
 				Activity activity = getActivity();
-				String boardName = requireArguments().getString(EXTRA_BOARD);
-				String threadNumber = requireArguments().getString(EXTRA_THREAD);
+				if (!attachments.isEmpty()) {
+					ArrayList<SoyjakPendingMediaStorage.SentFile> sentFiles = new ArrayList<>(attachments.size());
+					for (AttachmentSpec attachment : attachments) {
+						sentFiles.add(new SoyjakPendingMediaStorage.SentFile(new File(attachment.path), attachment.mime));
+					}
+					SoyjakPendingMediaStorage.remember(boardName, threadNumber != null ? threadNumber : id,
+							PostNumber.parseNullable(id), sentFiles);
+				}
 				Runnable finished = activity instanceof MainActivity main
 						? main.holdSoyjakPostRefresh(boardName, threadNumber, id) : () -> {};
 				boolean animated = finished != null && activity != null && SoyjakPostSuccessOverlay.show(activity,
@@ -1091,7 +1123,7 @@ public final class SoyjakPostChallenge extends DialogFragment {
 					}
 				}
 				try {
-					Bundle result = new Bundle();
+					Bundle result = ReplyReceipt.result(requireArguments());
 					result.putString(RESULT_POST_ID, id);
 					getParentFragmentManager().setFragmentResult(RESULT_KEY, result);
 				} catch (IllegalStateException ignored) {

@@ -175,10 +175,8 @@ public final class SoyjakDiagnostics {
 		String nativeUserAgent = AdvancedPreferences.getUserAgent(CHAN_NAME);
 		String webViewUserAgent = UserAgentProvider.getInstance().getUserAgent();
 		return "uaSame=" + (nativeUserAgent != null && nativeUserAgent.equals(webViewUserAgent))
-				+ " uaNativeFp=" + fingerprint(nativeUserAgent)
-				+ " uaWebViewFp=" + fingerprint(webViewUserAgent)
-				+ "\nuaNative=" + nativeUserAgent
-				+ "\nuaWebView=" + webViewUserAgent;
+				+ " uaNativeLength=" + (nativeUserAgent != null ? nativeUserAgent.length() : 0)
+				+ " uaWebViewLength=" + (webViewUserAgent != null ? webViewUserAgent.length() : 0);
 	}
 
 	public static String lastProbe() {

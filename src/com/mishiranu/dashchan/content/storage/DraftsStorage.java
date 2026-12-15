@@ -238,14 +238,29 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 	private String storeAttachmentFile(FileHolder fileHolder, boolean serializeNewFile) {
 		for (File directory : getAttachmentDraftsDirectories()) {
 			if (!CacheDirectory.prepare(directory)) continue;
-			String hash = storeAttachmentFile(fileHolder, serializeNewFile, directory);
+			String hash = storeAttachmentFile(fileHolder::openInputStream, serializeNewFile, directory);
 			if (hash != null) return hash;
 		}
 		android.util.Log.w("DraftsStorage", "attachment_cache_write_failed");
 		return null;
 	}
 
-	private String storeAttachmentFile(FileHolder fileHolder, boolean serializeNewFile, File directory) {
+	@FunctionalInterface
+	private interface AttachmentSource {
+		InputStream open() throws IOException;
+	}
+
+	// Keep the transformed bytes under their own digest so pending media never points at the original.
+	public String storePreparedAttachment(chan.content.ChanPerformer.SendPostData.Attachment attachment) {
+		for (File directory : getAttachmentDraftsDirectories()) {
+			if (!CacheDirectory.prepare(directory)) continue;
+			String hash = storeAttachmentFile(attachment::openInputSteam, false, directory);
+			if (hash != null) return hash;
+		}
+		return null;
+	}
+
+	private String storeAttachmentFile(AttachmentSource source, boolean serializeNewFile, File directory) {
 		File tempFile;
 		try {
 			tempFile = File.createTempFile("attachment-", ".tmp", directory);
@@ -254,7 +269,7 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 		}
 		try {
 			String hash;
-			try (InputStream input = fileHolder.openInputStream();
+			try (InputStream input = source.open();
 					FileOutputStream output = new FileOutputStream(tempFile)) {
 				hash = StringUtils.formatHex(Hasher.getInstanceSha256().calculateAndCopy(input, output));
 			}
@@ -279,6 +294,7 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 
 	private HashSet<String> collectAttachmentDraftHashes() {
 		HashSet<String> hashes = new HashSet<>(retainedAttachmentDraftHashes.keySet());
+		SoyjakPendingMediaStorage.collectActiveHashes(hashes);
 		for (PostDraft postDraft : postDrafts.values()) {
 			if (postDraft.attachmentDrafts != null) {
 				for (AttachmentDraft attachmentDraft : postDraft.attachmentDrafts) {
@@ -310,6 +326,10 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 				}
 			}
 		}
+		deleteUnreferencedAttachmentFiles(hashes);
+	}
+
+	void deleteUnreferencedAttachmentFiles(Collection<String> hashes) {
 		File[] directories = getAttachmentDraftsDirectories();
 		HashSet<String> referencedHashes = collectAttachmentDraftHashes();
 		for (String hash : hashes) {

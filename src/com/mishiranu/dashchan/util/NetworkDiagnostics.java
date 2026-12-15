@@ -30,7 +30,7 @@ public final class NetworkDiagnostics {
 		if (!PostingFormDiagnostics.isRecording()) return null;
 		String source = chan.name == null ? "app"
 				: ChanManager.getInstance().isBuiltInChan(chan.name) ? chan.name : "extension";
-		return start(source, route(uri), origin, post);
+		return start(source, route(uri, source), origin, post);
 	}
 
 	/** The source label is a fixed name for an app component, never an address. */
@@ -49,11 +49,15 @@ public final class NetworkDiagnostics {
 		return trace;
 	}
 
-	private static String route(Uri uri) {
+	private static String route(Uri uri, String source) {
 		if ("ws".equals(uri.getScheme()) || "wss".equals(uri.getScheme())) return "websocket";
 		List<String> path = uri.getPathSegments();
 		if (path.isEmpty()) return "root";
 		String endpoint = path.get(path.size() - 1);
+		if ("fourchan".equals(source)) {
+			if ("captcha".equals(endpoint)) return "captcha";
+			if ("post".equals(endpoint)) return "send_reply";
+		}
 		if ("catalog.json".equals(endpoint) || "catalog.html".equals(endpoint)) return "catalog";
 		if ("post.php".equals(endpoint) && uri.getQueryParameter("id") != null) return "thread";
 		if ("new_post.php".equals(endpoint)) return "send_reply";
