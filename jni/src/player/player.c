@@ -130,12 +130,19 @@ static int initializeBridge(Player * player, JNIEnv * env) {
 			(bridge->methodOnNetworkBuffering = (*env)->GetMethodID(env, class, "onNetworkBuffering", "(JZ)V")) &&
 			(bridge->methodOnDurationChanged = (*env)->GetMethodID(env, class, "onDurationChanged", "(J)V")) &&
 			(bridge->methodOnSurfaceApplied = (*env)->GetMethodID(env, class, "onSurfaceApplied", "(JJZ)V")) &&
+			(bridge->methodOnCrashTrace = (*env)->GetMethodID(env, class, "onCrashTrace", "(IJI)V")) &&
 			(bridge->methodFindHardwareVideoDecoder = (*env)->GetMethodID(env, class,
 					"findHardwareVideoDecoder", "(Ljava/lang/String;IIFIIII)Ljava/lang/String;"));
 	if (class) (*env)->DeleteLocalRef(env, class);
 	if (!valid) { free(bridge); return 0; }
 	player->bridge.methods = bridge;
 	return 1;
+}
+
+void playerRecordCrashEvent(JNIEnv * env, Player * player, VideoCrashEvent event, int64_t value, int detail) {
+	Bridge * bridge = playerObtainBridge(player, env);
+	if (bridge) (*env)->CallVoidMethod(env, player->bridge.native, bridge->methodOnCrashTrace,
+			(jint) event, (jlong) value, (jint) detail);
 }
 
 void playerReportPlaybackError(Player * player) {

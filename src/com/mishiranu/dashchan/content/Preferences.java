@@ -2392,6 +2392,13 @@ public class Preferences {
 		return PREFERENCES.getBoolean(KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX, DEFAULT_S24_ULTRA_ONEUI9_TOOLBAR_FIX);
 	}
 
+	public static final String KEY_PIXEL_8_ANDROID_17_VIDEO_FIX = "experimental_pixel_8_android_17_video_fix";
+	public static final boolean DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX = false;
+
+	public static boolean isPixel8Android17VideoFixEnabled() {
+		return PREFERENCES.getBoolean(KEY_PIXEL_8_ANDROID_17_VIDEO_FIX, DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX);
+	}
+
 	public static final String KEY_LENOVO_TB375FC_BACK_FIX = "experimental_lenovo_tb375fc_back_fix";
 	public static final boolean DEFAULT_LENOVO_TB375FC_BACK_FIX = false;
 

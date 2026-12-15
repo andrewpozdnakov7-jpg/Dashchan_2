@@ -102,12 +102,12 @@ public final class CrashReportStore {
 		atomicWrite("system-cursor", Long.toString(now)); return now;
 	}
 	public void advanceCursor(long timestamp) throws IOException { atomicWrite("system-cursor", Long.toString(timestamp)); }
-	File videoSurfaceTrace(String session) throws IOException {
+	File crashEventJournal(String session) throws IOException {
 		if (session == null || !session.matches("[a-f0-9]{32}")) throw new IOException("Invalid crash session");
 		return owned("video-surface-" + session + ".bin");
 	}
-	void pruneVideoSurfaceTraces(String activeSession, long now) throws IOException {
-		File current = videoSurfaceTrace(activeSession);
+	void pruneCrashEventJournals(String activeSession, long now) throws IOException {
+		File current = crashEventJournal(activeSession);
 		File[] traces = root.listFiles((dir, name) -> name.matches("video-surface-[a-f0-9]{32}\\.bin"));
 		if (traces == null) return;
 		Arrays.sort(traces, Comparator.comparingLong(File::lastModified).reversed());

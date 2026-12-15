@@ -317,6 +317,7 @@ struct Bridge {
 	jmethodID methodOnNetworkBuffering;
 	jmethodID methodOnDurationChanged;
 	jmethodID methodOnSurfaceApplied;
+	jmethodID methodOnCrashTrace;
 	jmethodID methodFindHardwareVideoDecoder;
 };
 
@@ -363,6 +364,18 @@ void playerVideoCompleteSeekAtEof(Player * player, JNIEnv * env, uint64_t genera
 void playerSetDiagnosticsAudioStage(Player * player, int stage);
 void playerSetDiagnosticsMediaCodecStage(Player * player, int stage, int64_t framePosition);
 Bridge * playerObtainBridge(Player * player, JNIEnv * env);
+
+// Stable codes consumed by VideoPlayer.NativeBridge.onCrashTrace.
+typedef enum {
+	VIDEO_CRASH_OUTPUT_BEGIN = 1,
+	VIDEO_CRASH_OUTPUT_BACKEND = 2,
+	VIDEO_CRASH_SEEK_REQUEST = 3,
+	VIDEO_CRASH_REWIND_BEGIN = 4,
+	VIDEO_CRASH_REWIND_RESULT = 5,
+	VIDEO_CRASH_SEEK_RESULT = 6,
+	VIDEO_CRASH_BACKEND_FALLBACK = 7,
+} VideoCrashEvent;
+void playerRecordCrashEvent(JNIEnv * env, Player * player, VideoCrashEvent event, int64_t value, int detail);
 void playerCloseAndFreeCodecContext(AVCodecContext ** context);
 void playerCloseAndFreeVideoCodecContext(Player * player, AVCodecContext ** context);
 void playerPacketQueueFreeCallback(void * data);

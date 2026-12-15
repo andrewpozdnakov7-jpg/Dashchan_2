@@ -505,6 +505,7 @@ public final class SettingsSearchIndex {
 		add(context, entries, Screen.EXPERIMENTAL, R.string.s24_ultra_oneui9_toolbar_fix,
 				R.string.s24_ultra_oneui9_toolbar_fix_summary, Preferences.KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX);
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.lenovoTb375fcBackFix());
+		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.pixel8Android17VideoFix());
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.playerPreviewSpeedTypography());
 		add(context, entries, Screen.DIAGNOSTICS, R.string.crash_report_prompt_enabled,
 				R.string.crash_report_prompt_summary, Preferences.KEY_CRASH_REPORT_PROMPTS);

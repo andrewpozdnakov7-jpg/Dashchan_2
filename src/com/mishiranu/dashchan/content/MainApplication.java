@@ -127,7 +127,11 @@ public class MainApplication extends Application {
 	public void onConfigurationChanged(Configuration newConfig) {
 		super.onConfigurationChanged(newConfig);
 		if (securityRecoveryProcess) return;
-		if (isMainProcess()) LocaleManager.getInstance().onConfigurationChanged(newConfig);
+		if (isMainProcess()) {
+			com.mishiranu.dashchan.util.CrashReports.record(
+					com.mishiranu.dashchan.util.CrashReports.Event.CONFIGURATION_CHANGED);
+			LocaleManager.getInstance().onConfigurationChanged(newConfig);
+		}
 	}
 
 	@Override
@@ -135,6 +139,7 @@ public class MainApplication extends Application {
 		super.onTrimMemory(level);
 		if (securityRecoveryProcess) return;
 		if (isMainProcess()) {
+			com.mishiranu.dashchan.util.CrashReports.recordMemoryTrim(level);
 			// PreviewMemoryPolicy owns the single process callback for predictive caches.
 			PostsWindowCache.getInstance().onTrimMemory(level);
 			ImageLoader.getInstance().onTrimMemory(level);

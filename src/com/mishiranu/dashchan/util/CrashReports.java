@@ -35,10 +35,11 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /** Local-only diagnostics. No network client, uploads, content text, URLs, account IDs or raw dumps. */
 public final class CrashReports {
+	/** Append new values to preserve the on-disk event codes. */
 	public enum Event {
 		START('A'), ACTIVITY_RESUMED('B'), ACTIVITY_PAUSED('C'), SCREEN('D'), GALLERY_OPEN('E'), GALLERY_PAGE('F'),
 		VIDEO_START('G'), PIP_ENTER('H'), POSTING_OPEN('I'), TEST_CRASH('J'), ATTACHMENT_GALLERY_OPEN('K'),
-		PHOTO_EDITOR_OPEN('L'), LOCAL_ARCHIVE_WRITE('M'), VIDEO_READY('N'), VIDEO_ERROR('O');
+		PHOTO_EDITOR_OPEN('L'), LOCAL_ARCHIVE_WRITE('M'), VIDEO_READY('N'), VIDEO_ERROR('O'), MEMORY_TRIM('P'), CONFIGURATION_CHANGED('Q');
 
 		// Codes are persisted by Android and are independent of enum order.
 		private final char code;
@@ -49,9 +50,11 @@ public final class CrashReports {
 		DECODER_OPEN, PREPARED_TEXTURE, VIEW_ATTACHED, VIEW_DETACHING, TEXTURE_AVAILABLE,
 		TRANSFER_START, TRANSFERRED, TRANSFER_FAILED, OUTPUT_REQUESTED, OUTPUT_APPLIED, FIRST_FRAME_SAMPLE,
 		FIRST_FRAME_COMMITTED, TEXTURE_DESTROY_CALLBACK, TEXTURE_DESTROY_RESULT, TEXTURE_RELEASE_QUEUED,
-		TEXTURE_RELEASE_BEGIN, TEXTURE_RELEASED, DECODER_CLOSE_BEGIN, DECODER_CLOSED, STALE_FRAME_CALLBACK
+		TEXTURE_RELEASE_BEGIN, TEXTURE_RELEASED, DECODER_CLOSE_BEGIN, DECODER_CLOSED, STALE_FRAME_CALLBACK,
+		PREPARED_FRESH_OUTPUT, OUTPUT_BACKEND, SEEK_REQUEST, SEEK_REWIND_BEGIN, SEEK_REWIND_RESULT, SEEK_RESULT,
+		BACKEND_FALLBACK, OUTPUT_CONFIGURE_BEGIN
 	}
-	private record Breadcrumb(Event event, long elapsed, String label) {}
+	private record Breadcrumb(Event event, long elapsed, String label, int detail) {}
 	private static final long SUMMARY_INTERVAL = 1000;
 	private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> new Thread(r, "CrashReports"));
 	private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -66,7 +69,7 @@ public final class CrashReports {
 	private final Thread.UncaughtExceptionHandler previous;
 	private CrashReportStore store;
 	private volatile boolean ready;
-	private volatile CrashVideoSurfaceTrace videoSurfaceTrace;
+	private volatile CrashEventJournal eventJournal;
 	private long lastSummary = Long.MIN_VALUE;
 	private boolean summaryPending;
 	private byte[] emergencyMemory = new byte[16 * 1024];
@@ -90,7 +93,11 @@ public final class CrashReports {
 		if (mainProcess) execute(() -> {
 			try {
 				if (store != null && !PrivacyReset.requiresRecovery(application)) {
-					videoSurfaceTrace = new CrashVideoSurfaceTrace(store.videoSurfaceTrace(session));
+					CrashEventJournal journal = new CrashEventJournal(store.crashEventJournal(session));
+					synchronized (events) {
+						for (Breadcrumb event : events) journal.recordApp(event.elapsed, event.event, event.detail);
+						eventJournal = journal;
+					}
 				}
 			} catch (IOException | RuntimeException ignored) { /* General crash reports are still available. */ }
 			try { collectPrevious(); pruneShares(application); }
@@ -110,23 +117,35 @@ public final class CrashReports {
 	public static void listen(Runnable listener) { LISTENERS.add(listener); }
 	public static void unlisten(Runnable listener) { LISTENERS.remove(listener); }
 	private static void changed() { for (Runnable listener : LISTENERS) MAIN.post(listener); }
-	public static void recordVideoSurface(VideoSurfaceEvent event, int player, long generation, int detail) {
+	public static void recordVideoSurface(VideoSurfaceEvent event, int player, long value, int detail) {
 		CrashReports current = instance;
-		CrashVideoSurfaceTrace trace = current != null && !current.crashing.get() ? current.videoSurfaceTrace : null;
+		CrashEventJournal trace = current != null && !current.crashing.get() ? current.eventJournal : null;
 		if (trace != null) {
-			try { trace.record(SystemClock.elapsedRealtime(), event, player, generation, detail); }
+			try { trace.recordVideo(SystemClock.elapsedRealtime(), event, player, value, detail); }
 			catch (RuntimeException ignored) { /* Optional context must not interfere with playback. */ }
 		}
 	}
 	public static void record(Event event) { record(event, null); }
 	/** Typed events and Class objects only; cannot accept UI text, filenames, URLs or exception messages. */
 	public static void record(Event event, Class<?> component) {
+		record(event, component, 0);
+	}
+
+	public static void recordMemoryTrim(int level) { record(Event.MEMORY_TRIM, null, level); }
+
+	private static void record(Event event, Class<?> component, int detail) {
 		CrashReports current = instance;
 		if (current == null || current.crashing.get()) return;
 		String label = event.name() + (component == null ? "" : ":" + CrashReportPolicy.token(component.getSimpleName(), 64));
 		synchronized (current.events) {
 			if (current.events.size() == CrashReportPolicy.MAX_EVENTS) current.events.removeFirst();
-			current.events.addLast(new Breadcrumb(event, SystemClock.elapsedRealtime(), label));
+			long elapsed = SystemClock.elapsedRealtime();
+			current.events.addLast(new Breadcrumb(event, elapsed, label, detail));
+			CrashEventJournal journal = current.eventJournal;
+			if (journal != null) {
+				try { journal.recordApp(elapsed, event, detail); }
+				catch (RuntimeException ignored) { /* General crash summaries are still available. */ }
+			}
 		}
 		current.writeProcessSummary();
 	}
@@ -187,7 +206,7 @@ public final class CrashReports {
 				.append("\nReporter build: ").append(CrashReportPolicy.token(BuildConfig.VERSION_NAME, 24))
 				.append(" / ").append(BuildConfig.VERSION_CODE).append("\nReporter variant: ")
 				.append(CrashReportPolicy.token(BuildConfig.FLAVOR + ":" + BuildConfig.BUILD_TYPE, 64))
-				.append("\nReporter feature: crash-reports-v2\nNative player: ")
+				.append("\nReporter feature: crash-reports-v3\nNative player: ")
 				.append(CrashReportPolicy.token(BuildConfig.NATIVE_PLAYER_FFMPEG_FLAVOR, 32)).append("\nPackaged native ABI: ")
 				.append(CrashReportPolicy.token(String.join(",", BuildConfig.NATIVE_PLAYER_ABIS), 100))
 				.append("\nReporter Android: ").append(CrashReportPolicy.token(Build.VERSION.RELEASE, 40))
@@ -224,7 +243,7 @@ public final class CrashReports {
 					for (Breadcrumb event : events) text.append("Event: ").append(event.elapsed).append(' ').append(event.label).append('\n');
 				}
 				text.append(CrashReportPolicy.stack(error));
-				appendVideoSurfaceTrace(text, session);
+				appendCrashEventJournal(text, session);
 				store.write("report-" + Math.max(0, now) + "-" + session.substring(0, 12) + ".txt", text.toString(), now);
 			}
 		} catch (Throwable ignored) {
@@ -262,7 +281,7 @@ public final class CrashReports {
 								.append("\nLast sampled PSS/RSS KB: ").append(exit.getPss()).append('/').append(exit.getRss()).append('\n');
 						if (state != null) {
 							appendHistory(text, state);
-							appendVideoSurfaceTrace(text, state[1]);
+							appendCrashEventJournal(text, state[1]);
 						}
 						appendSystemTrace(text, exit);
 						String suffix = String.format(java.util.Locale.US, "%012x", ((long) exit.getPid() << 8) | exit.getReason());
@@ -274,11 +293,11 @@ public final class CrashReports {
 			store.advanceCursor(cursor);
 			long now = System.currentTimeMillis();
 			store.prune(now);
-			store.pruneVideoSurfaceTraces(session, now);
+			store.pruneCrashEventJournals(session, now);
 		} finally { lock.unlock(); }
 	}
-	private void appendVideoSurfaceTrace(StringBuilder report, String session) {
-		try { CrashVideoSurfaceTrace.append(report, store.videoSurfaceTrace(session)); }
+	private void appendCrashEventJournal(StringBuilder report, String session) {
+		try { CrashEventJournal.append(report, store.crashEventJournal(session)); }
 		catch (IOException | RuntimeException ignored) { /* Optional context must not prevent a crash report. */ }
 	}
 	private static String exitKind(ApplicationExitInfo exit, boolean hasSummary) {
