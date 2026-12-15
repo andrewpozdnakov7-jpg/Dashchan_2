@@ -80,6 +80,54 @@ public class AttachmentGalleryPresentationTest {
 		});
 	}
 
+	@Test public void folderUsesAvailableSpaceAndRecoversAfterRebinding() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			Context context = ThemeEngine.attach(localized(1f));
+			ThemeEngine.applyTheme(context);
+			var tile = new AttachmentGalleryFolderContent(context, ThemeEngine.getTheme(context));
+			View folder = tile.getChildAt(0);
+			View title = tile.getChildAt(2);
+			View count = tile.getChildAt(3);
+			int max = AttachmentGalleryAlbums.dp(context, 72);
+			int frame = AttachmentGalleryAlbums.dp(context, 4);
+			for (int sideDp : new int[] {152, 118, 94, 152}) {
+				boolean compact = sideDp == 94;
+				tile.setLabels(compact ? "Материалы для нового треда" : "src",
+						compact ? "128 файлов" : "5 файлов", compact ? 128 : 5);
+				int side = AttachmentGalleryAlbums.dp(context, sideDp);
+				int spec = View.MeasureSpec.makeMeasureSpec(side, View.MeasureSpec.EXACTLY);
+				tile.measure(spec, spec);
+				tile.layout(0, 0, side, side);
+				assertEquals(side, tile.getWidth());
+				assertEquals(side, tile.getHeight());
+				assertTrue(folder.getHeight() <= max);
+				assertEquals(folder.getHeight() * 4f / 3, folder.getWidth(), 1f);
+				assertTrue(folder.getLeft() >= tile.getPaddingLeft());
+				assertTrue(folder.getRight() <= side - tile.getPaddingRight());
+				assertTrue(folder.getBottom() <= title.getTop());
+				assertTrue(title.getBottom() < count.getTop());
+				if (sideDp == 152) {
+					assertEquals(max, folder.getHeight());
+					assertTrue(tile.hasRoomForPreview());
+					assertEquals(AttachmentGalleryAlbums.dp(context, 76), tile.preview.getWidth(), 2f);
+					assertEquals(AttachmentGalleryAlbums.dp(context, 37), tile.preview.getHeight(), 2f);
+					assertEquals(frame, tile.preview.getTop() - folder.getTop() - Math.round(max * 7f / 24));
+				} else if (compact) {
+					assertTrue(folder.getHeight() < max);
+				}
+				if (tile.hasRoomForPreview()) {
+					assertTrue(tile.preview.getLeft() > folder.getLeft());
+					assertTrue(tile.preview.getRight() < folder.getRight());
+					assertTrue(tile.preview.getTop() > folder.getTop());
+					assertTrue(tile.preview.getBottom() < folder.getBottom());
+				} else {
+					assertEquals(0, tile.preview.getWidth());
+					assertEquals(0, tile.preview.getHeight());
+				}
+			}
+		});
+	}
+
 	@Test public void folderLabelsStayInsideTheSquareAsTheFontGrows() {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			int standardFolderHeight = 0;

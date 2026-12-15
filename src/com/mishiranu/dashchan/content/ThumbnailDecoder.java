@@ -3,6 +3,7 @@ package com.mishiranu.dashchan.content;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.os.SystemClock;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -15,6 +16,18 @@ public final class ThumbnailDecoder {
 	public static final int MAX_INPUT_BYTES = 32 * 1024 * 1024;
 
 	private ThumbnailDecoder() {}
+
+	/** Optional per-read timings, populated on the worker that reads the cached thumbnail. */
+	public static final class ReadTiming {
+		long fileBytes, lookupNanos, boundsNanos, decodeNanos, resizeNanos, touchNanos;
+
+		public long fileBytes() { return fileBytes; }
+		public long lookupNanos() { return lookupNanos; }
+		public long boundsNanos() { return boundsNanos; }
+		public long decodeNanos() { return decodeNanos; }
+		public long resizeNanos() { return resizeNanos; }
+		public long touchNanos() { return touchNanos; }
+	}
 
 	public static int targetSize(Resources resources) {
 		// Preserve the existing 72dp short-side preview quality.
@@ -77,12 +90,30 @@ public final class ThumbnailDecoder {
 	}
 
 	public static Bitmap decode(File file, int targetSize) {
-		if (file.length() <= 0 || file.length() > MAX_INPUT_BYTES) return null;
+		return decode(file, targetSize, null);
+	}
+
+	static Bitmap decode(File file, int targetSize, ReadTiming timing) {
+		long length = file.length();
+		if (length <= 0 || length > MAX_INPUT_BYTES) return null;
+		if (timing != null) timing.fileBytes = length;
 		BitmapFactory.Options options = new BitmapFactory.Options();
 		options.inJustDecodeBounds = true;
-		BitmapFactory.decodeFile(file.getPath(), options);
+		String path = file.getPath();
+		long started = timing != null ? SystemClock.elapsedRealtimeNanos() : 0;
+		BitmapFactory.decodeFile(path, options);
+		if (timing != null) timing.boundsNanos = SystemClock.elapsedRealtimeNanos() - started;
 		if (!prepare(options, targetSize)) return null;
-		return resize(BitmapFactory.decodeFile(file.getPath(), options), targetSize);
+		started = timing != null ? SystemClock.elapsedRealtimeNanos() : 0;
+		Bitmap bitmap = BitmapFactory.decodeFile(path, options);
+		if (timing != null) {
+			long now = SystemClock.elapsedRealtimeNanos();
+			timing.decodeNanos = now - started;
+			started = now;
+		}
+		Bitmap result = resize(bitmap, targetSize);
+		if (timing != null) timing.resizeNanos = SystemClock.elapsedRealtimeNanos() - started;
+		return result;
 	}
 
 	private static boolean prepare(BitmapFactory.Options options, int targetSize) {

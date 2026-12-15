@@ -26,6 +26,8 @@ final class AttachmentGalleryFolderContent extends ViewGroup {
 	private final int minimumFolderHeight;
 	private final int maximumFolderHeight;
 	private final int minimumPreviewHeight;
+	private final int maximumFrame;
+	private int previewTopInset;
 	private String fullCount = "";
 	private int numericCount;
 
@@ -35,8 +37,9 @@ final class AttachmentGalleryFolderContent extends ViewGroup {
 		setPadding(dp(6), dp(4), dp(6), dp(5));
 		gap = dp(2);
 		minimumFolderHeight = dp(14);
-		maximumFolderHeight = dp(48);
+		maximumFolderHeight = dp(72);
 		minimumPreviewHeight = dp(32);
+		maximumFrame = dp(4);
 		var contrastPolicy = OpaqueColors.Policy.INTERFACE_COMPATIBILITY;
 		int window = OpaqueColors.over(theme.window, theme.base == ThemeEngine.Theme.Base.DARK
 				? Color.BLACK : Color.WHITE);
@@ -106,13 +109,23 @@ final class AttachmentGalleryFolderContent extends ViewGroup {
 		if (title.getMaxLines() != lines) title.setMaxLines(lines);
 		title.measure(labelWidth, MeasureSpec.makeMeasureSpec(textSpace, MeasureSpec.AT_MOST));
 
-		int folderHeight = Math.min(maximumFolderHeight, Math.max(0, textSpace - title.getMeasuredHeight() - gap));
-		int folderWidth = Math.min(innerWidth, Math.round(folderHeight * 4f / 3));
+		// Fit the 32 x 24 vector into the space left by the two labels, without stretching it.
+		int available = Math.max(0, textSpace - title.getMeasuredHeight() - gap);
+		int folderHeight = Math.min(Math.min(maximumFolderHeight, available), innerWidth * 3 / 4);
+		int folderWidth = Math.round(folderHeight * 4f / 3);
 		folder.measure(exactly(folderWidth), exactly(folderHeight));
-		// The preview fits inside the body of the 32 × 24 folder vector, below its tab.
-		boolean showPreview = folderHeight >= minimumPreviewHeight;
-		preview.measure(exactly(showPreview ? folderWidth * 3 / 4 : 0),
-				exactly(showPreview ? folderHeight * 11 / 24 : 0));
+		if (folderHeight >= minimumPreviewHeight) {
+			// ic_attach_gallery_folder body spans x = 2..30 and y = 7..22.
+			// Keep the original proportional inset on small covers and cap it at 4 dp.
+			int frame = Math.min(maximumFrame, Math.round(folderHeight * 2f / 24));
+			int sideInset = Math.round(folderWidth * 2f / 32) + frame;
+			previewTopInset = Math.round(folderHeight * 7f / 24) + frame;
+			int previewBottom = Math.round(folderHeight * 22f / 24) - frame;
+			preview.measure(exactly(folderWidth - 2 * sideInset), exactly(previewBottom - previewTopInset));
+		} else {
+			previewTopInset = 0;
+			preview.measure(exactly(0), exactly(0));
+		}
 		setMeasuredDimension(width, height);
 	}
 
@@ -132,7 +145,7 @@ final class AttachmentGalleryFolderContent extends ViewGroup {
 		folder.layout(folderLeft, folderTop, folderLeft + folderWidth, folderTop + folderHeight);
 		int previewWidth = preview.getMeasuredWidth();
 		int previewLeft = folderLeft + (folderWidth - previewWidth) / 2;
-		int previewTop = folderTop + folderHeight * 9 / 24;
+		int previewTop = folderTop + previewTopInset;
 		preview.layout(previewLeft, previewTop, previewLeft + previewWidth, previewTop + preview.getMeasuredHeight());
 	}
 
