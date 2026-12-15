@@ -11,6 +11,16 @@ public class SoyjakChanConfiguration extends ChanConfiguration {
 	private static final String KEY_NATIVE_INTEGRITY = "native_integrity";
 	private static final String KEY_QUIET_POST = "quiet_post";
 	private static final String KEY_MAX_IMAGES = "max_images";
+	private static final String KEY_LIMIT_UPDATED = "max_images_updated_minute";
+
+	public static int limitMinute() {
+		return (int) (System.currentTimeMillis() / 60_000L);
+	}
+
+	public boolean hasRecentLimit(String boardName) {
+		int age = limitMinute() - get(boardName, KEY_LIMIT_UPDATED, 0);
+		return age >= 0 && age < 30;
+	}
 
 	public SoyjakChanConfiguration() {
 		setDefaultName("Anonymous");
@@ -125,7 +135,9 @@ public class SoyjakChanConfiguration extends ChanConfiguration {
 	}
 
 	public void setMaxImages(String boardName, int count) {
-		set(boardName, KEY_MAX_IMAGES, Math.max(0, Math.min(16, count)));
+		if (count < 0 || count > 16) return;
+		set(boardName, KEY_MAX_IMAGES, count);
+		set(boardName, KEY_LIMIT_UPDATED, limitMinute());
 	}
 
 	@Override

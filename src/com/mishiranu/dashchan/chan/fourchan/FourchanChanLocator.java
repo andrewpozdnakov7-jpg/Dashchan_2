@@ -93,7 +93,7 @@ public class FourchanChanLocator extends ChanLocator {
 
 	@Override
 	public Uri createBoardUri(String boardName, int pageNumber) {
-		return pageNumber > 0 ? buildPathWithHost(getBoardsHost(boardName), boardName, (pageNumber + 1) + ".html")
+		return pageNumber > 0 ? buildPathWithHost(getBoardsHost(boardName), boardName, Integer.toString(pageNumber + 1))
 				: buildPathWithHost(getBoardsHost(boardName), boardName, "");
 	}
 

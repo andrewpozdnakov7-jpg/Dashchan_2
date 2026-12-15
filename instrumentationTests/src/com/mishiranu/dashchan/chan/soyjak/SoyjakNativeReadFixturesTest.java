@@ -54,6 +54,35 @@ public class SoyjakNativeReadFixturesTest {
 	}
 
 	@Test
+	public void opMarkerCannotConsumeLineBreaksOrUnrelatedMarkup() {
+		String quote = "<a>&gt;&gt;101</a>";
+		for (String tail : new String[] {" (OP)", "&nbsp;<small>(OP)</small>",
+				"<span class=\"op\"> (OP) </span>", " <em>(OP)</em>"}) {
+			assertEquals(quote, SoyjakChanMarkup.cleanComment(quote + tail, "101"));
+		}
+		assertEquals(quote, SoyjakChanMarkup.cleanComment("<a>&gt;&gt;101 (OP)</a>", "101"));
+		for (String tail : new String[] {"<br>(OP) text", "\n(OP)", " <i>(OP)</i>", " <em>(OP)</span>"}) {
+			assertEquals(quote + tail, SoyjakChanMarkup.cleanComment(quote + tail, "101"));
+		}
+		assertEquals(quote + " (OP)", SoyjakChanMarkup.cleanComment(quote + " (OP)", "102"));
+	}
+
+	@Test
+	public void spoilerStaysOutOfGalleryUntilRevealed() throws Exception {
+		Chan chan = Chan.get("soyjak");
+		JSONObject starter = new JSONObject(OP).put("spoiler", 1);
+		JSONObject data = new JSONObject().put("posts", new JSONArray().put(starter));
+		com.mishiranu.dashchan.content.model.Post post =
+				SoyjakChanPerformer.parseThread(data, locator(), "tech", "101").get(0).build();
+		PostItem item = PostItem.createPost(post, chan, "tech", "101", post.number);
+		GalleryItem.Set gallery = new GalleryItem.Set(true);
+		gallery.put(item.getPostNumber(), item.getAttachmentItems());
+		assertTrue(gallery.createList().isEmpty());
+		assertEquals(1, gallery.withRevealedImages(java.util.Collections.singleton(
+				item.getAttachmentItems().get(0).getHiddenImageKey())).createList().size());
+	}
+
+	@Test
 	public void boardsComeFromTheBoardTable() {
 		SoyjakChanLocator locator = locator();
 		List<Board> boards = SoyjakChanPerformer.parseBoards(BOARDS, locator.buildPath(), locator);

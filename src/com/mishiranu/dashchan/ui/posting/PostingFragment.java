@@ -79,7 +79,6 @@ import com.mishiranu.dashchan.ui.posting.text.QuoteEditWatcher;
 import com.mishiranu.dashchan.util.AndroidUtils;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.GraphicsUtils;
-import com.mishiranu.dashchan.util.MimeTypes;
 import com.mishiranu.dashchan.util.NavigationUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
@@ -94,10 +93,7 @@ import com.mishiranu.dashchan.ui.posting.photo.PhotoFileOptionsSheet;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import com.mishiranu.dashchan.widget.UriPasteEditText;
 import com.mishiranu.dashchan.widget.ViewFactory;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -193,8 +189,9 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	private boolean allowPosting;
 	private Runnable fourchanCooldownRunnable;
 	private long fourchanLastCaptchaRequestAt;
-	private boolean fourchanPreparingUpload;
-	private String fourchanUploadPath;
+	private MarkupButtonsBuilder markupButtons;
+	private boolean preparingReply;
+	private String replyAttempt;
 
 	private CommentEditor commentEditor;
 
@@ -259,20 +256,21 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState);
 		com.mishiranu.dashchan.util.CrashReports.record(com.mishiranu.dashchan.util.CrashReports.Event.POSTING_OPEN);
+		if (savedInstanceState != null) replyAttempt = savedInstanceState.getString(ReplyReceipt.ATTEMPT);
 		getParentFragmentManager().setFragmentResultListener(SoyjakPostChallenge.RESULT_KEY, this,
-				(requestKey, result) -> {
-					String postId = result.getString(SoyjakPostChallenge.RESULT_POST_ID);
-					if (!StringUtils.isEmpty(postId)) {
-						onSoyjakPostComplete(postId);
+				(key, result) -> {
+					if ("soyjak".equals(getChanName())) {
+						onReplyConfirmed(result.getString(SoyjakPostChallenge.RESULT_POST_ID), result);
 					}
 				});
 		getParentFragmentManager().setFragmentResultListener(FourchanPostChallenge.RESULT_KEY, this,
-				(requestKey, result) -> {
-					if (result.getBoolean(FourchanPostChallenge.RESULT_SUCCESS, false)) {
-						onFourchanWebPostComplete(result.getString(FourchanPostChallenge.RESULT_POST_ID),
-								result.getString(FourchanPostChallenge.RESULT_DRAFT_FINGERPRINT));
-					} else if (result.getBoolean(FourchanPostChallenge.RESULT_OPEN_THREAD, false)) {
-						deleteFourchanUpload();
+				(key, result) -> {
+					if (!"fourchan".equals(getChanName())) return;
+					if (result.getBoolean(FourchanPostChallenge.RESULT_SUCCESS)) {
+						onReplyConfirmed(result.getString(FourchanPostChallenge.RESULT_POST_ID), result);
+					} else if (result.getBoolean(FourchanPostChallenge.RESULT_OPEN_THREAD)
+							&& ReplyReceipt.matches(result, replyAttempt, getBoardName(), getThreadNumber())) {
+						replyAttempt = null;
 						openFourchanSite();
 					}
 				});
@@ -443,7 +441,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		}
 		ViewUtils.setNewMargin(checkBoxParent, 0, (int) (4f * density), 0, 0);
 		updatePostingConfiguration(true, false, false);
-		new MarkupButtonsBuilder(addPaddingToRoot, ViewUtils.getWindowContentSize(requireContext()).x);
+		markupButtons = new MarkupButtonsBuilder(addPaddingToRoot, ViewUtils.getWindowContentSize(requireContext()).x);
 
 		// The complete captcha and send block lives in the fixed bottom panel. Its measured
 		// height reduces the scroll viewport, so loading a larger captcha also resizes the editor.
@@ -703,6 +701,12 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 
 	@Override
 	public void onDestroyView() {
+		if (markupButtons != null && textFormatView != null) {
+			textFormatView.removeCallbacks(markupButtons);
+			textFormatView.removeOnLayoutChangeListener(markupButtons);
+		}
+		markupButtons = null;
+		preparingReply = false;
 		if (scrollView instanceof PostingScrollView) ((PostingScrollView) scrollView).setCommentEditor(null);
 		if (commentView != null) commentView.setOnTouchListener(null);
 		if (initialKeyboardRequest != null) {
@@ -773,6 +777,15 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				if (count != null && count >= 0) updatePostingConfigurationIfNeeded();
 			});
 			soyjakLimitsModel.load(chan, getBoardName());
+		} else if (allowPosting && chan != null && chan.configuration instanceof FourchanChanConfiguration config
+				&& !StringUtils.isEmpty(getBoardName()) && !StringUtils.isEmpty(getThreadNumber())) {
+			FourchanReplyRulesModel rules = new ViewModelProvider(this).get(FourchanReplyRulesModel.class);
+			rules.updated.observe(getViewLifecycleOwner(), ignored -> {
+				updatePostingConfigurationIfNeeded();
+				if (markupButtons != null) markupButtons.run();
+				updateSendButtonState();
+			});
+			if (!config.hasReplyRules(getBoardName())) rules.load(chan);
 		}
 	}
 
@@ -805,6 +818,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	@Override
 	public void onSaveInstanceState(@NonNull Bundle outState) {
 		super.onSaveInstanceState(outState);
+		outState.putString(ReplyReceipt.ATTEMPT, replyAttempt);
 
 		if (captchaForm != null) {
 			DraftsStorage.CaptchaDraft draft = captureCaptchaDraft();
@@ -1116,6 +1130,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				|| !CommonUtils.equals(oldPosting.maxCommentLengthEncoding, newPosting.maxCommentLengthEncoding)
 				|| !compareListOfPairs(oldPosting.userIcons, newPosting.userIcons);
 		boolean attachmentOptions = oldPosting.attachmentSpoiler != newPosting.attachmentSpoiler
+				|| !oldPosting.attachmentMimeTypes.equals(newPosting.attachmentMimeTypes)
 				|| !compareListOfPairs(oldPosting.attachmentRatings, newPosting.attachmentRatings);
 		boolean attachmentCount = oldPosting.attachmentCount != newPosting.attachmentCount;
 		if (views || attachmentOptions || attachmentCount) {
@@ -1431,7 +1446,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	private void updateSendButtonState() {
 		if (sendButton == null) return;
 		boolean available = sendButtonEnabled && !attachmentController.isAttachmentImportInProgress()
-				&& !fourchanPreparingUpload;
+				&& !preparingReply;
 		if (isFourchanWebPosting()) {
 			// The CAPTCHA is solved on the real 4chan page in the posting dialog; attachments
 			// are uploaded from that page as well.
@@ -1512,205 +1527,153 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				.show();
 	}
 
+	void onSoyjakLimitChanged(String board) {
+		if (getView() != null && "soyjak".equals(getChanName()) && board.equals(getBoardName())) {
+			updatePostingConfigurationIfNeeded();
+		}
+	}
+
 	private void showSoyjakPostChallenge() {
-		if (attachmentController.isImportInProgress()) {
-			ClickableToast.show(R.string.processing_data__ellipsis);
-			return;
-		}
-		String comment = commentView != null ? commentView.getText().toString() : "";
-		PostingAttachmentsController.SendAttachments sendAttachments;
-		try {
-			sendAttachments = attachmentController.createSendAttachments();
-		} catch (PostingAttachmentsController.CompressionUnavailableException e) {
-			attachmentController.handleCompressionUnavailable();
-			return;
-		}
-		boolean hasAttachments = sendAttachments.attachments != null
-				&& sendAttachments.attachments.length > 0;
-		if (StringUtils.isEmpty(comment.trim()) && !hasAttachments) return;
-		ArrayList<String> paths = new ArrayList<>();
-		ArrayList<String> names = new ArrayList<>();
-		ArrayList<String> mimes = new ArrayList<>();
-		long[] sizes = new long[hasAttachments ? sendAttachments.attachments.length : 0];
-		if (hasAttachments) {
-			for (int i = 0; i < sendAttachments.attachments.length; i++) {
-				ChanPerformer.SendPostData.Attachment attachment = sendAttachments.attachments[i];
-				File file = DraftsStorage.getInstance().getAttachmentDraftFile(sendAttachments.hashes.get(i));
-				if (file == null || !file.isFile()) {
-					ClickableToast.show(R.string.soyjak_attachment_unavailable);
-					return;
-				}
-				paths.add(file.getAbsolutePath());
-				names.add(!StringUtils.isEmpty(attachment.fileName)
-						? attachment.fileName : attachment.fileHolder.getName());
-				String extension = StringUtils.getFileExtension(attachment.fileName);
-				if (StringUtils.isEmpty(extension)) {
-					extension = attachment.fileHolder.getExtension();
-				}
-				mimes.add(MimeTypes.forExtension(extension, "application/octet-stream"));
-				sizes[i] = file.length();
-			}
-		}
-		String subject = getTextIfVisible(subjectView);
-		String email = getTextIfVisible(emailView);
-		String password = getTextIfVisible(passwordView);
-		boolean sage = isCheckedIfVisible(sageCheckBox);
-		draftController.storePostDraft(capturePostDraft());
-		SoyjakPostChallenge.show(getParentFragmentManager(), getBoardName(), getThreadNumber(),
-				subject, comment, email, password, sage, paths, names, mimes, sizes);
+		prepareReply(false);
+	}
+
+	private void showFourchanPostChallenge() {
+		prepareReply(true);
 	}
 
 	private String getTextIfVisible(TextView view) {
 		return view.getVisibility() == View.VISIBLE ? StringUtils.nullIfEmpty(view.getText().toString()) : null;
 	}
 
-	private void onSoyjakPostComplete(String postId) {
-		// Match the normal PostingService success path: the sent draft must not come back
-		// when the posting screen is opened again.
-		DraftsStorage draftsStorage = DraftsStorage.getInstance();
-		draftsStorage.removePostDraft(getChanName(), getBoardName(), getThreadNumber());
-		draftsStorage.removeCaptchaDraft();
-		if (getActivity() instanceof MainActivity activity) {
-			activity.onSoyjakPostSent(getChanName(), getBoardName(), getThreadNumber(), postId);
-		}
-		sendCoordinator.completeExternalSuccess();
+	private record ReplyForm(String name, String subject, String email, String password, boolean sage, String flag) {}
+
+	private ReplyForm visibleReplyFields() {
+		return new ReplyForm(getTextIfVisible(nameView), getTextIfVisible(subjectView), getTextIfVisible(emailView),
+				getTextIfVisible(passwordView), isCheckedIfVisible(sageCheckBox),
+				iconView.getVisibility() == View.VISIBLE ? getUserIcon() : null);
 	}
 
-	private void showFourchanPostChallenge() {
-		if (attachmentController.isImportInProgress() || fourchanPreparingUpload) {
+	private void prepareReply(boolean fourchan) {
+		if (fourchan) {
+			// A rules refresh can finish while the screen is paused, before its observer resumes.
+			updatePostingConfigurationIfNeeded();
+			if (!allowPosting) return;
+		}
+		if (preparingReply || attachmentController.isImportInProgress()
+				|| attachmentController.isCompressionInProgress()) {
 			ClickableToast.show(R.string.processing_data__ellipsis);
 			return;
 		}
-		String comment = commentView != null ? commentView.getText().toString() : "";
-		PostingAttachmentsController.SendAttachments sendAttachments;
+		if (!isResumed() || getParentFragmentManager().isStateSaved()) return;
+		PostingAttachmentsController.SendAttachments selection;
 		try {
-			sendAttachments = attachmentController.createSendAttachments();
+			selection = attachmentController.createSendAttachments();
+		} catch (PostingAttachmentsController.AttachmentSelectionException e) {
+			ClickableToast.show(e.message);
+			return;
 		} catch (PostingAttachmentsController.CompressionUnavailableException e) {
 			attachmentController.handleCompressionUnavailable();
 			return;
 		}
-		ChanPerformer.SendPostData.Attachment attachment = sendAttachments.attachments != null
-				&& sendAttachments.attachments.length > 0 ? sendAttachments.attachments[0] : null;
-		if (StringUtils.isEmpty(comment.trim()) && attachment == null) return;
-		if (attachment == null) {
-			deleteFourchanUpload();
-			openFourchanPostChallenge(null, null, null, false);
+		int count = selection.hashes.size();
+		if (fourchan && count > 1) {
+			ClickableToast.show(R.string.posting_selection_over_limit);
 			return;
 		}
-		if (fourchanUploadPath != null) {
-			//noinspection ResultOfMethodCallIgnored
-			new File(fourchanUploadPath).delete();
-			fourchanUploadPath = null;
+		DraftsStorage.PostDraft draft = capturePostDraft();
+		if (count == 0 && StringUtils.emptyIfNull(draft.comment).trim().isEmpty()) return;
+		if (count != (draft.attachmentDrafts != null ? draft.attachmentDrafts.size() : 0)) {
+			ClickableToast.show(R.string.posting_selection_missing);
+			return;
 		}
-		fourchanPreparingUpload = true;
+		ReplyForm form = visibleReplyFields();
+		String fingerprint = replyFingerprint(draft);
+		draftController.storePostDraft(draft);
+		if (!fourchan && SoyjakPostChallenge.isManualWebViewControl()) {
+			// The stock site fallback must stay reachable even when native file validation fails.
+			SoyjakPostChallenge.show(getParentFragmentManager(), draft.boardName, draft.threadNumber,
+					form.subject(), draft.comment, form.email(), form.password(), form.sage());
+			return;
+		}
+		PreparedReplyFiles files = new PreparedReplyFiles(count);
+		if (count == 0) {
+			openReply(draft, fingerprint, form, files, fourchan, false);
+			return;
+		}
+		FourchanChanConfiguration config = fourchan
+				? (FourchanChanConfiguration) Chan.get(draft.chanName).configuration : null;
+		View owner = requireView();
+		DraftsStorage storage = DraftsStorage.getInstance();
+		storage.retainAttachmentDrafts(selection.hashes);
+		preparingReply = true;
 		updateSendButtonState();
 		ClickableToast.show(R.string.processing_data__ellipsis);
-		Context appContext = requireContext().getApplicationContext();
-		ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> prepareFourchanUpload(appContext, attachment));
-	}
-
-	/**
-	 * Applies the draft attachment options (metadata, file name, re-encoding) through the
-	 * regular {@link ChanPerformer.SendPostData.Attachment} preparation and copies the exact
-	 * bytes that the native path would send. Failures are shown before the CAPTCHA flow.
-	 */
-	private void prepareFourchanUpload(Context appContext,
-			ChanPerformer.SendPostData.Attachment attachment) {
-		String path = null;
-		String name = null;
-		String mime = null;
-		String error = null;
-		boolean spoiler = attachment.optionSpoiler;
-		File directory = new File(appContext.getCacheDir(), "fourchan-upload");
+		String failure = getString(R.string.posting_prepare_failed);
 		try {
-			if (!directory.isDirectory() && !directory.mkdirs()) {
-				throw new IOException("cache directory unavailable");
-			}
-			cleanupStaleFourchanUploads(directory);
-			name = attachment.getFileName();
-			mime = attachment.getMimeType();
-			File file = new File(directory, "upload-" + System.currentTimeMillis() + "-"
-					+ UUID.randomUUID().toString().substring(0, 8));
-			try (InputStream input = attachment.openInputSteam();
-					FileOutputStream output = new FileOutputStream(file)) {
-				byte[] buffer = new byte[8192];
-				int count;
-				while ((count = input.read(buffer)) >= 0) {
-					output.write(buffer, 0, count);
+			ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> {
+				String error = null;
+				try {
+					files.prepare(storage, selection, config, draft.boardName);
+				} catch (chan.content.ApiException e) {
+					error = e.getErrorItem().toString();
+				} catch (IOException | RuntimeException | OutOfMemoryError e) {
+					error = failure;
 				}
-			}
-			path = file.getAbsolutePath();
-		} catch (IOException | RuntimeException e) {
-			error = e.getClass().getSimpleName();
-		}
-		final String finalPath = path;
-		final String finalName = name;
-		final String finalMime = mime;
-		final String finalError = error;
-		ConcurrentUtils.HANDLER.post(() -> {
-			fourchanPreparingUpload = false;
-			if (!isAdded() || getView() == null) {
-				if (finalPath != null) {
-					//noinspection ResultOfMethodCallIgnored
-					new File(finalPath).delete();
-				}
-				return;
-			}
+				String message = error;
+				ConcurrentUtils.HANDLER.post(() -> {
+					// Acquire before releasing the sources. The result can share a digest with a source.
+					storage.retainAttachmentDrafts(files.hashes);
+					try {
+						if (getView() != owner) return;
+						preparingReply = false;
+						updateSendButtonState();
+						if (!isResumed() || getParentFragmentManager().isStateSaved()) return;
+						if (message != null) {
+							ClickableToast.show(message);
+							return;
+						}
+						if (!allowPosting || attachmentController.isImportInProgress()
+								|| attachmentController.isCompressionInProgress()
+								|| count > postingConfiguration.attachmentCount
+								|| !form.equals(visibleReplyFields())
+								|| !fingerprint.equals(replyFingerprint(capturePostDraft()))
+								|| !fingerprint.equals(replyFingerprint(storage.getPostDraft(
+										draft.chanName, draft.boardName, draft.threadNumber)))) {
+							ClickableToast.show(R.string.posting_reply_changed);
+							return;
+						}
+						openReply(draft, fingerprint, form, files, fourchan, selection.attachments[0].optionSpoiler);
+					} finally {
+						storage.releaseAttachmentDrafts(files.hashes);
+						storage.releaseAttachmentDrafts(selection.hashes);
+					}
+				});
+			});
+		} catch (java.util.concurrent.RejectedExecutionException e) {
+			storage.releaseAttachmentDrafts(selection.hashes);
+			preparingReply = false;
 			updateSendButtonState();
-			if (finalError != null || finalPath == null) {
-				FourchanBrowserSession.log("fourchan_web_attachment_prepare_failed type=" + finalError);
-				ClickableToast.show(R.string.fourchan_web_attachment_prepare_failed);
-				return;
-			}
-			openFourchanPostChallenge(finalPath, finalName, finalMime, spoiler);
-		});
-	}
-
-	private static void cleanupStaleFourchanUploads(File directory) {
-		File[] files = directory.listFiles();
-		if (files == null) return;
-		long now = System.currentTimeMillis();
-		for (File file : files) {
-			if (file.isFile() && now - file.lastModified() > 30L * 60L * 1000L) {
-				//noinspection ResultOfMethodCallIgnored
-				file.delete();
-			}
+			ClickableToast.show(failure);
 		}
 	}
 
-	private void openFourchanPostChallenge(String uploadPath, String uploadName, String uploadMime,
-			boolean uploadSpoiler) {
-		String comment = commentView != null ? commentView.getText().toString() : "";
-		if (StringUtils.isEmpty(comment.trim()) && uploadPath == null) return;
-		String name = getTextIfVisible(nameView);
-		String email = getTextIfVisible(emailView);
-		String password = getTextIfVisible(passwordView);
-		boolean sage = isCheckedIfVisible(sageCheckBox);
-		fourchanUploadPath = uploadPath;
-		DraftsStorage.PostDraft draft = capturePostDraft();
-		draftController.storePostDraft(draft);
-		String fingerprint = fourchanDraftFingerprint(draft);
-		FourchanBrowserSession.log("fourchan_web_request board=" + getBoardName()
-				+ " thread=" + getThreadNumber() + " commentLen=" + comment.length()
-				+ " name=" + (name != null) + " email=" + (email != null)
-				+ " password=" + (password != null) + " sage=" + sage
-				+ " upload=" + (uploadPath != null)
-				+ (uploadPath != null ? " uploadMime=" + uploadMime + " spoiler=" + uploadSpoiler : ""));
-		FourchanPostChallenge.show(getParentFragmentManager(), getBoardName(), getThreadNumber(),
-				comment, name, email, password, sage, uploadPath, uploadName, uploadMime,
-				uploadSpoiler, fingerprint);
-	}
-
-	private void deleteFourchanUpload() {
-		String path = fourchanUploadPath;
-		fourchanUploadPath = null;
-		if (path != null) {
-			//noinspection ResultOfMethodCallIgnored
-			new File(path).delete();
+	private void openReply(DraftsStorage.PostDraft draft, String fingerprint, ReplyForm form,
+			PreparedReplyFiles files, boolean fourchan, boolean spoiler) {
+		replyAttempt = UUID.randomUUID().toString();
+		if (fourchan) {
+			boolean upload = !files.paths.isEmpty();
+			FourchanPostChallenge.show(getParentFragmentManager(), draft.boardName, draft.threadNumber,
+					draft.comment, form.name(), form.email(), form.password(), form.sage(),
+					upload ? files.paths.get(0) : null, upload ? files.names.get(0) : null,
+					upload ? files.mimes.get(0) : null, spoiler, fingerprint, replyAttempt, form.flag());
+		} else {
+			SoyjakPostChallenge.show(getParentFragmentManager(), draft.boardName, draft.threadNumber,
+					form.subject(), draft.comment, form.email(), form.password(), form.sage(), files.paths,
+					files.names, files.mimes, files.sizes, fingerprint, replyAttempt);
 		}
 	}
 
-	private static String fourchanDraftFingerprint(DraftsStorage.PostDraft draft) {
+	private static String replyFingerprint(DraftsStorage.PostDraft draft) {
 		if (draft == null) return "";
 		ArrayList<String> fields = new ArrayList<>();
 		fields.add(draft.chanName);
@@ -1733,7 +1696,15 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		}
 		if (draft.attachmentDrafts != null) {
 			for (DraftsStorage.AttachmentDraft attachment : draft.attachmentDrafts) {
+				fields.add(attachment.attachmentId);
+				fields.add(attachment.photoEditorRequest);
 				fields.add(attachment.hash);
+				if (attachment.photoOptions != null) {
+					fields.add(attachment.photoOptions.outputSignature());
+					fields.add(Boolean.toString(attachment.photoOptions.reencode));
+					fields.add(attachment.photoOptions.appliedHash);
+					fields.add(attachment.photoOptions.appliedSignature);
+				}
 				fields.add(attachment.name);
 				fields.add(attachment.rating);
 				fields.add(Boolean.toString(attachment.optionUniqueHash));
@@ -1757,39 +1728,24 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		return FourchanDraftFingerprint.compute(fields);
 	}
 
-	private static boolean isValidPostNumber(String value) {
-		return value != null && value.matches("[1-9][0-9]*");
-	}
-
-	private void onFourchanWebPostComplete(String postId, String fingerprint) {
-		if (sendCoordinator.isSendSuccess()) return;
-		if (!isValidPostNumber(postId)) {
-			FourchanBrowserSession.log("fourchan_web_result_invalid");
-			return;
-		}
-		FourchanBrowserSession.log("fourchan_web_post_complete pid=" + postId
-				+ " board=" + getBoardName() + " thread=" + getThreadNumber());
-		DraftsStorage draftsStorage = DraftsStorage.getInstance();
-		DraftsStorage.PostDraft current = draftsStorage.getPostDraft(getChanName(), getBoardName(),
-				getThreadNumber());
-		if (current != null) {
-			if (fingerprint != null && fingerprint.equals(fourchanDraftFingerprint(current))) {
-				boolean removed = draftsStorage.removePostDraft(current);
-				FourchanBrowserSession.log("fourchan_web_draft_removed " + removed);
-			} else {
-				FourchanBrowserSession.log("fourchan_web_draft_kept reason=changed");
-			}
-		} else {
-			FourchanBrowserSession.log("fourchan_web_draft_missing");
-		}
-		draftsStorage.removeCaptchaDraft();
-		ClickableToast.show(R.string.post_sent);
+	private void onReplyConfirmed(String postId, Bundle result) {
+		if (sendCoordinator.isSendSuccess()
+				|| !ReplyReceipt.matches(result, replyAttempt, getBoardName(), getThreadNumber())
+				|| !ReplyReceipt.isReply(postId, getThreadNumber())) return;
+		replyAttempt = null;
+		String fingerprint = result.getString(ReplyReceipt.FINGERPRINT);
+		DraftsStorage storage = DraftsStorage.getInstance();
+		DraftsStorage.PostDraft current = storage.getPostDraft(getChanName(), getBoardName(), getThreadNumber());
+		boolean unchanged = !StringUtils.isEmpty(fingerprint) && fingerprint.equals(replyFingerprint(capturePostDraft()));
+		if (unchanged && fingerprint.equals(replyFingerprint(current))) storage.removePostDraft(current);
+		storage.removeCaptchaDraft();
+		if ("fourchan".equals(getChanName())) ClickableToast.show(R.string.post_sent);
 		if (getActivity() instanceof MainActivity activity) {
-			activity.onExternalPostSent(getChanName(), getBoardName(), getThreadNumber(), postId);
+			activity.onExternalPostSent(getChanName(), getBoardName(), getThreadNumber(), postId,
+					result.getString(ReplyReceipt.COMMENT), result.getBoolean(ReplyReceipt.SAGE));
 		}
-		FourchanBrowserSession.log("fourchan_web_refresh_queued pid=" + postId);
-		deleteFourchanUpload();
-		sendCoordinator.completeExternalSuccess();
+		if (unchanged) sendCoordinator.completeExternalSuccess();
+		else draftController.resetSavedGuard();
 	}
 
 	private boolean isCheckedIfVisible(CheckBox checkBox) {
@@ -1805,6 +1761,11 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	// Send boundary: visible fields, password/rating fallback and a copied captcha payload.
 	// Keep draft persistence before service handoff and cancel separate from minimize.
 	private void submitPostingForm() {
+		// IME/dialog confirmation must take the same route as the visible send button.
+		if ("soyjak".equals(getChanName()) || isFourchanWebPosting()) {
+			if (sendButton != null && sendButton.isEnabled()) onPrimaryAction();
+			return;
+		}
 		if (attachmentController.isImportInProgress()) {
 			ClickableToast.show(R.string.processing_data__ellipsis);
 			return;
@@ -1819,6 +1780,8 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 				if (sendCoordinator.send(collectPostingFormData(), this::capturePostDraft, this::captureCaptchaDraft)) {
 					captchaController.consumeMtcaptchaResponse();
 				}
+			} catch (PostingAttachmentsController.AttachmentSelectionException e) {
+				ClickableToast.show(e.message);
 			} catch (PostingAttachmentsController.CompressionUnavailableException e) {
 				attachmentController.handleCompressionUnavailable();
 			}

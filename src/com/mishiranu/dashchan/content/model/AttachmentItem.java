@@ -359,10 +359,13 @@ public abstract class AttachmentItem {
 			addCommentAttachmentItems(attachmentItems, master, locator, post.comment, embeddedType);
 		}
 		if (attachmentItems.size() > 0) {
-			if (locator instanceof com.mishiranu.dashchan.chan.onechan.OnechanCaLocator) {
+			boolean hideMedia = locator instanceof SoyjakChanLocator
+					|| locator instanceof com.mishiranu.dashchan.chan.fourchan.FourchanChanLocator;
+			if (hideMedia || locator instanceof com.mishiranu.dashchan.chan.onechan.OnechanCaLocator) {
 				java.util.HashMap<Uri, Integer> occurrences = new java.util.HashMap<>();
 				for (AttachmentItem item : attachmentItems) {
-					if (item instanceof FileAttachmentItem file && file.getType() == Type.IMAGE && file.isMarkedSpoiler()) {
+					if (item instanceof FileAttachmentItem file && file.isMarkedSpoiler()
+							&& (file.getType() == Type.IMAGE || hideMedia && file.getType() == Type.VIDEO)) {
 						int occurrence = occurrences.merge(file.fileUri, 1, Integer::sum);
 						item.hiddenImageKey = new HiddenImageKey(item.getBoardName(), item.getThreadNumber(),
 								item.getPostNumber(), file.fileUri, occurrence);

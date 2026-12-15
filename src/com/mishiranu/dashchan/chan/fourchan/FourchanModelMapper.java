@@ -67,6 +67,8 @@ public class FourchanModelMapper {
 		String boardFlag = null;
 		String boardFlagName = null;
 		String tim = null;
+		boolean spoiler = false;
+		boolean fileDeleted = false;
 		String filename = null;
 		String ext = null;
 		int size = -1;
@@ -173,6 +175,8 @@ public class FourchanModelMapper {
 					boardFlagName = reader.nextString();
 					break;
 				}
+				case "spoiler": spoiler = reader.nextBoolean(); break;
+				case "filedeleted": fileDeleted = reader.nextBoolean(); break;
 				case "tim": {
 					tim = reader.nextString();
 					break;
@@ -271,8 +275,9 @@ public class FourchanModelMapper {
 			post.setIcons(icons);
 		}
 
-		if (tim != null && size >= 0) {
+		if (!fileDeleted && tim != null && ext != null && size >= 0) {
 			FileAttachment attachment = new FileAttachment();
+			attachment.setSpoiler(spoiler);
 			attachment.setSize(size);
 			attachment.setWidth(width);
 			attachment.setHeight(height);

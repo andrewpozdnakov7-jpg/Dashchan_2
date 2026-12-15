@@ -1032,6 +1032,11 @@ public class FourchanChanPerformer extends ChanPerformer {
 		}
 	}
 
+	public static void validateReplyAttachment(FourchanChanConfiguration configuration, String boardName,
+			SendPostData.Attachment attachment) throws ApiException {
+		validateReplyAttachment(configuration, boardName, attachment, null);
+	}
+
 	private static void validateReplyAttachment(FourchanChanConfiguration configuration, String boardName,
 			SendPostData.Attachment attachment, NetworkDiagnostics trace) throws ApiException {
 		FourchanChanConfiguration.ReplyMediaLimits limits = configuration.getReplyMediaLimits(boardName);

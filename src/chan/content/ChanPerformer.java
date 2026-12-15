@@ -981,6 +981,11 @@ public class ChanPerformer implements Chan.Linked {
 				return openable.getMimeType();
 			}
 
+			public boolean isReencodingReady() {
+				ensureOpenable();
+				return reencoding == null || openable.hasEncodedImage();
+			}
+
 			@Public
 			public InputStream openInputSteam() throws IOException {
 				ensureOpenable();

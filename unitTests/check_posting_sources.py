@@ -173,8 +173,8 @@ def main():
     require(captcha_source, "needLoad = state == ReadCaptchaTask.CaptchaState.MAY_LOAD;")
     require(draft("storeForSend"), "store.storePost(postDraft)", "store.storeCaptcha(chan, captcha.get())", "draftSaved = true")
     require(attachment("createSendAttachments"), "for (int i = 0; i < attachments.size(); i++)",
-            "AttachmentHolder data = attachments.get(i)", "if (!found)", "rating = null",
-            "attachmentRatingItems.get(0).first", "if (fileHolder != null)", "attachmentHashes.add(converted != null ? converted.hash : data.hash)",
+                 "AttachmentHolder data = attachments.get(i)", "if (!found)", "rating = null",
+                 "attachmentRatingItems.get(0).first", "if (fileHolder == null)", "attachmentHashes.add(converted != null ? converted.hash : data.hash)",
             "fileHolder, converted != null ? converted.name : data.name, rating", "data.optionUniqueHash, data.optionRemoveMetadata, data.optionRemoveFileName",
             "postingConfiguration.attachmentSpoiler && data.optionSpoiler, data.photoOptions != null ? data.photoOptions.pending(data.hash) : data.reencoding",
             "return new SendAttachments(attachments, attachmentHashes)")

@@ -977,12 +977,10 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 			if (isFourchanSite()) {
 				String source = consoleMessage.sourceId();
 				String message = consoleMessage.message();
-				if (isConsoleNoise(source, message)) return false;
+				if (isConsoleNoise(source, message)) return true;
 				FourchanBrowserSession.log("webview_console line=" + consoleMessage.lineNumber()
-						+ " source=" + (source != null && source.length() > 120
-						? source.substring(0, 120) + "…" : source)
-						+ " message=" + (message != null && message.length() > 500
-						? message.substring(0, 500) + "…" : message));
+						+ " level=" + consoleMessage.messageLevel());
+				return true;
 			}
 			return false;
 		}

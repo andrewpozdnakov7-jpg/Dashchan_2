@@ -29,6 +29,12 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 	private static final String KEY_SAFE_FOR_WORK = "safe_for_work";
 	private static final String KEY_ARCHIVE_ENABLED = "archive_enabled";
 	private static final String KEY_REPORT_REASONS = "report_reasons";
+	private static final String KEY_FORCED_ANON = "forced_anon";
+	private static final String KEY_REPLY_RULES_READ = "reply_rules_read_v1";
+
+	public boolean hasReplyRules(String boardName) {
+		return get(boardName, KEY_REPLY_RULES_READ, false);
+	}
 	private static final String KEY_TEXT_ONLY = "text_only";
 	private static final String KEY_MAX_IMAGE_BYTES = "max_filesize";
 	private static final String KEY_MAX_WEBM_BYTES = "max_webm_filesize";
@@ -91,9 +97,9 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 	public Posting obtainPostingConfiguration(String boardName, boolean newThread) {
 		if (newThread || !isNativeRepliesEnabled()) return null;
 		Posting posting = new Posting();
-		boolean isCancerBoard = "b".equals(boardName) || "soc".equals(boardName);
-		posting.allowName = !isCancerBoard;
-		posting.allowTripcode = !isCancerBoard;
+		boolean forcedAnon = get(boardName, KEY_FORCED_ANON, "b".equals(boardName) || "soc".equals(boardName));
+		posting.allowName = !forcedAnon;
+		posting.allowTripcode = !forcedAnon;
 		posting.allowEmail = true;
 		posting.optionSage = true;
 		posting.maxCommentLength = get(boardName, KEY_MAX_COMMENT_LENGTH, 2000);
@@ -203,6 +209,8 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 		boolean safeForWork = false;
 		boolean archiveEnabled = false;
 		boolean textOnly = false;
+		Boolean forcedAnon = null;
+		int pages = 0;
 		boolean webmAudio = false;
 		int maxImageBytes = 0;
 		int maxWebmBytes = 0;
@@ -256,6 +264,8 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 					maxCommentLength = reader.nextInt();
 					break;
 				}
+				case "pages": pages = reader.nextInt(); break;
+				case KEY_FORCED_ANON: forcedAnon = reader.nextBoolean(); break;
 				case KEY_TEXT_ONLY: textOnly = reader.nextBoolean(); break;
 				case KEY_WEBM_AUDIO: webmAudio = reader.nextBoolean(); break;
 				case KEY_MAX_IMAGE_BYTES: maxImageBytes = reader.nextInt(); break;
@@ -314,12 +324,15 @@ public class FourchanChanConfiguration extends ChanConfiguration {
 			set(boardName, KEY_SAFE_FOR_WORK, safeForWork);
 			set(boardName, KEY_ARCHIVE_ENABLED, archiveEnabled);
 			set(boardName, KEY_TEXT_ONLY, textOnly);
+			if (forcedAnon != null) set(boardName, KEY_FORCED_ANON, forcedAnon.booleanValue());
+			if (pages > 0) storePagesCount(boardName, pages);
 			set(boardName, KEY_WEBM_AUDIO, webmAudio);
 			set(boardName, KEY_MAX_IMAGE_BYTES, maxImageBytes);
 			set(boardName, KEY_MAX_WEBM_BYTES, maxWebmBytes);
 			set(boardName, KEY_MAX_WEBM_DURATION, maxWebmDuration);
 			set(boardName, KEY_MIN_IMAGE_WIDTH, minImageWidth);
 			set(boardName, KEY_MIN_IMAGE_HEIGHT, minImageHeight);
+			set(boardName, KEY_REPLY_RULES_READ, true);
 			return new chan.content.model.Board(boardName, title, description);
 		}
 		return null;
