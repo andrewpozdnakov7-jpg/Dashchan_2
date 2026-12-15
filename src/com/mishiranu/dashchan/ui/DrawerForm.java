@@ -1623,7 +1623,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 			watcherView.setOnClickListener(watcherClickListener);
 			watcherView.setOnRefreshClickListener(watcherRefreshClickListener);
 			linearLayout.addView(watcherView, drawerStyle != null ? drawerStyle.chipWidth
-					: WatcherView.legacyActionWidth(context), size);
+					: LinearLayout.LayoutParams.WRAP_CONTENT, size);
 			trailingAction = watcherView;
 		}
 		if (!viewType.watcher && viewType.closeable) {
