@@ -578,14 +578,8 @@ public final class FourchanPostChallenge extends DialogFragment {
 						columns = 1;
 					}
 				}
-				String description = question;
-				if (!StringUtils.isEmpty(captchaTaskHeader)) {
-					long remaining = captchaExpiresAt > 0
-							? Math.max(0L, (captchaExpiresAt - SystemClock.elapsedRealtime()) / 1000L) : 0L;
-					String header = String.format(captchaTaskHeader, i + 1, tasks.length(),
-							String.format(Locale.ROOT, "%d:%02d", remaining / 60, remaining % 60));
-					description = StringUtils.isEmpty(question) ? header : header + "\n" + question;
-				}
+				String timerFormat = StringUtils.isEmpty(captchaTaskHeader) ? null
+						: String.format(captchaTaskHeader, i + 1, tasks.length(), "%s");
 				FourchanBrowserSession.log("fourchan_web_task index=" + i
 						+ " items=" + items.size() + " columns=" + columns
 						+ " questionImage=" + (questionImage != null)
@@ -599,7 +593,8 @@ public final class FourchanPostChallenge extends DialogFragment {
 				Integer choice;
 				try {
 					choice = ForegroundManager.getInstance().requireUserImageSingleChoice(columns, -1,
-							items.toArray(new Bitmap[0]), description, questionImage);
+							items.toArray(new Bitmap[0]), question, questionImage,
+							captchaExpiresAt, timerFormat);
 				} finally {
 					recycleBitmaps(items, questionImage);
 				}
