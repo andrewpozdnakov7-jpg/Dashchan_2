@@ -3875,6 +3875,8 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			oldest.next();
 			oldest.remove();
 		}
+		model.soyjakPending.add(key);
+		requestSoyjakRefreshDrain();
 		OwnPostRegistration.register(Preferences.isShowMyPosts(), Preferences.isTrackMyPostsEnabled(),
 				() -> CommonDatabase.getInstance().getPosts().registerOwnPost(true, thread, number),
 				() -> {
@@ -3890,8 +3892,6 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			FavoritesStorage.getInstance().add(chanName, boardName, threadNumber, null, true);
 		}
 		StatisticsStorage.getInstance().incrementPostsSent(chanName, false);
-		model.soyjakPending.add(key);
-		requestSoyjakRefreshDrain();
 	}
 
 	private void requestSoyjakRefreshDrain() {

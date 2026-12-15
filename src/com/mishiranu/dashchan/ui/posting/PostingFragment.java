@@ -1731,9 +1731,16 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	}
 
 	private void onReplyConfirmed(String postId, Bundle result) {
-		if (sendCoordinator.isSendSuccess()
-				|| !ReplyReceipt.matches(result, replyAttempt, getBoardName(), getThreadNumber())
-				|| !ReplyReceipt.isReply(postId, getThreadNumber())) return;
+		if (sendCoordinator.isSendSuccess()) return;
+		boolean matches = ReplyReceipt.matches(result, replyAttempt, getBoardName(), getThreadNumber());
+		boolean validId = ReplyReceipt.isReply(postId, getThreadNumber());
+		if (!matches || !validId) {
+			if ("fourchan".equals(getChanName())) {
+				FourchanBrowserSession.log("fourchan_web_result_ignored reason="
+						+ (!matches ? "attempt" : "pid"));
+			}
+			return;
+		}
 		replyAttempt = null;
 		String fingerprint = result.getString(ReplyReceipt.FINGERPRINT);
 		DraftsStorage storage = DraftsStorage.getInstance();
@@ -1746,8 +1753,14 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			activity.onExternalPostSent(getChanName(), getBoardName(), getThreadNumber(), postId,
 					result.getString(ReplyReceipt.COMMENT), result.getBoolean(ReplyReceipt.SAGE));
 		}
-		if (unchanged) sendCoordinator.completeExternalSuccess();
-		else draftController.resetSavedGuard();
+		if ("fourchan".equals(getChanName())) {
+			FourchanBrowserSession.log("fourchan_web_refresh_queued pid=" + postId
+					+ " draft=" + (unchanged ? "same" : "changed"));
+		}
+		// The post is confirmed even when the user edited the draft during sending.
+		// Close the posting screen so the refreshed thread becomes visible; keep the
+		// newer draft in storage when it differs from the sent revision.
+		sendCoordinator.completeExternalSuccess();
 	}
 
 	private boolean isCheckedIfVisible(CheckBox checkBox) {
