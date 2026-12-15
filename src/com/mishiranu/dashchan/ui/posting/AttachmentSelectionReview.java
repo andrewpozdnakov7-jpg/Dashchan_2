@@ -315,7 +315,7 @@ public final class AttachmentSelectionReview extends DialogFragment implements P
 		preparing=playback.submit(()->{
 			AttachmentGalleryPreview.Source source;
 			try{source=AttachmentGalleryPreview.prepare(app,sess,new AttachmentGalleryMedia.Item(Uri.parse(k),
-					name,null,null,0,true,0,0,0,-1),row.getBundle("edit"));}
+					name,null,null,0,true,0,0,0,-1,0,0),row.getBundle("edit"));}
 			catch(IOException|RuntimeException e){source=null;}
 			final AttachmentGalleryPreview.Source ready=source;
 			ui.post(()->{

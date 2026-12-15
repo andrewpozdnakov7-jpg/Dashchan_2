@@ -24,7 +24,8 @@ import java.util.Locale;
 final class AttachmentGalleryMedia {
 	private AttachmentGalleryMedia() {}
 
-	record Item(Uri uri, String name, String albumId, String album, long added, boolean video, long duration, int width, int height, long sizeBytes) {}
+	record Item(Uri uri, String name, String albumId, String album, long added, boolean video, long duration,
+			int width, int height, long sizeBytes, long modified, long revision) {}
 
 	static boolean supports(Collection<String> mimeTypes, String group) {
 		if (mimeTypes.isEmpty()) return true;
@@ -104,8 +105,9 @@ final class AttachmentGalleryMedia {
 						boolean video = mime.startsWith("video/");
 						if ((video || mime.startsWith("image/")) && allows(mimeTypes, mime, video)) {
 							Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, id);
-							items.add(new Item(uri, cursor.getString(1), null, null, cursor.getLong(3) / 1000,
-									video, 0, 0, 0, readSize(cursor, sizeColumn)));
+							long modified = cursor.getLong(3);
+							items.add(new Item(uri, cursor.getString(1), null, null, modified / 1000,
+									video, 0, 0, 0, readSize(cursor, sizeColumn), modified, 0));
 						}
 					}
 				}
@@ -127,13 +129,19 @@ final class AttachmentGalleryMedia {
 		Uri collection = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
 		String[] projection = video ? new String[] {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
 				MediaStore.MediaColumns.BUCKET_ID, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
-				MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, MediaStore.Video.VideoColumns.DURATION, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.SIZE}
+				MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, MediaStore.Video.VideoColumns.DURATION,
+				MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.SIZE,
+				MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.GENERATION_MODIFIED}
 				: new String[] {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
 						MediaStore.MediaColumns.BUCKET_ID, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
-						MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.SIZE};
+						MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.MIME_TYPE,
+						MediaStore.MediaColumns.WIDTH, MediaStore.MediaColumns.HEIGHT, MediaStore.MediaColumns.SIZE,
+						MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.GENERATION_MODIFIED};
 		try (Cursor cursor = resolver.query(collection, projection, null, null, null, cancellation)) {
 			if (cursor == null) return;
 			int sizeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE);
+			int modifiedColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED);
+			int revisionColumn = cursor.getColumnIndex(MediaStore.MediaColumns.GENERATION_MODIFIED);
 			while (cursor.moveToNext()) {
 				cancellation.throwIfCanceled();
 				String mimeType = cursor.getString(5);
@@ -141,7 +149,8 @@ final class AttachmentGalleryMedia {
 					items.add(new Item(ContentUris.withAppendedId(collection, cursor.getLong(0)), cursor.getString(1),
 							cursor.getString(2), cursor.getString(3), cursor.getLong(4), video, video ? cursor.getLong(6) : 0,
 							cursor.getInt(video ? 7 : 6), cursor.getInt(video ? 8 : 7),
-							readSize(cursor, sizeColumn)));
+							readSize(cursor, sizeColumn), modifiedColumn >= 0 ? cursor.getLong(modifiedColumn) * 1000L : 0,
+							revisionColumn >= 0 ? cursor.getLong(revisionColumn) : 0));
 				}
 			}
 		} catch (SecurityException ignored) {
