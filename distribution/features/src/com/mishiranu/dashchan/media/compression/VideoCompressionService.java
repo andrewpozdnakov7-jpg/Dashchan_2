@@ -84,7 +84,7 @@ public final class VideoCompressionService extends Service {
 		File directory = new File(getCacheDir(), "video-compression");
 		File[] stale = directory.listFiles();
 		if (stale != null) for (File file : stale) {
-			if (file.isFile() && file.getName().matches("[0-9a-f-]{36}\\.mp4")) file.delete();
+			if (file.isFile() && file.getName().matches("[0-9a-f-]{36}\\.(mp4|webm)")) file.delete();
 		}
 	}
 	@Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -164,20 +164,33 @@ public final class VideoCompressionService extends Service {
 		triedAvc = false; forceEncode = false; pass = 0;
 		VideoCompressionJob.Source source = job.queue.get(job.index);
 		boolean manual = job.isManualSource(source);
-		boolean hevcEncoderAvailable = manual && HardwareVideoCodecs.available(HardwareVideoCodecs.HEVC);
-		mime = VideoConversionPolicy.outputMime(job.codec, job.preferHevc, manual,
-				hevcEncoderAvailable);
+		boolean webm = source.format == CompressionSettings.Format.WEBM;
+		boolean hevcEncoderAvailable = !webm && manual && HardwareVideoCodecs.available(HardwareVideoCodecs.HEVC);
+		if (webm) {
+			mime = switch (job.webmCodec) {
+				case "vp8" -> MimeTypes.VIDEO_VP8;
+				case "vp9" -> MimeTypes.VIDEO_VP9;
+				default -> MimeTypes.VIDEO_VP9.equals(source.videoMime)
+						|| !HardwareVideoCodecs.find(MimeTypes.VIDEO_VP9, true, false).isEmpty()
+						? MimeTypes.VIDEO_VP9 : MimeTypes.VIDEO_VP8;
+			};
+		} else {
+			mime = VideoConversionPolicy.outputMime(job.codec, job.preferHevc, manual, hevcEncoderAvailable);
+		}
 		com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("compression codec_selection manual=" + manual
 				+ " input=" + source.videoMime + " requested=" + mime + " hevc_encoder_available="
 				+ (manual ? Boolean.toString(hevcEncoderAvailable) : "not_queried"));
-		if (!canCopyVideo(source) && !HardwareVideoCodecs.available(mime) && (manual || "auto".equals(job.codec))) {
+		if (!webm && !canCopyVideo(source) && !HardwareVideoCodecs.available(mime) && (manual || "auto".equals(job.codec))) {
 			if (!HardwareVideoCodecs.AVC.equals(mime)) com.mishiranu.dashchan.media.VideoDiagnostics.recordUi(
 					"compression codec_fallback from=" + mime + " to=" + HardwareVideoCodecs.AVC + " reason=encoder_unavailable");
 			mime = HardwareVideoCodecs.AVC; triedAvc = true;
 		}
-		if (!canCopyVideo(source) && !HardwareVideoCodecs.available(mime)) { job.fail(R.string.compression_no_encoder); finish(); return; }
-		if (!manual && canCopyVideo(source) && source.name.toLowerCase(java.util.Locale.ROOT).endsWith(".mp4")
-				&& (!source.hasAudio || MimeTypes.AUDIO_AAC.equals(source.audioMime))) {
+		if (!canCopyVideo(source) && HardwareVideoCodecs.find(mime, true, !webm).isEmpty()) {
+			job.fail(R.string.compression_no_encoder); finish(); return;
+		}
+		String audioMime = webm ? MimeTypes.AUDIO_OPUS : MimeTypes.AUDIO_AAC;
+		if (!manual && canCopyVideo(source) && source.format.mime.equals(source.inputMime)
+				&& (!source.hasAudio || !source.removeAudio && audioMime.equals(source.audioMime))) {
 			job.reuseOriginal(source, getString(R.string.compression_already_codec, codecLabel(mime)));
 			handler.post(this::next); return;
 		}
@@ -188,12 +201,20 @@ public final class VideoCompressionService extends Service {
 		return VideoConversionPolicy.bitrate(source.videoBitrate, source.videoMime, mime,
 				(long) (source.target * 0.96 * 8000.0 / source.durationMs - audioBitrate(source)), source.shrinking);
 	}
-	private String codecLabel(String type) { return HardwareVideoCodecs.HEVC.equals(type) ? "H.265" : "H.264"; }
+	private String codecLabel(String type) {
+		return switch (type) {
+			case MimeTypes.VIDEO_VP8 -> "VP8";
+			case MimeTypes.VIDEO_VP9 -> "VP9";
+			case HardwareVideoCodecs.HEVC -> "H.265";
+			default -> "H.264";
+		};
+	}
 	private boolean canCopyVideo(VideoCompressionJob.Source source) {
 		return !forceEncode && VideoConversionPolicy.canCopyVideo(source.videoMime, mime, source.hdr, source.shrinking, job.isManualSource(source));
 	}
 	private int audioBitrate(VideoCompressionJob.Source source) {
-		return source.hasAudio ? (int) Math.max(8_000, Math.min(96_000, source.target * 0.96 * 8000.0 / source.durationMs * 0.12)) : 0;
+		return source.hasAudio && !source.removeAudio
+				? (int) Math.max(8_000, Math.min(96_000, source.target * 0.96 * 8000.0 / source.durationMs * 0.12)) : 0;
 	}
 	private void export() {
 		if (!job.current()) { finish(); return; }
@@ -206,12 +227,13 @@ public final class VideoCompressionService extends Service {
 			if (!wakeLock.isHeld()) wakeLock.acquire(6 * 60 * 60 * 1000L);
 			File directory = new File(getCacheDir(), "video-compression");
 			if (!directory.isDirectory() && !directory.mkdirs()) throw new java.io.IOException();
-			output = new File(directory, UUID.randomUUID() + ".mp4");
+			boolean webm = source.format == CompressionSettings.Format.WEBM;
+			output = new File(directory, UUID.randomUUID() + "." + source.format.extension);
 			final String requestedMime = mime;
 			boolean copyVideo = canCopyVideo(source);
 			DefaultEncoderFactory factory = new DefaultEncoderFactory.Builder(this)
 					.setVideoEncoderSelector(type -> type.equals(requestedMime)
-							? ImmutableList.copyOf(HardwareVideoCodecs.find(type, true)) : ImmutableList.of())
+							? ImmutableList.copyOf(HardwareVideoCodecs.find(type, true, !webm)) : ImmutableList.of())
 					.setRequestedVideoEncoderSettings(copyVideo ? VideoEncoderSettings.DEFAULT : new VideoEncoderSettings.Builder().setBitrate(videoBitrate).build())
 					.setRequestedAudioEncoderSettings(!source.shrinking ? AudioEncoderSettings.DEFAULT
 							: new AudioEncoderSettings.Builder().setBitrate(Math.max(8_000, audioBitrate(source))).build())
@@ -221,13 +243,17 @@ public final class VideoCompressionService extends Service {
 			int width = Math.max(2, ((int) (source.width * scale) / 2) * 2);
 			int height = Math.max(2, ((int) (source.height * scale) / 2) * 2);
 			EditedMediaItem.Builder itemBuilder = new EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(source.exportFile())));
-			if (source.shrinking) itemBuilder.setEffects(new Effects(Collections.emptyList(), Collections.singletonList(
+			itemBuilder.setRemoveAudio(source.removeAudio);
+			if (source.shrinking || forceEncode) itemBuilder.setEffects(new Effects(Collections.emptyList(), Collections.singletonList(
 					Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT))));
 			EditedMediaItem item = itemBuilder.build();
 			int current = ++generation;
 			diagnostics = CompressionDiagnostics.begin(job, pass + 1, mime, copyVideo, width, height, videoBitrate);
 			final CompressionDiagnostics.Session exportDiagnostics = diagnostics;
-			transformer = new Transformer.Builder(this).setVideoMimeType(mime).setAudioMimeType(MimeTypes.AUDIO_AAC)
+			Transformer.Builder builder = new Transformer.Builder(this).setVideoMimeType(mime)
+					.setAudioMimeType(webm ? MimeTypes.AUDIO_OPUS : MimeTypes.AUDIO_AAC);
+			if (webm) builder.setMuxerFactory(new WebmOutput()).setPortraitEncodingEnabled(true);
+			transformer = builder
 					.setEncoderFactory(exportDiagnostics.wrap(factory)).addListener(new Transformer.Listener() {
 						@Override public void onCompleted(Composition composition, ExportResult result) {
 							if (current != generation || !job.current()) return;
@@ -265,7 +291,10 @@ public final class VideoCompressionService extends Service {
 					}).build();
 			job.attempt = ++pass; job.percent = -1; job.itemPercent = -1; job.importing = false; job.changed();
 			lastProgress = android.os.SystemClock.elapsedRealtime(); previousProgress = -1;
-			Composition composition = new Composition.Builder(EditedMediaItemSequence.withAudioAndVideoFrom(Collections.singletonList(item)))
+			EditedMediaItemSequence sequence = source.removeAudio || !source.hasAudio
+					? EditedMediaItemSequence.withVideoFrom(Collections.singletonList(item))
+					: EditedMediaItemSequence.withAudioAndVideoFrom(Collections.singletonList(item));
+			Composition composition = new Composition.Builder(sequence)
 					.setHdrMode(source.hdr && !copyVideo ? Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL : Composition.HDR_MODE_KEEP_HDR).build();
 			transformer.start(composition, output.getPath()); handler.post(progress);
 		} catch (Exception e) {
@@ -283,6 +312,12 @@ public final class VideoCompressionService extends Service {
 		closeDiagnostics("retry");
 		if (output != null) { output.delete(); output = null; }
 		if (!job.current()) { finish(); return; }
+		if (error && job.queue.get(job.index).format == CompressionSettings.Format.WEBM
+				&& "auto".equals(job.webmCodec) && MimeTypes.VIDEO_VP9.equals(mime)
+				&& !HardwareVideoCodecs.find(MimeTypes.VIDEO_VP8, true, false).isEmpty()) {
+			mime = MimeTypes.VIDEO_VP8; forceEncode = false;
+			videoBitrate = chooseBitrate(job.queue.get(job.index)); export(); return;
+		}
 		if (error && (job.isManualSource(job.queue.get(job.index)) || "auto".equals(job.codec)) && HardwareVideoCodecs.HEVC.equals(mime) && !triedAvc
 				&& HardwareVideoCodecs.available(HardwareVideoCodecs.AVC)) {
 			com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("compression codec_fallback from=" + mime

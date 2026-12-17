@@ -15,8 +15,8 @@ public final class PostingCompressionModel extends ViewModel {
 	final java.util.Map<String, Long> acceptedAt = new java.util.HashMap<>();
 	private final Observer<VideoCompressionJob> observer = value -> {
 		if (value != null) for (int i = 0; i < Math.min(value.index, value.queue.size()); i++) {
-			String hash = value.queue.get(i).hash, key = i + ":" + hash;
-			if (value.results.containsKey(hash) && !acceptedAt.containsKey(key)) acceptedAt.put(key, android.os.SystemClock.uptimeMillis());
+			String id = value.queue.get(i).id, key = i + ":" + id;
+			if (value.results.containsKey(id) && !acceptedAt.containsKey(key)) acceptedAt.put(key, android.os.SystemClock.uptimeMillis());
 		}
 		state.setValue(value);
 	};

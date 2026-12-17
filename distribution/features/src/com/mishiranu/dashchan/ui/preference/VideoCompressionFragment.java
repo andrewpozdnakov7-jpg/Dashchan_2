@@ -58,8 +58,23 @@ public final class VideoCompressionFragment extends PreferenceFragment {
 					.setSingleChoiceItems(choices, 0, (dialog, which) -> { if (which == 0) dialog.dismiss(); })
 					.setNegativeButton(android.R.string.cancel, null).show();
 		});
-		addList(CompressionSettings.CODEC, Arrays.asList("auto", "avc", "hevc"), "auto", R.string.compression_codec,
-				Arrays.asList(getString(R.string.compression_codec_auto), "H.264 / AVC", "H.265 / HEVC"));
+		addList(CompressionSettings.FORMAT, Arrays.asList("mp4", "webm"), "mp4", R.string.compression_format,
+				Arrays.asList("MP4", "WebM")).setOnAfterChangeListener(p -> refresh());
+		if (CompressionSettings.format() == CompressionSettings.Format.WEBM) {
+			java.util.ArrayList<String> values = new java.util.ArrayList<>();
+			java.util.ArrayList<CharSequence> labels = new java.util.ArrayList<>();
+			values.add("auto"); labels.add(getString(R.string.compression_codec_webm_auto));
+			if (!HardwareVideoCodecs.find("video/x-vnd.on2.vp8", true, false).isEmpty()) {
+				values.add("vp8"); labels.add("VP8");
+			}
+			if (!HardwareVideoCodecs.find("video/x-vnd.on2.vp9", true, false).isEmpty()) {
+				values.add("vp9"); labels.add("VP9");
+			}
+			addList(CompressionSettings.WEBM_CODEC, values, "auto", R.string.compression_codec, labels);
+		} else {
+			addList(CompressionSettings.CODEC, Arrays.asList("auto", "avc", "hevc"), "auto", R.string.compression_codec,
+					Arrays.asList(getString(R.string.compression_codec_auto), "H.264 / AVC", "H.265 / HEVC"));
+		}
 		addCheck(true, CompressionSettings.ALWAYS, false, R.string.compression_always, R.string.compression_always_summary);
 		addHeader(R.string.compression_limits);
 		addLimit(CompressionSettings.TOTAL_LIMIT, R.string.compression_total_limit);

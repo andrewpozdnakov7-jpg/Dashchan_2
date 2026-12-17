@@ -247,18 +247,22 @@ public final class PostingAttachmentsController {
 	private String compressionSignature() {
 		StringBuilder signature = new StringBuilder(compressionChan).append('/').append(compressionBoard)
 				.append(':').append(CompressionSettings.signature());
-		for (AttachmentHolder holder : attachments) signature.append('\n').append(holder.hash).append(':').append(holder.name);
+		for (AttachmentHolder holder : attachments) {
+			signature.append('\n').append(holder.hash).append(':').append(holder.name);
+			if (holder.videoOutputFormat != null) signature.append(':').append(holder.videoOutputFormat);
+		}
 		if (compressionModel != null) signature.append("\nforced:").append(new java.util.TreeSet<>(compressionModel.forcedVideos));
 		return signature.toString();
 	}
-	/** Restore the whole accepted transaction; never mix stale results with a changed attachment set. */
 	private boolean acceptsConvertedVideo() {
 		if (postingConfiguration == null) return false;
 		if (!"fourchan".equals(compressionChan) && !"soyjak".equals(compressionChan)) return true;
 		Collection<String> types = postingConfiguration.attachmentMimeTypes;
-		return types.contains("video/mp4") || types.contains("video/*") || types.contains("*/*");
+		return types.contains("video/mp4") || types.contains("video/webm")
+				|| types.contains("video/*") || types.contains("*/*");
 	}
 
+	/** Restore the whole accepted transaction; never mix stale results with a changed attachment set. */
 	private boolean restoreCompressionDraft() {
 		if (!CompressionSettings.enabled() || !acceptsConvertedVideo()) return false;
 		String signature = compressionSignature();
@@ -270,23 +274,23 @@ public final class PostingAttachmentsController {
 			for (AttachmentHolder holder : attachments) {
 				File original = DraftsStorage.getInstance().getAttachmentDraftFile(holder.hash);
 				if (original == null) return false;
-				sources.add(new VideoCompressionJob.Source(holder.hash, holder.name, original));
+				sources.add(compressionSource(holder, original));
 				com.mishiranu.dashchan.content.storage.AttachmentConversion saved = holder.conversionDraft;
 				if (saved != null) {
 					File output = DraftsStorage.getInstance().getAttachmentDraftFile(saved.hash);
 					if (!saved.matches(signature, profile, output) || original.length() != saved.before) return false;
-					results.put(holder.hash, new VideoCompressionJob.Result(saved.hash, saved.name,
+					if (!CompressionSettings.allowsVideo(postingConfiguration.attachmentMimeTypes,
+							CompressionSettings.videoMime(saved.name))) return false;
+					results.put(holder.attachmentId, new VideoCompressionJob.Result(saved.hash, saved.name,
 							saved.codec, saved.before, saved.after));
-				} else if (compressionModel.forcedVideos.contains(holder.hash)) {
+				} else if (holder.videoOutputFormat != null || compressionModel.forcedVideos.contains(holder.hash)) {
 					// An interrupted/missing manual result must be converted again, not silently sent as original.
 					return false;
 				}
 			}
-			Collection<String> types = postingConfiguration.attachmentMimeTypes;
-			boolean mp4 = types.contains("video/mp4") || types.contains("video/*") || types.contains("*/*");
-			if (results.isEmpty() || !mp4) return false;
+			if (results.isEmpty()) return false;
 			VideoCompressionJob restored = VideoCompressionJob.restoreCompleted(requireContext(), sources, profile,
-					compressionChan, compressionBoard, mp4, new java.util.HashSet<>(compressionModel.forcedVideos), results);
+					compressionChan, compressionBoard, new java.util.HashSet<>(compressionModel.forcedVideos), results);
 			compressionModel.restore(restored, signature);
 			return true;
 		} catch (java.io.IOException e) {
@@ -296,8 +300,23 @@ public final class PostingAttachmentsController {
 	}
 	public boolean canConvertVideoAttachment(int index) {
 		AttachmentHolder holder = getAttachmentHolder(index);
-		return acceptsConvertedVideo() && CompressionSettings.enabled() && compressionModel != null && !isImportInProgress() && !isCompressionInProgress()
-				&& holder != null && Chan.getFallback().locator.isVideoExtension(holder.name);
+		return acceptsConvertedVideo() && CompressionSettings.enabled() && compressionModel != null
+				&& !isImportInProgress() && !isCompressionInProgress() && holder != null && videoMime(holder) != null
+				&& CompressionSettings.preferredFormat(postingConfiguration.attachmentMimeTypes) != null;
+	}
+
+	private static String videoMime(AttachmentHolder holder) {
+		return holder.videoSourceMime != null ? holder.videoSourceMime : CompressionSettings.videoMime(holder.name);
+	}
+
+	private VideoCompressionJob.Source compressionSource(AttachmentHolder holder, File file) {
+		Collection<String> allowed = postingConfiguration.attachmentMimeTypes;
+		String mime = videoMime(holder);
+		var output = holder.videoOutputFormat != null ? CompressionSettings.Format.parse(holder.videoOutputFormat)
+				: CompressionSettings.preferredFormat(allowed);
+		if (output != null && !output.allowed(allowed)) output = null;
+		return new VideoCompressionJob.Source(holder.attachmentId, holder.hash, holder.name, file, mime, output,
+				holder.videoOutputFormat != null, mime != null && !CompressionSettings.allowsVideo(allowed, mime));
 	}
 	public VideoSizeSummary getVideoSizeSummary(int index, String hash, String name) {
 		AttachmentHolder holder = getAttachmentHolder(index);
@@ -310,7 +329,7 @@ public final class PostingAttachmentsController {
 			if (output != null && output.getSize() == result.after) {
 				boolean converted = !result.hash.equals(holder.hash);
 				return new VideoSizeSummary(result.after, result.before, result.after, converted,
-						false, canConvertVideoAttachment(index));
+						false, canConvertVideoAttachment(index), result.hash, result.name);
 			}
 		}
 		return new VideoSizeSummary(current, -1, -1, false, isCompressionInProgress(), canConvertVideoAttachment(index));
@@ -326,7 +345,7 @@ public final class PostingAttachmentsController {
 		AttachmentHolder holder = getAttachmentHolder(index);
 		if (holder == null || compressionModel == null || compressionModel.job == null || !CompressionSettings.enabled()) return false;
 		for (VideoCompressionJob.Source source : compressionModel.job.sources) {
-			if (source.hash.equals(holder.hash) && Chan.getFallback().locator.isVideoExtension(source.name)) return true;
+			if (source.id.equals(holder.attachmentId) && source.inputMime != null) return true;
 		}
 		return false;
 	}
@@ -344,24 +363,24 @@ public final class PostingAttachmentsController {
 		return new int[] {0, 0};
 	}
 	private VideoCompressionJob.Source conversionSource(VideoCompressionJob job, AttachmentHolder holder) {
-		// A retained job owns Source identities, not the grid's current position. Distinguish duplicate inputs too.
-		int occurrence = 0;
-		for (AttachmentHolder other : attachments) {
-			if (other == holder) break;
-			if (TextUtils.equals(other.hash, holder.hash) && TextUtils.equals(other.name, holder.name)) occurrence++;
-		}
 		for (VideoCompressionJob.Source source : job.sources) {
-			if (TextUtils.equals(source.hash, holder.hash) && TextUtils.equals(source.name, holder.name) && occurrence-- == 0) return source;
+			if (TextUtils.equals(source.id, holder.attachmentId)) return source;
 		}
 		return null;
 	}
 	public void convertVideoAttachment(int index, String sourceHash, String sourceName) {
+		convertVideoAttachment(index, sourceHash, sourceName,
+				CompressionSettings.preferredFormat(postingConfiguration.attachmentMimeTypes));
+	}
+
+	public void convertVideoAttachment(int index, String sourceHash, String sourceName, CompressionSettings.Format format) {
 		AttachmentHolder holder = getAttachmentHolder(index);
-		if (!canConvertVideoAttachment(index) || !AttachmentResultGuard.matches(sourceHash, sourceName,
+		if (format == null || !format.allowed(postingConfiguration.attachmentMimeTypes)
+				|| !canConvertVideoAttachment(index) || !AttachmentResultGuard.matches(sourceHash, sourceName,
 				holder != null ? holder.hash : null, holder != null ? holder.name : null)) {
 			ClickableToast.show(R.string.compression_attachment_changed); return;
 		}
-		compressionModel.forcedVideos.add(holder.hash);
+		holder.videoOutputFormat = format.extension;
 		compressionModel.signature = null;
 		attachmentsChanged();
 		scheduleCompression();
@@ -392,17 +411,19 @@ public final class PostingAttachmentsController {
 		for (AttachmentHolder holder : attachments) {
 			File file = DraftsStorage.getInstance().getAttachmentDraftFile(holder.hash);
 			if (file != null) {
-				sources.add(new VideoCompressionJob.Source(holder.hash, holder.name, file));
-				hasVideo |= Chan.getFallback().locator.isVideoExtension(holder.name);
+				VideoCompressionJob.Source source = compressionSource(holder, file);
+				if (source.awaitingConversion && !source.manuallySelected && !compressionModel.forcedVideos.contains(holder.hash)) {
+					continue;
+				}
+				sources.add(source);
+				hasVideo |= source.inputMime != null;
 			}
 		}
 		if (!hasVideo) { compressionModel.clear(); if (compressionStatus != null) compressionStatus.setVisibility(View.GONE); return; }
 		try {
 			long profile = ProfileGeneration.current(requireContext());
-			Collection<String> types = postingConfiguration.attachmentMimeTypes;
-			boolean mp4 = types.contains("video/mp4") || types.contains("video/*") || types.contains("*/*");
 			compressionModel.replace(new VideoCompressionJob(requireContext(), sources, profile,
-					compressionChan, compressionBoard, mp4, new java.util.HashSet<>(compressionModel.forcedVideos)), signature);
+					compressionChan, compressionBoard, new java.util.HashSet<>(compressionModel.forcedVideos)), signature);
 		} catch (java.io.IOException e) { ClickableToast.show(R.string.compression_start_failed); }
 	}
 	private VideoCompressionJob.Result compressed(AttachmentHolder holder) {
@@ -410,7 +431,7 @@ public final class PostingAttachmentsController {
 				|| !acceptsConvertedVideo() || !CompressionSettings.enabled()
 				|| !compressionSignature().equals(compressionModel.signature)) return null;
 		VideoCompressionJob job = compressionModel.job;
-		return job.phase == VideoCompressionJob.Phase.DONE ? job.results.get(holder.hash) : null;
+		return job.phase == VideoCompressionJob.Phase.DONE ? job.results.get(holder.attachmentId) : null;
 	}
 	private void renderCompression() {
 		if (host == null || compressionModel == null || compressionStatus == null || compressionRendering) return;
@@ -464,7 +485,7 @@ public final class PostingAttachmentsController {
 		if (compressionModel == null || compressionModel.job != job) return;
 		compressionModel.forcedVideos.clear();
 		for (AttachmentHolder holder : attachments) {
-			holder.forceVideoConversion = false; holder.conversionDraft = null;
+			holder.forceVideoConversion = false; holder.videoOutputFormat = null; holder.conversionDraft = null;
 		}
 		compressionModel.signature = compressionSignature();
 		VideoCompressionService.cancel(job);
@@ -504,11 +525,11 @@ public final class PostingAttachmentsController {
 			boolean sourceVideo = false;
 			if (job != null && CompressionSettings.enabled()) {
 				VideoCompressionJob.Source source = conversionSource(job, holder);
-				sourceVideo = source != null && Chan.getFallback().locator.isVideoExtension(source.name);
+				sourceVideo = source != null && source.inputMime != null;
 				position = job.queue.indexOf(source);
-				VideoCompressionJob.Result result = job.results.get(holder.hash);
+				VideoCompressionJob.Result result = job.results.get(holder.attachmentId);
 				boolean sourceAccepted = result != null && position >= 0 && position < job.index;
-				Long at = compressionModel.acceptedAt.get(position + ":" + holder.hash);
+				Long at = compressionModel.acceptedAt.get(position + ":" + holder.attachmentId);
 				if (sourceVideo && job.phase == VideoCompressionJob.Phase.PREPARING) stage = VideoConversionBadge.Stage.PREPARING;
 				else if (sourceVideo && job.phase == VideoCompressionJob.Phase.ERROR
 						&& (position == job.index || job.queue.isEmpty())) stage = VideoConversionBadge.Stage.ERROR;
@@ -652,7 +673,7 @@ public final class PostingAttachmentsController {
 						holder.optionUniqueHash, holder.optionRemoveMetadata, holder.optionRemoveFileName,
 						holder.optionSpoiler, holder.reencoding, forced, conversion,
                         holder.photoOptions != null ? holder.photoOptions.withFlags(holder.optionUniqueHash,holder.optionRemoveMetadata,holder.optionRemoveFileName,holder.optionSpoiler) : null,
-                        holder.attachmentId, holder.photoEditorRequest));
+                        holder.attachmentId, holder.photoEditorRequest, holder.videoSourceMime, holder.videoOutputFormat));
 			}
 		}
 		return attachmentDrafts;
@@ -669,7 +690,10 @@ public final class PostingAttachmentsController {
                 holder.photoOptions = attachmentDraft.photoOptions;
                 holder.reencoding = attachmentDraft.reencoding;
                 holder.forceVideoConversion = attachmentDraft.forceVideoConversion;
+				holder.videoSourceMime = attachmentDraft.videoSourceMime;
+				holder.videoOutputFormat = attachmentDraft.videoOutputFormat;
 				holder.conversionDraft = attachmentDraft.conversion;
+				if (holder.videoSourceMime != null && !holder.video) bindAttachmentFile(holder, resolveAttachmentFile(holder.hash));
 			}
 		}
 		updateAttachmentSummary();
@@ -701,8 +725,16 @@ public final class PostingAttachmentsController {
 
 	static final class CompressionUnavailableException extends IllegalStateException {
 		private static final long serialVersionUID = 1L;
+		final int videoIndex;
+		CompressionUnavailableException() { this(-1); }
+		CompressionUnavailableException(int videoIndex) { this.videoIndex = videoIndex; }
 	}
-	public void handleCompressionUnavailable() {
+	public void handleCompressionUnavailable(CompressionUnavailableException error) {
+		if (error.videoIndex >= 0) {
+			if (canConvertVideoAttachment(error.videoIndex)) openAttachmentOptions(error.videoIndex);
+			else ClickableToast.show(R.string.compression_format_unsupported);
+			return;
+		}
 		if (compressionModel != null && compressionModel.job != null) compressionModel.job.fail(R.string.compression_failed);
 		ClickableToast.show(R.string.compression_failed);
 	}
@@ -744,6 +776,11 @@ public final class PostingAttachmentsController {
 				throw new AttachmentSelectionException(R.string.posting_selection_missing);
 			}
 			VideoCompressionJob.Result converted = compressed(data);
+			String outputMime = converted != null ? CompressionSettings.videoMime(converted.name) : videoMime(data);
+			if ((outputMime != null && !CompressionSettings.allowsVideo(postingConfiguration.attachmentMimeTypes, outputMime))
+					|| data.videoOutputFormat != null && converted == null) {
+				throw new CompressionUnavailableException(i);
+			}
 			if (converted != null && !compressionModel.job.current()) throw new CompressionUnavailableException();
 			if (converted != null) fileHolder = resolveAttachmentFile(converted.hash);
 			if (fileHolder == null) throw new CompressionUnavailableException();
@@ -816,12 +853,12 @@ public final class PostingAttachmentsController {
 
 	private record GalleryBatch(String session, Bundle edits, Collection<String> allowed, boolean external) {
 		boolean accepts(String mime) {
-			return external ? AttachmentGalleryExternal.allows(allowed, mime) : allowsGalleryType(allowed, mime);
+			return external ? AttachmentGalleryExternal.allows(allowed, mime) : allowsGalleryImport(allowed, mime);
 		}
 	}
 	private record GalleryFile(String mime, PhotoAttachmentOptions options, String sourceUri, boolean external) {
 		boolean stillAllowed(Collection<String> allowed) {
-			return external ? AttachmentGalleryExternal.allows(allowed, mime) : allowsGalleryType(allowed, mime);
+			return external ? AttachmentGalleryExternal.allows(allowed, mime) : allowsGalleryImport(allowed, mime);
 		}
 	}
 
@@ -911,6 +948,11 @@ public final class PostingAttachmentsController {
 	private static boolean allowsGalleryType(Collection<String> allowed, String mime) {
 		return mime != null && (mime.startsWith("image/") || mime.startsWith("video/"))
 				&& AttachmentGalleryMedia.allows(allowed, mime, mime.startsWith("video/"));
+	}
+
+	private static boolean allowsGalleryImport(Collection<String> allowed, String mime) {
+		return allowsGalleryType(allowed, mime) || mime != null && mime.startsWith("video/")
+				&& AttachmentGalleryMedia.canOfferVideoConversion(allowed);
 	}
 
 	private static void handleMimeTypeGroup(ArrayList<String> list, Collection<String> mimeTypes, String mimeTypeGroup) {
@@ -1019,6 +1061,7 @@ public final class PostingAttachmentsController {
 			return;
 		}
 		int oldCount = attachments.size();
+		int conversionIndex = -1;
 		Bundle already = result.gallery != null ? existingGalleryItems() : null;
 		for (int i = 0; i < result.attachments.size() && attachments.size() < postingConfiguration.attachmentCount; i++) {
 			Pair<String, String> attachment = result.attachments.get(i);
@@ -1026,7 +1069,20 @@ public final class PostingAttachmentsController {
 			if (gallery != null && (already.containsKey(gallery.sourceUri()) || !gallery.stillAllowed(postingConfiguration.attachmentMimeTypes))) continue;
 			PhotoAttachmentOptions options = gallery != null ? gallery.options() : null;
 			if (options == null) {
-				addAttachment(attachment.first, attachment.second);
+				String name = attachment.second;
+				if (gallery != null && gallery.mime() != null && gallery.mime().startsWith("video/")
+						&& CompressionSettings.videoMime(name) == null) {
+					String ext = com.mishiranu.dashchan.util.MimeTypes.toExtension(gallery.mime());
+					if (ext != null) name = (StringUtils.isEmpty(name) ? "video" : name) + "." + ext;
+				}
+				addAttachment(attachment.first, name);
+				if (gallery != null && gallery.mime() != null && gallery.mime().startsWith("video/")) {
+					AttachmentHolder holder = attachments.get(attachments.size() - 1);
+					holder.videoSourceMime = gallery.mime();
+					if (!holder.video) bindAttachmentFile(holder, resolveAttachmentFile(holder.hash));
+					if (conversionIndex < 0 && !CompressionSettings.allowsVideo(postingConfiguration.attachmentMimeTypes,
+							holder.videoSourceMime)) conversionIndex = attachments.size() - 1;
+				}
 			} else {
 				options = options.withFlags(options.uniqueHash, options.removeMetadata, options.removeFileName,
 						options.spoiler && postingConfiguration.attachmentSpoiler);
@@ -1044,8 +1100,12 @@ public final class PostingAttachmentsController {
 		if (attachedCount > 0) {
 			attachmentsChanged();
 		}
+		if (conversionIndex >= 0) openAttachmentOptions(conversionIndex);
 		int errorCount = result.requestedCount - attachedCount;
-		if (errorCount > 0) {
+		if (errorCount > 0 && result.unsupportedVideo) {
+			ClickableToast.show(CompressionSettings.enabled() ? R.string.compression_format_unsupported
+					: R.string.compression_enable_for_format);
+		} else if (errorCount > 0) {
 			ClickableToast.show(getResources().getQuantityString(R.plurals
 					.number_files_havent_been_attached__format, errorCount, errorCount));
 		}
@@ -1056,12 +1116,14 @@ public final class PostingAttachmentsController {
 		public final int requestedCount;
 
 		private final ArrayList<GalleryFile> gallery;
+		private final boolean unsupportedVideo;
 		public AttachmentImportResult(ArrayList<Pair<String, String>> attachments, int requestedCount) {
-			this(attachments, requestedCount, null);
+			this(attachments, requestedCount, null, false);
 		}
 		private AttachmentImportResult(ArrayList<Pair<String, String>> attachments, int requestedCount,
-				ArrayList<GalleryFile> gallery) {
+				ArrayList<GalleryFile> gallery, boolean unsupportedVideo) {
 			this.gallery = gallery;
+			this.unsupportedVideo = unsupportedVideo;
 			this.attachments = attachments;
 			this.requestedCount = requestedCount;
 		}
@@ -1103,6 +1165,7 @@ public final class PostingAttachmentsController {
 		protected AttachmentImportResult run() {
 			ArrayList<Pair<String, String>> attachments = new ArrayList<>(uris.size());
 			ArrayList<GalleryFile> details = gallery != null ? new ArrayList<>() : null;
+			boolean unsupportedVideo = false;
 			try {
 				Uri downloadsTree = null;
 				boolean checkedDownloadsTree = false;
@@ -1126,7 +1189,10 @@ public final class PostingAttachmentsController {
 								if (!AttachmentGalleryMedia.isInDownloadsTree(downloadsTree, uri)) continue;
 							}
 							mime = AttachmentGalleryPreview.accessibleType(MainApplication.getInstance(), uri);
-							if (!gallery.accepts(mime)) continue;
+							if (!gallery.accepts(mime)) {
+								unsupportedVideo |= !gallery.external() && mime != null && mime.startsWith("video/");
+								continue;
+							}
 							if (gallery.edits() != null) edit = gallery.edits().getBundle(uri.toString());
 						}
 						if (edit == null) fileHolder = FileHolder.obtainForStreaming(uri);
@@ -1149,7 +1215,7 @@ public final class PostingAttachmentsController {
 						// Continue importing the other items from the same receive-content payload.
 					}
 				}
-				return isCancelled() ? null : new AttachmentImportResult(attachments, requestedCount, details);
+				return isCancelled() ? null : new AttachmentImportResult(attachments, requestedCount, details, unsupportedVideo);
 			} finally {
 				releasePermissions.run();
 			}
@@ -1280,6 +1346,7 @@ public final class PostingAttachmentsController {
 						holder.hash = hash;
 						holder.name = name;
 						holder.forceVideoConversion = false;
+						holder.videoOutputFormat = null;
 						holder.conversionDraft = null;
                         holder.photoOptions = options;
                         holder.optionUniqueHash=options.uniqueHash; holder.optionRemoveMetadata=options.removeMetadata;
@@ -1322,14 +1389,17 @@ public final class PostingAttachmentsController {
 
 	private final View.OnClickListener attachmentOptionsListener = v -> {
 		AttachmentHolder holder = (AttachmentHolder) v.getTag();
-		int attachmentIndex = attachments.indexOf(holder);
+		openAttachmentOptions(attachments.indexOf(holder));
+	};
+
+	private void openAttachmentOptions(int attachmentIndex) {
 		if (host == null || attachmentIndex < 0 || openingAttachmentDialog) return;
 		androidx.fragment.app.FragmentManager manager = host.getChildFragmentManager();
 		if (manager.isDestroyed() || manager.isStateSaved() || manager.findFragmentByTag(AttachmentOptionsDialog.TAG) != null) return;
 		openingAttachmentDialog = true;
 		new AttachmentOptionsDialog(attachmentIndex).show(manager, AttachmentOptionsDialog.TAG);
 		attachmentContainer.post(clearAttachmentDialogOpening);
-	};
+	}
 
 	private static String draftPhotoKey(AttachmentHolder holder) {
 		return holder.attachmentId + ":" + holder.hash;
@@ -1875,7 +1945,7 @@ public final class PostingAttachmentsController {
 		DisplayMetrics metrics = getResources().getDisplayMetrics();
 		int targetImageSize = attachmentAppearance != null ? attachmentAppearance.thumbnailSize()
 				: Math.max(metrics.widthPixels, metrics.heightPixels);
-		boolean video = Chan.getFallback().locator.isVideoExtension(holder.name);
+		boolean video = videoMime(holder) != null;
 		holder.imageView.setTag(R.id.attachment_gallery_binding, draftPhotoKey(holder));
 		holder.imageView.setImageDrawable(null);
 		holder.imageView.setVisibility(View.GONE);

@@ -3,6 +3,9 @@
     <string name="slooop_video_options_title">Video options</string>
     <string name="slooop_video_options_close">Close</string>
     <string name="slooop_video_options_size_pair">%1$s → %2$s</string>
+    <string name="slooop_video_convert_to">Convert to %1$s</string>
+    <string name="slooop_video_output_format">Output format · %1$s</string>
+    <string name="slooop_video_no_format">No output format is available for this board.</string>
     <string name="slooop_converter_ui_title">Video conversion</string>
     <string name="slooop_converter_ui_file_position">Video %1$d of %2$d</string>
     <string name="slooop_converter_ui_unique_hash">Unique hash</string>

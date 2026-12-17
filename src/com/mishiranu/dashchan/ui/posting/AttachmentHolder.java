@@ -32,6 +32,7 @@ public class AttachmentHolder {
 	public com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions photoOptions;
 	// Restored detached state; a live compression model becomes authoritative after binding.
 	public boolean forceVideoConversion;
+	public String videoSourceMime, videoOutputFormat;
 	public com.mishiranu.dashchan.content.storage.AttachmentConversion conversionDraft;
 
 	public AttachmentHolder(View view, TextView fileName, TextView fileSize, ImageView imageView, View videoMarker,

@@ -114,13 +114,14 @@ public class AttachmentOptionsDialog extends DialogFragment implements AdapterVi
 		}
 		PostingDialogCallback callback = (PostingDialogCallback) getParentFragment();
 		int attachmentIndex = requireArguments().getInt(EXTRA_ATTACHMENT_INDEX);
-		boolean video = chan.content.Chan.getFallback().locator.isVideoExtension(holder.name);
+		boolean video = holder.video || holder.videoSourceMime != null;
 		if (video && com.mishiranu.dashchan.media.compression.CompressionSettings.enabled()) {
 			String hash = holder.hash, name = holder.name;
 			videoPanel = VideoConversionSetup.create(activity, holder,
 					() -> callback.getAttachmentHolder(attachmentIndex) == holder
 							? callback.getVideoSizeSummary(attachmentIndex, hash, name) : null,
-					() -> callback.convertVideoAttachment(attachmentIndex, hash, name));
+					callback.getPostingConfiguration().attachmentMimeTypes,
+					format -> callback.convertVideoAttachment(attachmentIndex, hash, name, format));
 			return videoPanel;
 		}
 		ChanConfiguration.Posting postingConfiguration = ((PostingDialogCallback) getParentFragment())

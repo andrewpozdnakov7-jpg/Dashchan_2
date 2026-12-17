@@ -21,20 +21,27 @@ import java.util.concurrent.Executors;
 public final class VideoCompressionJob {
 	public enum Phase {PREPARING, READY, RUNNING, DONE, ERROR, CANCELLED}
 	public static final class Source {
-		public final String hash, name;
+		public final String id, hash, name, inputMime;
+		public final CompressionSettings.Format format;
+		public final boolean manuallySelected, awaitingConversion;
 		public final File file;
 		public long durationMs;
 		public int width, height;
 		public int frameRate = 30;
 		public boolean video;
-		public boolean hasAudio;
+		public boolean hasAudio, removeAudio;
 		public boolean forced, shrinking, hdr;
 		public String videoMime, audioMime;
 		public long videoBitrate;
 		public long target;
 		VideoInputNormalizer.Input preparedInput;
 		File exportFile() { return preparedInput != null ? preparedInput.file : file; }
-		public Source(String hash, String name, File file) { this.hash = hash; this.name = name; this.file = file; }
+		public Source(String id, String hash, String name, File file, String inputMime,
+				CompressionSettings.Format format, boolean manuallySelected, boolean awaitingConversion) {
+			this.id = id; this.hash = hash; this.name = name; this.file = file;
+			this.inputMime = inputMime; this.format = format; this.manuallySelected = manuallySelected;
+			this.awaitingConversion = awaitingConversion;
+		}
 	}
 	public static final class Result {
 		public final String hash, name, codec;
@@ -52,7 +59,8 @@ public final class VideoCompressionJob {
 	public final String chanName, boardName;
 	public final List<Source> sources;
 	public final long profile;
-	public final String settings = CompressionSettings.signature(), codec = CompressionSettings.codec();
+	public final String settings = CompressionSettings.signature(), codec = CompressionSettings.codec(),
+			webmCodec = CompressionSettings.webmCodec();
 	public final long fileLimit = CompressionSettings.fileLimit(), totalLimit = CompressionSettings.totalLimit();
 	public final Map<String, Result> results = new LinkedHashMap<>();
 	public final List<Source> queue = new ArrayList<>();
@@ -64,18 +72,16 @@ public final class VideoCompressionJob {
 	public long totalMs, completedMs;
 	public long effectiveFileLimit, effectiveTotalLimit;
 	public final boolean preferHevc;
-	public final boolean allowMp4;
 	public final boolean always = CompressionSettings.always();
 	private final java.util.Set<String> forcedVideos;
 	public volatile boolean cancelled;
 	private final List<String> retained = new ArrayList<>();
 	private boolean released;
 	private String lastDiagnostic;
-	public VideoCompressionJob(Context context, List<Source> sources, long profile, String chanName, String boardName, boolean allowMp4,
+	public VideoCompressionJob(Context context, List<Source> sources, long profile, String chanName, String boardName,
 			java.util.Set<String> forcedVideos) {
 		this.context = context.getApplicationContext(); this.sources = sources; this.profile = profile;
 		this.chanName = chanName; this.boardName = boardName;
-		this.allowMp4 = allowMp4;
 		this.forcedVideos = new java.util.HashSet<>(forcedVideos);
 		preferHevc = chan.content.Chan.get(chanName).configuration instanceof com.mishiranu.dashchan.chan.dvach.DvachChanConfiguration;
 		for (Source s : sources) retained.add(s.hash);
@@ -84,12 +90,12 @@ public final class VideoCompressionJob {
 	public boolean current() { return !cancelled && ProfileGeneration.canWrite(context, profile); }
 	/** Rebind accepted files without starting codecs or a foreground service. Caller validates the draft. */
 	public static VideoCompressionJob restoreCompleted(Context context, List<Source> sources, long profile,
-			String chan, String board, boolean allowMp4, java.util.Set<String> forcedVideos, Map<String, Result> results) {
-		VideoCompressionJob job = new VideoCompressionJob(context, sources, profile, chan, board, allowMp4, forcedVideos);
+			String chan, String board, java.util.Set<String> forcedVideos, Map<String, Result> results) {
+		VideoCompressionJob job = new VideoCompressionJob(context, sources, profile, chan, board, forcedVideos);
 		for (Source source : sources) {
-			Result result = results.get(source.hash);
-			if (result != null && !job.results.containsKey(source.hash)) {
-				job.queue.add(source); job.results.put(source.hash, result); job.retained.add(result.hash);
+			Result result = results.get(source.id);
+			if (result != null && !job.results.containsKey(source.id)) {
+				job.queue.add(source); job.results.put(source.id, result); job.retained.add(result.hash);
 				DraftsStorage.getInstance().retainAttachmentDrafts(java.util.Collections.singleton(result.hash));
 			}
 		}
@@ -97,7 +103,7 @@ public final class VideoCompressionJob {
 		com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("compression restored outputs=" + job.results.size());
 		return job;
 	}
-	public boolean isManualSource(Source source) { return forcedVideos.contains(source.hash); }
+	public boolean isManualSource(Source source) { return source.manuallySelected || forcedVideos.contains(source.hash); }
 	public void changed() {
 		String diagnostic = "compression phase=" + phase + " item=" + index + " count=" + queue.size() + " attempt=" + attempt + " error=" + error + " run=" + diagnosticRun;
 		if (!diagnostic.equals(lastDiagnostic)) {
@@ -112,12 +118,23 @@ public final class VideoCompressionJob {
 			int sourceIndex = -1;
 			try {
 				long remote = 0;
-				try { remote = UploadLimitResolver.resolve(chan.content.Chan.get(chanName), boardName); }
+				UploadLimitResolver.WebmRules webmRules = null;
+				var currentChan = chan.content.Chan.get(chanName);
+				try {
+					if (sources.stream().anyMatch(source -> source.format == CompressionSettings.Format.WEBM)) {
+						webmRules = UploadLimitResolver.resolveWebm(currentChan, boardName);
+					}
+					remote = webmRules != null ? webmRules.bytes() : UploadLimitResolver.resolve(currentChan, boardName);
+				}
 				catch (Exception e) {
 					CompressionDiagnostics.failure("limit_resolve", e);
 					if (totalLimit <= 0) throw e; /* An explicit manual total can be used offline. */
 				}
 				effectiveTotalLimit = totalLimit > 0 ? remote > 0 ? Math.min(remote, totalLimit) : totalLimit : remote;
+				if (effectiveTotalLimit == 0 && sources.stream().anyMatch(this::isManualSource)) {
+					// When no board limit is available, a manual format change targets the input size.
+					effectiveTotalLimit = sources.stream().mapToLong(source -> source.file.length()).sum();
+				}
 				effectiveFileLimit = fileLimit > 0 ? Math.min(fileLimit, effectiveTotalLimit) : effectiveTotalLimit;
 				CompressionDiagnostics.limits(diagnosticRun, remote, effectiveFileLimit, effectiveTotalLimit);
 				if (effectiveTotalLimit <= 0 || effectiveFileLimit <= 0) {
@@ -128,7 +145,7 @@ public final class VideoCompressionJob {
 					sourceIndex = i;
 					if (cancelled) return;
 					Source s = sources.get(i); sizes[i] = s.file.length();
-					if (!chan.content.Chan.getFallback().locator.isVideoExtension(s.name)) continue;
+					if (s.inputMime == null) continue;
 					try (MediaMetadataRetriever metadata = new MediaMetadataRetriever()) {
 						metadata.setDataSource(s.file.getPath());
 						s.video = "yes".equals(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO));
@@ -142,7 +159,7 @@ public final class VideoCompressionJob {
 							if ("90".equals(rotation) || "270".equals(rotation)) { int swap = s.width; s.width = s.height; s.height = swap; }
 							if (s.durationMs <= 0 || s.width <= 0 || s.height <= 0) throw new IllegalArgumentException();
 							videos[i] = true;
-							force[i] = s.forced = always || forcedVideos.contains(s.hash);
+							force[i] = s.forced = always || isManualSource(s);
 							s.videoBitrate = Math.max(1, (long) (sizes[i] * 8000.0 / s.durationMs));
 						}
 					}
@@ -178,10 +195,17 @@ public final class VideoCompressionJob {
 					Source s = sources.get(i); s.target = targets[i];
 					s.shrinking = s.target < sizes[i];
 					if (videos[i] && (s.shrinking || s.forced)) {
+						if (s.format == null) { failure = R.string.compression_format_unsupported; break; }
+						if (s.format == CompressionSettings.Format.WEBM && webmRules != null) {
+							if (webmRules.durationMs() > 0 && s.durationMs > webmRules.durationMs()) {
+								failure = R.string.compression_duration_unsupported;
+								break;
+							}
+							s.removeAudio = !webmRules.audioAllowed();
+						}
 						queue.add(s); totalMs = Math.addExact(totalMs, s.durationMs);
 					}
 				}
-				if (!allowMp4 && !queue.isEmpty()) failure = R.string.compression_format_unsupported;
 				if (failure == 0) for (Source source : queue) {
 					sourceIndex = sources.indexOf(source);
 					VideoInputNormalizer.Input input = VideoInputNormalizer.prepare(source.file,
@@ -228,7 +252,8 @@ public final class VideoCompressionJob {
 					}
 					retained.add(imported);
 					String name = source.name; int dot = name.lastIndexOf('.');
-					results.put(source.hash, new Result(imported, (dot > 0 ? name.substring(0, dot) : name) + ".mp4",
+					results.put(source.id, new Result(imported, (dot > 0 ? name.substring(0, dot) : name)
+							+ "." + source.format.extension,
 							usedCodec, source.file.length(), length));
 					completedMs += source.durationMs; index++; next.run();
 				} else { fail(R.string.compression_failed); next.run(); }
@@ -237,7 +262,7 @@ public final class VideoCompressionJob {
 	}
 	public void reuseOriginal(Source source, String usedCodec) {
 		com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("compression unchanged reason=codec_matches item=" + index + " run=" + diagnosticRun);
-		results.put(source.hash, new Result(source.hash, source.name, usedCodec, source.file.length(), source.file.length()));
+		results.put(source.id, new Result(source.hash, source.name, usedCodec, source.file.length(), source.file.length()));
 		completedMs += source.durationMs; index++;
 	}
 	public void fail(int message) {
