@@ -278,7 +278,8 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		existing = state != null && state.containsKey(EXISTING) ? state.getBundle(EXISTING) : requireArguments().getBundle(EXISTING);
 		if (existing == null) existing = new Bundle();
 		images = AttachmentGalleryMedia.supports(mimeTypes, "image");
-		videos = AttachmentGalleryMedia.supports(mimeTypes, "video");
+		videos = AttachmentGalleryMedia.supports(mimeTypes, "video")
+				|| AttachmentGalleryMedia.canOfferVideoConversion(mimeTypes);
 		showDownloadsFolders = Preferences.getAttachmentGalleryDownloadsView() == Preferences.AttachmentGalleryDownloadsView.FOLDERS;
 		if (state != null) {
 			album = state.getString(ALBUM);

@@ -4,14 +4,34 @@ import chan.content.Chan;
 import chan.http.HttpHolder;
 import chan.http.HttpRequest;
 import com.mishiranu.dashchan.chan.dvach.DvachChanConfiguration;
+import com.mishiranu.dashchan.chan.fourchan.FourchanChanLocator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Element;
 
 /** Read-only equivalent of the board's form limits. No passcode is guessed or logged. */
 public final class UploadLimitResolver {
+	public record WebmRules(long bytes, long durationMs, boolean audioAllowed) {}
+
+	public static WebmRules resolveWebm(Chan chan, String board) throws Exception {
+		if (!(chan.locator instanceof FourchanChanLocator locator) || board == null) return null;
+		HttpHolder holder = new HttpHolder(chan);
+		try (HttpHolder.Use use = holder.use()) {
+			JSONArray boards = new JSONObject(new HttpRequest(locator.createApiUri("boards.json"), holder)
+					.setTimeouts(10_000, 15_000).perform().readString()).getJSONArray("boards");
+			for (int i = 0; i < boards.length(); i++) {
+				JSONObject entry = boards.getJSONObject(i);
+				if (board.equals(entry.optString("board"))) {
+					return new WebmRules(entry.optLong("max_webm_filesize"),
+							entry.optInt("max_webm_duration") * 1000L, entry.optInt("webm_audio") == 1);
+				}
+			}
+			return null;
+		}
+	}
 	// Android's ICU requires a literal closing brace to be escaped outside a character class.
 	private static final String BOARD_REGEX = "_CFG\\.BOARD\\s*=\\s*\\{([^}]{0,16384})\\}";
 	private static final String BOARD_KIB_REGEX = "MAXFILESSIZE\\s*:\\s*(?:parseInt\\(\\s*[\"'](\\d{1,12})[\"']\\s*\\)|([0-9]{1,12}))\\s*(?:,|$)";

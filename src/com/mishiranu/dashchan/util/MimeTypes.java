@@ -70,6 +70,8 @@ public class MimeTypes {
 		pairs.add(new Pair<>("mp4", "video/mp4"));
 		pairs.add(new Pair<>("mov", "video/quicktime"));
 		pairs.add(new Pair<>("webm", "video/webm"));
+		pairs.add(new Pair<>("avi", "video/x-msvideo"));
+		pairs.add(new Pair<>("mkv", "video/x-matroska"));
 
 		for (Pair<String, String> pair : pairs) {
 			MIME_TYPE_MAP.put(pair.first, pair.second);

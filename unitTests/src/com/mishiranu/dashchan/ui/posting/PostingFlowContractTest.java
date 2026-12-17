@@ -206,11 +206,13 @@ public class PostingFlowContractTest {
 				"postingConfiguration.attachmentSpoiler && data.optionSpoiler, data.photoOptions != null ? data.photoOptions.pending(data.hash) : data.reencoding",
 				"return new SendAttachments(attachments, attachmentHashes)");
 		containsAll(attachment("compressed"), "CompressionSettings.enabled()", "compressionSignature().equals(compressionModel.signature)",
-				"job.phase == VideoCompressionJob.Phase.DONE ? job.results.get(holder.hash) : null");
+				"job.phase == VideoCompressionJob.Phase.DONE ? job.results.get(holder.attachmentId) : null");
 		containsAll(attachment("createSendAttachments"), "converted != null && !compressionModel.job.current()",
+				"!CompressionSettings.allowsVideo(postingConfiguration.attachmentMimeTypes, outputMime)",
+				"throw new CompressionUnavailableException(i)",
 				"if (fileHolder == null) throw new CompressionUnavailableException()");
 		containsAll(method("submitPostingForm"), "catch (PostingAttachmentsController.CompressionUnavailableException e)",
-				"attachmentController.handleCompressionUnavailable()");
+				"attachmentController.handleCompressionUnavailable(e)");
 	}
 
 	@Test public void deletionPasswordRetainsCustomValueOrUsesForumFallback() {

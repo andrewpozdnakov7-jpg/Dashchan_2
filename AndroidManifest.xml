@@ -132,6 +132,8 @@
 				<data android:host="1chan.ink" />
 				<data android:host="anchorchan.ink" />
 				<data android:host="014chan.org" />
+				<data android:host="dobrochan.cc" />
+				<data android:host="www.dobrochan.cc" />
 			</intent-filter>
 
 		</activity>
