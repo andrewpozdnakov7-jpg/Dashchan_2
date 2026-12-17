@@ -1,0 +1,4 @@
+- Dobrochan. Added experimental support for reading and posting. Enable it in Settings → Forums.
+- Attachment gallery. Thumbnails appear faster while scrolling. Cached previews for nearby files are loaded ahead of time.
+- Video converter. Added WebM export and a format picker before conversion.
+- Back gesture. Improved returning from zoomed photos and videos, navigating attachment folders, and using Back in the built-in browser.
