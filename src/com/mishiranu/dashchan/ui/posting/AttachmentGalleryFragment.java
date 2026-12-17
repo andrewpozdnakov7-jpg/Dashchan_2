@@ -4,9 +4,11 @@ import android.app.Dialog;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadataRetriever;
 import android.net.Uri;
@@ -15,6 +17,7 @@ import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Parcelable;
+import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.text.TextUtils;
@@ -48,11 +51,14 @@ import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.security.AppSecurity;
 import com.mishiranu.dashchan.content.model.FileHolder;
+import com.mishiranu.dashchan.media.VideoPlayer;
 import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.InstanceDialog;
 import com.mishiranu.dashchan.ui.gallery.GalleryOverlay;
+import com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnailDiagnostics.VideoFile;
 import com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnailDiagnostics.VideoRequest;
 import com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnailDiagnostics.VideoStage;
+import com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnails.ScrollMode;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract;
 import com.mishiranu.dashchan.util.CrashReports;
@@ -68,10 +74,14 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Future;
 import java.util.concurrent.ExecutorService;
@@ -94,6 +104,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 	private static final String GRID_STATE = "grid";
 	private static final String MEDIA_REQUESTED = "mediaRequested";
 	private static final String DOWNLOADS_REQUESTED = "downloadsRequested";
+	private static final String OPENED_AT = "openedAt";
 
 	private record Library(List<AttachmentGalleryMedia.Item> items, int emptyMessage,
 			AttachmentGalleryMedia.Downloads downloads) {
@@ -102,11 +113,16 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		}
 	}
 
+	private record ThumbnailRange(int first, int last) {
+		private static final ThumbnailRange EMPTY = new ThumbnailRange(RecyclerView.NO_POSITION, RecyclerView.NO_POSITION);
+	}
+
 	static void show(FragmentManager manager, int slots, Collection<String> mimeTypes, boolean spoiler, Bundle existing) {
 		if (manager.isStateSaved() || manager.findFragmentByTag(TAG) != null) return;
 		AttachmentGalleryFragment fragment = new AttachmentGalleryFragment();
 		Bundle args = new Bundle();
 		args.putInt(SLOTS, slots);
+		args.putLong(OPENED_AT, SystemClock.elapsedRealtime());
 		args.putBundle(EXISTING, existing);
 		args.putBoolean(PhotoEditorContract.SPOILER, spoiler);
 		args.putString(AttachmentGalleryStage.SESSION, UUID.randomUUID().toString());
@@ -149,8 +165,17 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 	private Runnable removeBack;
 	private final Runnable updateThumbnails = this::updateThumbnailViewport;
 	private AttachmentGalleryThumbnails thumbnails;
+	private AttachmentGalleryThumbnailPresentation thumbnailPresentation;
+	private long unsupportedPresentationCapture;
 	private boolean thumbnailUpdatePosted;
-	private int thumbnailScrollDirection = 1, thumbnailFirstVisible = RecyclerView.NO_POSITION;
+	private int thumbnailScrollDirection = 1;
+	private final Rect thumbnailViewport = new Rect();
+	private ThumbnailRange thumbnailRange = ThumbnailRange.EMPTY;
+	private List<AttachmentGalleryMedia.Item> thumbnailAlbumItems = List.of();
+	private List<AttachmentGalleryThumbnails.Source> thumbnailHotSources = List.of();
+	private int thumbnailAlbumSize;
+	private String thumbnailAlbum, thumbnailFolder;
+	private boolean thumbnailScrolled;
 	private final ActivityResultLauncher<String[]> requestAccess = registerForActivityResult(
 			new ActivityResultContracts.RequestMultiplePermissions(), result -> refreshLibrary());
 	private ExecutorService libraryExecutor;
@@ -287,7 +312,8 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		sizes = new AttachmentGalleryLabels.Sizes(context);
 		libraryExecutor = Executors.newSingleThreadExecutor();
 		previewExecutor = Executors.newSingleThreadExecutor();
-		thumbnails = new AttachmentGalleryThumbnails(context, main);
+		thumbnails = new AttachmentGalleryThumbnails(context, main, state == null ? requireArguments().getLong(OPENED_AT) : 0);
+		thumbnailAlbumSize = 0;
 		BottomSheetDialog dialog = new BottomSheetDialog(new ContextThemeWrapper(context,
 				R.style.Theme_Slooop_PhotoFileOptions), R.style.AttachmentGalleryDialogTheme) {
 			@Override public void cancel() {
@@ -455,6 +481,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 				updateAttachActionPosition();
 			}
 		}
+		sampleThumbnailPresentation();
 		return true;
 	};
 
@@ -606,6 +633,8 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		preparing.setTranslationY((safeTop - coveredBottom) / 2f);
 		int foot = hostBottom - safeBottomEdge + actionSpace;
 		scrubber.geometry(p > .98f, head + dp(16), foot + dp(6));
+		// Moving the sheet can reveal another row without scrolling the RecyclerView.
+		if (!thumbnailUpdatePosted && !findThumbnailRange().equals(thumbnailRange)) scheduleThumbnails();
 	}
 
 	private final Runnable retryPadding = () -> {
@@ -654,6 +683,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 
 	@Override public void onResume() {
 		super.onResume();
+		if (thumbnails != null) thumbnails.setResumed(true);
 		if (!deliverExternal()) refreshLibrary();
 	}
 
@@ -680,6 +710,8 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 
 	@Override public void onStop() {
 		Preferences.PREFERENCES.unregister(downloadFolderChanged);
+		closeThumbnailPresentation();
+		if (thumbnails != null) thumbnails.setResumed(false);
 		cancelPreparation();
 		openAlbumsAfterLoad = false;
 		if (scrubber != null) scrubber.reset();
@@ -702,6 +734,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 
 	@Override public void onDestroyView() {
 		cancelPreparation();
+		closeThumbnailPresentation();
 		getChildFragmentManager().unregisterFragmentLifecycleCallbacks(viewerCallbacks);
 		if (removeBack != null) { removeBack.run(); removeBack = null; }
 		if (albumPopup != null) { albumPopup.dismiss(); albumPopup = null; }
@@ -737,7 +770,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 			oldGrid.setAdapter(null);
 		}
 		thumbnailUpdatePosted = false;
-		thumbnailFirstVisible = RecyclerView.NO_POSITION;
+		thumbnailRange = ThumbnailRange.EMPTY;
 		layout = null;
 		adapter = null;
 		if (libraryExecutor != null) libraryExecutor.shutdownNow();
@@ -899,7 +932,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		Preferences.setAttachmentGalleryLastAlbum(AttachmentGalleryAlbums.DOWNLOADS);
 		Preferences.setAttachmentGalleryLastDownloadsFolder(next);
 		gridState = null;
-		thumbnailFirstVisible = RecyclerView.NO_POSITION;
+		thumbnailRange = ThumbnailRange.EMPTY;
 		thumbnailScrollDirection = 1;
 		if (scrubber != null) scrubber.reset();
 		renderAlbum();
@@ -972,7 +1005,8 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		AttachmentGalleryThumbnails loader = thumbnails;
 		if (loader == null) return;
 		albumPopup = albums.popup(header.albumAnchor(), album, theme,
-				(image, item) -> loader.showCover(image, AttachmentGalleryThumbnails.Source.media(item, dp(72))),
+				(image, item) -> loader.showCover(image, AttachmentGalleryThumbnails.Source.media(item, dp(72)),
+						item.video() && PostingFormDiagnostics.isRecording() ? new VideoFile(item.name(), -1) : null),
 				loader::removeCover,
 				id -> {
 					Preferences.setAttachmentGalleryLastAlbum(id);
@@ -1261,92 +1295,259 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		return Math.max(1, grid.getWidth() > 0 ? grid.getWidth() / layout.getSpanCount() : dp(144));
 	}
 
+	private ThumbnailRange findThumbnailRange() {
+		if (grid == null || layout == null || grid.getVisibility() != View.VISIBLE
+				|| !grid.getLocalVisibleRect(thumbnailViewport)) return ThumbnailRange.EMPTY;
+		int first = Integer.MAX_VALUE, last = RecyclerView.NO_POSITION;
+		for (int i = 0; i < layout.getChildCount(); i++) {
+			View child = layout.getChildAt(i);
+			// Use what the sheet actually exposes, including partially revealed rows.
+			if (!isThumbnailChildVisible(child)) continue;
+			int position = grid.getChildAdapterPosition(child);
+			if (position == RecyclerView.NO_POSITION) continue;
+			first = Math.min(first, position);
+			last = Math.max(last, position);
+		}
+		return last != RecyclerView.NO_POSITION ? new ThumbnailRange(first, last) : ThumbnailRange.EMPTY;
+	}
+
+	private boolean isThumbnailChildVisible(View child) {
+		return child != null && child.getBottom() > thumbnailViewport.top && child.getTop() < thumbnailViewport.bottom;
+	}
+
+	private void sampleThumbnailPresentation() {
+		if (!PostingFormDiagnostics.isRecording() || !isResumed() || grid == null || layout == null || adapter == null) {
+			closeThumbnailPresentation();
+			return;
+		}
+		long capture = PostingFormDiagnostics.captureId();
+		if (!grid.isHardwareAccelerated()) {
+			if (unsupportedPresentationCapture != capture) {
+				unsupportedPresentationCapture = capture;
+				PostingFormDiagnostics.recordAttachmentGallery(capture, "thumbnail_presentation_unavailable reason=software_window");
+			}
+			closeThumbnailPresentation();
+			return;
+		}
+		if (thumbnailPresentation != null && !thumbnailPresentation.matches(capture, album, downloadsFolderKey)) {
+			closeThumbnailPresentation();
+		}
+		Map<ImageView, AttachmentGalleryThumbnailPresentation.Tile> visible = new LinkedHashMap<>();
+		if (grid.isShown() && grid.getLocalVisibleRect(thumbnailViewport)) {
+			for (int i = 0; i < layout.getChildCount(); i++) {
+				View child = layout.getChildAt(i);
+				if (isThumbnailChildVisible(child)
+						&& grid.getChildViewHolder(child) instanceof MediaTile tile && tile.thumbnail != null
+						&& tile.image.isShown() && tile.image.getAlpha() > 0) {
+					int position = grid.getChildAdapterPosition(child);
+					if (position == RecyclerView.NO_POSITION) continue;
+					boolean ready = tile.thumbnail.equals(tile.image.getTag())
+							&& tile.image.getScaleType() == ImageView.ScaleType.CENTER_CROP
+							&& tile.image.getDrawable() instanceof BitmapDrawable;
+					visible.put(tile.image, new AttachmentGalleryThumbnailPresentation.Tile(tile.thumbnail, position + 1, ready));
+				}
+			}
+		}
+		if (thumbnailPresentation == null && !visible.isEmpty()) {
+			thumbnailPresentation = new AttachmentGalleryThumbnailPresentation(capture, album, downloadsFolderKey,
+					adapter.items.size());
+		}
+		if (thumbnailPresentation != null) thumbnailPresentation.onPreDraw(grid.getViewTreeObserver(), visible);
+	}
+
+	private void closeThumbnailPresentation() {
+		if (thumbnailPresentation != null) {
+			thumbnailPresentation.close();
+			thumbnailPresentation = null;
+		}
+	}
+
 	private void updateThumbnailViewport() {
 		thumbnailUpdatePosted = false;
 		if (grid == null || layout == null || adapter == null || thumbnails == null) return;
-		int first = layout.findFirstVisibleItemPosition(), last = layout.findLastVisibleItemPosition();
-		int scrollState = grid.getScrollState();
+		ThumbnailRange range = findThumbnailRange();
+		int first = range.first(), last = range.last();
 		boolean scrubbing = scrubber != null && scrubber.isScrolling();
-		boolean moving = scrollState != RecyclerView.SCROLL_STATE_IDLE || scrubbing;
-		if (first == RecyclerView.NO_POSITION || last < first || grid.getVisibility() != View.VISIBLE) {
-			thumbnails.updateGrid(List.of(), List.of(), moving);
+		ScrollMode scrollMode = scrubbing ? ScrollMode.SCRUBBING : switch (grid.getScrollState()) {
+			case RecyclerView.SCROLL_STATE_DRAGGING -> ScrollMode.DRAGGING;
+			case RecyclerView.SCROLL_STATE_SETTLING -> ScrollMode.FLINGING;
+			default -> ScrollMode.IDLE;
+		};
+		int size = tileThumbnailSize();
+		if (thumbnailAlbumItems != adapter.items || !Objects.equals(thumbnailAlbum, album)
+				|| !Objects.equals(thumbnailFolder, downloadsFolderKey) || thumbnailAlbumSize != size) {
+			thumbnailAlbumItems = adapter.items;
+			thumbnailAlbumSize = size;
+			thumbnailAlbum = album;
+			thumbnailFolder = downloadsFolderKey;
+			thumbnailScrolled = false;
+			thumbnailRange = ThumbnailRange.EMPTY;
+			thumbnailScrollDirection = 1;
+			thumbnails.setAlbum(adapter.items, size);
+			ArrayList<AttachmentGalleryThumbnails.Source> hot = new ArrayList<>();
+			for (int i = 0; i < Math.min(adapter.items.size(), AttachmentGalleryThumbnailCache.HOT_LIMIT); i++) {
+				hot.add(AttachmentGalleryThumbnails.Source.media(adapter.items.get(i), size));
+			}
+			thumbnailHotSources = hot;
+			// A temporary empty grid during the library query must not replace the saved startup set.
+			if (!hot.isEmpty()) thumbnails.rememberHotSet(album, downloadsFolderKey, hot);
+		}
+		int previousFirst = thumbnailRange.first();
+		thumbnailRange = range;
+		if (first == RecyclerView.NO_POSITION) {
+			thumbnails.updateGrid(List.of(), List.of(), Set.of(), List.of(), scrollMode, Map.of());
 			return;
 		}
-		int spans = layout.getSpanCount();
-		boolean jumped = thumbnailFirstVisible != RecyclerView.NO_POSITION && Math.abs(first - thumbnailFirstVisible) > spans;
-		if (thumbnailFirstVisible != RecyclerView.NO_POSITION && first != thumbnailFirstVisible) {
-			thumbnailScrollDirection = Integer.compare(first, thumbnailFirstVisible);
+		thumbnailScrolled |= scrollMode != ScrollMode.IDLE || first > 0;
+		if (previousFirst != RecyclerView.NO_POSITION && first != previousFirst) {
+			thumbnailScrollDirection = Integer.compare(first, previousFirst);
 		}
-		thumbnailFirstVisible = first;
 		ArrayList<AttachmentGalleryThumbnails.Target> visible = new ArrayList<>();
 		ArrayList<AttachmentGalleryThumbnails.Target> folderCovers = new ArrayList<>();
+		boolean recordFiles = PostingFormDiagnostics.isRecording();
+		Map<AttachmentGalleryThumbnails.Source, VideoFile> videoFiles = recordFiles ? new HashMap<>() : Map.of();
 		for (int position = first; position <= last; position++) {
 			View child = layout.findViewByPosition(position);
 			if (child == null) continue;
 			RecyclerView.ViewHolder holder = grid.getChildViewHolder(child);
 			if (holder instanceof MediaTile tile && tile.thumbnail != null) {
 				visible.add(new AttachmentGalleryThumbnails.Target(tile.image, tile.thumbnail));
+				if (recordFiles) {
+					var item = adapter.mediaAt(position);
+					if (item != null && item.uri().equals(tile.thumbnail.uri())) {
+						videoFiles.put(tile.thumbnail, new VideoFile(item.name(), position + 1));
+					}
+				}
 			} else if (holder instanceof FolderTile tile) {
 				AttachmentGalleryThumbnails.Target target = tile.coverTarget();
-				if (target != null) folderCovers.add(target);
+				if (target != null) {
+					folderCovers.add(target);
+					if (recordFiles) {
+						videoFiles.putIfAbsent(target.source(), new VideoFile(tile.coverName, -1));
+					}
+				}
 			}
 		}
 		// Photo and video cells visible in the grid have priority over their folder covers.
 		visible.addAll(folderCovers);
 		ArrayList<AttachmentGalleryThumbnails.Source> nearby = new ArrayList<>();
-		if (!scrubbing && scrollState != RecyclerView.SCROLL_STATE_SETTLING && !jumped) {
-			int next = thumbnailScrollDirection > 0 ? last + 1 : first - 1;
-			int size = tileThumbnailSize();
-			for (int i = 0; i < spans && next >= 0 && next < adapter.getItemCount();
-					i++, next += thumbnailScrollDirection) {
-				AttachmentGalleryMedia.Item item = adapter.mediaAt(next);
-				if (item == null) continue;
-				String key = item.uri().toString();
-				if (!edits.containsKey(key) && !existing.containsKey(key)) {
-					nearby.add(AttachmentGalleryThumbnails.Source.media(item, size));
+		Set<AttachmentGalleryThumbnails.Source> hotPrefetch = new HashSet<>();
+		ArrayList<AttachmentGalleryThumbnails.Source> ahead = new ArrayList<>();
+		if (!thumbnailScrolled && scrollMode == ScrollMode.IDLE) {
+			int start = adapter.folders.size();
+			for (int i = 0; i < thumbnailHotSources.size(); i++) {
+				int position = start + i;
+				if (position < first || position > last) {
+					var source = addNearby(nearby, videoFiles, recordFiles, position, size);
+					if (source != null) hotPrefetch.add(source);
+				}
+			}
+		} else if (scrollMode != ScrollMode.SCRUBBING) {
+			int extra = Math.max(0, AttachmentGalleryThumbnailCache.WINDOW_LIMIT - (last - first + 1));
+			int columns = layout.getSpanCount();
+			int lookahead = scrollMode == ScrollMode.IDLE ? 0
+					: Math.min(extra, (last / columns - first / columns + 1) * columns);
+			int before = Math.min(first, (extra + (thumbnailScrollDirection < 0 ? 1 : 0)) / 2);
+			if (thumbnailScrollDirection < 0) before = Math.min(first, Math.max(before, lookahead));
+			else before = Math.min(before, extra - lookahead);
+			int after = Math.min(adapter.getItemCount() - last - 1, extra - before);
+			before = Math.min(first, extra - after);
+			for (int distance = 1; distance <= Math.max(before, after); distance++) {
+				if (thumbnailScrollDirection < 0 && distance <= before) {
+					var source = addNearby(nearby, videoFiles, recordFiles, first - distance, size);
+					if (source != null && distance <= lookahead) ahead.add(source);
+				}
+				if (distance <= after) {
+					var source = addNearby(nearby, videoFiles, recordFiles, last + distance, size);
+					if (source != null && thumbnailScrollDirection > 0 && distance <= lookahead) ahead.add(source);
+				}
+				if (thumbnailScrollDirection > 0 && distance <= before) {
+					addNearby(nearby, videoFiles, recordFiles, first - distance, size);
 				}
 			}
 		}
-		thumbnails.updateGrid(visible, nearby, moving);
+		thumbnails.updateGrid(visible, nearby, hotPrefetch, ahead, scrollMode, videoFiles);
 	}
 
-	static Bitmap readContentThumbnail(Context context, Uri uri, int size, CancellationSignal signal)
-			throws IOException {
-		return readContentThumbnail(context, uri, size, signal, null);
+	private AttachmentGalleryThumbnails.Source addNearby(List<AttachmentGalleryThumbnails.Source> nearby,
+			Map<AttachmentGalleryThumbnails.Source, VideoFile> files, boolean recordFiles, int position, int size) {
+		var item = adapter.mediaAt(position);
+		if (item == null) return null;
+		String key = item.uri().toString();
+		if (edits.containsKey(key) || existing.containsKey(key)) return null;
+		var source = AttachmentGalleryThumbnails.Source.media(item, size);
+		nearby.add(source);
+		if (recordFiles) files.putIfAbsent(source, new VideoFile(item.name(), position + 1));
+		return source;
 	}
 
-	static Bitmap readContentThumbnail(Context context, Uri uri, int size, CancellationSignal signal,
+	static Bitmap readContentThumbnail(Context context, Uri uri, int size, boolean video, CancellationSignal signal,
 			VideoRequest trace) throws IOException {
 		if (trace != null) trace.stage(VideoStage.PROVIDER);
+		if (video) {
+			Bitmap thumbnail = AttachmentGalleryVideoProvider.load(context.getContentResolver(), uri, size, signal, trace);
+			return thumbnail != null ? thumbnail : readVideoThumbnailAfterFailure(context, uri, size, signal, trace);
+		}
 		try {
 			return context.getContentResolver().loadThumbnail(uri, new Size(size, size), signal);
 		} catch (IOException e) {
 			if (!DocumentsContract.isTreeUri(uri)) throw e;
+			signal.throwIfCanceled();
 			if (trace != null) trace.recordFailure("provider_io_fallback");
 		}
 		signal.throwIfCanceled();
+
 		if (trace != null) trace.stage(VideoStage.MIME_LOOKUP);
 		String mime = context.getContentResolver().getType(uri);
 		if (mime != null && mime.startsWith("video/")) {
-			if (trace != null) trace.stage(VideoStage.RETRIEVER_CREATE);
-			try (MediaMetadataRetriever retriever = new MediaMetadataRetriever()) {
-				try {
-					if (trace != null) trace.stage(VideoStage.OPEN_VIDEO);
-					retriever.setDataSource(context, uri);
-					signal.throwIfCanceled();
-					if (trace != null) trace.stage(VideoStage.EXTRACT_FRAME);
-					return retriever.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, size, size);
-				} catch (RuntimeException | OutOfMemoryError e) {
-					if (trace != null) trace.recordFailure(e);
-					throw e;
-				} finally {
-					if (trace != null) trace.stage(VideoStage.RELEASE_RETRIEVER);
-				}
-			}
+			return readVideoThumbnailAfterFailure(context, uri, size, signal, trace);
 		}
 		if (trace != null) trace.stage(VideoStage.IMAGE_FALLBACK);
 		FileHolder holder = FileHolder.obtainForStreaming(uri);
 		return holder != null ? holder.readImageBitmap(size, true, false) : null;
+	}
+
+	private static Bitmap readVideoThumbnailAfterFailure(Context context, Uri uri, int size, CancellationSignal signal,
+			VideoRequest trace) throws IOException {
+		signal.throwIfCanceled();
+		if (trace != null) trace.stage(VideoStage.OPEN_FFMPEG_SOURCE);
+		try (AssetFileDescriptor source = context.getContentResolver().openAssetFileDescriptor(uri, "r", signal)) {
+			if (source != null) {
+				if (trace != null) trace.stage(VideoStage.EXTRACT_FFMPEG_FIRST_FRAME);
+				Bitmap thumbnail = VideoPlayer.decodeVideoThumbnail(context, source, size, signal);
+				if (thumbnail != null) return thumbnail;
+			}
+		} catch (IOException | RuntimeException e) {
+			signal.throwIfCanceled();
+			if (trace != null) trace.recordFailure(e);
+		}
+		try {
+			return readFirstVideoFrame(context, uri, size, signal, trace);
+		} catch (IOException | RuntimeException e) {
+			signal.throwIfCanceled();
+			if (trace != null) trace.recordFailure(e);
+			return null;
+		}
+	}
+
+	private static Bitmap readFirstVideoFrame(Context context, Uri uri, int size, CancellationSignal signal,
+			VideoRequest trace) throws IOException {
+		signal.throwIfCanceled();
+		if (trace != null) trace.stage(VideoStage.RETRIEVER_CREATE);
+		try (MediaMetadataRetriever retriever = new MediaMetadataRetriever()) {
+			try {
+				if (trace != null) trace.stage(VideoStage.OPEN_VIDEO);
+				retriever.setDataSource(context, uri);
+				signal.throwIfCanceled();
+				if (trace != null) trace.stage(VideoStage.EXTRACT_FIRST_FRAME);
+				return retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, size, size);
+			} catch (RuntimeException | OutOfMemoryError e) {
+				if (trace != null) trace.recordFailure(e);
+				throw e;
+			} finally {
+				if (trace != null) trace.stage(VideoStage.RELEASE_RETRIEVER);
+			}
+		}
 	}
 
 	private final class MediaAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
@@ -1406,7 +1607,9 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		@Override public void onViewRecycled(@NonNull RecyclerView.ViewHolder holder) {
 			if (holder instanceof MediaTile tile) {
 				tile.thumbnail = null;
+				if (thumbnails != null) thumbnails.unbindTile(tile.image);
 				tile.image.setTag(null);
+				tile.image.setImageDrawable(null);
 			} else if (holder instanceof FolderTile tile) {
 				tile.thumbnail = null;
 				tile.clearCover();
@@ -1429,6 +1632,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 	private final class FolderTile extends RecyclerView.ViewHolder {
 		private final AttachmentGalleryFolderContent content;
 		private AttachmentGalleryThumbnails.Source thumbnail;
+		private String coverName;
 
 		FolderTile(Context context) {
 			super(squareTile(context));
@@ -1464,7 +1668,9 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 				return true;
 			});
 			// Folder contents already arrive ordered by newest modification time.
-			var source = files > 0 ? AttachmentGalleryThumbnails.Source.media(folder.items.get(0), dp(96)) : null;
+			var cover = files > 0 ? folder.items.get(0) : null;
+			coverName = cover != null ? cover.name() : null;
+			var source = cover != null ? AttachmentGalleryThumbnails.Source.media(cover, dp(96)) : null;
 			if (!Objects.equals(thumbnail, source)) {
 				clearCover();
 				thumbnail = source;
@@ -1552,7 +1758,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 			int width = tileThumbnailSize();
 			thumbnail = preview != null ? AttachmentGalleryThumbnails.Source.local(preview, width)
 					: edit == null ? AttachmentGalleryThumbnails.Source.media(item, width) : null;
-			if (thumbnails != null) thumbnails.bind(image, thumbnail);
+			if (thumbnails != null) thumbnails.bindTile(image, thumbnail);
 			scheduleThumbnails();
 			updateSelection(item);
 		}

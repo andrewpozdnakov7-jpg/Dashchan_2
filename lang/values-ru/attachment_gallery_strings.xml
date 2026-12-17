@@ -6,6 +6,7 @@
 	<string name="attachment_gallery_downloads_view">Вид папки загрузок</string>
 	<string name="attachment_gallery_downloads_view_all">Общий список</string>
 	<string name="attachment_gallery_downloads_view_folders">По папкам</string>
+	<string name="attachment_gallery_cache_size">Размер кэша миниатюр</string>
 	<string name="attachment_gallery_clear_cache">Очистить кэш миниатюр</string>
 	<string name="attachment_gallery_clear_cache_summary">Удаление сохранённых миниатюр галереи вложений.</string>
 	<string name="attachment_gallery_cache_cleared">Кэш миниатюр очищен</string>
