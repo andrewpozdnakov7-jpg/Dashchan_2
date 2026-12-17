@@ -57,7 +57,7 @@ static int normalizeVideoRotation(double clockwise) {
 	return ((quarters % 4 + 4) % 4) * 90;
 }
 
-static int readVideoRotation(const AVStream * stream) {
+int playerReadVideoRotation(const AVStream * stream) {
 	if (!stream) return 0;
 #if LIBAVFORMAT_VERSION_MAJOR >= 61
 	const AVPacketSideData * sideData = stream->codecpar->coded_side_data;
@@ -369,7 +369,7 @@ void init(JNIEnv * env, jlong pointer, jobject nativeBridge, jboolean seekAnyFra
 	}
 	AVStream * audioStream = audioStreamIndex != INDEX_NO_STREAM ? formatContext->streams[audioStreamIndex] : NULL;
 	AVStream * videoStream = videoStreamIndex != INDEX_NO_STREAM ? formatContext->streams[videoStreamIndex] : NULL;
-	player->av.videoRotation = readVideoRotation(videoStream);
+	player->av.videoRotation = playerReadVideoRotation(videoStream);
 	if (!player->meta.audioEnabled) {
 		audioStreamIndex = INDEX_NO_STREAM;
 		audioStream = NULL;

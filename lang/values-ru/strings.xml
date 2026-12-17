@@ -324,7 +324,7 @@
 	<string name="predictive_back_title">Predictive Back</string>
 	<string name="predictive_back_settings_summary">Предпросмотр при возврате включается автоматически при жестовой навигации Android.</string>
 	<string name="predictive_back_enable_system_gestures">Для предпросмотра при возврате включите жестовую навигацию в настройках Android.</string>
-	<string name="predictive_back_requires_android">Доступно на Android 13 и новее</string>
+	<string name="predictive_back_requires_android">Интерактивный предпросмотр доступен на Android 14 и новее. Действие «Назад» работает и на более ранних версиях.</string>
 	<string name="posting_back_single_gesture">Закрывать «Новое сообщение» одним жестом</string>
 	<string name="posting_back_single_gesture_summary">Сразу выходить из формы, даже если открыта клавиатура или выделен текст. При отключении «Назад» сначала скрывает клавиатуру и снимает выделение.</string>
 	<string name="posting_back_single_gesture_requires_android">Доступно на Android 14 и новее</string>

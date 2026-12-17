@@ -352,6 +352,7 @@ struct ScaleHolder {
 };
 
 JavaVM * playerGetJavaVM(void);
+int playerReadVideoRotation(const AVStream * stream);
 int playerGetSkipFlag(int * flag);
 void playerSetSkipFlag(int * flag, int value);
 void playerApplyPlaying(Player * player, int playing);

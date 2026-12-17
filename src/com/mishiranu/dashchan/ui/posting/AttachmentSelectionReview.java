@@ -147,6 +147,7 @@ public final class AttachmentSelectionReview extends DialogFragment implements P
 		foot.addView(attach,new FrameLayout.LayoutParams(-2,-2,(right?Gravity.RIGHT:Gravity.LEFT)|Gravity.CENTER_VERTICAL));
 		root.addView(foot,-1,-2);
 		dialog.setContentView(root);
+		com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(dialog);
 		dialog.setOnKeyListener((d,key,event)->{
 			int step=key==KeyEvent.KEYCODE_DPAD_RIGHT?1:key==KeyEvent.KEYCODE_DPAD_LEFT?-1:0;
 			if(step==0||!pager.hasFocus())return false;
@@ -261,7 +262,7 @@ public final class AttachmentSelectionReview extends DialogFragment implements P
 			try{
 				Uri uri=Uri.parse(key);Bitmap b;
 				if(video){
-					b=AttachmentGalleryFragment.readContentThumbnail(app,uri,size,signal);
+					b = AttachmentGalleryFragment.readContentThumbnail(app, uri, size, true, signal, null);
 					if(b!=null)drawable=new BitmapDrawable(app.getResources(),b);
 				}else{
 					Bundle edit=row.getBundle("edit");FileHolder fh;

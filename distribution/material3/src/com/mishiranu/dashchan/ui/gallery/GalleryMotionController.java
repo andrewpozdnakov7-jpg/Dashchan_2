@@ -417,6 +417,9 @@ public final class GalleryMotionController {
 			if (view.getTag(R.id.gallery_motion_owner) == owner) view.setAlpha(alpha * amount);
 		}
 		void frame(Object owner, RectF image, RectF target, boolean crop) {
+			frame(owner, image, target, crop, null);
+		}
+		void frame(Object owner, RectF image, RectF target, boolean crop, RectF visibleFrame) {
 			if (view.getTag(R.id.gallery_motion_owner) != owner || image.width() <= 0f || image.height() <= 0f) return;
 			float sx = target.width() / image.width(), sy = target.height() / image.height();
 			float scale = crop ? Math.max(sx, sy) : Math.min(sx, sy);
@@ -425,9 +428,10 @@ public final class GalleryMotionController {
 			float tx = target.centerX() - image.centerX() * scale, ty = target.centerY() - image.centerY() * scale;
 			view.setScaleX(scale); view.setScaleY(scale);
 			view.setTranslationX(tx); view.setTranslationY(ty);
-			Rect bounds = new Rect((int) Math.floor((target.left - tx) / scale),
-					(int) Math.floor((target.top - ty) / scale), (int) Math.ceil((target.right - tx) / scale),
-					(int) Math.ceil((target.bottom - ty) / scale));
+			RectF visible = visibleFrame != null ? visibleFrame : target;
+			Rect bounds = new Rect((int) Math.floor((visible.left - tx) / scale),
+					(int) Math.floor((visible.top - ty) / scale), (int) Math.ceil((visible.right - tx) / scale),
+					(int) Math.ceil((visible.bottom - ty) / scale));
 			if (clip != null && !bounds.intersect(clip)) bounds.setEmpty();
 			view.setClipBounds(bounds);
 		}

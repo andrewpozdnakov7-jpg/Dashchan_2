@@ -609,6 +609,8 @@ public class Preferences {
 	public static final int MAX_CACHE_SIZE = 8000;
 	public static final int STEP_CACHE_SIZE = 100;
 	public static final int DEFAULT_CACHE_SIZE = 1000;
+	public static final String KEY_ATTACHMENT_THUMBNAILS_CACHE_SIZE = "attachment_thumbnails_cache_size";
+	public static final int DEFAULT_ATTACHMENT_THUMBNAILS_CACHE_SIZE = 500;
 
 	static {
 		if (PREFERENCES != null && !PREFERENCES.getBoolean(KEY_CACHE_SIZE_1GB_MIGRATED, false)) {
@@ -625,6 +627,11 @@ public class Preferences {
 	public static int getCacheSize() {
 		return Math.max(MIN_CACHE_SIZE, Math.min(MAX_CACHE_SIZE,
 				PREFERENCES.getInt(KEY_CACHE_SIZE, DEFAULT_CACHE_SIZE)));
+	}
+
+	public static int getAttachmentThumbnailsCacheSize() {
+		return Math.max(MIN_CACHE_SIZE, Math.min(MAX_CACHE_SIZE, PREFERENCES.getInt(
+				KEY_ATTACHMENT_THUMBNAILS_CACHE_SIZE, DEFAULT_ATTACHMENT_THUMBNAILS_CACHE_SIZE)));
 	}
 
 	public static final ChanKey KEY_CAPTCHA = new ChanKey("captcha");
