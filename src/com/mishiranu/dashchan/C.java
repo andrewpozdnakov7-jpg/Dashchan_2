@@ -30,8 +30,8 @@ public class C {
 		IMAGE_EXTENSIONS = immutableSet("jpg", "jpe", "jpeg", "png", "apng", "gif", "webp", "bmp", "svg",
 				"heic", "heif", "avif", "tif", "tiff");
 		AUDIO_EXTENSIONS = immutableSet("mp3", "ogg", "flac", "wav");
-		VIDEO_EXTENSIONS = immutableSet("webm", "mkv", "mp4", "mov");
-		OPENABLE_VIDEO_EXTENSIONS = immutableSet("webm", "mkv", "mp4", "mov");
+		VIDEO_EXTENSIONS = immutableSet("webm", "mkv", "mp4", "mov", "avi");
+		OPENABLE_VIDEO_EXTENSIONS = immutableSet("webm", "mkv", "mp4", "mov", "avi");
 		HashMap<String, String> extensionTransformation = new HashMap<>();
 		extensionTransformation.put("jpg", "jpeg");
 		extensionTransformation.put("jpe", "jpeg");

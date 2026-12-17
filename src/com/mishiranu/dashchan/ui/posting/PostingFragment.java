@@ -1572,7 +1572,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			ClickableToast.show(e.message);
 			return;
 		} catch (PostingAttachmentsController.CompressionUnavailableException e) {
-			attachmentController.handleCompressionUnavailable();
+			attachmentController.handleCompressionUnavailable(e);
 			return;
 		}
 		int count = selection.hashes.size();
@@ -1798,7 +1798,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			} catch (PostingAttachmentsController.AttachmentSelectionException e) {
 				ClickableToast.show(e.message);
 			} catch (PostingAttachmentsController.CompressionUnavailableException e) {
-				attachmentController.handleCompressionUnavailable();
+				attachmentController.handleCompressionUnavailable(e);
 			}
 		}
 	}
@@ -1850,6 +1850,10 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	}
 	@Override public void convertVideoAttachment(int index, String sourceHash, String sourceName) {
 		attachmentController.convertVideoAttachment(index, sourceHash, sourceName);
+	}
+	@Override public void convertVideoAttachment(int index, String sourceHash, String sourceName,
+			com.mishiranu.dashchan.media.compression.CompressionSettings.Format format) {
+		attachmentController.convertVideoAttachment(index, sourceHash, sourceName, format);
 	}
 
 	@Override

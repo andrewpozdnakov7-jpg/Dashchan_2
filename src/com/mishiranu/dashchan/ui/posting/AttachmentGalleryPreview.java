@@ -8,12 +8,15 @@ import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.model.FileHolder;
 import com.mishiranu.dashchan.media.VideoPlayer;
+import com.mishiranu.dashchan.media.compression.CompressionSettings;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions;
 import com.mishiranu.dashchan.util.GraphicsUtils;
 import com.mishiranu.dashchan.util.MimeTypes;
 import com.mishiranu.dashchan.util.NavigationUtils;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 /** Prepare just the tapped full-resolution item on a worker. Do not import a posting attachment here. */
 final class AttachmentGalleryPreview {
@@ -22,11 +25,39 @@ final class AttachmentGalleryPreview {
 
 	static String accessibleType(Context context, Uri uri) throws IOException {
 		String type = context.getContentResolver().getType(uri);
-		if (type == null) throw new IOException("Type unavailable");
-		// getType alone does not prove the current read grant is still present.
-		try (android.content.res.AssetFileDescriptor fd = context.getContentResolver().openAssetFileDescriptor(uri, "r")) {
-			if (fd == null) throw new IOException("Source unavailable");
+		try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+			if (input == null) throw new IOException("Source unavailable");
+			if (type == null || type.startsWith("video/") || "application/octet-stream".equals(type)) {
+				byte[] header = new byte[128];
+				int size = 0;
+				while (size < header.length) {
+					int read = input.read(header, size, header.length - size);
+					if (read <= 0) break;
+					size += read;
+				}
+				String bytes = new String(header, 0, size, StandardCharsets.ISO_8859_1);
+				if (bytes.startsWith("RIFF") && bytes.startsWith("AVI ", 8)) return "video/x-msvideo";
+				if (bytes.startsWith("\u001a\u0045\u00df\u00a3")) {
+					return bytes.contains("webm") ? "video/webm" : "video/x-matroska";
+				}
+				if (bytes.startsWith("ftyp", 4) && size >= 12) {
+					return switch (bytes.substring(8, 12)) {
+						case "qt  " -> "video/quicktime";
+						case "avif", "avis" -> "image/avif";
+						case "heic", "heix", "hevc", "hevx" -> "image/heic";
+						case "mif1", "msf1" -> "image/heif";
+						case "M4A ", "M4B " -> "audio/mp4";
+						default -> "video/mp4";
+					};
+				}
+			}
 		}
+		if (type == null || "application/octet-stream".equals(type)) {
+			FileHolder holder = FileHolder.obtainForStreaming(uri);
+			String inferred = holder != null ? CompressionSettings.videoMime(holder.getName()) : null;
+			if (inferred != null) return inferred;
+		}
+		if (type == null) throw new IOException("Type unavailable");
 		return type;
 	}
 

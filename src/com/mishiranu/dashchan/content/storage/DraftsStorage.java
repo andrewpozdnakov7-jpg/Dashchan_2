@@ -767,6 +767,7 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 		private static final String KEY_OPTION_SPOILER = "optionSpoiler";
 		private static final String KEY_REENCODING = "reencoding";
 		private static final String KEY_FORCE_VIDEO_CONVERSION = "forceVideoConversion";
+		private static final String KEY_VIDEO_INPUT = "videoSourceMime", KEY_VIDEO_OUTPUT = "videoOutputFormat";
 		private static final String KEY_CONVERSION = "videoConversion";
 		private static final String KEY_PHOTO = "photoOptionsV1", KEY_ID = "attachmentId", KEY_EDITOR_REQUEST = "photoEditorRequest";
 
@@ -783,6 +784,7 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 		public final boolean optionSpoiler;
 		public final GraphicsUtils.Reencoding reencoding;
 		public final boolean forceVideoConversion;
+		public final String videoSourceMime, videoOutputFormat;
 		public final AttachmentConversion conversion;
 		public final com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions photoOptions;
 		public final String attachmentId, photoEditorRequest;
@@ -803,6 +805,15 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
                 boolean optionRemoveMetadata, boolean optionRemoveFileName, boolean optionSpoiler,
                 GraphicsUtils.Reencoding reencoding, boolean forceVideoConversion, AttachmentConversion conversion,
                 com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions photoOptions, String attachmentId, String photoEditorRequest) {
+			this(hash, name, rating, optionUniqueHash, optionRemoveMetadata, optionRemoveFileName, optionSpoiler,
+					reencoding, forceVideoConversion, conversion, photoOptions, attachmentId, photoEditorRequest, null, null);
+		}
+
+		public AttachmentDraft(String hash, String name, String rating, boolean optionUniqueHash,
+				boolean optionRemoveMetadata, boolean optionRemoveFileName, boolean optionSpoiler,
+				GraphicsUtils.Reencoding reencoding, boolean forceVideoConversion, AttachmentConversion conversion,
+				com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions photoOptions, String attachmentId,
+				String photoEditorRequest, String videoSourceMime, String videoOutputFormat) {
             this.hash = hash;
 			this.name = name;
 			this.rating = rating;
@@ -815,6 +826,9 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
             this.attachmentId = attachmentId != null && attachmentId.matches("[a-f0-9-]{36}") ? attachmentId : java.util.UUID.randomUUID().toString();
             this.photoEditorRequest = photoEditorRequest != null && photoEditorRequest.matches("[a-f0-9-]{36}") ? photoEditorRequest : null;
 			this.forceVideoConversion = forceVideoConversion;
+			this.videoSourceMime = videoSourceMime != null && videoSourceMime.startsWith("video/") ? videoSourceMime : null;
+			this.videoOutputFormat = "mp4".equals(videoOutputFormat) || "webm".equals(videoOutputFormat)
+					? videoOutputFormat : null;
 			this.conversion = conversion != null && conversion.isValid() ? conversion : null;
 		}
 		public void collectHashes(Collection<String> hashes) {
@@ -854,6 +868,8 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 			if (forceVideoConversion) {
 				writer.name(KEY_FORCE_VIDEO_CONVERSION); writer.value(true);
 			}
+			if (videoSourceMime != null) { writer.name(KEY_VIDEO_INPUT); writer.value(videoSourceMime); }
+			if (videoOutputFormat != null) { writer.name(KEY_VIDEO_OUTPUT); writer.value(videoOutputFormat); }
 			if (conversion != null) {
 				writer.name(KEY_CONVERSION); conversion.serialize(writer);
 			}
@@ -887,6 +903,7 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 			boolean optionSpoiler = false;
 			GraphicsUtils.Reencoding reencoding = null;
 			boolean forceVideoConversion = false;
+			String videoSourceMime = null, videoOutputFormat = null;
 			AttachmentConversion conversion = null;
             com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions photoOptions = null;
             String attachmentId = null, photoEditorRequest = null;
@@ -930,6 +947,8 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 					case KEY_CONVERSION: {
 						conversion = AttachmentConversion.deserialize(reader); break;
 					}
+					case KEY_VIDEO_INPUT: { videoSourceMime = reader.nextString(); break; }
+					case KEY_VIDEO_OUTPUT: { videoOutputFormat = reader.nextString(); break; }
 					case KEY_REENCODING: {
 						String format = null;
 						int quality = 0;
@@ -970,7 +989,8 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 				return null;
 			}
 			return new AttachmentDraft(hash, name, rating, optionUniqueHash, optionRemoveMetadata,
-					optionRemoveFileName, optionSpoiler, reencoding, forceVideoConversion, conversion, photoOptions, attachmentId, photoEditorRequest);
+					optionRemoveFileName, optionSpoiler, reencoding, forceVideoConversion, conversion, photoOptions,
+					attachmentId, photoEditorRequest, videoSourceMime, videoOutputFormat);
 		}
 	}
 }

@@ -10,6 +10,10 @@ public interface PostingDialogCallback {
 	ChanConfiguration.Posting getPostingConfiguration();
 	default boolean canConvertVideoAttachment(int index) { return false; }
 	default void convertVideoAttachment(int index, String sourceHash, String sourceName) {}
+	default void convertVideoAttachment(int index, String sourceHash, String sourceName,
+			com.mishiranu.dashchan.media.compression.CompressionSettings.Format format) {
+		convertVideoAttachment(index, sourceHash, sourceName);
+	}
 	default boolean hasVideoConversionDetails(int index) { return false; }
 	default void showVideoConversionDetails(int index, String sourceHash) {}
 	default int[] getVideoConversionPosition(int index) { return new int[] {0, 0}; }

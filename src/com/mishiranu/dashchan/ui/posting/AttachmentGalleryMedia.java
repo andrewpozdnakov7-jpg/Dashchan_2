@@ -13,6 +13,7 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.MediaStore;
 import androidx.core.content.ContextCompat;
+import com.mishiranu.dashchan.media.compression.CompressionSettings;
 import java.text.Collator;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -53,6 +54,10 @@ final class AttachmentGalleryMedia {
 			if (normalized.equals("*/*") || normalized.startsWith(group + "/")) return true;
 		}
 		return false;
+	}
+
+	static boolean canOfferVideoConversion(Collection<String> mimeTypes) {
+		return CompressionSettings.enabled() && CompressionSettings.preferredFormat(mimeTypes) != null;
 	}
 
 	static boolean allows(Collection<String> mimeTypes, String mimeType, boolean video) {
@@ -99,6 +104,7 @@ final class AttachmentGalleryMedia {
 	static Downloads readDownloads(Context context, Uri tree, Collection<String> mimeTypes,
 			CancellationSignal cancellation) {
 		ContentResolver resolver = context.getContentResolver();
+		boolean offerVideoConversion = canOfferVideoConversion(mimeTypes);
 		ArrayDeque<Folder> directories = new ArrayDeque<>();
 		HashSet<String> visited = new HashSet<>();
 		Map<String, Folder> folders = new HashMap<>();
@@ -129,17 +135,22 @@ final class AttachmentGalleryMedia {
 					cancellation.throwIfCanceled();
 					String id = cursor.getString(0);
 					String mime = cursor.getString(2);
-					if (id == null || mime == null) continue;
+					if (id == null) continue;
 					if (Document.MIME_TYPE_DIR.equals(mime)) {
 						String name = cursor.getString(1);
 						String key = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString();
 						discovered.add(new Folder(key, name != null && !name.isEmpty() ? name : id, folder.key));
 					} else {
-						boolean video = mime.startsWith("video/");
-						if ((video || mime.startsWith("image/")) && allows(mimeTypes, mime, video)) {
+						String name = cursor.getString(1);
+						String inferredVideo = mime == null || mime.equals("application/octet-stream")
+								? CompressionSettings.videoMime(name) : null;
+						String type = inferredVideo != null ? inferredVideo : mime;
+						boolean video = type != null && type.startsWith("video/");
+						if (type != null && (video || type.startsWith("image/"))
+								&& (video && offerVideoConversion || allows(mimeTypes, type, video))) {
 							Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, id);
 							long modified = cursor.getLong(3);
-							folder.items.add(new Item(uri, cursor.getString(1), null, null, modified / 1000,
+							folder.items.add(new Item(uri, name, null, null, modified / 1000,
 									video, 0, 0, 0, readSize(cursor, sizeColumn), modified, 0));
 						}
 					}
@@ -168,6 +179,7 @@ final class AttachmentGalleryMedia {
 
 	private static void read(ContentResolver resolver, Collection<String> mimeTypes, boolean video,
 			CancellationSignal cancellation, List<Item> items) {
+		boolean offerVideoConversion = video && canOfferVideoConversion(mimeTypes);
 		Uri collection = video ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI : MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
 		String[] projection = video ? new String[] {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
 				MediaStore.MediaColumns.BUCKET_ID, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
@@ -187,7 +199,7 @@ final class AttachmentGalleryMedia {
 			while (cursor.moveToNext()) {
 				cancellation.throwIfCanceled();
 				String mimeType = cursor.getString(5);
-				if (allows(mimeTypes, mimeType, video)) {
+				if (offerVideoConversion || allows(mimeTypes, mimeType, video)) {
 					items.add(new Item(ContentUris.withAppendedId(collection, cursor.getLong(0)), cursor.getString(1),
 							cursor.getString(2), cursor.getString(3), cursor.getLong(4), video, video ? cursor.getLong(6) : 0,
 							cursor.getInt(video ? 7 : 6), cursor.getInt(video ? 8 : 7),
