@@ -261,7 +261,7 @@ public final class AttachmentSelectionReview extends DialogFragment implements P
 			try{
 				Uri uri=Uri.parse(key);Bitmap b;
 				if(video){
-					b=AttachmentGalleryFragment.readContentThumbnail(app,uri,size,signal);
+					b = AttachmentGalleryFragment.readContentThumbnail(app, uri, size, true, signal, null);
 					if(b!=null)drawable=new BitmapDrawable(app.getResources(),b);
 				}else{
 					Bundle edit=row.getBundle("edit");FileHolder fh;

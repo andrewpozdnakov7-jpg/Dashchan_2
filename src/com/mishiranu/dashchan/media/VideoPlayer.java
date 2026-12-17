@@ -3,11 +3,13 @@ package com.mishiranu.dashchan.media;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
+import android.content.res.AssetFileDescriptor;
 import android.graphics.Bitmap;
 import android.graphics.Matrix;
 import android.graphics.Point;
 import android.graphics.SurfaceTexture;
 import android.os.Build;
+import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
@@ -120,6 +122,20 @@ public class VideoPlayer implements AutoCloseable {
 	/** Decode the first image of a TIFF in the same native library as the player. */
 	public static Bitmap decodeTiff(Context context, ParcelFileDescriptor descriptor, int maxSize) {
 		return loadLibraries(context).first ? holder.decodeTiff(descriptor.getFd(), maxSize) : null;
+	}
+
+	public static Bitmap decodeVideoThumbnail(Context context, AssetFileDescriptor source, int maxSize,
+			CancellationSignal signal) {
+		signal.throwIfCanceled();
+		if (!loadLibraries(context).first) return null;
+		int[] rotation = new int[1];
+		Bitmap bitmap = holder.decodeVideoThumbnail(source.getParcelFileDescriptor().getFd(), source.getStartOffset(),
+				source.getDeclaredLength(), maxSize, signal, rotation);
+		if (signal.isCanceled()) {
+			if (bitmap != null) bitmap.recycle();
+			signal.throwIfCanceled();
+		}
+		return orientDecodedFrame(bitmap, rotation[0]);
 	}
 
 	private static String formatLoadFailure(String label, IOException exception) {
@@ -644,7 +660,10 @@ public class VideoPlayer implements AutoCloseable {
 
 	/** Consumes one raw texture/EGL/native readback and applies presentation orientation once. */
 	private Bitmap orientDecodedFrame(Bitmap bitmap) {
-		int rotation = getVideoRotation();
+		return orientDecodedFrame(bitmap, getVideoRotation());
+	}
+
+	private static Bitmap orientDecodedFrame(Bitmap bitmap, int rotation) {
 		if (bitmap == null || rotation == 0) return bitmap;
 		try {
 			Matrix matrix = new Matrix();
@@ -1979,6 +1998,8 @@ public class VideoPlayer implements AutoCloseable {
 
 		int[] getCurrentFrame(long pointer, int[] dimensions);
 		Bitmap decodeTiff(int fd, int maxSize);
+		Bitmap decodeVideoThumbnail(int fd, long offset, long length, int maxSize, CancellationSignal signal,
+				int[] rotation);
 		String[] getMetadata(long pointer);
 		void startDiagnostics();
 		String stopDiagnostics();
@@ -2040,6 +2061,8 @@ public class VideoPlayer implements AutoCloseable {
 
 		@Override public native int[] getCurrentFrame(long pointer, int[] dimensions);
 		@Override public native Bitmap decodeTiff(int fd, int maxSize);
+		@Override public native Bitmap decodeVideoThumbnail(int fd, long offset, long length, int maxSize,
+				CancellationSignal signal, int[] rotation);
 		@Override public native String[] getMetadata(long pointer);
 		@Override public native void startDiagnostics();
 		@Override public native String stopDiagnostics();

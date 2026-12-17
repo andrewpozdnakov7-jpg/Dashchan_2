@@ -39,6 +39,11 @@ public class AttachmentGallerySettingsFragment extends PreferenceFragment {
 		addDependency(Preferences.KEY_ATTACHMENT_GALLERY_START, Preferences.KEY_ATTACHMENT_GALLERY, true);
 		addDependency(Preferences.KEY_ATTACHMENT_GALLERY_DOWNLOADS_VIEW, Preferences.KEY_ATTACHMENT_GALLERY, true);
 		addDependency(Preferences.KEY_ATTACHMENT_GALLERY_ATTACH_SIDE, Preferences.KEY_ATTACHMENT_GALLERY, true);
+		addSeek(Preferences.KEY_ATTACHMENT_THUMBNAILS_CACHE_SIZE, Preferences.DEFAULT_ATTACHMENT_THUMBNAILS_CACHE_SIZE,
+				getString(R.string.attachment_gallery_cache_size), "%d MB", null,
+				Preferences.MIN_CACHE_SIZE, Preferences.MAX_CACHE_SIZE, Preferences.STEP_CACHE_SIZE)
+				.setOnAfterChangeListener(p -> ConcurrentUtils.PARALLEL_EXECUTOR.execute(
+						CacheManager.getInstance()::trimAttachmentThumbnailsCache));
 		addButton(R.string.attachment_gallery_clear_cache, R.string.attachment_gallery_clear_cache_summary)
 				.setOnClickListener(preference -> {
 					preference.setEnabled(false);

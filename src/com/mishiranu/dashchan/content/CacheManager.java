@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class CacheManager implements Runnable {
 	public static final String ATTACHMENT_THUMBNAIL_PREFIX = "attachment-v1-";
@@ -85,9 +86,13 @@ public class CacheManager implements Runnable {
 				boolean exists = file.exists();
 				if (exists && (file.length() != cacheItem.length
 						|| file.lastModified() != cacheItem.lastModified)) continue;
-				if (!exists || file.delete()) {
+				boolean deleted = exists && file.delete();
+				if (!exists || deleted) {
+					if (deleted && cacheItem.type == CacheItem.Type.THUMBNAILS && isAttachmentThumbnail(cacheItem)) {
+						attachmentPngRemoved.incrementAndGet();
+					}
 					CacheItem removed = items.remove(cacheItem.key);
-					if (removed != null) modifyCacheSize(cacheItem.type, -removed.length);
+					if (removed != null) modifyCacheSize(removed.type, removed.file, -removed.length);
 					getCacheScan(cacheItem.type).record(cacheItem.key, null);
 				}
 			}
@@ -162,6 +167,11 @@ public class CacheManager implements Runnable {
 	private final CacheScanChanges<CacheItem> mediaScan = new CacheScanChanges<>();
 
 	private volatile long thumbnailsCacheSize;
+	private volatile long attachmentThumbnailsCacheSize;
+	private final AtomicLong attachmentPngWritten = new AtomicLong();
+	private final AtomicLong attachmentPngRemoved = new AtomicLong();
+	private final AtomicLong attachmentPngWriteFailed = new AtomicLong();
+	private final AtomicLong attachmentPngClearFailed = new AtomicLong();
 	private volatile long thumbnailCacheGeneration;
 	private volatile long attachmentThumbnailCacheGeneration;
 	private volatile long mediaCacheSize;
@@ -213,7 +223,7 @@ public class CacheManager implements Runnable {
 							thumbnailsScan.merge(thumbnailsToken, thumbnails);
 							thumbnailsCache.clear();
 							thumbnailsCache.putAll(thumbnails);
-							thumbnailsCacheSize = sumCacheSize(thumbnailsCache);
+							updateThumbnailsCacheSizes();
 						}
 						synchronized (mediaCache) {
 							mediaScan.merge(mediaToken, media);
@@ -246,6 +256,24 @@ public class CacheManager implements Runnable {
 		return size;
 	}
 
+	private static boolean isAttachmentThumbnail(CacheItem item) {
+		return item.file.getName().startsWith(ATTACHMENT_THUMBNAIL_PREFIX);
+	}
+
+	private void updateThumbnailsCacheSizes() {
+		long regular = 0, attachments = 0;
+		for (CacheItem item : thumbnailsCache.values()) {
+			if (isAttachmentThumbnail(item)) attachments += item.length;
+			else regular += item.length;
+		}
+		thumbnailsCacheSize = regular;
+		attachmentThumbnailsCacheSize = attachments;
+	}
+
+	public void trimAttachmentThumbnailsCache() {
+		cleanupAsync(true, false);
+	}
+
 	private void cleanupAsync(boolean thumbnails, boolean media) {
 		int maxCache = MAX_THUMBNAILS_PART + MAX_MEDIA_PART;
 		long maxCacheSize = Preferences.getCacheSize() * 1000L * 1000L;
@@ -253,12 +281,18 @@ public class CacheManager implements Runnable {
 		if (thumbnails) {
 			synchronized (thumbnailsCache) {
 				long maxSize = MAX_THUMBNAILS_PART * maxCacheSize / maxCache;
-				if (!thumbnailsScan.isBuilding() && !cacheScanFailed && thumbnailsCacheSize > maxSize) {
-					if (cleanupCacheItems == null) {
+				long attachmentMaxSize = Preferences.getAttachmentThumbnailsCacheSize() * 1000L * 1000L;
+				if (!thumbnailsScan.isBuilding() && !cacheScanFailed) {
+					if (thumbnailsCacheSize > maxSize) {
 						cleanupCacheItems = new ArrayList<>();
+						obtainCacheItemsToCleanup(cleanupCacheItems, thumbnailsCache, thumbnailsCacheSize,
+								maxSize, item -> !isAttachmentThumbnail(item));
 					}
-					thumbnailsCacheSize = obtainCacheItemsToCleanup(cleanupCacheItems, thumbnailsCache,
-							thumbnailsCacheSize, maxSize, null);
+					if (attachmentThumbnailsCacheSize > attachmentMaxSize) {
+						if (cleanupCacheItems == null) cleanupCacheItems = new ArrayList<>();
+						obtainCacheItemsToCleanup(cleanupCacheItems, thumbnailsCache, attachmentThumbnailsCacheSize,
+								attachmentMaxSize, CacheManager::isAttachmentThumbnail);
+					}
 				}
 			}
 		}
@@ -269,7 +303,7 @@ public class CacheManager implements Runnable {
 					if (cleanupCacheItems == null) {
 						cleanupCacheItems = new ArrayList<>();
 					}
-					mediaCacheSize = obtainCacheItemsToCleanup(cleanupCacheItems, mediaCache,
+					obtainCacheItemsToCleanup(cleanupCacheItems, mediaCache,
 							mediaCacheSize, maxSize, null);
 				}
 			}
@@ -280,7 +314,7 @@ public class CacheManager implements Runnable {
 		}
 	}
 
-	private long obtainCacheItemsToCleanup(ArrayList<CacheItem> cleanupCacheItems,
+	private void obtainCacheItemsToCleanup(ArrayList<CacheItem> cleanupCacheItems,
 			LinkedHashMap<String, CacheItem> cacheItems, long size, long maxSize, DeleteCondition deleteCondition) {
 		long trimAmount = (long) (TRIM_FACTOR * maxSize);
 		long deleteAmount = size - maxSize + trimAmount;
@@ -289,12 +323,11 @@ public class CacheManager implements Runnable {
 			CacheItem cacheItem = iterator.next();
 			if (deleteCondition == null || deleteCondition.allowDeleteCacheItem(cacheItem)) {
 				deleteAmount -= cacheItem.length;
-				size -= cacheItem.length;
+				modifyCacheSize(cacheItem.type, cacheItem.file, -cacheItem.length);
 				iterator.remove();
 				cleanupCacheItems.add(cacheItem);
 			}
 		}
-		return size;
 	}
 
 	private interface DeleteCondition {
@@ -329,10 +362,14 @@ public class CacheManager implements Runnable {
 		throw new RuntimeException("Unknown cache type");
 	}
 
-	private void modifyCacheSize(CacheItem.Type type, long lengthDelta) {
+	private void modifyCacheSize(CacheItem.Type type, File file, long lengthDelta) {
 		switch (type) {
 			case THUMBNAILS: {
-				thumbnailsCacheSize += lengthDelta;
+				if (file.getName().startsWith(ATTACHMENT_THUMBNAIL_PREFIX)) {
+					attachmentThumbnailsCacheSize += lengthDelta;
+				} else {
+					thumbnailsCacheSize += lengthDelta;
+				}
 				break;
 			}
 			case MEDIA: {
@@ -350,7 +387,7 @@ public class CacheManager implements Runnable {
 			CacheItem cacheItem = cacheItems.get(cacheKey(file));
 			if (cacheItem != null && !file.isFile()) {
 				cacheItems.remove(cacheItem.key);
-				modifyCacheSize(type, -cacheItem.length);
+				modifyCacheSize(type, file, -cacheItem.length);
 				cacheItem = null;
 			}
 			return cacheItem != null;
@@ -364,7 +401,7 @@ public class CacheManager implements Runnable {
 			CacheItem cacheItem = cacheItems.remove(key);
 			if (cacheItem == null && (getCacheScan(type).isBuilding() || cacheScanFailed) && file.isFile()) {
 				cacheItem = new CacheItem(file, type);
-				modifyCacheSize(type, cacheItem.length);
+				modifyCacheSize(type, file, cacheItem.length);
 			}
 			if (cacheItem != null) {
 				if (file.exists()) {
@@ -374,7 +411,7 @@ public class CacheManager implements Runnable {
 					cacheItems.put(key, cacheItem);
 					getCacheScan(type).record(key, cacheItem);
 				} else {
-					modifyCacheSize(type, -cacheItem.length);
+					modifyCacheSize(type, file, -cacheItem.length);
 					getCacheScan(type).record(key, null);
 				}
 			}
@@ -398,7 +435,7 @@ public class CacheManager implements Runnable {
 				lengthDelta += cacheItem.length;
 			}
 			getCacheScan(type).record(key, success ? cacheItem : null);
-			modifyCacheSize(type, lengthDelta);
+			modifyCacheSize(type, file, lengthDelta);
 			if (success) {
 				cleanupAsync(type == CacheItem.Type.THUMBNAILS, type == CacheItem.Type.MEDIA);
 			}
@@ -411,10 +448,37 @@ public class CacheManager implements Runnable {
 
 	/** Non-blocking snapshot: -1 while scanning, -2 if the index could not be built. */
 	public long getCacheSize() {
+		long status = getCacheScanStatus();
+		return status < 0 ? status : thumbnailsCacheSize + attachmentThumbnailsCacheSize + mediaCacheSize;
+	}
+
+	public long getAttachmentThumbnailsCacheSize() {
+		long status = getCacheScanStatus();
+		return status < 0 ? status : attachmentThumbnailsCacheSize;
+	}
+
+	public long getAttachmentThumbnailCacheLimitBytes() {
+		return Preferences.getAttachmentThumbnailsCacheSize() * 1000L * 1000L;
+	}
+
+	public boolean hasAttachmentThumbnail(String key) {
+		File file = getThumbnailFile(key);
+		return file != null && isFileExistsInCache(file, CacheItem.Type.THUMBNAILS);
+	}
+
+	public String getAttachmentThumbnailDiskStats() {
+		return " disk_limit_bytes=" + getAttachmentThumbnailCacheLimitBytes()
+				+ " disk_used_bytes=" + getAttachmentThumbnailsCacheSize()
+				+ " disk_written_process=" + attachmentPngWritten.get()
+				+ " disk_removed_process=" + attachmentPngRemoved.get()
+				+ " disk_write_failed_process=" + attachmentPngWriteFailed.get()
+				+ " disk_clear_failed_process=" + attachmentPngClearFailed.get();
+	}
+
+	private long getCacheScanStatus() {
 		CountDownLatch latch = cacheBuildingLatch;
 		if (latch != null && latch.getCount() > 0) return -1L;
-		if (cacheScanFailed) return -2L;
-		return thumbnailsCacheSize + mediaCacheSize;
+		return cacheScanFailed ? -2L : 0L;
 	}
 
 	public File getMediaDirectory() {
@@ -523,7 +587,11 @@ public class CacheManager implements Runnable {
 			CacheItem cacheItem = iterator.next();
 			if (condition != null && !condition.allowDeleteCacheItem(cacheItem)) continue;
 			File file = cacheItem.file;
-			if (file.delete() || !file.exists()) {
+			boolean deleted = file.delete();
+			if (deleted || !file.exists()) {
+				if (deleted && type == CacheItem.Type.THUMBNAILS && isAttachmentThumbnail(cacheItem)) {
+					attachmentPngRemoved.incrementAndGet();
+				}
 				iterator.remove();
 				getCacheScan(type).record(cacheItem.key, null);
 			} else {
@@ -542,7 +610,7 @@ public class CacheManager implements Runnable {
 			try {
 				eraseCache(thumbnailsCache, CacheItem.Type.THUMBNAILS, null);
 			} finally {
-				thumbnailsCacheSize = sumCacheSize(thumbnailsCache);
+				updateThumbnailsCacheSizes();
 			}
 		}
 	}
@@ -552,10 +620,14 @@ public class CacheManager implements Runnable {
 		synchronized (thumbnailsCache) {
 			attachmentThumbnailCacheGeneration++;
 			try {
-				return eraseCache(thumbnailsCache, CacheItem.Type.THUMBNAILS,
-						item -> item.file.getName().startsWith(ATTACHMENT_THUMBNAIL_PREFIX));
+				boolean success = eraseCache(thumbnailsCache, CacheItem.Type.THUMBNAILS, CacheManager::isAttachmentThumbnail);
+				if (!success) attachmentPngClearFailed.incrementAndGet();
+				return success;
+			} catch (SecurityException e) {
+				attachmentPngClearFailed.incrementAndGet();
+				return false;
 			} finally {
-				thumbnailsCacheSize = sumCacheSize(thumbnailsCache);
+				updateThumbnailsCacheSizes();
 			}
 		}
 	}
@@ -701,6 +773,15 @@ public class CacheManager implements Runnable {
 	}
 
 	public boolean storeThumbnailExternal(String thumbnailKey, Bitmap data, long generation) {
+		boolean saved = writeThumbnailExternal(thumbnailKey, data, generation);
+		if (thumbnailKey.startsWith(ATTACHMENT_THUMBNAIL_PREFIX)) {
+			if (saved) attachmentPngWritten.incrementAndGet();
+			else if (generation == getThumbnailWriteGeneration(thumbnailKey)) attachmentPngWriteFailed.incrementAndGet();
+		}
+		return saved;
+	}
+
+	private boolean writeThumbnailExternal(String thumbnailKey, Bitmap data, long generation) {
 		if (generation != getThumbnailWriteGeneration(thumbnailKey)) return false;
 		File directory = getWritableCacheDirectory(CacheItem.Type.THUMBNAILS);
 		if (directory == null) return false;

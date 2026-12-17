@@ -6,6 +6,7 @@
 	<string name="attachment_gallery_downloads_view">Downloads folder view</string>
 	<string name="attachment_gallery_downloads_view_all">All files</string>
 	<string name="attachment_gallery_downloads_view_folders">By folder</string>
+	<string name="attachment_gallery_cache_size">Thumbnail cache size</string>
 	<string name="attachment_gallery_clear_cache">Clear thumbnail cache</string>
 	<string name="attachment_gallery_clear_cache_summary">Remove cached thumbnails for the attachment gallery.</string>
 	<string name="attachment_gallery_cache_cleared">Thumbnail cache cleared</string>

@@ -201,6 +201,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 
 	// One state owner per subsystem. Hosts are attached only for the current view lifetime.
 	private final PostingAttachmentsController attachmentController = new PostingAttachmentsController();
+	private final Runnable warmAttachmentGallery = this::warmAttachmentGallery;
 	private final PostingCaptchaController captchaController = new PostingCaptchaController();
 	private int imeEditorId = View.NO_ID;
 	private boolean imeVisible;
@@ -879,6 +880,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			((FragmentHandler) requireActivity()).removeFragment();
 		} else {
 			View view = requireView();
+			ConcurrentUtils.HANDLER.postDelayed(warmAttachmentGallery, 500);
 			if (hasPendingCaptchaDialog()) {
 				restoreIme = false;
 				view.invalidate(); // Restore the separate window once the posting view is attached and visible.
@@ -899,6 +901,8 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 
 	@Override
 	public void onPause() {
+		ConcurrentUtils.HANDLER.removeCallbacks(warmAttachmentGallery);
+		AttachmentGalleryThumbnailCache.stopPostingWarmup(this);
 		if (initialKeyboardRequest != null) initialKeyboardRequest.cancel("paused");
 		if (postingAppearance != null) {
 			Bundle openDialog = captureCaptchaDialog();
@@ -907,6 +911,13 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			postingAppearance.deactivateToolbar();
 		}
 		super.onPause();
+	}
+
+	private void warmAttachmentGallery() {
+		if (isResumed() && isVisible() && allowPosting && !sendCoordinator.isSendSuccess()
+				&& attachmentController.canAttach()) {
+			AttachmentGalleryThumbnailCache.warmPosting(requireContext(), this);
+		}
 	}
 
 	private boolean hasPendingCaptchaDialog() {

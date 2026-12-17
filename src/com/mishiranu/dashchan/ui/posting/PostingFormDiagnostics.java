@@ -43,6 +43,14 @@ public final class PostingFormDiagnostics {
 	private static final int LOGCAT_CHUNK = 2800;
 	private static final WeakHashMap<View, WeakReference<Observer>> OBSERVERS = new WeakHashMap<>();
 	private static final ArrayDeque<String> LINES = new ArrayDeque<>();
+	private static final AttachmentGalleryThumbnailDiagnostics.CacheDeliveryStats GALLERY_CACHE_DELIVERY =
+			new AttachmentGalleryThumbnailDiagnostics.CacheDeliveryStats();
+	private record GalleryPresentationStats(int albumTotal, AttachmentGalleryThumbnailPresentation.Stats all,
+			AttachmentGalleryThumbnailPresentation.Stats videos) {}
+	private static final Map<Integer, GalleryPresentationStats> GALLERY_PRESENTATION = new LinkedHashMap<>();
+	private static final java.util.EnumMap<AttachmentGalleryThumbnailDiagnostics.Priority,
+			AttachmentGalleryThumbnailDiagnostics.PriorityStats> GALLERY_PRIORITY =
+			new java.util.EnumMap<>(AttachmentGalleryThumbnailDiagnostics.Priority.class);
 	private static final Handler MAIN = new Handler(Looper.getMainLooper());
 	private static volatile boolean recording;
 	private static volatile boolean saving;
@@ -61,6 +69,9 @@ public final class PostingFormDiagnostics {
 	public static synchronized void start(Context context) {
 		if (recording || saving) return;
 		LINES.clear();
+		GALLERY_CACHE_DELIVERY.reset();
+		GALLERY_PRESENTATION.clear();
+		GALLERY_PRIORITY.clear();
 		chars = dropped = 0;
 		pendingExport = null;
 		started = SystemClock.elapsedRealtime();
@@ -74,7 +85,10 @@ public final class PostingFormDiagnostics {
 				+ " postingSingleGesture=" + Preferences.isPostingBackSingleGestureEnabled()
 				+ "\nstartedUtcMillis=" + System.currentTimeMillis()
 				+ "\nlimits: ringChars=" + MAX_CHARS + " sampleMs=50 treeMs=250 attachmentNodes=96 eventsPerSecond=160 screenSampleMs=250 screenPollMs=500 screenNodes=48 themeScanNodes=512 themeRows=16"
-				+ "\nNo text, field values, filenames, file paths, URLs, credentials, clipboard, screenshots or key input are recorded.\n";
+				+ "\nSlow or failed video thumbnails may include the filename and its position in the attachment gallery."
+				+ "\nThumbnail handoff details start at 5 ms, stack samples at 20 ms. The disk-cache summary includes shorter waits."
+				+ "\nThumbnail handoffs delayed on the main thread may include short snapshots of Java method names."
+				+ "\nNo post text, field values, file paths, URLs, credentials, clipboard, screenshots or key input are recorded.\n";
 		recording = true;
 		record("capture_start");
 		ScreenDiagnostics.recordingStarted(context, generation);
@@ -82,6 +96,7 @@ public final class PostingFormDiagnostics {
 
 	/** Shared export sink. Capture tokens prevent a late background APK hash entering another report. */
 	public static synchronized long captureId() { return generation; }
+	static synchronized boolean isRecording(long capture) { return recording && generation == capture; }
 	public static synchronized void recordScreen(long capture, String details) {
 		if (recording && generation == capture) {
 			if (details.startsWith("baseApkSha256=") || details.startsWith("baseApkHashUnavailable=")) {
@@ -97,6 +112,48 @@ public final class PostingFormDiagnostics {
 
 	static synchronized void recordAttachmentGallery(long capture, String details) {
 		if (recording && generation == capture) record("attachment_gallery " + details, false);
+	}
+
+	static synchronized void recordGalleryCacheDelivery(long capture, long waitMs, boolean async) {
+		if (recording && generation == capture) GALLERY_CACHE_DELIVERY.record(waitMs, async);
+	}
+
+	static synchronized int startGalleryPresentation(long capture, int albumTotal) {
+		if (!recording || generation != capture) return 0;
+		int segment = GALLERY_PRESENTATION.size() + 1;
+		GALLERY_PRESENTATION.put(segment, new GalleryPresentationStats(albumTotal,
+				new AttachmentGalleryThumbnailPresentation.Stats(), new AttachmentGalleryThumbnailPresentation.Stats()));
+		record("attachment_gallery thumbnail_presentation_start schema=1 timing=frame_commit segment=" + segment
+				+ " album_total=" + albumTotal, false);
+		return segment;
+	}
+
+	static synchronized void recordGalleryPresentation(long capture, int segment, boolean video,
+			AttachmentGalleryThumbnailPresentation.Stats.Event event, long millis) {
+		if (!recording || generation != capture) return;
+		GalleryPresentationStats stats = GALLERY_PRESENTATION.get(segment);
+		if (stats == null) return;
+		stats.all.record(event, millis);
+		if (video) stats.videos.record(event, millis);
+	}
+
+	static synchronized void recordGalleryPresentationExit(long capture, int segment, boolean video,
+			int position, long visibleMillis, boolean segmentEnded) {
+		if (!recording || generation != capture) return;
+		recordGalleryPresentation(capture, segment, video, segmentEnded
+				? AttachmentGalleryThumbnailPresentation.Stats.Event.LEFT_SEGMENT
+				: AttachmentGalleryThumbnailPresentation.Stats.Event.LEFT_VIEWPORT, visibleMillis);
+		record("attachment_gallery thumbnail_presentation_left schema=1 segment=" + segment
+				+ " kind=" + (video ? "video" : "photo") + " album_position=" + position
+				+ " visible_ms=" + visibleMillis + " end=" + (segmentEnded ? "segment_end" : "viewport_exit"), false);
+	}
+
+	static synchronized void recordGalleryPriority(long capture, AttachmentGalleryThumbnailDiagnostics.Priority priority,
+			AttachmentGalleryThumbnailDiagnostics.PriorityStats.Source source, long timeMs) {
+		if (recording && generation == capture) {
+			GALLERY_PRIORITY.computeIfAbsent(priority, ignored -> new AttachmentGalleryThumbnailDiagnostics.PriorityStats())
+					.record(source, timeMs);
+		}
 	}
 
 	private static synchronized void record(String message) {
@@ -156,6 +213,17 @@ public final class PostingFormDiagnostics {
 		synchronized (PostingFormDiagnostics.class) {
 			if (saving) return;
 			if (recording) {
+				record("attachment_gallery " + GALLERY_CACHE_DELIVERY.summary(), false);
+				for (var entry : GALLERY_PRESENTATION.entrySet()) {
+					GalleryPresentationStats stats = entry.getValue();
+					String title = "attachment_gallery thumbnail_presentation_summary schema=1 timing=frame_commit"
+							+ " segment=" + entry.getKey() + " album_total=" + stats.albumTotal;
+					record(title + " kind=all" + stats.all.summary(), false);
+					record(title + " kind=video" + stats.videos.summary(), false);
+				}
+				for (var entry : GALLERY_PRIORITY.entrySet()) {
+					record("attachment_gallery " + entry.getValue().summary(entry.getKey()), false);
+				}
 				record("capture_stop");
 				recording = false;
 				ScreenDiagnostics.recordingStopped();
