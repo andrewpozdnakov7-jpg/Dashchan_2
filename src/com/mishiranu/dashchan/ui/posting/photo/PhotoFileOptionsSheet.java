@@ -37,6 +37,8 @@ import com.mishiranu.dashchan.content.security.AppSecurity;
 import com.mishiranu.dashchan.util.InterfaceMotion;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
+import com.mishiranu.dashchan.widget.BackMotionSpec;
+import com.mishiranu.dashchan.widget.PredictiveBackMotion;
 import java.util.ArrayList;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -67,7 +69,8 @@ public final class PhotoFileOptionsSheet extends BottomSheetDialog {
     private boolean formatExpanded;
     private boolean binding, sizePage, detaching;
     private int pendingWidth, pendingHeight;
-    private Object nestedBack;
+    private final PredictiveBackMotion nestedBackMotion = new PredictiveBackMotion();
+    private Runnable removeNestedBack;
 
     public PhotoFileOptionsSheet(Activity owner, PhotoAttachmentOptions options, String restored,
             boolean pixelsChanged, int width, int height, boolean metadataSupported, boolean spoilerSupported,
@@ -544,14 +547,50 @@ public final class PhotoFileOptionsSheet extends BottomSheetDialog {
 
     private void updateNestedBack() {
         unregisterNestedBack();
-        if(Build.VERSION.SDK_INT>=33 && hasNestedSizeChoice() && isShowing()) {
-            android.window.OnBackInvokedCallback callback = this::closeSizeChoice;
-            nestedBack = callback;
-            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,callback);
+        if (Build.VERSION.SDK_INT >= 33 && hasNestedSizeChoice() && isShowing()) {
+            var dispatcher = getOnBackInvokedDispatcher();
+            android.window.OnBackInvokedCallback callback = Build.VERSION.SDK_INT >= 34
+                    ? createNestedBackCallback(draftMode ? draftSizes : body) : this::closeSizeChoice;
+            dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback);
+            removeNestedBack = () -> dispatcher.unregisterOnBackInvokedCallback(callback);
         }
     }
+
+    @androidx.annotation.RequiresApi(34)
+    private android.window.OnBackInvokedCallback createNestedBackCallback(View choices) {
+        return new android.window.OnBackAnimationCallback() {
+            @Override public void onBackStarted(android.window.BackEvent event) {
+                if (InterfaceMotion.isPredictiveBackEnabled() && !PredictiveBackMotion.isImeVisible(choices)) {
+                    float direction = event.getSwipeEdge() == android.window.BackEvent.EDGE_LEFT ? 1f : -1f;
+                    float distance = Math.min(choices.getWidth() * BackMotionSpec.DIALOG_TRAVEL,
+                            ResourceUtils.obtainDensity(choices) * BackMotionSpec.DIALOG_MAX_TRAVEL_DP);
+                    nestedBackMotion.start(choices, direction, distance, BackMotionSpec.DIALOG_SHRINK);
+                }
+            }
+
+            @Override public void onBackProgressed(android.window.BackEvent event) {
+                nestedBackMotion.progress(event.getProgress());
+            }
+
+            @Override public void onBackCancelled() { nestedBackMotion.cancel(); }
+
+            @Override public void onBackInvoked() {
+                if (!isShowing() || !hasNestedSizeChoice() || nestedBackMotion.isCommitting()) return;
+                if (PredictiveBackMotion.isImeVisible(choices)) {
+                    nestedBackMotion.finish();
+                    PredictiveBackMotion.hideIme(choices);
+                } else if (!nestedBackMotion.commit(() -> {
+                    if (isShowing() && !detaching && hasNestedSizeChoice()) closeSizeChoice();
+                })) closeSizeChoice();
+            }
+        };
+    }
+
     private void unregisterNestedBack() {
-        if(Build.VERSION.SDK_INT>=33 && nestedBack!=null) {getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((android.window.OnBackInvokedCallback)nestedBack);nestedBack=null;}
+        Runnable remove = removeNestedBack;
+        removeNestedBack = null;
+        if (remove != null) remove.run();
+        nestedBackMotion.finish();
     }
     public String snapshot() {
         try {return new JSONObject().put("draft",draft.build().toJson()).put("sizePage",sizePage)

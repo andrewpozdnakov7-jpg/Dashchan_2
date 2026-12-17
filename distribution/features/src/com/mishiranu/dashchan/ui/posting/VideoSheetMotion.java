@@ -27,6 +27,7 @@ final class VideoSheetMotion extends BottomSheetBehavior.BottomSheetCallback {
 	private float progress;
 	private float initialProgress;
 	private boolean attached, tracking, closing;
+	private boolean dragLocked, wasDraggable;
 	private ValueAnimator animator;
 	private Runnable unregister;
 
@@ -59,6 +60,7 @@ final class VideoSheetMotion extends BottomSheetBehavior.BottomSheetCallback {
 		if (unregister != null) { unregister.run(); unregister = null; }
 		behavior.removeBottomSheetCallback(this);
 		stopAnimation();
+		unlockDragForBack();
 		tracking = false;
 		progress = 0f;
 		sheet.setTranslationY(0f);
@@ -80,6 +82,7 @@ final class VideoSheetMotion extends BottomSheetBehavior.BottomSheetCallback {
 		if (closing || !ready() || !idleSheet() || !enabled() || !InterfaceMotion.isPredictiveBackEnabled()
 				|| PredictiveBackMotion.isImeVisible(sheet)) return;
 		stopAnimation();
+		lockDragForBack();
 		initialProgress = progress;
 		tracking = true;
 	}
@@ -96,7 +99,7 @@ final class VideoSheetMotion extends BottomSheetBehavior.BottomSheetCallback {
 	private void restore() {
 		if (!tracking || closing) return;
 		tracking = false;
-		animate(0f, InterfaceMotion.RECOVERY_DURATION, null);
+		animate(0f, InterfaceMotion.RECOVERY_DURATION, this::unlockDragForBack);
 	}
 
 	private void invoked() {
@@ -115,11 +118,29 @@ final class VideoSheetMotion extends BottomSheetBehavior.BottomSheetCallback {
 		if (window != null) window.setWindowAnimations(0);
 		if (!ready() || !enabled() || !idleSheet()) {
 			// Includes native STATE_HIDDEN, or destruction before the first layout.
+			unlockDragForBack();
 			finish.run();
 			return;
 		}
 		int duration = Math.max(60, Math.round(CLOSE_MS * (1f - progress)));
-		animate(1f, duration, finish);
+		lockDragForBack();
+		animate(1f, duration, () -> {
+			unlockDragForBack();
+			finish.run();
+		});
+	}
+
+	private void lockDragForBack() {
+		if (dragLocked) return;
+		wasDraggable = behavior.isDraggable();
+		dragLocked = true;
+		behavior.setDraggable(false);
+	}
+
+	private void unlockDragForBack() {
+		if (!dragLocked) return;
+		dragLocked = false;
+		behavior.setDraggable(wasDraggable);
 	}
 
 	private void animate(float target, int duration, Runnable end) {
@@ -182,6 +203,7 @@ final class VideoSheetMotion extends BottomSheetBehavior.BottomSheetCallback {
 			tracking = false;
 			stopAnimation();
 			move(0f);
+			unlockDragForBack();
 		}
 		if (state == BottomSheetBehavior.STATE_EXPANDED && !tracking && animator == null) dim(0f);
 	}

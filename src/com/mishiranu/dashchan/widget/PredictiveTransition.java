@@ -17,7 +17,7 @@ public final class PredictiveTransition {
 	}
 	private final View host;
 	private final Presentation presentation;
-	private final float gestureStartFraction;
+	private float gestureStartFraction;
 	private ValueAnimator animator;
 	private boolean tracking = true, released, committing;
 	private float fraction;
@@ -54,6 +54,14 @@ public final class PredictiveTransition {
 		if (!isTracking()) return;
 		tracking = false; animate(0f, BackMotionSpec.RECOVER_MS);
 	}
+	/** Reuse the current pose only while this same presentation is recovering from cancellation. */
+	public boolean resumeCancelledGesture() {
+		if (released || tracking || committing || animator == null || !presentation.valid()) return false;
+		stopAnimator();
+		gestureStartFraction = fraction;
+		tracking = true;
+		return true;
+	}
 	public boolean commit(Runnable action) {
 		if (!isTracking() || !presentation.valid()) { finish(); return false; }
 		tracking = false; committing = true; accepted = action;
@@ -82,11 +90,14 @@ public final class PredictiveTransition {
 		if (released) return;
 		released = true; tracking = false;
 		Runnable action = accepted; accepted = null;
-		ValueAnimator old = animator; animator = null;
-		if (old != null) { old.removeAllListeners(); old.removeAllUpdateListeners(); old.cancel(); }
+		stopAnimator();
 		host.removeOnAttachStateChangeListener(attachment); host.removeOnLayoutChangeListener(layout);
 		presentation.restore();
 		// Teardown after acceptance completes once; before acceptance it only restores.
 		if (action != null) action.run();
+	}
+	private void stopAnimator() {
+		ValueAnimator old = animator; animator = null;
+		if (old != null) { old.removeAllListeners(); old.removeAllUpdateListeners(); old.cancel(); }
 	}
 }

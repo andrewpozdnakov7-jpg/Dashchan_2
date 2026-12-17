@@ -79,6 +79,41 @@ public class PredictiveVideoPresentationTest {
 			assertEquals(255, root.getBackground().getAlpha());
 		}
 	}
+	@Test public void zoomedVideoUsesTheVisibleCropWithoutChangingTheTextureTransform() {
+		Fixture[] f = {null};
+		Bitmap zoomable = Bitmap.createBitmap(240, 180, Bitmap.Config.ARGB_8888);
+		zoomable.setDensity(Bitmap.DENSITY_NONE);
+		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+			scenario.onActivity(a -> f[0] = new Fixture(a));
+			InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+			scenario.onActivity(a -> {
+				Fixture s = f[0];
+				s.photo.setImage(new BitmapDrawable(a.getResources(), zoomable), false, false, false);
+				s.photo.setScale(2f, 60f, 115f, false);
+				assertTrue(s.photo.isZoomed());
+				assertTrue(s.photo.isPredictiveMediaAtRest());
+				RectF imageBounds = s.photo.getGalleryImageBounds();
+				RectF visible = new RectF(imageBounds);
+				assertTrue(visible.intersect(0, 0, s.photo.getWidth(), s.photo.getHeight()));
+				assertTrue(visible.width() < imageBounds.width());
+				PredictiveTransition back = s.start();
+				Rect expected = new Rect((int) Math.floor(visible.left), (int) Math.floor(visible.top),
+						(int) Math.ceil(visible.right), (int) Math.ceil(visible.bottom));
+				assertTrue(expected.intersect(s.clip));
+				assertEquals(expected, s.surface.getClipBounds());
+				back.progress(.7f);
+				assertTrue(s.surface.getScaleX() < 1f);
+				s.assertChildUnchanged();
+				back.cancel();
+				back.finish();
+				s.assertRestored();
+				assertEquals(imageBounds, s.photo.getGalleryImageBounds());
+			});
+		} finally {
+			zoomable.recycle();
+			if (f[0] != null) f[0].image.recycle();
+		}
+	}
 	@Test public void progressAndCancellationTransformOnlyTheContainerAndRestoreEveryProperty() {
 		Fixture[] f = {null};
 		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {

@@ -59,6 +59,41 @@ public class PredictivePhotoPresentationTest {
 			assertEquals(191, root.getBackground().getAlpha());
 		}
 	}
+	@Test public void settledZoomPreservesTheFirstFrameAndSurvivesCancellation() {
+		Fixture[] f = {null};
+		Bitmap zoomable = Bitmap.createBitmap(240, 360, Bitmap.Config.ARGB_8888);
+		zoomable.setDensity(Bitmap.DENSITY_NONE);
+		zoomable.eraseColor(Color.BLUE);
+		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+			scenario.onActivity(a -> f[0] = new Fixture(a));
+			InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+			scenario.onActivity(a -> {
+				Fixture s = f[0];
+				s.photo.setImage(new BitmapDrawable(a.getResources(), zoomable), false, false, false);
+				s.photo.setScale(2f, 60f, 90f, false);
+				assertTrue(s.photo.isZoomed());
+				assertTrue(s.photo.isPredictiveImageAtRest());
+				Rect original = s.blueBounds();
+				var geometry = s.photo.getGalleryImageBounds();
+				PredictivePhotoPresentation p = new PredictivePhotoPresentation(s.root, s.photo, s.chrome,
+						new PredictivePhotoPresentation.Target(s.thumbnail, s.photo), null, null, () -> true);
+				PredictiveTransition back = new PredictiveTransition(s.root, p);
+				assertEquals(original, s.blueBounds());
+				back.progress(.75f);
+				int narrow = s.blueBounds().width();
+				back.progress(.3f);
+				assertTrue(s.blueBounds().width() > narrow);
+				back.cancel();
+				back.finish();
+				s.assertRestored();
+				assertEquals(geometry, s.photo.getGalleryImageBounds());
+				assertEquals(original, s.blueBounds());
+			});
+		} finally {
+			zoomable.recycle();
+			if (f[0] != null) f[0].image.recycle();
+		}
+	}
 	@Test public void imageFollowsItsOwnThumbnailInBothDirectionsAndRebindingRejectsCommit() {
 		Fixture[] f = {null};
 		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
