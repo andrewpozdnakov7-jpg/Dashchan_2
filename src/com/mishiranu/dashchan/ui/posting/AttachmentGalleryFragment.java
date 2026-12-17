@@ -669,10 +669,12 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		return () -> dispatcher.unregisterOnBackInvokedCallback(callback);
 	}
 
-	private AttachmentGallerySheetBack.Route sheetBackRoute() {
+	record BackRoute(String album, String folder) {}
+
+	private BackRoute sheetBackRoute() {
 		if (finishing || albumPopup != null && albumPopup.isShowing()) return null;
 		var folder = currentDownloadsFolder();
-		return new AttachmentGallerySheetBack.Route(album, folder != null && folder.parentKey != null ? folder.key : null);
+		return new BackRoute(album, folder != null && folder.parentKey != null ? folder.key : null);
 	}
 
 	private void backInSheet() {

@@ -9,6 +9,7 @@ import android.window.OnBackInvokedDispatcher;
 import androidx.annotation.RequiresApi;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
+import com.mishiranu.dashchan.ui.posting.AttachmentGalleryFragment.BackRoute;
 import com.mishiranu.dashchan.util.InterfaceMotion;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.widget.BackMotionSpec;
@@ -20,18 +21,17 @@ import java.util.function.Supplier;
 /** Previews the existing Back route while leaving the folder and selection in place. */
 @RequiresApi(34)
 final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
-	record Route(String album, String folder) {}
 	private final BottomSheetDialog dialog;
 	private final View sheet, viewport, attachAction;
-	private final Supplier<Route> currentRoute;
+	private final Supplier<BackRoute> currentRoute;
 	private final Runnable back;
 	private PredictiveTransition transition;
-	private Route route;
+	private BackRoute route;
 	private int swipeEdge;
 	private boolean gestureStarted, detached;
 
 	private AttachmentGallerySheetBack(BottomSheetDialog dialog, View sheet, View viewport, View attachAction,
-			Supplier<Route> currentRoute, Runnable back) {
+			Supplier<BackRoute> currentRoute, Runnable back) {
 		this.dialog = dialog;
 		this.sheet = sheet;
 		this.viewport = viewport;
@@ -41,7 +41,7 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 	}
 
 	static Runnable register(BottomSheetDialog dialog, View sheet, View viewport, View attachAction,
-			Supplier<Route> currentRoute, Runnable back) {
+			Supplier<BackRoute> currentRoute, Runnable back) {
 		var dispatcher = dialog.getOnBackInvokedDispatcher();
 		var callback = new AttachmentGallerySheetBack(dialog, sheet, viewport, attachAction, currentRoute, back);
 		dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback);
@@ -55,7 +55,7 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 	@Override public void onBackStarted(BackEvent event) {
 		if (transition != null && transition.isCommitting()) return;
 		gestureStarted = true;
-		Route nextRoute = currentRoute.get();
+		BackRoute nextRoute = currentRoute.get();
 		int nextEdge = event.getSwipeEdge();
 		if (transition != null && nextEdge == swipeEdge && Objects.equals(route, nextRoute)
 				&& transition.resumeCancelledGesture()) return;
@@ -83,7 +83,7 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 		float direction = swipeEdge == BackEvent.EDGE_LEFT ? 1f : -1f;
 		float travel = Math.min(viewport.getWidth() * BackMotionSpec.DIALOG_TRAVEL,
 				ResourceUtils.obtainDensity(viewport) * BackMotionSpec.DIALOG_MAX_TRAVEL_DP);
-		Route expected = route;
+		BackRoute expected = route;
 		transition = new PredictiveTransition(sheet, new PredictiveTransition.Presentation() {
 			@Override public boolean valid() { return dialog.isShowing() && expected.equals(currentRoute.get()); }
 			@Override public void apply(float fraction) {
@@ -115,7 +115,7 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 
 	@Override public void onBackInvoked() {
 		if (!dialog.isShowing() || transition != null && transition.isCommitting()) return;
-		Route expected = currentRoute.get();
+		BackRoute expected = currentRoute.get();
 		if (gestureStarted && !Objects.equals(route, expected)) {
 			gestureStarted = false;
 			finish();
