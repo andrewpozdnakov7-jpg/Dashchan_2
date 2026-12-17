@@ -322,7 +322,7 @@
 	<string name="predictive_back_title">Predictive Back</string>
 	<string name="predictive_back_settings_summary">Back previews turn on automatically with Android gesture navigation.</string>
 	<string name="predictive_back_enable_system_gestures">Enable gesture navigation in Android settings</string>
-	<string name="predictive_back_requires_android">Available on Android 13 and newer</string>
+	<string name="predictive_back_requires_android">Interactive previews are available on Android 14 and newer. Back still works on earlier versions.</string>
 	<string name="posting_back_single_gesture">Close “New message” with one gesture</string>
 	<string name="posting_back_single_gesture_summary">Leave the form immediately, even with the keyboard open or text selected. When disabled, Back handles the keyboard and selection first.</string>
 	<string name="posting_back_single_gesture_requires_android">Available on Android 14 and newer</string>

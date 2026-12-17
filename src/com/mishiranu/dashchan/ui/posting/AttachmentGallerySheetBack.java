@@ -1,0 +1,148 @@
+package com.mishiranu.dashchan.ui.posting;
+
+import android.animation.ValueAnimator;
+import android.view.View;
+import android.view.Window;
+import android.window.BackEvent;
+import android.window.OnBackAnimationCallback;
+import android.window.OnBackInvokedDispatcher;
+import androidx.annotation.RequiresApi;
+import com.google.android.material.bottomsheet.BottomSheetBehavior;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
+import com.mishiranu.dashchan.util.InterfaceMotion;
+import com.mishiranu.dashchan.util.ResourceUtils;
+import com.mishiranu.dashchan.widget.BackMotionSpec;
+import com.mishiranu.dashchan.widget.PredictiveBackMotion;
+import com.mishiranu.dashchan.widget.PredictiveTransition;
+import java.util.Objects;
+import java.util.function.Supplier;
+
+/** Previews the existing Back route while leaving the folder and selection in place. */
+@RequiresApi(34)
+final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
+	record Route(String album, String folder) {}
+	private final BottomSheetDialog dialog;
+	private final View sheet, viewport, attachAction;
+	private final Supplier<Route> currentRoute;
+	private final Runnable back;
+	private PredictiveTransition transition;
+	private Route route;
+	private int swipeEdge;
+	private boolean gestureStarted, detached;
+
+	private AttachmentGallerySheetBack(BottomSheetDialog dialog, View sheet, View viewport, View attachAction,
+			Supplier<Route> currentRoute, Runnable back) {
+		this.dialog = dialog;
+		this.sheet = sheet;
+		this.viewport = viewport;
+		this.attachAction = attachAction;
+		this.currentRoute = currentRoute;
+		this.back = back;
+	}
+
+	static Runnable register(BottomSheetDialog dialog, View sheet, View viewport, View attachAction,
+			Supplier<Route> currentRoute, Runnable back) {
+		var dispatcher = dialog.getOnBackInvokedDispatcher();
+		var callback = new AttachmentGallerySheetBack(dialog, sheet, viewport, attachAction, currentRoute, back);
+		dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback);
+		return () -> {
+			dispatcher.unregisterOnBackInvokedCallback(callback);
+			callback.detached = true;
+			callback.finish();
+		};
+	}
+
+	@Override public void onBackStarted(BackEvent event) {
+		if (transition != null && transition.isCommitting()) return;
+		gestureStarted = true;
+		Route nextRoute = currentRoute.get();
+		int nextEdge = event.getSwipeEdge();
+		if (transition != null && nextEdge == swipeEdge && Objects.equals(route, nextRoute)
+				&& transition.resumeCancelledGesture()) return;
+		finish();
+		route = nextRoute;
+		swipeEdge = nextEdge;
+		Window window = dialog.getWindow();
+		BottomSheetBehavior<?> behavior = dialog.getBehavior();
+		int state = behavior.getState();
+		if (route == null || window == null || !sheet.isLaidOut() || !viewport.isLaidOut()
+				|| !ValueAnimator.areAnimatorsEnabled() || !InterfaceMotion.isPredictiveBackEnabled()
+				|| PredictiveBackMotion.isImeVisible(sheet)
+				|| state != BottomSheetBehavior.STATE_EXPANDED && state != BottomSheetBehavior.STATE_COLLAPSED
+						&& state != BottomSheetBehavior.STATE_HALF_EXPANDED) return;
+
+		boolean root = route.folder() == null;
+		boolean draggable = behavior.isDraggable();
+		behavior.setDraggable(false);
+		float y = sheet.getTranslationY();
+		float actionY = attachAction != null ? attachAction.getTranslationY() : 0f;
+		float x = viewport.getTranslationX();
+		float dim = window.getAttributes().dimAmount;
+		int height = sheet.getParent() instanceof View host
+				? Math.max(sheet.getHeight(), host.getHeight() - sheet.getTop()) : sheet.getHeight();
+		float direction = swipeEdge == BackEvent.EDGE_LEFT ? 1f : -1f;
+		float travel = Math.min(viewport.getWidth() * BackMotionSpec.DIALOG_TRAVEL,
+				ResourceUtils.obtainDensity(viewport) * BackMotionSpec.DIALOG_MAX_TRAVEL_DP);
+		Route expected = route;
+		transition = new PredictiveTransition(sheet, new PredictiveTransition.Presentation() {
+			@Override public boolean valid() { return dialog.isShowing() && expected.equals(currentRoute.get()); }
+			@Override public void apply(float fraction) {
+				if (root) {
+					sheet.setTranslationY(y + height * fraction);
+					if (attachAction != null) attachAction.setTranslationY(actionY + height * fraction);
+					window.setDimAmount(dim * (1f - fraction));
+				} else viewport.setTranslationX(x + direction * travel * fraction);
+			}
+			@Override public void restore() {
+				if (root) {
+					sheet.setTranslationY(y);
+					if (attachAction != null) attachAction.setTranslationY(actionY);
+					window.setDimAmount(dim);
+				} else viewport.setTranslationX(x);
+				behavior.setDraggable(draggable);
+			}
+		});
+	}
+
+	@Override public void onBackProgressed(BackEvent event) {
+		if (transition != null) transition.progress(event.getProgress() * .85f);
+	}
+
+	@Override public void onBackCancelled() {
+		gestureStarted = false;
+		if (transition != null) transition.cancel();
+	}
+
+	@Override public void onBackInvoked() {
+		if (!dialog.isShowing() || transition != null && transition.isCommitting()) return;
+		Route expected = currentRoute.get();
+		if (gestureStarted && !Objects.equals(route, expected)) {
+			gestureStarted = false;
+			finish();
+			return;
+		}
+		gestureStarted = false;
+		if (PredictiveBackMotion.isImeVisible(sheet)) {
+			finish();
+			PredictiveBackMotion.hideIme(sheet);
+			return;
+		}
+		if (transition != null && transition.isTracking() && transition.commit(() -> {
+			if (detached || !dialog.isShowing() || !Objects.equals(expected, currentRoute.get())) return;
+			if (expected != null && expected.folder() == null) {
+				dialog.setDismissWithAnimation(false);
+				Window window = dialog.getWindow();
+				if (window != null) window.setWindowAnimations(0);
+			}
+			back.run();
+		})) return;
+		finish();
+		back.run();
+	}
+
+	private void finish() {
+		PredictiveTransition old = transition;
+		transition = null;
+		if (old != null) old.finish();
+	}
+}

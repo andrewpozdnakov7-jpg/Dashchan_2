@@ -93,6 +93,7 @@ public class PrivateBrowserActivity extends StateActivity implements DownloadLis
 		super.onActionModeFinished(mode); updateSystemBackCallback();
 	}
 	@Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+		if (event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) return super.dispatchTouchEvent(event);
 		return historyPreview != null && historyPreview.isBusy() || super.dispatchTouchEvent(event);
 	}
 	private static final String EXTRA_URI = "uri";
@@ -269,11 +270,18 @@ public class PrivateBrowserActivity extends StateActivity implements DownloadLis
 			backOwner = null; backLocalOwner = null; if (historyPreview != null) historyPreview.clear(); return;
 		}
 		backOwner = null; backLocalOwner = null;
-		if (started && backRoute != 1 && com.mishiranu.dashchan.widget.PredictiveBackMotion.isImeVisible(getWindow().getDecorView())) return;
+		if (started && backRoute != 1 && com.mishiranu.dashchan.widget.PredictiveBackMotion.isImeVisible(getWindow().getDecorView())) {
+			if (historyPreview != null) historyPreview.finish();
+			return;
+		}
 		if (started ? backRoute == 1 : com.mishiranu.dashchan.widget.PredictiveBackMotion.isImeVisible(getWindow().getDecorView())) {
 			com.mishiranu.dashchan.widget.PredictiveBackMotion.hideIme(getWindow().getDecorView()); return;
 		}
-		if (webActionMode != null) { if (!started || backRoute == 3) webActionMode.finish(); return; }
+		if (webActionMode != null) {
+			if (historyPreview != null) historyPreview.finish();
+			if (!started || backRoute == 3) webActionMode.finish();
+			return;
+		}
 		if (started && backRoute != 2) { performDefaultBack(); return; }
 		if (webView != null && webView.canGoBack()) {
 			WebView expected = webView;

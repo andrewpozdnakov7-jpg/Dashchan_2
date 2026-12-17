@@ -49,7 +49,11 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 	private final View gridLayerHost;
 	private final BooleanSupplier ownerValid;
 	private RectF image;
+	private RectF visibleImage;
 	private final RectF frame = new RectF();
+	private final RectF visibleFrame = new RectF();
+	private final RectF surfaceClip = new RectF();
+	private boolean returnToGrid;
 	private RectF replacementFrame;
 	private final RectF replacementTarget = new RectF();
 	private float replacementFraction;
@@ -101,6 +105,7 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 		gridLeased = com.mishiranu.dashchan.widget.BackPreviewBudget.retain(grid);
 		image = photo.getGalleryImageBounds(); background = root.getBackground();
 		if (image == null && !photo.hasImage()) image = new RectF(0, 0, photo.getWidth(), photo.getHeight());
+		visibleImage = getClippedImage();
 		photoGeneration = photo.getGalleryImageGeneration();
 		photoWidth = photo.getWidth(); photoHeight = photo.getHeight();
 		backgroundAlpha = background != null ? background.getAlpha() : 255;
@@ -138,6 +143,14 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 			}
 			gridLayer.setBounds(bounds); gridLayerHost.getOverlay().add(gridLayer);
 		}
+	}
+	void setReturnToGrid(boolean returnToGrid) { this.returnToGrid = returnToGrid; }
+
+	private RectF getClippedImage() {
+		if (!photo.isZoomed() || image == null) return null;
+		RectF visible = new RectF(image);
+		if (!visible.intersect(0, 0, photo.getWidth(), photo.getHeight()) || visible.equals(image)) return null;
+		return visible;
 	}
 	@Override public boolean canReplaceImage(Object replacementItem) {
 		// Keep the exact item's thumbnail, animated drawable or video placeholder in one session.
@@ -184,6 +197,7 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 		replacementFrame = visible;
 		replacementFraction = fraction;
 		image = next;
+		visibleImage = getClippedImage();
 		if (target != null) {
 			replacementTarget.set(target.frame);
 			if (!target.crop) fitFrame(replacementTarget, image, target.frame);
@@ -229,9 +243,8 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 			// No matching thumbnail: a standard full-screen Back preview, not an arbitrary flight target.
 			float progress = SURFACE_EASING.getInterpolation(value);
 			float scale = GalleryFallbackMotion.previewScale(progress);
-			frame.set(image);
-			float dx = image.width() * (1f - scale) / 2f, dy = image.height() * (1f - scale) / 2f;
-			frame.inset(dx, dy);
+			RectF anchor = visibleImage != null ? visibleImage : image;
+			scaleAround(frame, image, anchor, scale);
 			if (replacementFrame != null) {
 				float replacedAt = SURFACE_EASING.getInterpolation(replacementFraction);
 				if (progress < replacedAt) PhotoTransitionGeometry.interpolate(frame, image, replacementFrame, progress / replacedAt);
@@ -243,8 +256,22 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 				}
 			}
 		}
+		RectF clip = target != null ? target.clipFrame(frame, value) : null;
+		if (visibleImage != null && image != null) {
+			if (target != null) {
+				RectF destination = clip != null ? clip : frame;
+				PhotoTransitionGeometry.interpolate(visibleFrame, visibleImage, destination, value);
+			} else {
+				float scale = frame.width() / image.width();
+				visibleFrame.set(frame.left + (visibleImage.left - image.left) * scale,
+						frame.top + (visibleImage.top - image.top) * scale,
+						frame.left + (visibleImage.right - image.left) * scale,
+						frame.top + (visibleImage.bottom - image.top) * scale);
+			}
+			clip = visibleFrame;
+		}
 		if (image != null) {
-			photo.setGalleryFrame(this, frame, crop, target != null ? target.clipFrame(frame, value) : null);
+			photo.setGalleryFrame(this, frame, crop, clip);
 			if (reveal != null) reveal.setFrame(image, frame, crop);
 		}
 		mediaOpacity = target != null && image != null ? 1f : opacity;
@@ -254,18 +281,29 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 				surfaceImage.set(image); surfaceFrame.set(frame);
 				float dx = photo.getLeft() - surfaceLeft, dy = photo.getTop() - surfaceTop;
 				surfaceImage.offset(dx, dy); surfaceFrame.offset(dx, dy);
+				RectF videoClip = null;
+				if (visibleImage != null && clip != null) {
+					surfaceClip.set(clip);
+					surfaceClip.offset(dx, dy);
+					videoClip = surfaceClip;
+				}
 				// Transform only the parent. Texture, decoder, orientation and user zoom stay intact.
-				surface.frame(this, surfaceImage, surfaceFrame, crop);
+				surface.frame(this, surfaceImage, surfaceFrame, crop, videoClip);
 				surface.fade(this, target != null ? 1f : opacity);
 			} else surface.fade(this, opacity);
 		}
 		for (GalleryMotionController.PresentationFrame control : controls) control.fade(this, opacity);
-		if (grid == null) {
+		if (grid == null && !returnToGrid) {
 			float scrim = target != null ? 1f - value : 1f - GalleryFallbackMotion.incomingAlpha(commitProgress);
 			if (background != null && root.getBackground() == background) background.setAlpha(Math.round(backgroundAlpha * scrim));
 		}
 		if (chrome != null && (grid == null || target == null)) chrome.setAlpha(chromeAlpha * opacity);
 		gridLayer.invalidateSelf();
+	}
+	private static void scaleAround(RectF out, RectF image, RectF anchor, float scale) {
+		float x = anchor.centerX(), y = anchor.centerY();
+		out.set(x + (image.left - x) * scale, y + (image.top - y) * scale,
+				x + (image.right - x) * scale, y + (image.bottom - y) * scale);
 	}
 	private void updatePhotoAlpha() {
 		if (!restored && photo.getTag(R.id.gallery_motion_owner) == this) {

@@ -24,7 +24,7 @@ public class PredictiveBackSettingsFragment extends PreferenceFragment {
 	@Override protected SharedPreferences getPreferences() { return Preferences.PREFERENCES; }
 
 	private static CharSequence entrySummary(Context context) {
-		return context.getString(Build.VERSION.SDK_INT < 33 ? R.string.predictive_back_requires_android
+		return context.getString(Build.VERSION.SDK_INT < 34 ? R.string.predictive_back_requires_android
 				: SystemNavigationMode.isPredictiveBackEnabled()
 						? R.string.predictive_back_settings_summary : R.string.predictive_back_enable_system_gestures);
 	}

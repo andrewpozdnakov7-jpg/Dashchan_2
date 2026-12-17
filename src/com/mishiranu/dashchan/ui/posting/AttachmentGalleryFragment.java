@@ -457,7 +457,10 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 				updateAttachActionPosition();
 				paintSheet(slide);
 			});
-			if (android.os.Build.VERSION.SDK_INT >= 33) removeBack = registerSheetBack(dialog, this::backInSheet);
+			if (android.os.Build.VERSION.SDK_INT >= 34) {
+				removeBack = AttachmentGallerySheetBack.register(dialog, sheet, viewport, attachActionLayer,
+						this::sheetBackRoute, this::backInSheet);
+			} else if (android.os.Build.VERSION.SDK_INT >= 33) removeBack = registerSheetBack(dialog, this::backInSheet);
 			else dialog.getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
 				@Override public void handleOnBackPressed() { backInSheet(); }
 			});
@@ -664,6 +667,12 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		android.window.OnBackInvokedCallback callback = back::run;
 		dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback);
 		return () -> dispatcher.unregisterOnBackInvokedCallback(callback);
+	}
+
+	private AttachmentGallerySheetBack.Route sheetBackRoute() {
+		if (finishing || albumPopup != null && albumPopup.isShowing()) return null;
+		var folder = currentDownloadsFolder();
+		return new AttachmentGallerySheetBack.Route(album, folder != null && folder.parentKey != null ? folder.key : null);
 	}
 
 	private void backInSheet() {

@@ -1187,6 +1187,13 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 		if (listUnit != null) listUnit.cancelPendingGridOpen();
 		if (photoBack != null && photoBack.isCommitting()) return "skip_media_committing";
 		if (predictiveBackMotion.isCommitting()) return "skip_window_committing";
+		if (photoBack != null && !galleryBackGestureStarted && !galleryBackGestureAborted
+				&& isCurrentPhotoBackRoute(predictiveBackDialog, backGestureItem, backGestureIndex,
+						backGestureWindow, backGestureFullscreen)
+				&& photoBack.resumeCancelledGesture()) {
+			galleryBackGestureStarted = true;
+			return "resumed_media_recovery";
+		}
 		resetPredictiveBackView(false);
 		if (!galleryMode && pagerUnit != null && InterfaceMotion.isPredictiveBackEnabled()
 				&& pagerUnit.finishPendingPageSelection() && VideoDiagnostics.isExtendedRecording()) {
@@ -1233,7 +1240,8 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 					? EXTRA_ATTACHMENT_VIDEO_KEY : EXTRA_ATTACHMENT_IMAGE_KEY);
 			AttachmentGalleryOrigin attachmentOrigin = getAttachmentGalleryOrigin(attachmentKey);
 			boolean returnToGrid = galleryWindow && !videoFullscreen;
-			android.graphics.Bitmap grid = returnToGrid && listUnit != null ? listUnit.getPredictiveGridScene() : null;
+			android.graphics.Bitmap grid = returnToGrid && listUnit != null ? listUnit.getPredictiveGridSceneForReturn(item) : null;
+			String gridReason = returnToGrid && listUnit != null ? listUnit.getPredictiveGridFailure() : "not_requested";
 			PredictivePhotoPresentation.Target target = null;
 			android.graphics.Rect gridBounds = null;
 			if (returnToGrid && grid != null) {
@@ -1290,6 +1298,11 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 							&& pagerUnit.isPredictiveMediaCurrent(photo, item, video)
 							&& (expectedGrid == null || listUnit != null && listUnit.getPredictiveGridScene() == expectedGrid),
 							surface, pagerUnit.getPredictiveMediaControls(), item);
+			presentation.setReturnToGrid(returnToGrid);
+			if (VideoDiagnostics.isExtendedRecording()) {
+				VideoDiagnostics.recordUi("predictive_gallery media_geometry " + photo.getGestureDiagnosticState()
+						+ " target=" + (target != null) + " grid=" + gridReason);
+			}
 			if (openingFrame != null) presentation.startFromOpening(openingFrame);
 			presentation.setRestoredCallback(() -> {
 				if (videoItem && pagerUnit != null) pagerUnit.endPredictiveVideoBack();
@@ -1319,7 +1332,6 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 	private String predictiveMediaUnavailableReason() {
 		com.mishiranu.dashchan.widget.PhotoView current = pagerUnit != null ? pagerUnit.getMotionMediaPhotoView() : null;
 		if (current == null) return "skip_media_unavailable";
-		if (current.isZoomed()) return "skip_media_zoomed";
 		if (!current.isPredictiveMediaAtRest()) return "skip_media_moving";
 		if (current.getWidth() <= 0 || current.getHeight() <= 0) return "skip_media_unmeasured";
 		return "skip_media_owned";
@@ -1340,7 +1352,8 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 		galleryBackGestureStarted = false;
 		galleryBackGestureAborted = false;
 		backGestureShowcase = null;
-		predictiveBackMotion.cancel(); predictiveBackDialog = null;
+		predictiveBackMotion.cancel();
+		if (photoBack == null || !photoBack.isTracking()) predictiveBackDialog = null;
 		if (photoBack != null) photoBack.cancel();
 	}
 
