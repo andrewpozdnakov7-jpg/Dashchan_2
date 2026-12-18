@@ -7,11 +7,12 @@ import org.jsoup.Jsoup;
 import org.junit.Test;
 
 public class DobrochanCommentTest {
-	@Test public void turnsEditorPairsIntoWakabaSuffixes() {
-		assertEquals("До текст^H^H^H^H^H после", DobrochanComment.forSite("До ^Hтекст^H после"));
-		assertEquals("а😀^H^H", DobrochanComment.forSite("^Hа😀^H"));
-		assertEquals("а^Hб^H", DobrochanComment.forSite("^Hа^H^Hб^H"));
-		assertEquals("а^H\nб^H", DobrochanComment.forSite("^Hа^H\n^Hб^H"));
+	@Test public void turnsEditorPairsIntoNativeMarkup() {
+		assertEquals("До ~~текст~~ после", DobrochanComment.forSite("До ^Hтекст^H после"));
+		assertEquals("~~а😀~~", DobrochanComment.forSite("^Hа😀^H"));
+		assertEquals("~~аб~~", DobrochanComment.forSite("^Hа^H^Hб^H"));
+		assertEquals("~~а~~\n~~б~~", DobrochanComment.forSite("^Hа^H\n^Hб^H"));
+		assertEquals("~~один~~ → ~~два слова~~", DobrochanComment.forSite("^Hодин^H → ^Hдва слова^H"));
 	}
 
 	@Test public void keepsNativeSuffixesUnmatchedMarkersAndCode() {
@@ -19,6 +20,7 @@ public class DobrochanCommentTest {
 		assertEquals("тест^H^H^H^H", DobrochanComment.forSite("тест^H^H^H^H"));
 		assertEquals("^H тест", DobrochanComment.forSite("^H тест"));
 		assertEquals("`^Hпример^H`", DobrochanComment.forSite("`^Hпример^H`"));
+		assertEquals("~~готово ^Hбуквально^H~~", DobrochanComment.forSite("~~готово ^Hбуквально^H~~"));
 	}
 
 	@Test public void rendersTheLiteralSuffixFromTheThreadApi() {
@@ -42,5 +44,15 @@ public class DobrochanCommentTest {
 				DobrochanComment.escapeRawWithStrikes("x <😀^H^H\n^H пример", s -> s.replace("<", "&lt;")));
 		assertEquals("`x^H` https://example.org/a^H", DobrochanComment.escapeRawWithStrikes(
 				"`x^H` https://example.org/a^H", s -> s));
+	}
+
+	@Test public void rendersSiteStrikesInThreadAndBoardResponses() {
+		String html = "<s>один</s> → <s>два слова</s>";
+		assertEquals(html, DobrochanComment.renderHtmlStrikes(html));
+		assertEquals(html, DobrochanComment.escapeRawWithStrikes("~~один~~ → ~~два слова~~", s -> s));
+		assertEquals("<s>один</s>, <del>два</del>, <s>&lt;3</s>", DobrochanComment.escapeRawWithStrikes(
+				"~~один~~, два^H^H^H, ~~<3~~", s -> s.replace("<", "&lt;")));
+		String literal = "`~~код~~` https://example.org/~~a~~ ~~не закрыто";
+		assertEquals(literal, DobrochanComment.escapeRawWithStrikes(literal, s -> s));
 	}
 }
