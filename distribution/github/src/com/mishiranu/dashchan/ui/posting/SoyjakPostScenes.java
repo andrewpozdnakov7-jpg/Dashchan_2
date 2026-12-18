@@ -51,6 +51,10 @@ public final class SoyjakPostScenes {
 
 	private SoyjakPostScenes() {}
 
+	public static boolean isSupported() {
+		return true;
+	}
+
 	private static File directory(Context context) {
 		return new File(context.getNoBackupFilesDir(), "soyjak_post_scenes_v1");
 	}

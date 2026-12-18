@@ -27,7 +27,8 @@ public final class SoyjakPostScenesProgress extends DialogFragment {
 	private TextView status;
 
 	public static void showAndDownload(Context context, FragmentManager manager) {
-		if (!Preferences.isChanEnabled("soyjak") || manager.isStateSaved() || manager.isDestroyed()) return;
+		if (!SoyjakPostScenes.isSupported() || !Preferences.isChanEnabled("soyjak")
+				|| manager.isStateSaved() || manager.isDestroyed()) return;
 		SoyjakPostScenes.download(context);
 		if (manager.findFragmentByTag(TAG) == null) new SoyjakPostScenesProgress().showNow(manager, TAG);
 	}
