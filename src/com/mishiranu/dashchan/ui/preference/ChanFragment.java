@@ -297,7 +297,7 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 			}
 		}
 		if ("soyjak".equals(chanName)) {
-			addSoyjakScenesPreference();
+			if (SoyjakPostScenes.isSupported()) addSoyjakScenesPreference();
 			addButton(R.string.soyjak_reset_session, R.string.soyjak_reset_session_summary)
 					.setOnClickListener(p -> resetSoyjakSession());
 		}

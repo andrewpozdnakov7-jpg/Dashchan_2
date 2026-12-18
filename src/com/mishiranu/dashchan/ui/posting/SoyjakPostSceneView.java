@@ -224,7 +224,8 @@ final class SoyjakPostSceneView extends LinearLayout {
 	}
 
 	private static boolean animationsEnabled() {
-		return InterfaceMotion.isEnabled() && AnimationUtils.areAnimatorsEnabled();
+		return SoyjakPostScenes.isSupported() && InterfaceMotion.isEnabled()
+				&& AnimationUtils.areAnimatorsEnabled();
 	}
 
 	@Override

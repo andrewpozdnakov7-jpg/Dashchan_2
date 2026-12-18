@@ -37,7 +37,8 @@ public final class SoyjakPostScenesNotice extends DialogFragment {
 	}
 
 	private static boolean eligible(Context context) {
-		return Preferences.isChanEnabled("soyjak") && !SoyjakPostScenes.isInstalled(context)
+		return SoyjakPostScenes.isSupported() && Preferences.isChanEnabled("soyjak")
+				&& !SoyjakPostScenes.isInstalled(context)
 				&& !SoyjakPostScenes.isBusy() && !SoyjakPostScenes.isOfferDismissed(context);
 	}
 
