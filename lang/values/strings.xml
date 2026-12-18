@@ -98,6 +98,10 @@
 	<string name="bump_limit">Bump limit</string>
 	<string name="cache_is_unavailable">Cache is unavailable</string>
 	<string name="cache_browser">View cache</string>
+	<string name="cached_media">Cached media</string>
+	<string name="cached_media_gallery">Cached media in the navigation drawer</string>
+	<string name="cached_media_gallery_summary">Quick access to previously loaded images and videos.</string>
+	<string name="cached_media_oldest_first">Oldest first</string>
 	<string name="cache_browser_summary">View cached images, GIFs and videos offline. Files are temporary and may be cleared automatically.</string>
 	<string name="cache_browser_loading">Reading cached media…</string>
 	<string name="cache_browser_empty">No cached media to display</string>

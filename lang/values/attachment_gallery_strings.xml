@@ -47,6 +47,8 @@
 	<string name="attachment_gallery_video_off">Video preview is off</string>
 	<string name="attachment_gallery_preview_unavailable">Preview unavailable</string>
 	<string name="attachment_gallery_format_unavailable">This board does not accept that format</string>
+	<string name="attachment_gallery_show_cached_media">Show cached media</string>
+	<string name="attachment_gallery_show_cached_media_summary">Include an album of previously loaded images and videos.</string>
 	<string name="attachment_gallery_all_media">All media</string>
 	<string name="attachment_gallery_all_videos">All videos</string>
 	<string name="attachment_gallery_expand">Expand gallery</string>

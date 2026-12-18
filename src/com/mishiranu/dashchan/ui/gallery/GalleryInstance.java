@@ -49,6 +49,7 @@ public class GalleryInstance {
 	public interface Callback extends ViewModelStoreOwner {
 		Window getWindow();
 		default boolean isSoyjakPendingImage() { return false; }
+		default void onStillImageReady(GalleryItem item) {}
 		default View getGalleryToolbar() { return null; }
 		FragmentManager getChildFragmentManager();
 

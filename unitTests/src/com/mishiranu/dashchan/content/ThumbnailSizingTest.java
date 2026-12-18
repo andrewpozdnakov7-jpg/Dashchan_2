@@ -36,6 +36,16 @@ public class ThumbnailSizingTest {
 		assertEquals(0, ThumbnailSizing.sampleSize(100, 100, 0));
 	}
 
+	@Test public void groupedTileTargetsFollowFitAndCrop() {
+		assertEquals(504, ThumbnailSizing.targetForTile(504, 504, 1440, 2859, true));
+		assertArrayEquals(new int[] {216, 429}, ThumbnailSizing.dimensions(216, 429, 504));
+		assertEquals(254, ThumbnailSizing.targetForTile(504, 504, 1440, 2859, false));
+		assertEquals(320, ThumbnailSizing.targetForTile(800, 320, 1000, 1000, false));
+		assertEquals(800, ThumbnailSizing.targetForTile(800, 320, 1000, 1000, true));
+		assertTrue(ThumbnailSizing.improvesTile(216, 429, 504, 1000, 504, 504, true));
+		assertFalse(ThumbnailSizing.improvesTile(504, 1000, 216, 429, 504, 504, true));
+	}
+
 	@Test public void targetSizeAndPortraitAreRespected() {
 		assertArrayEquals(new int[] {288, 384}, ThumbnailSizing.dimensions(3000, 4000, 288));
 		assertArrayEquals(new int[] {144, 192}, ThumbnailSizing.dimensions(3000, 4000, 144));

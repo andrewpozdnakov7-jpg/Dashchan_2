@@ -378,6 +378,9 @@ public class ImageUnit {
 					instance.galleryInstance.callback.updateTitle();
 				}
 				holder.loadState = PagerInstance.LoadState.COMPLETE;
+				if (animatedPngDecoder == null && gifDecoder == null && animatedWebp == null) {
+					instance.galleryInstance.callback.onStillImageReady(holder.galleryItem);
+				}
 				instance.mediaPreloader.start(holder.galleryItem);
 				instance.galleryInstance.callback.invalidateOptionsMenu();
 			} else {

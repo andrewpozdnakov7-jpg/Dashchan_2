@@ -41,6 +41,9 @@ public class CachedMediaTest {
 			assertEquals(1, CachedMedia.scan(directory, () -> false, file -> !file.equals(next)).size());
 			assertEquals(Uri.fromFile(next), items.get(0).getFileUri(chan));
 			assertEquals(Uri.fromFile(old), items.get(1).getFileUri(chan));
+			assertEquals(2000L, CachedMedia.lastAccessSeconds(items.get(0).getThumbnailUri(chan)));
+			assertEquals(1000L, CachedMedia.lastAccessSeconds(items.get(1).getThumbnailUri(chan)));
+			assertEquals(0L, CachedMedia.lastAccessSeconds(items.get(0).getFileUri(chan)));
 			assertTrue(items.get(0).isImage(chan));
 			assertEquals(next, CacheManager.getInstance().getMediaFile(items.get(0).getFileUri(chan), true));
 			assertEquals(1000000L, old.lastModified()); assertEquals(2000000L, next.lastModified());
@@ -59,14 +62,35 @@ public class CachedMediaTest {
 		assertEquals("gif", CachedMedia.extension(new byte[]{'G','I','F','8','9','a'}, 6));
 		assertNull(CachedMedia.extension(new byte[]{'G','I','F','8','9','a'}, 3));
 		assertEquals("mkv", CachedMedia.extension(new byte[]{0x1a,0x45,(byte)0xdf,(byte)0xa3}, 4));
+		assertEquals("webm", CachedMedia.extension(new byte[]{0x1a,0x45,(byte)0xdf,(byte)0xa3,
+				0x42,(byte)0x82,(byte)0x84,'w','e','b','m'}, 11));
+		assertEquals("tiff", CachedMedia.extension(new byte[]{'I','I',42,0}, 4));
+		assertEquals("avi", CachedMedia.extension(new byte[]{'R','I','F','F',0,0,0,0,'A','V','I',' '}, 12));
 		for (String brand : new String[]{"isom", "mp42", "qt  ", "avif", "heic", "M4A "}) {
 			byte[] header = ("0000ftyp" + brand).getBytes(java.nio.charset.StandardCharsets.US_ASCII);
 			String extension = CachedMedia.extension(header, header.length);
 			if (brand.equals("qt  ")) assertEquals("mov", extension);
 			else if (brand.equals("isom") || brand.equals("mp42")) assertEquals("mp4", extension);
+			else if (brand.equals("avif") || brand.equals("heic")) assertEquals(brand, extension);
 			else assertNull(extension);
 		}
 		byte[] html = "<html>not cached media</html>".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 		assertNull(CachedMedia.extension(html, html.length));
+	}
+
+	@Test public void localThumbnailKeepsDateTypeAndSharedCacheIdentitySeparate() {
+		Uri file = Uri.fromFile(new File("/cache/media/" + "a".repeat(64)));
+		CachedMediaThumbnailIndex.Link link = CachedMediaThumbnailIndex.Link.parse("dvach", "b".repeat(64));
+		Uri original = CachedMedia.thumbnailUri(file, 1000000L, 123L, true, null);
+		Uri shared = CachedMedia.thumbnailUri(file, 1000000L, 123L, true, link);
+		assertTrue(CachedMedia.isVideoThumbnail(shared));
+		assertEquals(1000L, CachedMedia.lastAccessSeconds(shared));
+		assertEquals(link, CachedMedia.sharedThumbnail(shared));
+		assertEquals("a".repeat(64), CachedMedia.originalMediaKey(shared));
+		assertNull(CachedMedia.sharedThumbnail(original));
+		assertEquals(CacheManager.getInstance().getCachedFileKey(original),
+				CacheManager.getInstance().getCachedFileKey(shared));
+		assertNull(CachedMediaThumbnailIndex.Link.parse("bad\nname", "b".repeat(64)));
+		assertNull(CachedMediaThumbnailIndex.Link.parse("dvach", "../wrong"));
 	}
 }

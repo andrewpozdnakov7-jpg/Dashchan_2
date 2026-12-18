@@ -102,11 +102,7 @@ public class ListUnit implements ActionMode.Callback {
 			@Override
 			public void onScrollStateChanged(@NonNull RecyclerView view, int newState) {
 				if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
-					cancelPendingGridOpen();
-					// A user's scroll takes priority over a previous navigation request.
-					pendingListPosition = null;
-					pendingReturnItem = null;
-					pendingViewport = null;
+					beginUserGridScroll();
 				}
 				logPosition("scroll_state=" + newState);
 			}
@@ -188,6 +184,14 @@ public class ListUnit implements ActionMode.Callback {
 
 	public RecyclerView getRecyclerView() {
 		return recyclerView;
+	}
+
+	void beginUserGridScroll() {
+		// Both a drag of the grid and the date scrubber take precedence over a stale restoration anchor.
+		cancelPendingGridOpen();
+		pendingListPosition = null;
+		pendingReturnItem = null;
+		pendingViewport = null;
 	}
 
 	private GridAdapter getAdapter() {

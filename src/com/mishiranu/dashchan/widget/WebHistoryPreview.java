@@ -213,6 +213,12 @@ public final class WebHistoryPreview implements AutoCloseable {
 	}
 	public void progress(float fraction) { if (preview != null) preview.progress(fraction); }
 	public void cancel() { if (preview != null) preview.cancel(); destination = null; }
+	public boolean resumeCancelledGesture(boolean fromLeft) {
+		if (preview == null || !enabled() || loading || index <= 0 || !currentMatches()
+				|| !preview.resumeCancelledGesture(fromLeft)) return false;
+		destination = entries.get(index - 1);
+		return true;
+	}
 	public void finish() { endPreview(); destination = null; }
 	/** True means this gesture was consumed, including an accepted action invalidated later. */
 	public boolean commit(Runnable goBack) {

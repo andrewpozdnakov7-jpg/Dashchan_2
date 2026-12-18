@@ -1,9 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="favorites_settings_summary">Сортировка, группировка и добавление тредов</string>
+    <string name="favorites_settings_summary">Папки, сортировка, группировка и добавление тредов</string>
     <string name="favorites_group_by_board">Группировать по доскам</string>
     <string name="favorites_group_by_board_summary">Объединять избранные треды одной доски в сворачиваемые группы</string>
     <string name="favorites_unread_first">Непрочитанные выше прочитанных</string>
     <string name="favorites_unread_first_summary">Показывать треды с непрочитанными сообщениями в начале списка или группы. По данным наблюдения за избранным.</string>
     <string name="favorite_board_group_format">%1$s · %2$s (%3$d)</string>
+    <string name="favorite_folders">Папки избранного</string>
+    <string name="favorite_folders_summary">Распределяйте избранные треды по папкам и переключайтесь между ними в боковой панели.</string>
+    <string name="favorite_folder_manage">Управление папками</string>
+    <string name="favorite_folder_move">Переместить в папку</string>
+    <string name="favorite_folder_all">Все треды</string>
+    <string name="favorite_folder_unfiled">Без папки</string>
+    <string name="favorite_folder_reset">Показать все избранные треды</string>
+    <string name="favorite_folder_open">Выбрать папку. %1$s</string>
+    <string name="favorite_folder_enable">Включить</string>
+    <string name="favorite_folder_selection">Выбрано тредов — %1$d</string>
+    <string name="favorite_folder_create">Создать папку</string>
+    <string name="favorite_folder_create_action">Создать</string>
+    <string name="favorite_folder_up">Переместить выше</string>
+    <string name="favorite_folder_down">Переместить ниже</string>
+    <string name="favorite_folder_delete">Удалить папку «%1$s»?</string>
+    <string name="favorite_folder_delete_summary">Треды останутся в избранном и перейдут в раздел «Без папки».</string>
+    <string name="favorite_folder_moved">Перемещено в папку «%1$s»</string>
+    <string name="favorite_folder_removed">Перемещено в «Без папки»</string>
+    <string name="favorite_folder_name">Введите название папки</string>
+    <string name="favorite_folder_stale">Выбранных тредов уже нет в избранном</string>
+    <string name="favorite_folder_duplicate">Это название уже занято</string>
+    <plurals name="favorite_folder_count">
+        <item quantity="one">%1$d папка</item>
+        <item quantity="few">%1$d папки</item>
+        <item quantity="many">%1$d папок</item>
+        <item quantity="other">%1$d папки</item>
+    </plurals>
 </resources>

@@ -25,13 +25,15 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 	private final View sheet, viewport, attachAction;
 	private final Supplier<BackRoute> currentRoute;
 	private final Runnable back;
+	private final java.util.function.Consumer<Boolean> rootMotion;
 	private PredictiveTransition transition;
 	private BackRoute route;
 	private int swipeEdge;
 	private boolean gestureStarted, detached;
 
 	private AttachmentGallerySheetBack(BottomSheetDialog dialog, View sheet, View viewport, View attachAction,
-			Supplier<BackRoute> currentRoute, Runnable back) {
+			Supplier<BackRoute> currentRoute, Runnable back, java.util.function.Consumer<Boolean> rootMotion) {
+		this.rootMotion = rootMotion;
 		this.dialog = dialog;
 		this.sheet = sheet;
 		this.viewport = viewport;
@@ -40,16 +42,18 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 		this.back = back;
 	}
 
-	static Runnable register(BottomSheetDialog dialog, View sheet, View viewport, View attachAction,
-			Supplier<BackRoute> currentRoute, Runnable back) {
+	static AttachmentGallerySheetBack register(BottomSheetDialog dialog, View sheet, View viewport, View attachAction,
+			Supplier<BackRoute> currentRoute, Runnable back, java.util.function.Consumer<Boolean> rootMotion) {
 		var dispatcher = dialog.getOnBackInvokedDispatcher();
-		var callback = new AttachmentGallerySheetBack(dialog, sheet, viewport, attachAction, currentRoute, back);
+		var callback = new AttachmentGallerySheetBack(dialog, sheet, viewport, attachAction, currentRoute, back, rootMotion);
 		dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback);
-		return () -> {
-			dispatcher.unregisterOnBackInvokedCallback(callback);
-			callback.detached = true;
-			callback.finish();
-		};
+		return callback;
+	}
+
+	void unregister() {
+		dialog.getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(this);
+		detached = true;
+		finish();
 	}
 
 	@Override public void onBackStarted(BackEvent event) {
@@ -84,6 +88,7 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 		float travel = Math.min(viewport.getWidth() * BackMotionSpec.DIALOG_TRAVEL,
 				ResourceUtils.obtainDensity(viewport) * BackMotionSpec.DIALOG_MAX_TRAVEL_DP);
 		BackRoute expected = route;
+		if (root) rootMotion.accept(true);
 		transition = new PredictiveTransition(sheet, new PredictiveTransition.Presentation() {
 			@Override public boolean valid() { return dialog.isShowing() && expected.equals(currentRoute.get()); }
 			@Override public void apply(float fraction) {
@@ -98,6 +103,7 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 					sheet.setTranslationY(y);
 					if (attachAction != null) attachAction.setTranslationY(actionY);
 					window.setDimAmount(dim);
+					rootMotion.accept(false);
 				} else viewport.setTranslationX(x);
 				behavior.setDraggable(draggable);
 			}
@@ -138,6 +144,11 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 		})) return;
 		finish();
 		back.run();
+	}
+
+	void geometryChanged() {
+		// Drop an obsolete visual pose; an accepted Back still completes through its existing owner.
+		finish();
 	}
 
 	private void finish() {

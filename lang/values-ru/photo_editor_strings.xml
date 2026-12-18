@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 	<string name="pe_save">Сохранить</string>
+	<string name="pe_pages_save">Сохранить (%1$d)</string>
+	<string name="pe_pages_discard">Отменить все изменения вложенных фото и параметров файлов?</string>
+	<string name="pe_pages_animations">Сохранить изменённые анимации как фото? В каждой останется только один кадр.</string>
 	<string name="pe_save_animation_as_photo">Сохранить анимацию как статичное фото? Во вложении останется только один кадр.</string>
 	<string name="pe_original">Удерживай: исходник</string>
 	<string name="pe_crop">Кроп</string>

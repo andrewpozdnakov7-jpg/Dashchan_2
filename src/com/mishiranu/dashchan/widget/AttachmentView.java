@@ -3,6 +3,9 @@ package com.mishiranu.dashchan.widget;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.net.Uri;
+import com.mishiranu.dashchan.content.GroupedAttachmentPreview;
+import com.mishiranu.dashchan.content.ThumbnailSizing;
 import android.graphics.Canvas;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
@@ -113,11 +116,67 @@ public class AttachmentView extends View {
 			VideoThumbnailPreview.unbind(this);
 			mediaResource = resource;
 			imageBindingGeneration++;
+			if (groupedPreview != null) {
+				if (groupedOriginal) { bitmap = null; invalidate(); }
+				resetGroupedPreview();
+			}
 			touchHold.disqualify();
 		}
 	}
 	public boolean isCropEnabled() { return cropEnabled; }
 	private Bitmap bitmap;
+	private GroupedAttachmentPreview groupedPreview;
+	private boolean groupedOriginal, groupedEligible;
+	private int groupedWidth, groupedHeight;
+	private Runnable deferredThumbnail;
+
+	public void enableGroupedPreview() {
+		if (groupedPreview == null) groupedPreview = new GroupedAttachmentPreview(this);
+	}
+
+	public void setGroupedPreviewSource(Uri original, int width, int height) {
+		if (groupedPreview == null) return;
+		groupedEligible = original != null;
+		groupedWidth = width; groupedHeight = height;
+		groupedPreview.bind(original);
+	}
+
+	public boolean isGroupedPreviewEnabled() { return groupedPreview != null; }
+	public boolean hasGroupedPreview() { return groupedPreview != null && groupedEligible; }
+	public boolean canImproveGroupedPreview() { return hasGroupedPreview() && !sfwMode && mediaResource != null; }
+	public int groupedThumbnailSize() {
+		return ThumbnailSizing.targetForTile(getWidth(), getHeight(), groupedWidth, groupedHeight, cropEnabled);
+	}
+	public void deferThumbnailUntilLayout(Runnable callback) { deferredThumbnail = callback; }
+	public void cancelDeferredThumbnail() { deferredThumbnail = null; }
+	public void refreshGroupedPreview() { if (groupedPreview != null) groupedPreview.refresh(); }
+
+	public void applyGroupedOriginal(String resource, long binding, Bitmap candidate) {
+		if (!canImproveGroupedPreview() || !resource.equals(mediaResource) || binding != imageBindingGeneration
+				|| candidate == null || candidate.isRecycled()) return;
+		if (bitmap != null && !bitmap.isRecycled() && !sharper(candidate)
+				&& (bitmap.getWidth() != candidate.getWidth() || bitmap.getHeight() != candidate.getHeight())) return;
+		bitmap = candidate;
+		groupedOriginal = true;
+		error = false;
+		imageApplyTime = 0L;
+		if (com.mishiranu.dashchan.media.VideoDiagnostics.isRecording()) {
+			com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("thumbnail_loader grouped_final source=original tile_width="
+					+ getWidth() + " tile_height=" + getHeight() + " bitmap_width=" + bitmap.getWidth() + " bitmap_height=" + bitmap.getHeight());
+		}
+		invalidate();
+	}
+
+	private boolean sharper(Bitmap candidate) {
+		return bitmap == null || bitmap.isRecycled() || ThumbnailSizing.improvesTile(bitmap.getWidth(), bitmap.getHeight(),
+				candidate.getWidth(), candidate.getHeight(), getWidth(), getHeight(), cropEnabled);
+	}
+
+	private void resetGroupedPreview() {
+		groupedOriginal = groupedEligible = false;
+		deferredThumbnail = null;
+		if (groupedPreview != null) groupedPreview.reset();
+	}
 	private Bitmap videoThumbnailPreview;
 	private Bitmap previousVideoThumbnail;
 	private boolean videoThumbnailTransition;
@@ -165,7 +224,16 @@ public class AttachmentView extends View {
 	}
 
 	@Override
+	protected void onAttachedToWindow() {
+		super.onAttachedToWindow();
+		if (groupedPreview != null) groupedPreview.layout();
+		startDeferredThumbnail();
+	}
+
+	@Override
 	protected void onDetachedFromWindow() {
+		deferredThumbnail = null;
+		if (groupedPreview != null) groupedPreview.cancel();
 		touchHold.clear();
 		finishVideoThumbnailTransition();
 		super.onDetachedFromWindow();
@@ -187,6 +255,7 @@ public class AttachmentView extends View {
 			VideoThumbnailPreview.unbind(this);
 			this.key = key;
 			imageBindingGeneration++;
+			resetGroupedPreview();
 			touchHold.disqualify();
 			if (bitmap != null || error) {
 				bitmap = null;
@@ -242,10 +311,12 @@ public class AttachmentView extends View {
 	}
 
 	public void handleLoadedImage(String key, Bitmap bitmap, boolean error, boolean instantly) {
-		if (this.bitmap == null && CommonUtils.equals(this.key, key)) {
+		if (CommonUtils.equals(this.key, key) && (this.bitmap == null || hasGroupedPreview() && !groupedOriginal
+				&& bitmap != null && !bitmap.isRecycled() && sharper(bitmap))) {
+			boolean replacing = this.bitmap != null;
 			this.bitmap = bitmap;
 			this.error = bitmap == null && error;
-			imageApplyTime = instantly ? 0L : SystemClock.elapsedRealtime();
+			imageApplyTime = instantly || replacing ? 0L : SystemClock.elapsedRealtime();
 			if (hiddenImageDescription != null && bitmap != null) setContentDescription(hiddenImageDescription);
 			invalidate();
 		}
@@ -362,6 +433,16 @@ public class AttachmentView extends View {
 	protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
 		super.onLayout(changed, left, top, right, bottom);
 		updateCornersBounds(right - left, bottom - top);
+		if (groupedPreview != null) groupedPreview.layout();
+		startDeferredThumbnail();
+	}
+
+	private void startDeferredThumbnail() {
+		if (deferredThumbnail != null && isAttachedToWindow() && getWidth() > 0 && getHeight() > 0) {
+			Runnable request = deferredThumbnail;
+			deferredThumbnail = null;
+			request.run();
+		}
 	}
 
 	private void updateCornersBounds(int width, int height) {

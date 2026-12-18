@@ -35,6 +35,7 @@ import androidx.fragment.app.FragmentManager;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.model.FileHolder;
+import com.mishiranu.dashchan.content.CachedMedia;
 import com.mishiranu.dashchan.content.security.SecureDialog;
 import com.mishiranu.dashchan.graphics.DecoderDrawable;
 import com.mishiranu.dashchan.ui.gallery.GalleryOverlay;
@@ -268,7 +269,9 @@ public final class AttachmentSelectionReview extends DialogFragment implements P
 					Bundle edit=row.getBundle("edit");FileHolder fh;
 					if(edit!=null){AttachmentGalleryPreview.accessibleType(app,uri);
 						File file=AttachmentGalleryStage.file(app,stageSession,edit.getString("hash"));fh=file!=null?FileHolder.obtain(file):null;}
-					else fh=FileHolder.obtainForStreaming(uri);
+					else if ("file".equals(uri.getScheme())) {
+						File local = CachedMedia.attachmentFile(uri); fh = local != null ? FileHolder.obtain(local) : null;
+					} else fh=FileHolder.obtainForStreaming(uri);
 					signal.throwIfCanceled();
 					b=fh!=null?fh.readImageBitmap(size,true,false):null;
 					if(b!=null){

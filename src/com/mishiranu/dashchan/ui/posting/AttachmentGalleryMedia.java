@@ -13,7 +13,13 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.MediaStore;
 import androidx.core.content.ContextCompat;
+import chan.content.Chan;
+import chan.util.StringUtils;
+import com.mishiranu.dashchan.content.CachedMedia;
 import com.mishiranu.dashchan.media.compression.CompressionSettings;
+import com.mishiranu.dashchan.util.MimeTypes;
+import java.io.File;
+import java.io.IOException;
 import java.text.Collator;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -29,7 +35,38 @@ final class AttachmentGalleryMedia {
 	private AttachmentGalleryMedia() {}
 
 	record Item(Uri uri, String name, String albumId, String album, long added, boolean video, long duration,
-			int width, int height, long sizeBytes, long modified, long revision) {}
+			int width, int height, long sizeBytes, long modified, long revision, Uri cachedThumbnail) {
+		Item(Uri uri, String name, String albumId, String album, long added, boolean video, long duration,
+				int width, int height, long sizeBytes, long modified, long revision) {
+			this(uri, name, albumId, album, added, video, duration, width, height, sizeBytes, modified, revision, null);
+		}
+	}
+
+	static String cachedMime(String name, boolean video) {
+		String mime = video ? CompressionSettings.videoMime(name) : null;
+		return mime != null ? mime : MimeTypes.forExtension(StringUtils.getFileExtension(name));
+	}
+
+	static List<Item> readCached(Collection<String> mimeTypes, CancellationSignal cancellation)
+			throws IOException, InterruptedException {
+		List<Item> items = new ArrayList<>();
+		Chan chan = Chan.getFallback();
+		boolean offerConversion = canOfferVideoConversion(mimeTypes);
+		for (var gallery : CachedMedia.scan(cancellation::isCanceled)) {
+			cancellation.throwIfCanceled();
+			Uri uri = gallery.getFileUri(chan);
+			File file = CachedMedia.attachmentFile(uri);
+			if (file == null) continue;
+			String name = gallery.getFileName(chan);
+			boolean video = gallery.isVideo(chan);
+			String mime = cachedMime(name, video);
+			if (mime == null || !allows(mimeTypes, mime, video) && !(video && offerConversion)) continue;
+			long modified = file.lastModified();
+			items.add(new Item(uri, name, null, null, modified / 1000, video, 0, gallery.width, gallery.height,
+					file.length(), modified, 0, gallery.getThumbnailUri(chan)));
+		}
+		return items;
+	}
 
 	static final class Folder {
 		final String key, name, parentKey;

@@ -97,6 +97,7 @@ import com.mishiranu.dashchan.ui.navigator.page.ListPage;
 import com.mishiranu.dashchan.ui.posting.PostingFragment;
 import com.mishiranu.dashchan.ui.posting.Replyable;
 import com.mishiranu.dashchan.ui.preference.CategoriesFragment;
+import com.mishiranu.dashchan.ui.preference.CachedMediaDialog;
 import com.mishiranu.dashchan.ui.preference.CombinedFeedsFragment;
 import com.mishiranu.dashchan.ui.preference.RedditCommunitiesFragment;
 import com.mishiranu.dashchan.ui.preference.ThemesFragment;
@@ -146,6 +147,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	private static final String EXTRA_CURRENT_FRAGMENT = "currentFragment";
 	private static final String EXTRA_CURRENT_PAGE_ITEM = "currentPageItem";
 	private static final String EXTRA_DRAWER_EXPANDED = "drawerExpanded";
+	private static final String EXTRA_FAVORITE_FOLDER = "favoriteFolderFilter";
 	private static final String EXTRA_DRAWER_CHAN_SELECT_MODE = "drawerChanSelectMode";
 	private static final String EXTRA_STORAGE_REQUEST_STATE = "storageRequestState";
 	private static final String EXTRA_PAGES_STATE_STORED_EXTERNALLY = "pagesStateStoredExternally";
@@ -477,6 +479,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 				}
 			}
 		} else {
+			drawerForm.restoreFolderFilter(savedInstanceState.getString(EXTRA_FAVORITE_FOLDER));
 			if (!wideMode && savedInstanceState.getBoolean(EXTRA_DRAWER_EXPANDED)) {
 				drawerLayout.openDrawer(GravityCompat.START);
 			}
@@ -724,6 +727,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		// This object is small and provides a safe fallback when the external file cannot be read.
 		outState.putParcelable(EXTRA_CURRENT_PAGE_ITEM, currentPageItem);
 		outState.putBoolean(EXTRA_DRAWER_EXPANDED, drawerLayout.isDrawerOpen(GravityCompat.START));
+		outState.putString(EXTRA_FAVORITE_FOLDER, drawerForm.folderFilter());
 		outState.putBoolean(EXTRA_DRAWER_CHAN_SELECT_MODE, drawerForm.isChanSelectMode());
 		outState.putString(EXTRA_STORAGE_REQUEST_STATE, storageRequestState.name());
 	}
@@ -2402,7 +2406,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 
 	private long backPressed = 0;
 	private boolean backGestureStarted, backGestureAborted, postingBackGesture;
-	private int backGestureLocalAction;
+	private int backGestureLocalAction, backGestureEdge;
 	private long backGestureLocalRevision;
 	private Object backGestureLocalOwner;
 	private boolean backInvocationHandled;
@@ -2605,6 +2609,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		if (webBack != null && webBack.isHistoryBackCommitting()) return;
 		if (searchBack != null && searchBack.isCommitting()) return;
 		if (predictiveBack != null && predictiveBack.isCommitting()) return;
+		if (resumeBackRecovery(backEvent)) return;
 		resetPredictiveBackView(false);
 		if (screenMotion != null) screenMotion.finish();
 		if (threadMotion != null) threadMotion.finish();
@@ -2628,6 +2633,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			com.mishiranu.dashchan.widget.ElementMotion.finishTree(backGestureSource.getView());
 		}
 		backGestureStarted = true;
+		backGestureEdge = backEvent.getSwipeEdge();
 		backGestureLocalAction = localBackAction(backGestureSource);
 		backGestureLocalRevision = backGestureSource.getBackActionRevision();
 		backGestureLocalOwner = backGestureLocalAction == 1 ? getCurrentFocus()
@@ -2680,6 +2686,33 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		}
 	}
 
+	private boolean resumeBackRecovery(BackEventCompat event) {
+		if (backGestureStarted || backGestureAborted || backGestureSource == null || event.getSwipeEdge() != backGestureEdge
+				|| !com.mishiranu.dashchan.util.PostingBackPolicy.isPredictiveGesture(Build.VERSION.SDK_INT,
+						isSystemPredictiveBackEnabled(), event.getSwipeEdge(), event.getTouchX(), event.getTouchY())
+				|| isInPictureInPictureMode() || !hasWindowFocus() || getSupportFragmentManager().isStateSaved()
+				|| contentNavigation.isPending() || contentNavigation.hasRequests() || !wideMode && isDrawerVisibleForBack()) return false;
+		ContentFragment current = getCurrentFragment("FragmentAccess/resumeBackRecovery");
+		if (current != backGestureSource || localBackAction(current) != backGestureLocalAction
+				|| current.getBackActionRevision() != backGestureLocalRevision) return false;
+		boolean fromLeft = event.getSwipeEdge() == BackEventCompat.EDGE_LEFT;
+		boolean resumed = false;
+		if (backGestureLocalAction == 0 && predictiveBack != null && backGestureDestination != null
+				&& peekBackDestination(current) == backGestureDestination) {
+			resumed = predictiveBack.resumeCancelledGesture(backGestureDestination.backPreviewKey, fromLeft, event.getTouchY());
+		} else if (backGestureLocalAction == 3 && current == webBack) {
+			resumed = webBack.resumeHistoryBackPreview(fromLeft);
+		} else if (backGestureLocalAction == 3 && current instanceof PageFragment page && searchBack != null
+				&& page.getPredictiveSearchView() == backGestureSearch && page.getSearchBackRevision() == backGestureSearchRevision) {
+			resumed = searchBack.resumeCancelledGesture();
+		}
+		if (resumed) {
+			backGestureStarted = true;
+			postingBackGesture = current instanceof PostingFragment && Preferences.isPostingBackSingleGestureEnabled();
+		}
+		return resumed;
+	}
+
 	@Override
 	protected void onSystemBackProgressed(BackEventCompat backEvent) {
 		if (webBack != null && webBack.isHistoryBackTracking()) { webBack.progressHistoryBackPreview(backEvent.getProgress()); return; }
@@ -2703,10 +2736,10 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		backGestureAborted |= backGestureStarted;
 		backGestureStarted = false;
 		postingBackGesture = false;
-		backGestureSource = null; backGestureDestination = null;
+		if (!animate) { backGestureSource = null; backGestureDestination = null; }
 		if (searchBack != null) { if (animate) searchBack.cancel(); else searchBack.finish(); }
 		if (!animate) searchBack = null;
-		backGestureSearch = null;
+		if (!animate) backGestureSearch = null;
 		if (predictiveBack != null) {
 			if (animate) predictiveBack.cancel(); else predictiveBack.finish();
 		}
@@ -3544,6 +3577,11 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		if (openRedditSection(item)) {
 			return;
 		}
+		if (item == DrawerForm.MENU_ITEM_CACHED_MEDIA && Preferences.isCachedMediaGalleryEnabled()) {
+			closeOverlaysForNavigation();
+			CachedMediaDialog.open(getSupportFragmentManager());
+			return;
+		}
 		Page.Content content = null;
 		switch (item) {
 			case DrawerForm.MENU_ITEM_BOARDS: {
@@ -4056,6 +4094,15 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		} else {
 			lastStorageRequestResult = cancel;
 		}
+	}
+
+	DrawerForm drawerForFolders() {
+		return drawerForm;
+	}
+
+	@Override
+	public void onFavoriteFoldersChanged() {
+		if (drawerForm != null) drawerForm.updateItems(false, true);
 	}
 
 	@Override

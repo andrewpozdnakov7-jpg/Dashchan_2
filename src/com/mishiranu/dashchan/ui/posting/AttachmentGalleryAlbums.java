@@ -27,6 +27,7 @@ import java.util.function.Consumer;
 final class AttachmentGalleryAlbums {
 	static final String VIDEOS = "$video";
 	static final String DOWNLOADS = "$downloads";
+	static final String CACHED_MEDIA = "$cachedMedia";
 	record Entry(String id, String label, int count, AttachmentGalleryMedia.Item cover) {}
 	private static final class Bucket {
 		final String id, name;
@@ -39,6 +40,11 @@ final class AttachmentGalleryAlbums {
 
 	AttachmentGalleryAlbums(Context c, List<AttachmentGalleryMedia.Item> library,
 			List<AttachmentGalleryMedia.Item> downloads) {
+		this(c, library, downloads, false, null);
+	}
+
+	AttachmentGalleryAlbums(Context c, List<AttachmentGalleryMedia.Item> library,
+			List<AttachmentGalleryMedia.Item> downloads, boolean showCache, List<AttachmentGalleryMedia.Item> cached) {
 		rows.put(null, root(c, null, R.string.attachment_gallery_all_media, library));
 		rows.put(DOWNLOADS, root(c, DOWNLOADS, R.string.attachment_gallery_downloads, downloads));
 		Bucket video = null;
@@ -54,6 +60,7 @@ final class AttachmentGalleryAlbums {
 			}
 		}
 		if (video != null) rows.put(VIDEOS, video.entry());
+		if (showCache) rows.put(CACHED_MEDIA, root(c, CACHED_MEDIA, R.string.cached_media, cached));
 		for (Bucket b : real.values()) rows.put(b.id, b.entry());
 	}
 

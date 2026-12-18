@@ -52,6 +52,7 @@ import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.model.PostNumber;
 import com.mishiranu.dashchan.content.service.WatcherService;
 import com.mishiranu.dashchan.content.storage.CombinedFeedStorage;
+import com.mishiranu.dashchan.content.storage.FavoriteFolders;
 import com.mishiranu.dashchan.content.storage.FavoritesStorage;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
 import com.mishiranu.dashchan.content.storage.RedditPageStorage;
@@ -105,6 +106,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 	private final LinearLayout contentView;
 	private final LinearLayout favoriteSelectionPanel;
 	private final TextView favoriteSelectionCount;
+	private final Button favoriteSelectionMove;
 	private final Button favoriteSelectionDelete;
 	private final EditText searchEdit;
 	private final View selectorContainer;
@@ -148,6 +150,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 	public static final int MENU_ITEM_REDDIT_SECTIONS = 8;
 	public static final int MENU_ITEM_REDDIT_OFFICIAL_APP = 9;
 	public static final int MENU_ITEM_REDDIT_COMMUNITIES = 10;
+	public static final int MENU_ITEM_CACHED_MEDIA = 11;
 
 	public static final String CHAN_REDDIT = "reddit-web-reader";
 
@@ -310,6 +313,17 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 		selectionActions.addView(selectAll, new LinearLayout.LayoutParams(0,
 				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 		selectAll.setOnClickListener(v -> selectAllFavoriteThreads());
+		// Keep long labels out of the narrow two-column delete/select-all row.
+		favoriteSelectionMove = createFavoriteSelectionButton(R.string.favorite_folder_move);
+		favoriteSelectionMove.setSingleLine(false);
+		favoriteSelectionMove.setVisibility(View.GONE);
+		favoriteSelectionPanel.addView(favoriteSelectionMove, ViewGroup.LayoutParams.MATCH_PARENT,
+				ViewGroup.LayoutParams.WRAP_CONTENT);
+		favoriteSelectionMove.setOnClickListener(v -> {
+			if (favoriteSelectionActive && content.favoriteFoldersEnabled) {
+				FavoriteFolderUi.move(fragmentManager, collectSelectedFavoriteThreads());
+			}
+		});
 		favoriteSelectionDelete = createFavoriteSelectionButton(R.string.delete);
 		selectionActions.addView(favoriteSelectionDelete, new LinearLayout.LayoutParams(0,
 				ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -450,6 +464,9 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 		if (chanName == null && Preferences.isRedditWebReaderEnabled() &&
 				ChanManager.getInstance().getDefaultChan() == null) chanName = CHAN_REDDIT;
 		if (!CommonUtils.equals(chanName, this.chanName) || force || content.menu.isEmpty()) {
+			if (!content.mergeChans && this.chanName != null && !CommonUtils.equals(chanName, this.chanName)) {
+				content.folderFilter = null;
+			}
 			this.chanName = chanName;
 			chanNameView.setText(CHAN_REDDIT.equals(chanName) ? context.getString(R.string.forum_reddit)
 					: Chan.get(chanName).configuration.getTitle());
@@ -542,7 +559,8 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 
 	public void updatePreferences() {
 		// A section hidden through settings/restore must not strand its bulk-selection mode.
-		if (favoriteSelectionActive && !Preferences.isDrawerSectionVisible(Preferences.DrawerSection.FAVORITE_THREADS)) {
+		if (favoriteSelectionActive && (!Preferences.isDrawerSectionVisible(Preferences.DrawerSection.FAVORITE_THREADS)
+				|| content.favoriteFoldersEnabled != Preferences.isFavoriteFoldersEnabled())) {
 			finishFavoriteSelection();
 		}
 		ArrayList<AdapterItem> previousItems = createAdapterSnapshot();
@@ -645,10 +663,36 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 		return false;
 	}
 
+	String folderFilter() {
+		return content.folderFilter;
+	}
+
+	void restoreFolderFilter(String id) {
+		if (content.favoriteFoldersEnabled && id != null) {
+			content.folderFilter = id;
+			if (content.categoriesOrder != null) updateItems(false, true);
+		}
+	}
+
+	Map<String, Integer> folderCounts() {
+		return content.folderCounts();
+	}
+
+	void filterFavorites(String id) {
+		if (drawerItemDragging || favoriteSelectionActive || !content.favoriteFoldersEnabled) return;
+		content.folderFilter = id;
+		if (Preferences.isFavoriteThreadsCollapsed()) setFavoriteThreadsCollapsed(false);
+		else updateItems(false, true);
+	}
+
 	private void startFavoriteSelection() {
 		if (!favoriteSelectionActive && getVisibleFavoriteThreadCount() > 0) {
 			ArrayList<AdapterItem> previousItems = createAdapterSnapshot();
 			favoriteSelectionActive = true;
+			if (content.favoriteFoldersEnabled) {
+				content.expandGroupsForSelection = true;
+				content.updateDisplayedFavorites();
+			}
 			selectedFavoriteIds.clear();
 			hideKeyboard();
 			favoriteSelectionPanel.setVisibility(View.VISIBLE);
@@ -672,10 +716,14 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 		return button;
 	}
 
-	private void finishFavoriteSelection() {
+	void finishFavoriteSelection() {
 		if (favoriteSelectionActive) {
 			ArrayList<AdapterItem> previousItems = createAdapterSnapshot();
 			favoriteSelectionActive = false;
+			if (content.expandGroupsForSelection) {
+				content.expandGroupsForSelection = false;
+				content.updateDisplayedFavorites();
+			}
 			selectedFavoriteIds.clear();
 			favoriteSelectionPanel.setVisibility(View.GONE);
 			dispatchAdapterDiff(previousItems);
@@ -701,6 +749,8 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 		if (favoriteSelectionActive) {
 			favoriteSelectionCount.setText(context.getString(R.string.selected) + ": "
 					+ selectedFavoriteIds.size());
+			favoriteSelectionMove.setVisibility(content.favoriteFoldersEnabled ? View.VISIBLE : View.GONE);
+			favoriteSelectionMove.setEnabled(!selectedFavoriteIds.isEmpty());
 			favoriteSelectionDelete.setEnabled(!selectedFavoriteIds.isEmpty());
 		}
 	}
@@ -723,6 +773,8 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 			String chanName, String boardName, String threadNumber, String title) {
 		new InstanceDialog(fragmentManager, null, provider -> {
 			Context context = provider.getContext();
+			// DialogMenu posts actions after dismiss. Resolve the manager while still attached.
+			FragmentManager currentManager = provider.getFragmentManager();
 			DialogMenu dialogMenu = new DialogMenu(provider.getContext());
 			dialogMenu.add(R.string.copy_link, () -> onCopyShareLink(context, isThread, false,
 					chanName, boardName, threadNumber, title));
@@ -731,10 +783,18 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 						chanName, boardName, threadNumber, title));
 			}
 			if (isFavorite) {
+				if (isThread && Preferences.isFavoriteFoldersEnabled()) {
+					dialogMenu.add(R.string.favorite_folder_move, () -> {
+						FavoritesStorage.FavoriteItem item = FavoritesStorage.getInstance()
+								.getFavorite(chanName, boardName, threadNumber);
+						if (item != null) FavoriteFolderUi.move(currentManager,
+								Collections.singletonList(item));
+					});
+				}
 				dialogMenu.add(R.string.remove_from_favorites, () -> FavoritesStorage.getInstance()
 						.remove(chanName, boardName, threadNumber));
 				if (threadNumber != null) {
-					dialogMenu.add(R.string.rename, () -> showRenameFragment(provider.getFragmentManager(),
+					dialogMenu.add(R.string.rename, () -> showRenameFragment(currentManager,
 							chanName, boardName, threadNumber, title));
 				}
 			} else if (!FavoritesStorage.getInstance().hasFavorite(chanName, boardName, threadNumber)) {
@@ -1084,15 +1144,17 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 	}
 	private void updateItems(boolean pages, boolean favorites, ArrayList<AdapterItem> previousItems) {
 		content.updateItems(pages, favorites);
-		if (favorites && favoriteSelectionActive) {
-			HashSet<Long> visibleIds = new HashSet<>();
-			for (ListItem item : content.favorites) {
-				if (item.type == ListItem.Type.FAVORITE && item.isThreadItem()) visibleIds.add(item.id);
-			}
-			selectedFavoriteIds.retainAll(visibleIds);
-			updateFavoriteSelectionPanel();
-		}
+		if (favorites) reconcileFavoriteSelection();
 		dispatchAdapterDiff(previousItems);
+	}
+	private void reconcileFavoriteSelection() {
+		if (!favoriteSelectionActive) return;
+		HashSet<Long> visibleIds = new HashSet<>();
+		for (ListItem item : content.favorites) {
+			if (item.type == ListItem.Type.FAVORITE && item.isThreadItem()) visibleIds.add(item.id);
+		}
+		selectedFavoriteIds.retainAll(visibleIds);
+		updateFavoriteSelectionPanel();
 	}
 	private boolean updatePreferencesWithoutConfiguration() { return content.updatePreferencesWithoutConfiguration(); }
 	private int getVisibleFavoriteThreadCount() { return content.getVisibleFavoriteThreadCount(); }
@@ -1154,6 +1216,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 	private static final int FAVORITES_MENU_REFRESH = 1;
 	private static final int FAVORITES_MENU_CLEAR_DELETED = 2;
 	private static final int FAVORITES_MENU_HIDE_DELETED = 3;
+	private static final int FAVORITES_MENU_FOLDERS = 4;
 	private static final int FAVORITES_MENU_SELECT = 5;
 
 	private void setFavoriteThreadsCollapsed(boolean collapsed) {
@@ -1184,7 +1247,16 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 						boolean hasEnabled = false;
 						ArrayList<FavoritesStorage.FavoriteItem> deleteFavoriteItems = new ArrayList<>();
 						FavoritesStorage favoritesStorage = FavoritesStorage.getInstance();
-						for (ListItem itListItem : content.favorites) {
+						if (content.favoriteFoldersEnabled) {
+							for (FavoritesStorage.FavoriteItem favorite : favoritesStorage.getThreads(content.mergeChans ? null : chanName)) {
+								if (Chan.get(favorite.chanName).name == null) continue;
+								hasEnabled |= favorite.watcherEnabled;
+								if (FavoriteFolders.matches(content.folderFilter, favorite.getFolderId())
+										&& watcherServiceClient.getCounter(favorite.chanName, favorite.boardName, favorite.threadNumber).deleted) {
+									deleteFavoriteItems.add(favorite);
+								}
+							}
+						} else for (ListItem itListItem : content.favorites) {
 							if (itListItem.isThreadItem()) {
 								FavoritesStorage.FavoriteItem favoriteItem = favoritesStorage.getFavorite
 										(itListItem.chanName, itListItem.boardName, itListItem.threadNumber);
@@ -1208,6 +1280,8 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 						popupMenu.getMenu().add(0, FAVORITES_MENU_HIDE_DELETED, 0,
 								Preferences.isFavoritesHidedDeleted()
 										? R.string.favorites_show_deleted : R.string.favorites_hide_deleted);
+						popupMenu.getMenu().add(0, FAVORITES_MENU_FOLDERS, 0, R.string.favorite_folders)
+								.setEnabled(!favoriteSelectionActive && !drawerItemDragging);
 						popupMenu.getMenu().add(0, FAVORITES_MENU_SELECT, 0, R.string.select_threads)
 								.setEnabled(getVisibleFavoriteThreadCount() > 0);
 						popupMenu.setOnMenuItemClickListener(item -> {
@@ -1234,6 +1308,10 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 								case FAVORITES_MENU_HIDE_DELETED: {
 									Preferences.setFavoritesHideDeleted(!Preferences.isFavoritesHidedDeleted());
 									updateItems(false, true);
+									return true;
+								}
+								case FAVORITES_MENU_FOLDERS: {
+									FavoriteFolderUi.open(fragmentManager);
 									return true;
 								}
 								case FAVORITES_MENU_SELECT: {
@@ -1301,7 +1379,8 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 		WATCHER(false, true, false),
 		WATCHER_ICON(true, true, false),
 		CLOSEABLE(false, false, true),
-		CLOSEABLE_ICON(true, false, true);
+		CLOSEABLE_ICON(true, false, true),
+		FOLDER_FILTER(false, false, false);
 
 		public final boolean icon;
 		public final boolean watcher;
@@ -1319,6 +1398,10 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 		ListItem listItem = getItem(position);
 		ViewType viewType;
 		switch (listItem.type) {
+			case FOLDER_FILTER: {
+				viewType = ViewType.FOLDER_FILTER;
+				break;
+			}
 			case HEADER: {
 				viewType = ViewType.HEADER;
 				break;
@@ -1782,6 +1865,11 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 		float density = ResourceUtils.obtainDensity(context);
 		ViewType enumViewType = ViewType.values()[viewType];
 		switch (enumViewType) {
+			case FOLDER_FILTER: {
+				return new ViewHolder(new FavoriteFolderChip(context, drawerStyle,
+						() -> FavoriteFolderUi.open(fragmentManager), () -> filterFavorites(null)),
+						null, null, null, null, null);
+			}
 			case HEADER: {
 				return new ViewHolder(headerView, null, null, null, null, null);
 			}
@@ -1809,6 +1897,10 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 	@Override
 	public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
 		ListItem listItem = getItem(position);
+		if (holder.itemView instanceof FavoriteFolderChip chip) {
+			chip.bind(listItem.title, listItem.data != 0, listItem.badgeCount, !favoriteSelectionActive);
+			return;
+		}
 		if (holder.itemView instanceof DrawerItemLayout) ((DrawerItemLayout) holder.itemView).setThread(listItem.isThreadItem());
 		if (drawerStyle != null && holder.text != null) {
 			DrawerStyle.Role role = listItem.type == ListItem.Type.FAVORITE_GROUP ? DrawerStyle.Role.GROUP
@@ -1987,7 +2079,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 			String board = chan.configuration.formatBoardTitle(item.boardName, chan.configuration.getBoardTitle(item.boardName));
 			title = context.getString(R.string.drawer_favorite_group_title_format, chan.configuration.getTitle(), board);
 		} else {
-			count = getVisibleFavoriteThreadCount();
+			count = content.totalThreadCount();
 			title = context.getString(R.string.favorite_threads);
 		}
 		text.setText(com.mishiranu.dashchan.widget.DrawerCountSpan.format(title, count, drawerStyle,
@@ -2233,6 +2325,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 				pendingWatcherUpdates.clear();
 				if (content.favoritesUnreadFirst) content.updateDisplayedFavorites();
 				if (itemsRemoved || content.favoritesUnreadFirst) {
+					if (itemsRemoved) reconcileFavoriteSelection();
 					dispatchAdapterDiff(previousItems);
 				}
 			} finally {
@@ -2250,6 +2343,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 			// Only structural watcher changes need a list snapshot and DiffUtil pass.
 			ArrayList<AdapterItem> previousItems = createAdapterSnapshot();
 			if (removeFavoriteThreadFromList(key.chanName, key.boardName, key.threadNumber)) {
+				reconcileFavoriteSelection();
 				dispatchAdapterDiff(previousItems);
 			}
 		} else {
@@ -2275,6 +2369,23 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 		callback.onDraggingStateChanged(true);
 	}
 
+	// In a filtered projection the preceding visible item may not be the actual predecessor.
+	// Only replace slots in this forum and this drag partition. Other folders stay in place.
+	private void saveFilteredDrag(ListItem moved) {
+		FavoritesStorage storage = FavoritesStorage.getInstance();
+		ArrayList<FavoritesStorage.FavoriteItem> order = new ArrayList<>();
+		for (ListItem item : content.favorites) {
+			if (item.type != ListItem.Type.FAVORITE || !item.isThreadItem()
+					|| !CommonUtils.equals(moved.chanName, item.chanName)) continue;
+			if (content.favoritesGroupedByBoard && !CommonUtils.equals(moved.boardName, item.boardName)) continue;
+			if (content.favoritesUnreadFirst && content.isFavoriteUnread(moved) != content.isFavoriteUnread(item)) continue;
+			FavoritesStorage.FavoriteItem favorite = storage.getFavorite(item.chanName, item.boardName, item.threadNumber);
+			if (favorite == null) return;
+			order.add(favorite);
+		}
+		storage.reorderFolderThreads(order);
+	}
+
 	@Override
 	public void onDragFinish(ViewHolder holder, boolean cancelled) {
 		if (!cancelled) {
@@ -2290,6 +2401,9 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 				if (content.mergeChans) {
 					updateItems(false, true);
 				}
+			} else if (favoriteMovedTo >= 0 && content.folderFilter != null
+					&& content.favorites.get(favoriteMovedTo).isThreadItem()) {
+				saveFilteredDrag(content.favorites.get(favoriteMovedTo));
 			} else if (favoriteMovedTo >= 0) {
 				// "to" is always > 0 since favorites list contains header
 				DrawerContentController.ListItem listItem = content.favorites.get(favoriteMovedTo);
@@ -2308,6 +2422,11 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 		drawerItemDragging = false;
 		content.freezeFavoriteUnreadOrder = false;
 		callback.onDraggingStateChanged(false);
+		if (content.folderFilter != null && favoriteDragState.getMovedTo() >= 0) {
+			recyclerView.post(() -> {
+				if (!disposed && !drawerItemDragging) updateItems(false, true);
+			});
+		}
 		// Let SortableHelper finish its own transaction before deferred structural diffs.
 		recyclerView.post(this::applyDrawerWatcherState);
 	}

@@ -54,7 +54,8 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 	private final RectF visibleFrame = new RectF();
 	private final RectF surfaceClip = new RectF();
 	private boolean returnToGrid;
-	private RectF replacementFrame;
+	private RectF replacementFrame, replacementVisibleFrame;
+	private final RectF targetVisibleFrame = new RectF();
 	private final RectF replacementTarget = new RectF();
 	private float replacementFraction;
 	private final Object item;
@@ -195,9 +196,11 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 				? new RectF(frame) : null;
 		if (visible != null && target != null && replacementFrame == null && !target.crop) fitFrame(visible, image, frame);
 		replacementFrame = visible;
+		replacementVisibleFrame = visible != null && visibleImage != null ? new RectF(visibleFrame) : null;
 		replacementFraction = fraction;
 		image = next;
 		visibleImage = getClippedImage();
+		if (replacementVisibleFrame != null && visibleImage == null) visibleImage = new RectF(image);
 		if (target != null) {
 			replacementTarget.set(target.frame);
 			if (!target.crop) fitFrame(replacementTarget, image, target.frame);
@@ -259,8 +262,17 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 		RectF clip = target != null ? target.clipFrame(frame, value) : null;
 		if (visibleImage != null && image != null) {
 			if (target != null) {
-				RectF destination = clip != null ? clip : frame;
-				PhotoTransitionGeometry.interpolate(visibleFrame, visibleImage, destination, value);
+				targetVisibleFrame.set(target.frame);
+				if (!target.crop) fitFrame(targetVisibleFrame, image, target.frame);
+				RectF endClip = target.clipFrame(target.frame, 1f);
+				if (endClip != null && !targetVisibleFrame.intersect(endClip)) targetVisibleFrame.set(endClip);
+				if (replacementVisibleFrame != null && value < replacementFraction) {
+					PhotoTransitionGeometry.interpolate(visibleFrame, visibleImage, replacementVisibleFrame,
+							value / replacementFraction);
+				} else if (replacementVisibleFrame != null) {
+					PhotoTransitionGeometry.interpolate(visibleFrame, replacementVisibleFrame, targetVisibleFrame,
+							(value - replacementFraction) / (1f - replacementFraction));
+				} else PhotoTransitionGeometry.interpolate(visibleFrame, visibleImage, targetVisibleFrame, value);
 			} else {
 				float scale = frame.width() / image.width();
 				visibleFrame.set(frame.left + (visibleImage.left - image.left) * scale,
@@ -274,7 +286,8 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 			photo.setGalleryFrame(this, frame, crop, clip);
 			if (reveal != null) reveal.setFrame(image, frame, crop);
 		}
-		mediaOpacity = target != null && image != null ? 1f : opacity;
+		// With no incoming grid pixels, retain the outgoing media until the actual grid is shown.
+		mediaOpacity = target != null && image != null || returnToGrid && grid == null ? 1f : opacity;
 		updatePhotoAlpha();
 		if (surface != null) {
 			if (image != null) {
@@ -287,10 +300,15 @@ final class PredictivePhotoPresentation implements PredictiveTransition.Presenta
 					surfaceClip.offset(dx, dy);
 					videoClip = surfaceClip;
 				}
-				// Transform only the parent. Texture, decoder, orientation and user zoom stay intact.
+				// An enlarged texture is clipped by its parent. Map the actually visible area
+				// to the shrinking aperture, so the parent does not collapse below the target.
+				if (target != null && visibleImage != null && videoClip != null) {
+					surfaceImage.set(visibleImage); surfaceImage.offset(dx, dy);
+					surfaceFrame.set(videoClip);
+				}
 				surface.frame(this, surfaceImage, surfaceFrame, crop, videoClip);
-				surface.fade(this, target != null ? 1f : opacity);
-			} else surface.fade(this, opacity);
+				surface.fade(this, mediaOpacity);
+			} else surface.fade(this, mediaOpacity);
 		}
 		for (GalleryMotionController.PresentationFrame control : controls) control.fade(this, opacity);
 		if (grid == null && !returnToGrid) {

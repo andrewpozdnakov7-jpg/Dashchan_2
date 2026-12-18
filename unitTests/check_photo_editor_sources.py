@@ -94,9 +94,14 @@ def main():
     assert "draft=new PhotoAttachmentOptions.Builder(options)" in sheet
     cancel = sheet[sheet.index("cancel.setOnClickListener"):sheet.index("done.setOnClickListener")]
     assert "leaveSize(false)" in cancel and "else cancel()" in cancel and "commit.accept(" not in cancel
-    done = sheet[sheet.index("done.setOnClickListener"):sheet.index("ViewGroup content=")]
+    done_start = sheet.index("done.setOnClickListener")
+    done = sheet[done_start:sheet.index("});", done_start)]
     assert done.index("result=draft.build()") < done.index("commit.accept(result)") < done.index("dismiss()")
-    assert sheet.count("commit.accept(") == 1
+    # The posting draft uses live updates. Only Done can commit editor options.
+    live = "if (draftMode) commit.accept(draft.build());"
+    notify = sheet[sheet.index("private void notifyState()"):sheet.index("public void detach()")]
+    assert live in notify and "else changed.accept(snapshot());" in notify
+    assert sheet.count(live) == 1 and sheet.replace(live, "").count("commit.accept(") == 1
     persist = activity[activity.index("private void persist()"):activity.index("@Override protected void onSaveInstanceState")]
     assert "sessionBuilder(document.copy()).build()" in persist
     assert persist.count("if (request != sessionGeneration) return") == 2

@@ -70,6 +70,7 @@ public class PredictivePhotoPresentationTest {
 			scenario.onActivity(a -> {
 				Fixture s = f[0];
 				s.photo.setImage(new BitmapDrawable(a.getResources(), zoomable), false, false, false);
+				s.thumbnail.setCropEnabled(true);
 				s.photo.setScale(2f, 60f, 90f, false);
 				assertTrue(s.photo.isZoomed());
 				assertTrue(s.photo.isPredictiveImageAtRest());
@@ -79,6 +80,8 @@ public class PredictivePhotoPresentationTest {
 						new PredictivePhotoPresentation.Target(s.thumbnail, s.photo), null, null, () -> true);
 				PredictiveTransition back = new PredictiveTransition(s.root, p);
 				assertEquals(original, s.blueBounds());
+				back.progress(.5f);
+				assertEquals((original.width() + s.thumbnail.getWidth()) / 2f, s.blueBounds().width(), 2f);
 				back.progress(.75f);
 				int narrow = s.blueBounds().width();
 				back.progress(.3f);
@@ -127,6 +130,25 @@ public class PredictivePhotoPresentationTest {
 				assertEquals(1, modeChanges[0]); s.assertRestored();
 			});
 		} finally { grid.recycle(); if (f[0] != null) f[0].image.recycle(); }
+	}
+	@Test public void gridReturnWithoutSnapshotKeepsMediaVisibleUntilSwitch() {
+		Fixture[] f = {null};
+		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+			scenario.onActivity(a -> f[0] = new Fixture(a));
+			InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+			scenario.onActivity(a -> {
+				Fixture s = f[0];
+				PredictivePhotoPresentation p = new PredictivePhotoPresentation(s.root, s.photo, s.chrome,
+						null, null, null, () -> true);
+				p.setReturnToGrid(true);
+				try {
+					p.applyCommit(.9f, .9f);
+					assertEquals(.7f, s.photo.getAlpha(), 0f);
+					assertFalse(s.blueBounds().isEmpty());
+				} finally { p.restore(); }
+				s.assertRestored();
+			});
+		} finally { if (f[0] != null) f[0].image.recycle(); }
 	}
 	@Test public void loadingPreviewCanBePromotedDuringBackAndReversedWithoutLosingTheSession() {
 		Fixture[] f = {null}; Bitmap full = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888);

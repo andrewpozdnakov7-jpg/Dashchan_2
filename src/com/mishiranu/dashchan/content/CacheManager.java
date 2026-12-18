@@ -31,7 +31,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 public class CacheManager implements Runnable {
 	public static final String ATTACHMENT_THUMBNAIL_PREFIX = "attachment-v1-";
@@ -567,6 +569,27 @@ public class CacheManager implements Runnable {
 		}
 	}
 
+	/** A cancellable worker snapshot. The existing cache index is the source of completed files. */
+	List<File> getCompletedMediaFiles(BooleanSupplier cancelled) throws IOException, InterruptedException {
+		if (com.mishiranu.dashchan.util.ConcurrentUtils.isMain()) {
+			throw new IllegalStateException("Media cache listing must run off the UI thread");
+		}
+		while (true) {
+			if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new InterruptedException();
+			CountDownLatch latch = cacheBuildingLatch;
+			if (latch != null && !latch.await(100, TimeUnit.MILLISECONDS)) continue;
+			synchronized (scanLock) {
+				if (latch != cacheBuildingLatch) continue;
+				if (cacheScanFailed) throw new IOException("Media cache index unavailable");
+				synchronized (mediaCache) {
+					ArrayList<File> files = new ArrayList<>(mediaCache.size());
+					for (CacheItem item : mediaCache.values()) files.add(item.file);
+					return files;
+				}
+			}
+		}
+	}
+
 	private boolean eraseCache(LinkedHashMap<String, CacheItem> cacheItems, CacheItem.Type type, DeleteCondition condition)
 			throws InterruptedException {
 		// This explicit operation runs on the clearing worker. Rescan its directory
@@ -613,6 +636,7 @@ public class CacheManager implements Runnable {
 				updateThumbnailsCacheSizes();
 			}
 		}
+		CachedMediaThumbnailIndex.clear();
 	}
 
 	public boolean eraseAttachmentThumbnailsCache() throws InterruptedException {
@@ -666,6 +690,7 @@ public class CacheManager implements Runnable {
 				String path = uri.getPath();
 				String query = uri.getQuery();
 				String fragment = uri.getFragment();
+				if (CachedMedia.isCachedThumbnail(uri)) fragment = CachedMedia.thumbnailRevision(uri);
 				StringBuilder dataBuilder = new StringBuilder();
 				if (chan.name != null) {
 					dataBuilder.append(chan.name);

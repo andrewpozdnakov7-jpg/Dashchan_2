@@ -81,6 +81,9 @@ public final class HistoryBackPreview {
 	public boolean isTracking() { return !released && transition.isTracking(); }
 	public void progress(float fraction) { transition.progress(fraction); }
 	public void cancel() { transition.cancel(); }
+	public boolean resumeCancelledGesture(boolean fromLeft) {
+		return !accepted && !released && direction == (fromLeft ? 1f : -1f) && transition.resumeCancelledGesture();
+	}
 	public boolean commit(Runnable action) {
 		if (!isTracking() || !owner.getAsBoolean()) { close(); return false; }
 		accepted = true;

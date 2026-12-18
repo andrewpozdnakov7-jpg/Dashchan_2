@@ -2,6 +2,9 @@ package com.mishiranu.dashchan.content.model;
 
 import android.net.Uri;
 import chan.content.Chan;
+import com.mishiranu.dashchan.content.CacheManager;
+import com.mishiranu.dashchan.content.CachedMediaThumbnailIndex;
+import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.service.DownloadService;
 import com.mishiranu.dashchan.util.NavigationUtils;
 import java.util.ArrayList;
@@ -27,6 +30,13 @@ public class GalleryItem {
 	private transient Uri fileUri;
 	private transient Uri thumbnailUri;
 	private AttachmentItem.HiddenImageKey hiddenImageKey;
+	private boolean cachedThumbnailLinkAllowed;
+	private long cachedThumbnailLinkGeneration = -1;
+
+	GalleryItem withCachedThumbnailLink(boolean enabled) {
+		cachedThumbnailLinkAllowed = enabled;
+		return this;
+	}
 
 	public GalleryItem(Uri fileUri, Uri thumbnailUri, String boardName, String threadNumber, PostNumber postNumber,
 			String originalName, int width, int height, int size) {
@@ -93,6 +103,13 @@ public class GalleryItem {
 	public Uri getThumbnailUri(Chan chan) {
 		if (thumbnailUri == null && thumbnailUriString != null) {
 			thumbnailUri = chan.locator.convert(Uri.parse(thumbnailUriString));
+		}
+		long generation = CachedMediaThumbnailIndex.generation();
+		if (cachedThumbnailLinkAllowed && cachedThumbnailLinkGeneration != generation && thumbnailUri != null && hiddenImageKey == null
+				&& Preferences.isCachedMediaGalleryEnabled()) {
+			CachedMediaThumbnailIndex.remember(chan, getFileUri(chan), thumbnailUri,
+					CacheManager.getInstance().getCachedFileKey(thumbnailUri));
+			cachedThumbnailLinkGeneration = generation;
 		}
 		return thumbnailUri;
 	}

@@ -1,9 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="favorites_settings_summary">Thread order, board grouping and adding favorites</string>
+    <string name="favorites_settings_summary">Folders, thread order, board grouping and adding favorites</string>
     <string name="favorites_group_by_board">Group by board</string>
     <string name="favorites_group_by_board_summary">Organize favorite threads into collapsible board groups</string>
     <string name="favorites_unread_first">Unread above read</string>
     <string name="favorites_unread_first_summary">Show threads with unread posts at the top of the list or group. Uses favorite-thread monitoring data.</string>
     <string name="favorite_board_group_format">%1$s · %2$s (%3$d)</string>
+    <string name="favorite_folders">Favorite folders</string>
+    <string name="favorite_folders_summary">Organize favorite threads into folders and switch between them in the navigation drawer.</string>
+    <string name="favorite_folder_manage">Manage folders</string>
+    <string name="favorite_folder_move">Move to folder</string>
+    <string name="favorite_folder_all">All threads</string>
+    <string name="favorite_folder_unfiled">Unfiled</string>
+    <string name="favorite_folder_reset">Show all favorite threads</string>
+    <string name="favorite_folder_open">Choose folder. %1$s</string>
+    <string name="favorite_folder_enable">Enable</string>
+    <string name="favorite_folder_selection">%1$d selected</string>
+    <string name="favorite_folder_create">New folder</string>
+    <string name="favorite_folder_create_action">Create</string>
+    <string name="favorite_folder_up">Move up</string>
+    <string name="favorite_folder_down">Move down</string>
+    <string name="favorite_folder_delete">Delete folder “%1$s”?</string>
+    <string name="favorite_folder_delete_summary">Threads will stay in favorites under “Unfiled”.</string>
+    <string name="favorite_folder_moved">Moved to “%1$s”</string>
+    <string name="favorite_folder_removed">Moved to “Unfiled”</string>
+    <string name="favorite_folder_name">Enter a folder name</string>
+    <string name="favorite_folder_stale">The selected threads are no longer in favorites</string>
+    <string name="favorite_folder_duplicate">This name is already in use</string>
+    <plurals name="favorite_folder_count">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
 </resources>

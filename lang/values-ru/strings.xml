@@ -100,6 +100,10 @@
 	<string name="bump_limit">Бамплимит</string>
 	<string name="cache_is_unavailable">Кэш недоступен</string>
 	<string name="cache_browser">Просмотр кэша</string>
+	<string name="cached_media">Кэш медиа</string>
+	<string name="cached_media_gallery">Кэш медиа в боковом меню</string>
+	<string name="cached_media_gallery_summary">Быстрый доступ к ранее загруженным изображениям и видео.</string>
+	<string name="cached_media_oldest_first">Сначала старые</string>
 	<string name="cache_browser_summary">Сохранённые изображения, GIF и видео без интернета. Файлы временные и могут удаляться автоматически.</string>
 	<string name="cache_browser_loading">Чтение медиа из кэша…</string>
 	<string name="cache_browser_empty">В кэше нет медиа для просмотра</string>

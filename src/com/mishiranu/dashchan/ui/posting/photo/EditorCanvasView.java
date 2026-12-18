@@ -27,7 +27,17 @@ import java.util.concurrent.CancellationException;
 
 /** Gesture arbitration and display only; no attachment IO or export settings live in this view. */
 public final class EditorCanvasView extends View {
-    public interface Listener { void onChange(); void onRenderFailure(); void onLimit(); }
+    public interface Listener {
+        void onChange();
+        void onRenderFailure();
+        void onLimit();
+        default boolean canPage(int step) { return false; }
+        default void onPage(int step) {}
+    }
+
+    private final EditorPageSwipe pageSwipe;
+    private float pageOffset;
+    private android.animation.ValueAnimator pageMotion;
     private final Bitmap source;
     private Drawable animatedPreview;
     private final Map<String, Bitmap> assets;
@@ -106,6 +116,8 @@ public final class EditorCanvasView extends View {
     public EditorCanvasView(Context context, Bitmap source, EditorDocument document, Map<String, Bitmap> assets,
             ExecutorService worker, Listener listener) {
         super(context);
+        pageSwipe = new EditorPageSwipe(android.view.ViewConfiguration.get(context).getScaledTouchSlop(),
+                getResources().getDisplayMetrics().density);
         this.source = source; this.document = document; this.assets = assets; this.worker = worker; this.listener = listener;
         setBackgroundColor(0xff121316); setFocusable(true); refresh();
     }
@@ -470,6 +482,13 @@ public final class EditorCanvasView extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (released) return;
+        int original = canvas.save();
+        if (pageOffset != 0) canvas.translate(pageOffset, 0);
+        drawEditor(canvas);
+        canvas.restoreToCount(original);
+    }
+
+    private void drawEditor(Canvas canvas) {
         if (comparing) {
             RectF target = new RectF(dp(12), insetTop + dp(12), getWidth() - dp(12), getHeight() - insetBottom - dp(12));
             Matrix matrix = new Matrix(); matrix.setRectToRect(new RectF(0, 0, source.getWidth(), source.getHeight()),
@@ -685,7 +704,70 @@ public final class EditorCanvasView extends View {
     private static float distance(MotionEvent e, int a, int b) { return (float) Math.hypot(e.getX(b) - e.getX(a), e.getY(b) - e.getY(a)); }
     private static float angle(MotionEvent e, int a, int b) { return (float) Math.toDegrees(Math.atan2(e.getY(b) - e.getY(a), e.getX(b) - e.getX(a))); }
 
+    private void endPageMotion() {
+        pageSwipe.cancel();
+        if (pageMotion != null) {
+            pageMotion.cancel();
+            pageMotion = null;
+        }
+        if (pageOffset != 0) { pageOffset = 0; invalidate(); }
+    }
+
+    public void returnPage() { settlePage(pageOffset); }
+
+    public void settlePage(float from) {
+        endPageMotion();
+        if (from == 0 || !EditorMotion.enabled() || released
+                || !com.mishiranu.dashchan.util.InterfaceMotion.isEnabled()) return;
+        pageOffset = from;
+        pageMotion = android.animation.ValueAnimator.ofFloat(from, 0);
+        pageMotion.setDuration(EditorMotion.PANELS);
+        pageMotion.setInterpolator(EditorMotion.GEOMETRY);
+        pageMotion.addUpdateListener(value -> { pageOffset = (float) value.getAnimatedValue(); invalidate(); });
+        pageMotion.start();
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            endPageMotion();
+            // The editor gets first refusal, including handles that extend beyond the image.
+            boolean accepted = editTouch(event);
+            boolean free = enabled && !released && directInput && !ignoreUntilUp && !cropMode && drawingKind == null
+                    && drawing == null && selected == null && !objectDelete && !objectRotate && !objectResize
+                    && !document.isInTransaction() && (listener.canPage(-1) || listener.canPage(1));
+            pageSwipe.begin(event.getX(), event.getY(), event.getEventTime(), zoom, free);
+            return accepted;
+        }
+        if (event.getPointerCount() != 1 || action == MotionEvent.ACTION_CANCEL || comparing
+                || twoPointers || zoom != 1f || !enabled || released || ignoreUntilUp
+                || singlePointerId != event.getPointerId(0)) {
+            endPageMotion(); // Pinching back to fit must never recycle the remaining finger as a swipe.
+        } else if ((action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)
+                && pageSwipe.drag(event.getX(), event.getY())) {
+            handler.removeCallbacks(compareHold);
+            dragging = true;
+            float dx = pageSwipe.displacement(event.getX());
+            float limit = getWidth() * .35f;
+            pageOffset = listener.canPage(dx < 0 ? 1 : -1)
+                    ? Math.max(-limit, Math.min(limit, dx)) : Math.signum(dx) * Math.min(dp(20), Math.abs(dx) * .12f);
+            invalidate();
+            if (action == MotionEvent.ACTION_UP) {
+                int step = pageSwipe.release(event.getX(), event.getY(), event.getEventTime(), getWidth());
+                float offset = pageOffset;
+                finishGesture(true);
+                if (step != 0 && listener.canPage(step)) {
+                    listener.onPage(step);
+                    // The activity disables input while loading. Hold this frame until the replacement is ready.
+                    if (!enabled && !released) { pageOffset = offset; invalidate(); }
+                } else settlePage(offset);
+            }
+            return true;
+        }
+        return editTouch(event);
+    }
+
+    private boolean editTouch(MotionEvent event) {
         if (!enabled || released) return true;
         int action = event.getActionMasked();
         if (ignoreUntilUp) {
@@ -868,6 +950,7 @@ public final class EditorCanvasView extends View {
     @Override public boolean performClick() { super.performClick(); return true; }
 
     public void finishGesture(boolean commit) {
+        endPageMotion();
         hideBrushPreview();
         boolean createdMask = drawing != null && isMask(drawing.kind);
         if (createdMask && commit) {
@@ -986,6 +1069,7 @@ public final class EditorCanvasView extends View {
 
     /** Source and asset lifetime is owned by the Activity's single worker, not by this View. */
     public void release() {
+        endPageMotion();
         setAnimatedPreview(null);
         released = true; previewScheduler.change(false); handler.removeCallbacks(compareHold); handler.removeCallbacks(renderRequest);
         settlePresentation();

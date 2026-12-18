@@ -135,9 +135,9 @@ public class PhotoView extends View implements ScaleGestureDetector.OnScaleGestu
 	public void finishGalleryPresentation() {
 		cancelAnimatedScale();
 		if (modernZoomAnimator != null) { modernZoomAnimator.cancel(); modernZoomAnimator = null; }
-		if (animatedRestoreSwipeRunnable != null && animatedRestoreSwipeRunnable.modernAnimator != null) {
-			// Recovery owns both the image offset and the swipe scrim until settled.
-			if (!animatedRestoreSwipeRunnable.finish) animatedRestoreSwipeRunnable.applyModern(1f);
+		if (animatedRestoreSwipeRunnable != null && !animatedRestoreSwipeRunnable.finish) {
+			// Both recovery paths must relinquish the gesture before the next DOWN.
+			animatedRestoreSwipeRunnable.finishRecovery();
 			cancelRestoreVerticalSwipe(false);
 		}
 		Object owner = getTag(R.id.gallery_motion_owner);
@@ -688,7 +688,11 @@ public class PhotoView extends View implements ScaleGestureDetector.OnScaleGestu
 				+ " media=" + (dimensions != null ? dimensions.x + "x" + dimensions.y : "none")
 				+ " scale=" + getScale() + " initial=" + initialScale
 				+ " min=" + minimumScale + " max=" + maximumScale + " double_tap=" + doubleTapScale
-				+ " fit=" + fitScreen + " scaling=" + isScaling() + " zoomed=" + isZoomed();
+				+ " fit=" + fitScreen + " scaling=" + isScaling() + " zoomed=" + isZoomed()
+				+ " dragging=" + isDragging + " fling=" + (flingRunnable != null) + " closing=" + isClosingTouchMode()
+				+ " zoomAnimator=" + (modernZoomAnimator != null || animatedScaleRunnable != null)
+				+ " initialAnimator=" + (initialScalingAnimator != null)
+				+ " restore=" + (animatedRestoreSwipeRunnable != null);
 	}
 
 	private boolean swipeToCloseEnabled = true;
@@ -1066,6 +1070,17 @@ public class PhotoView extends View implements ScaleGestureDetector.OnScaleGestu
 			modernEnded = true;
 			if (animatedRestoreSwipeRunnable == this) animatedRestoreSwipeRunnable = null;
 			if (finish && listener != null) listener.onCloseAnimationFinished(PhotoView.this);
+		}
+		void finishRecovery() {
+			if (modernAnimator != null) applyModern(1f);
+			else {
+				transformMatrix.postTranslate(0f, deltaY - lastDeltaY);
+				lastDeltaY = deltaY;
+				touchMode = TouchMode.COMMON;
+				isDragging = false;
+				checkMatrixBoundsAndInvalidate();
+				notifyVerticalSwipe(0f, true);
+			}
 		}
 		void applyModern(float progress) {
 			if (modernEnded || animatedRestoreSwipeRunnable != this) return;

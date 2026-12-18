@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.CachedMedia;
+import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.async.ExecutorTask;
 import com.mishiranu.dashchan.content.model.GalleryItem;
 import com.mishiranu.dashchan.ui.gallery.GalleryOverlay;
@@ -47,7 +48,8 @@ public class CachedMediaDialog extends DialogFragment {
 		if (result.items == null) ClickableToast.show(R.string.cache_is_unavailable);
 		else if (result.items.isEmpty()) ClickableToast.show(R.string.cache_browser_empty);
 		else {
-			GalleryOverlay gallery = new GalleryOverlay(null, result.items, 0, getString(R.string.cache_browser),
+			GalleryOverlay gallery = new GalleryOverlay(null, result.items, 0, getString(
+					Preferences.isCachedMediaGalleryEnabled() ? R.string.cached_media : R.string.cache_browser),
 					null, GalleryOverlay.NavigatePostMode.DISABLED, true);
 			gallery.show(getParentFragmentManager(), GalleryOverlay.class.getName());
 		}

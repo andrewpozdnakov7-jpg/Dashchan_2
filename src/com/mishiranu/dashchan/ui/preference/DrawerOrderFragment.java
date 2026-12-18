@@ -90,6 +90,7 @@ public class DrawerOrderFragment extends PreferenceFragment {
 		order.clear();
 		order.addAll(Preferences.isDrawerCustomOrderEnabled()
 				? Preferences.getDrawerSectionOrder() : Preferences.getDefaultDrawerSectionOrder());
+		order.removeIf(section -> !section.isAvailable());
 		addCheck(true, Preferences.KEY_DRAWER_CUSTOM_ORDER, false, R.string.drawer_custom_order,
 				R.string.drawer_section_order_summary).setOnAfterChangeListener(p -> refreshPreferences());
 		for (DrawerSection section : order) addPreference(new SectionPreference(section), false);

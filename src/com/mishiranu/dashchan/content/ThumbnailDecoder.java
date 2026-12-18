@@ -5,6 +5,8 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.os.SystemClock;
 import com.mishiranu.dashchan.util.ResourceUtils;
+import com.mishiranu.dashchan.content.model.FileHolder;
+import com.mishiranu.dashchan.util.GraphicsUtils;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -85,6 +87,11 @@ public final class ThumbnailDecoder {
 		BitmapFactory.Options options = new BitmapFactory.Options();
 		options.inJustDecodeBounds = true;
 		BitmapFactory.decodeByteArray(bytes, 0, length, options);
+		if (com.mishiranu.dashchan.media.VideoDiagnostics.isRecording()
+				&& targetSize > targetSize(MainApplication.getInstance().getResources())) {
+			com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("thumbnail_loader input_width=" + options.outWidth
+					+ " input_height=" + options.outHeight + " target_px=" + targetSize);
+		}
 		if (!prepare(options, targetSize)) return null;
 		return resize(BitmapFactory.decodeByteArray(bytes, 0, length, options), targetSize);
 	}
@@ -114,6 +121,65 @@ public final class ThumbnailDecoder {
 		Bitmap result = resize(bitmap, targetSize);
 		if (timing != null) timing.resizeNanos = SystemClock.elapsedRealtimeNanos() - started;
 		return result;
+	}
+
+	/** A completed original is decoded at the tile's resolution, with the same bounded preview allocation. */
+	static Bitmap decodeStaticOriginal(File file, int tileWidth, int tileHeight, boolean crop) throws IOException {
+		if (file.length() <= 0 || file.length() > MAX_INPUT_BYTES) return null;
+		FileHolder holder = FileHolder.obtain(file);
+		switch (holder.getImageType()) {
+			case IMAGE_JPEG: case IMAGE_BMP: case IMAGE_TIFF: break;
+			case IMAGE_HEIF: case IMAGE_AVIF: {
+				// ImageDecoder recognizes sequences and applies container orientation itself.
+				return android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(file),
+						(decoder, info, source) -> {
+							if (info.isAnimated()) throw new IllegalArgumentException("Animated media");
+							int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+							int[] size = ThumbnailSizing.dimensions(w, h, ThumbnailSizing.targetForTile(tileWidth, tileHeight, w, h, crop));
+							if (size == null) throw new IllegalArgumentException("Invalid bounds");
+							decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+							decoder.setTargetSize(size[0], size[1]);
+						});
+			}
+			case IMAGE_PNG: {
+				var data = holder.getPngData();
+				if (data == null || !data.complete || data.animated) return null;
+				break;
+			}
+			case IMAGE_WEBP: {
+				// VP8X's animation flag distinguishes extended still images from animations.
+				try (InputStream input = holder.openInputStream()) {
+					byte[] header = new byte[21];
+					int read = 0;
+					while (read < header.length) {
+						int count = input.read(header, read, header.length - read);
+						if (count <= 0) break;
+						read += count;
+					}
+					if (read < 21 || header[12] == 'V' && header[13] == 'P' && header[14] == '8'
+							&& header[15] == 'X' && (header[20] & 2) != 0) return null;
+				}
+				break;
+			}
+			default: return null;
+		}
+		int width = holder.getImageWidth(), height = holder.getImageHeight();
+		int target = ThumbnailSizing.targetForTile(tileWidth, tileHeight, width, height, crop);
+		Bitmap bitmap = decode(file, target);
+		if (bitmap == null && holder.getImageType() == FileHolder.ImageType.IMAGE_TIFF) {
+			int[] size = ThumbnailSizing.dimensions(width, height, target);
+			if (size != null) bitmap = holder.readImageBitmap(Math.max(size[0], size[1]), false, false);
+		}
+		if (bitmap != null) {
+			bitmap = GraphicsUtils.applyRotation(bitmap, holder.getImageRotation());
+			Float gamma = holder.getImageGammaCorrectionForSkia();
+			if (gamma != null) bitmap = GraphicsUtils.applyGammaCorrection(bitmap, gamma);
+			if (bitmap != null && com.mishiranu.dashchan.media.VideoDiagnostics.isRecording())
+				com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("thumbnail_loader group_original input_width=" + width
+						+ " input_height=" + height + " target_px=" + target + " bitmap_width=" + bitmap.getWidth()
+						+ " bitmap_height=" + bitmap.getHeight() + " tile_width=" + tileWidth + " tile_height=" + tileHeight);
+		}
+		return bitmap;
 	}
 
 	private static boolean prepare(BitmapFactory.Options options, int targetSize) {

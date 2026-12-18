@@ -44,6 +44,7 @@ import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.MainApplication;
 import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.content.CachedMedia;
 import com.mishiranu.dashchan.content.async.ExecutorTask;
 import com.mishiranu.dashchan.content.async.TaskViewModel;
 import com.mishiranu.dashchan.content.model.FileHolder;
@@ -58,6 +59,8 @@ import com.mishiranu.dashchan.ui.posting.dialog.AttachmentOptionsDialog;
 import com.mishiranu.dashchan.ui.posting.dialog.AttachmentRatingDialog;
 import com.mishiranu.dashchan.ui.posting.dialog.AttachmentWarningDialog;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions;
+import com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract;
+import com.mishiranu.dashchan.util.AndroidUtils;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoFileOptionsSheet;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.GraphicsUtils;
@@ -928,7 +931,8 @@ public final class PostingAttachmentsController {
 			Uri uri = Uri.parse(value);
 			boolean readable = external ? AttachmentGalleryExternal.readable(app, uri)
 					: "content".equals(uri.getScheme()) && (MediaStore.AUTHORITY.equals(uri.getAuthority())
-					|| DocumentsContract.isTreeUri(uri));
+					|| DocumentsContract.isTreeUri(uri)) || "file".equals(uri.getScheme())
+					&& Preferences.isAttachmentGalleryCachedMediaEnabled();
 			if (readable) uris.add(uri);
 		}
 		if (uris.isEmpty()) {
@@ -1178,9 +1182,19 @@ public final class PostingAttachmentsController {
 						Bundle edit = null;
 						PhotoAttachmentOptions options = null;
 						FileHolder fileHolder;
+						File cached = null;
+						String cachedName = null;
 						if (gallery != null) {
 							if (gallery.external()) {
 								if (!AttachmentGalleryExternal.readable(MainApplication.getInstance(), uri)) continue;
+							} else if ("file".equals(uri.getScheme())) {
+								if (!Preferences.isAttachmentGalleryCachedMediaEnabled()) continue;
+								var description = CachedMedia.describeAttachment(uri);
+								cached = CachedMedia.attachmentFile(uri);
+								if (description == null || cached == null) continue;
+								Chan chan = Chan.getFallback();
+								cachedName = description.getFileName(chan);
+								mime = AttachmentGalleryMedia.cachedMime(cachedName, description.isVideo(chan));
 							} else if (!MediaStore.AUTHORITY.equals(uri.getAuthority())) {
 								if (!checkedDownloadsTree) {
 									checkedDownloadsTree = true;
@@ -1188,14 +1202,14 @@ public final class PostingAttachmentsController {
 								}
 								if (!AttachmentGalleryMedia.isInDownloadsTree(downloadsTree, uri)) continue;
 							}
-							mime = AttachmentGalleryPreview.accessibleType(MainApplication.getInstance(), uri);
+							if (cached == null) mime = AttachmentGalleryPreview.accessibleType(MainApplication.getInstance(), uri);
 							if (!gallery.accepts(mime)) {
 								unsupportedVideo |= !gallery.external() && mime != null && mime.startsWith("video/");
 								continue;
 							}
 							if (gallery.edits() != null) edit = gallery.edits().getBundle(uri.toString());
 						}
-						if (edit == null) fileHolder = FileHolder.obtainForStreaming(uri);
+						if (edit == null) fileHolder = cached != null ? FileHolder.obtain(cached) : FileHolder.obtainForStreaming(uri);
 						else {
 							File file = AttachmentGalleryStage.file(MainApplication.getInstance(), gallery.session(), edit.getString("hash"));
 							mime = edit.getString("mime");
@@ -1207,7 +1221,8 @@ public final class PostingAttachmentsController {
 						if (fileHolder != null) {
 							String hash = DraftsStorage.getInstance().storeAttachmentFile(fileHolder);
 							if (hash != null && (edit == null || hash.equals(edit.getString("hash"))) && !isCancelled()) {
-								attachments.add(new Pair<>(hash, edit != null ? edit.getString("name") : fileHolder.getName()));
+								attachments.add(new Pair<>(hash, edit != null ? edit.getString("name")
+										: cachedName != null ? cachedName : fileHolder.getName()));
 								if (details != null) details.add(new GalleryFile(mime, options, uri.toString(), gallery.external()));
 							}
 						}
@@ -1282,8 +1297,31 @@ public final class PostingAttachmentsController {
 		}
 	}
 
+	private AttachmentHolder findEditorAttachment(String id) {
+		if (id != null) for (AttachmentHolder holder : attachments) {
+			if (id.equals(holder.attachmentId)) return holder;
+		}
+		return null;
+	}
+
+	private void clearEditorRequest(String request) {
+		if (request == null) return;
+		boolean changed = false;
+		for (AttachmentHolder holder : attachments) {
+			if (request.equals(holder.photoEditorRequest)) {
+				holder.photoEditorRequest = null;
+				changed = true;
+			}
+		}
+		if (changed) attachmentsChanged();
+	}
+
 	public void handleActivityResult(int requestCode, int resultCode, Intent data) {
-        if (requestCode == C.REQUEST_CODE_IMAGE_EDITOR) openingPhotoEditor = false;
+		if (requestCode == C.REQUEST_CODE_IMAGE_EDITOR) {
+			openingPhotoEditor = false;
+			if (host != null && resultCode != Activity.RESULT_OK && data != null)
+				clearEditorRequest(data.getStringExtra(PhotoEditorContract.REQUEST));
+		}
 		if (host == null) return;
 		if (resultCode == Activity.RESULT_OK && data != null) {
 			switch (requestCode) {
@@ -1321,40 +1359,54 @@ public final class PostingAttachmentsController {
 					break;
 				}
 				case C.REQUEST_CODE_IMAGE_EDITOR: {
-					int index = data.getIntExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_ATTACHMENT_INDEX, -1);
-					String hash = data.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_HASH);
-					String name = data.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_NAME);
-					AttachmentHolder holder = getAttachmentHolder(index);
-                    String id = data.getStringExtra(com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract.ID);
-                    String request = data.getStringExtra(com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract.REQUEST);
-                    if (holder == null || !AttachmentResultGuard.matches(
-							data.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_SOURCE_HASH),
-							data.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_SOURCE_NAME), id, request,
-                            holder.hash, holder.name, holder.attachmentId, holder.photoEditorRequest)) {
+					String request = data.getStringExtra(PhotoEditorContract.REQUEST);
+					ArrayList<Bundle> results = AndroidUtils.getParcelableArrayListExtra(data, DraftEditorPages.RESULTS, Bundle.class);
+					if (results == null) {
+						results = new ArrayList<>();
+						if (data.getExtras() != null) results.add(data.getExtras());
+					}
+					LinkedHashSet<String> ids = new LinkedHashSet<>();
+					ArrayList<Runnable> changes = new ArrayList<>();
+					// Resolve by stable identity. One stale or missing member invalidates the entire batch.
+					for (Bundle extras : results) {
+						if (extras == null || request == null || !request.equals(extras.getString(PhotoEditorContract.REQUEST))) break;
+						Intent result = new Intent().replaceExtras(extras);
+						String id = result.getStringExtra(PhotoEditorContract.ID);
+						String hash = result.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_HASH);
+						String name = result.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_NAME);
+						AttachmentHolder holder = findEditorAttachment(id);
+						if (holder == null || !ids.add(id) || !AttachmentResultGuard.matches(
+								result.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_SOURCE_HASH),
+								result.getStringExtra(ExperimentalImageEditorActivity.EXTRA_RESULT_SOURCE_NAME), id, request,
+								holder.hash, holder.name, holder.attachmentId, holder.photoEditorRequest)) break;
+						PhotoAttachmentOptions options = PhotoEditorContract.read(result);
+						FileHolder resultFile = hash != null ? resolveAttachmentFile(hash) : null;
+						boolean encoded = result.getBooleanExtra(PhotoEditorContract.ENCODED, false);
+						if (name == null || resultFile == null || options == null
+								|| (encoded ? !options.isApplied(hash) : !holder.hash.equals(hash) || !holder.name.equals(name))) break;
+						changes.add(() -> {
+							if (compressionModel != null) compressionModel.forcedVideos.remove(holder.hash);
+							holder.hash = hash;
+							holder.name = name;
+							holder.forceVideoConversion = false;
+							holder.videoOutputFormat = null;
+							holder.conversionDraft = null;
+							holder.photoOptions = options;
+							holder.optionUniqueHash = options.uniqueHash;
+							holder.optionRemoveMetadata = options.removeMetadata;
+							holder.optionRemoveFileName = options.removeFileName;
+							holder.optionSpoiler = options.spoiler;
+							holder.reencoding = options.pending(hash);
+							bindAttachmentFile(holder, resultFile);
+						});
+					}
+					if (changes.isEmpty() || changes.size() != results.size()) {
 						host.onAttachmentDiagnostic("editor_result_stale");
 						ClickableToast.show(R.string.image_editor_attachment_changed);
-						break;
+					} else {
+						for (Runnable change : changes) change.run();
 					}
-                    com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions options = com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract.read(data);
-                    FileHolder resultFile = hash != null ? resolveAttachmentFile(hash) : null;
-                    boolean encoded = data.getBooleanExtra(com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract.ENCODED,false);
-                    if (name == null || resultFile == null || options == null
-                            || (encoded ? !options.isApplied(hash) : !holder.hash.equals(hash) || !holder.name.equals(name))) break;
-                    if (hash != null && name != null) {
-                        holder.photoEditorRequest = null;
-                        if (compressionModel != null) compressionModel.forcedVideos.remove(holder.hash);
-						holder.hash = hash;
-						holder.name = name;
-						holder.forceVideoConversion = false;
-						holder.videoOutputFormat = null;
-						holder.conversionDraft = null;
-                        holder.photoOptions = options;
-                        holder.optionUniqueHash=options.uniqueHash; holder.optionRemoveMetadata=options.removeMetadata;
-                        holder.optionRemoveFileName=options.removeFileName; holder.optionSpoiler=options.spoiler;
-                        holder.reencoding=options.pending(hash);
-                        bindAttachmentFile(holder, resultFile);
-						attachmentsChanged();
-					}
+					clearEditorRequest(request);
 					break;
 				}
 			}
@@ -1529,16 +1581,34 @@ public final class PostingAttachmentsController {
         if (file == null || !Preferences.isImageEditorEnabled() || !isEditableImage(file,holder.name)) {
             attachmentOptionsListener.onClick(v); return;
         }
-        PhotoAttachmentOptions options = photoOptions(holder, file);
-        holder.photoEditorRequest = java.util.UUID.randomUUID().toString();
-        Intent intent = com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract.input(
-                ExperimentalImageEditorActivity.createIntent(requireContext(),holder.hash,holder.name,attachmentIndex),options,
-                holder.attachmentId,holder.photoEditorRequest,postingConfiguration.attachmentSpoiler,GraphicsUtils.canRemoveMetadata(file));
-        openingPhotoEditor = true;
-        // Persist identity/token and exact source list before leaving the posting Activity.
-        attachmentsChanged();
-        try { host.launchImageEditor(intent); }
-        catch (RuntimeException e) { openingPhotoEditor=false; holder.photoEditorRequest=null; throw e; }
+		String request = java.util.UUID.randomUUID().toString();
+		ArrayList<Bundle> pages = new ArrayList<>();
+		Intent intent = null;
+		for (int i = 0; i < attachments.size(); i++) {
+			AttachmentHolder item = attachments.get(i);
+			if (item.video) continue;
+			FileHolder original = item == holder ? file : resolveAttachmentFile(item.hash);
+			if (original == null || !isEditableImage(original, item.name)) continue;
+			Intent page = PhotoEditorContract.input(ExperimentalImageEditorActivity.createIntent(requireContext(),
+					item.hash, item.name, i), photoOptions(item, original), item.attachmentId, request,
+					postingConfiguration.attachmentSpoiler, GraphicsUtils.canRemoveMetadata(original));
+			pages.add(new Bundle(page.getExtras()));
+			if (item == holder) intent = page;
+		}
+		if (intent == null) return;
+		if (pages.size() > 1) intent.putParcelableArrayListExtra(DraftEditorPages.INPUT, pages);
+		for (Bundle page : pages) {
+			int index = page.getInt(ExperimentalImageEditorActivity.EXTRA_ATTACHMENT_INDEX);
+			attachments.get(index).photoEditorRequest = request;
+		}
+		openingPhotoEditor = true;
+		attachmentsChanged();
+		try { host.launchImageEditor(intent); }
+		catch (RuntimeException e) {
+			openingPhotoEditor = false;
+			clearEditorRequest(request);
+			throw e;
+		}
 	};
 
 	private final View.OnLongClickListener attachmentDragStartListener = v -> {

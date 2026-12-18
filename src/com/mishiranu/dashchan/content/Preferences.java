@@ -53,6 +53,7 @@ public class Preferences {
 		REPLIES("replies", R.string.replies),
 		HISTORY("history", R.string.history),
 		ARCHIVES("archives", R.string.local_archives),
+		CACHED_MEDIA("cached_media", R.string.cached_media),
 		REDDIT_APP("reddit_app", R.string.reddit_official_app),
 		SETTINGS("settings", R.string.preferences);
 
@@ -65,6 +66,7 @@ public class Preferences {
 		}
 
 		public boolean canHide() { return this != SETTINGS; }
+		public boolean isAvailable() { return this != CACHED_MEDIA || isCachedMediaGalleryEnabled(); }
 	}
 
 	public static boolean isDrawerCustomOrderEnabled() {
@@ -92,7 +94,11 @@ public class Preferences {
 		}
 		// Recover incomplete/old settings without duplicates or losing newly added sections.
 		for (DrawerSection section : getDefaultDrawerSectionOrder()) {
-			if (!result.contains(section)) result.add(section);
+			if (!result.contains(section)) {
+				if (section == DrawerSection.CACHED_MEDIA && result.contains(DrawerSection.ARCHIVES)) {
+					result.add(result.indexOf(DrawerSection.ARCHIVES) + 1, section);
+				} else result.add(section);
+			}
 		}
 		return result;
 	}
@@ -101,6 +107,10 @@ public class Preferences {
 		ArrayList<String> keys = new ArrayList<>();
 		for (DrawerSection section : sections) {
 			if (!keys.contains(section.key)) keys.add(section.key);
+		}
+		if (!keys.contains(DrawerSection.CACHED_MEDIA.key)) {
+			int position = getDrawerSectionOrder().indexOf(DrawerSection.CACHED_MEDIA);
+			keys.add(Math.max(0, Math.min(position, keys.size())), DrawerSection.CACHED_MEDIA.key);
 		}
 		PREFERENCES.editAsync().put(KEY_DRAWER_SECTION_ORDER, String.join(",", keys)).close();
 	}
@@ -1404,11 +1414,21 @@ public class Preferences {
 
 	public static final String KEY_FAVORITES_ORDER = "favorites_order";
 	public static final FavoritesOrder DEFAULT_FAVORITES_ORDER = FavoritesOrder.DATE_DESC;
+	public static final String KEY_FAVORITE_FOLDERS = "favorite_folders";
+	public static final boolean DEFAULT_FAVORITE_FOLDERS = false;
 	public static final String KEY_FAVORITES_GROUP_BY_BOARD = "favorites_group_by_board";
 	public static final boolean DEFAULT_FAVORITES_GROUP_BY_BOARD = false;
 	public static final String KEY_FAVORITES_UNREAD_FIRST = "favorites_unread_first";
 	public static final boolean DEFAULT_FAVORITES_UNREAD_FIRST = true;
 	private static final String KEY_FAVORITE_BOARD_GROUPS_COLLAPSED = "favorite_board_groups_collapsed";
+
+	public static boolean isFavoriteFoldersEnabled() {
+		return PREFERENCES.getBoolean(KEY_FAVORITE_FOLDERS, DEFAULT_FAVORITE_FOLDERS);
+	}
+
+	public static void enableFavoriteFolders() {
+		PREFERENCES.edit().put(KEY_FAVORITE_FOLDERS, true).close();
+	}
 
 	public static boolean isFavoritesGroupedByBoard() {
 		return PREFERENCES.getBoolean(KEY_FAVORITES_GROUP_BY_BOARD, DEFAULT_FAVORITES_GROUP_BY_BOARD);
@@ -2413,11 +2433,25 @@ public class Preferences {
 		return PREFERENCES.getBoolean(KEY_LENOVO_TB375FC_BACK_FIX, DEFAULT_LENOVO_TB375FC_BACK_FIX);
 	}
 
+	public static final String KEY_CACHED_MEDIA_GALLERY = "experimental_cached_media_gallery";
+	public static final boolean DEFAULT_CACHED_MEDIA_GALLERY = false;
+
+	public static boolean isCachedMediaGalleryEnabled() {
+		return PREFERENCES.getBoolean(KEY_CACHED_MEDIA_GALLERY, DEFAULT_CACHED_MEDIA_GALLERY);
+	}
+
 	public static final String KEY_ATTACHMENT_GALLERY = "experimental_attachment_gallery";
 	public static final boolean DEFAULT_ATTACHMENT_GALLERY = true;
 
 	public static boolean isAttachmentGalleryEnabled() {
 		return PREFERENCES.getBoolean(KEY_ATTACHMENT_GALLERY, DEFAULT_ATTACHMENT_GALLERY);
+	}
+
+	public static final String KEY_ATTACHMENT_GALLERY_CACHED_MEDIA = "attachment_gallery_cached_media";
+	public static final boolean DEFAULT_ATTACHMENT_GALLERY_CACHED_MEDIA = true;
+
+	public static boolean isAttachmentGalleryCachedMediaEnabled() {
+		return PREFERENCES.getBoolean(KEY_ATTACHMENT_GALLERY_CACHED_MEDIA, DEFAULT_ATTACHMENT_GALLERY_CACHED_MEDIA);
 	}
 
 	public enum AttachmentGalleryStart {

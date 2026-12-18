@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 	<string name="pe_save">Save</string>
+	<string name="pe_pages_save">Save (%1$d)</string>
+	<string name="pe_pages_discard">Discard all changes to the attached photos and their file options?</string>
+	<string name="pe_pages_animations">Save edited animations as still photos? Each will keep just one frame.</string>
 	<string name="pe_save_animation_as_photo">Save this animation as a still image? The saved attachment will contain only one frame.</string>
 	<string name="pe_original">Hold: original</string>
 	<string name="pe_crop">Crop</string>

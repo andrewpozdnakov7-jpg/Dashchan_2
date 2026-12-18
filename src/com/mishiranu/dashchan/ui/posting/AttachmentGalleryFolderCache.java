@@ -98,8 +98,7 @@ final class AttachmentGalleryFolderCache {
 					outcome = Outcome.CACHED;
 				} else if (key != null) {
 					long decodeStart = SystemClock.elapsedRealtime();
-					bitmap = AttachmentGalleryFragment.readContentThumbnail(context, source.uri(), source.size(),
-							source.video(), signal, null);
+					bitmap = AttachmentGalleryThumbnails.readSourceThumbnail(context, source, signal, null);
 					decode = SystemClock.elapsedRealtime() - decodeStart;
 					signal.throwIfCanceled();
 					if (bitmap != null) {
