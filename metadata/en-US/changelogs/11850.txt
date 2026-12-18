@@ -1,0 +1,7 @@
+- Attachment gallery: folder navigation, memory and disk thumbnail caches, preloading nearby previews, and smoother scrolling. Improved Back gestures from photo and video previews.
+- Video player: hold a finger to temporarily increase playback speed (2× by default). Fixed replay of some videos and added WebM export to the converter.
+- Added experimental support for 1chan.ca, Alphachan, and Dobrochan. Fixed strikethrough on Dobrochan and restored the Ejchan board list.
+- Delete your own posts by password on Aoba and 014chan. Choose sorting and reveal hidden images on 1chan.ca. Fixed smileys on both 1chan sites.
+- Updated Soyjak and 4chan support, including replies and attachment display. Added icons for the new forums.
+- Swipe to reply in the replies window and single-post preview. Added a date format setting and the Boards app name.
+- Expanded diagnostics for crashes, video playback, gestures, and post submission.
