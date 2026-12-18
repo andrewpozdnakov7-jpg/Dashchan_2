@@ -11,6 +11,7 @@ public class DobrochanMarkup extends ChanMarkup {
 		addTag("em", TAG_ITALIC);
 		addTag("blockquote", TAG_QUOTE);
 		addTag("code", TAG_CODE);
+		addTag("s", TAG_STRIKE);
 		addTag("del", TAG_STRIKE);
 		addTag("span", "spoiler", TAG_SPOILER);
 		// Blockquotes are not spaced

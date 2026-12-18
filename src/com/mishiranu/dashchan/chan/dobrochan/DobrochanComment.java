@@ -9,9 +9,15 @@ import org.jsoup.nodes.Entities;
 
 final class DobrochanComment {
 	static final String STRIKE_MARK = "^H";
-	// Keep literal inline code and native ^H runs. \G also permits adjacent editor spans.
-	private static final Pattern EDITOR_STRIKE = Pattern.compile("`[^`\r\n]*`|(?:(?<!\\^H)|\\G)\\^H(?!\\^H)([^`\\r\\n]+?)\\^H");
-	private static final Pattern RAW_STRIKE = Pattern.compile("`[^`]*`|https?://\\S+|(?:\\^H)+");
+	private static final String SITE_STRIKE_MARK = "~~";
+	private static final String NATIVE_PAIR = "~~[^`\\r\\n]+?~~";
+	private static final String INLINE_CODE = "`[^`\r\n]*`";
+	private static final String RAW_SKIP = INLINE_CODE + "|https?://\\S+";
+	// Preserve literal code, existing native markup and native ^H runs in older drafts.
+	private static final Pattern EDITOR_STRIKE = Pattern.compile(INLINE_CODE + "|" + NATIVE_PAIR
+			+ "|(?:(?<!\\^H)|\\G)\\^H(?!\\^H)([^`\\r\\n]+?)\\^H");
+	private static final Pattern LEGACY_STRIKE = Pattern.compile(RAW_SKIP + "|(?:\\^H)+");
+	private static final Pattern RAW_STRIKE = Pattern.compile(RAW_SKIP + "|" + NATIVE_PAIR + "|(?:\\^H)+");
 
 	private DobrochanComment() {}
 
@@ -23,9 +29,13 @@ final class DobrochanComment {
 		while (matcher.find()) {
 			String text = matcher.group(1);
 			if (text == null) continue;
-			output.append(comment, start, matcher.start()).append(text);
-			int length = text.codePointCount(0, text.length());
-			for (int i = 0; i < length; i++) output.append(STRIKE_MARK);
+			if (start > 0 && start == matcher.start()) {
+				// Adjacent marked selections are one continuous strike.
+				output.setLength(output.length() - SITE_STRIKE_MARK.length());
+			} else {
+				output.append(comment, start, matcher.start()).append(SITE_STRIKE_MARK);
+			}
+			output.append(text).append(SITE_STRIKE_MARK);
 			start = matcher.end();
 		}
 		return start == 0 ? comment : output.append(comment, start, comment.length()).toString();
@@ -42,7 +52,7 @@ final class DobrochanComment {
 			for (var node : element.textNodes()) {
 				String text = node.getWholeText();
 				if (!text.contains(STRIKE_MARK)) continue;
-				String rendered = escapeRawWithStrikes(text, Entities::escape);
+				String rendered = escapeWithStrikes(text, Entities::escape, LEGACY_STRIKE);
 				if (!rendered.equals(Entities.escape(text))) {
 					node.before(rendered);
 					node.remove();
@@ -54,18 +64,28 @@ final class DobrochanComment {
 	}
 
 	static String escapeRawWithStrikes(String message, Function<String, String> escape) {
-		if (!message.contains(STRIKE_MARK)) return escape.apply(message);
+		if (!message.contains(STRIKE_MARK) && !message.contains(SITE_STRIKE_MARK)) return escape.apply(message);
+		return escapeWithStrikes(message, escape, RAW_STRIKE);
+	}
+
+	private static String escapeWithStrikes(String message, Function<String, String> escape, Pattern pattern) {
 		String[] lines = message.split("\\n", -1);
 		StringBuilder html = new StringBuilder(message.length());
 		for (int i = 0; i < lines.length; i++) {
 			if (i > 0) html.append('\n');
 			String line = lines[i];
-			Matcher matcher = RAW_STRIKE.matcher(line);
+			Matcher matcher = pattern.matcher(line);
 			int start = 0;
 			int boundary = 0;
 			while (matcher.find()) {
 				int end = matcher.start();
-				if (line.startsWith(STRIKE_MARK, end)) {
+				if (line.startsWith(SITE_STRIKE_MARK, end)) {
+					int markLength = SITE_STRIKE_MARK.length();
+					html.append(escape.apply(line.substring(start, end))).append("<s>")
+							.append(escape.apply(line.substring(end + markLength, matcher.end() - markLength)))
+							.append("</s>");
+					start = matcher.end();
+				} else if (line.startsWith(STRIKE_MARK, end)) {
 					int count = (matcher.end() - end) / STRIKE_MARK.length();
 					if (count <= line.codePointCount(boundary, end)) {
 						int strikeStart = line.offsetByCodePoints(end, -count);
