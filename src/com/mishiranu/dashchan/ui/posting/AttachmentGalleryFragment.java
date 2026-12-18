@@ -505,7 +505,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 
 	private final View.OnLayoutChangeListener hostSizeListener = (v,l,t,r,b,ol,ot,or,ob) -> {
 		if (r-l != or-ol || b-t != ob-ot) {
-			if (sheetBack != null) sheetBack.geometryChanged();
+			if (android.os.Build.VERSION.SDK_INT >= 34 && sheetBack != null) sheetBack.geometryChanged();
 			resizeSheet(v, false);
 		}
 	};
@@ -551,7 +551,8 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		int navigationBottom = insets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()
 				| android.view.WindowInsets.Type.displayCutout()).bottom;
 		insetBottom = Math.max(navigationBottom, insets.getInsets(android.view.WindowInsets.Type.mandatorySystemGestures()).bottom);
-		if (sheetBack != null && (!oldBounds.equals(windowBounds) || oldTop != insetTop || oldBottom != insetBottom
+		if (android.os.Build.VERSION.SDK_INT >= 34 && sheetBack != null
+				&& (!oldBounds.equals(windowBounds) || oldTop != insetTop || oldBottom != insetBottom
 				|| oldLeft != insetLeft || oldRight != insetRight)) sheetBack.geometryChanged();
 	}
 
