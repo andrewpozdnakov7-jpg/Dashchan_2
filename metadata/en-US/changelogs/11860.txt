@@ -1,0 +1,9 @@
+- Media cache. An experimental gallery for previously viewed images and videos, with filtering and date sorting.
+- Attachment gallery. Attach files directly from the app's cache.
+- Favorites. Create folders and organize favorite threads.
+- Photo editor. Swipe between attachments and save changes to multiple photos.
+- Improved thumbnail quality in posts with multiple attachments.
+- Refined Back gesture animations.
+- Dobrochan. Fixed strikethrough formatting. Kindness to everyone! ❤️
+
+Enjoy the boards, anons! 😺🐾

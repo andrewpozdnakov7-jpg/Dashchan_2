@@ -20,7 +20,7 @@ public final class PredictiveBackMotion {
 	private ValueAnimator animator;
 	private boolean tracking, committing;
 	private Runnable committedAction;
-	private float x, scaleX, scaleY, direction, distance, shrink, progress;
+	private float x, scaleX, scaleY, direction, distance, shrink, progress, gestureStartProgress;
 	private final Runnable invalidate;
 	private final View.OnAttachStateChangeListener attachment = new View.OnAttachStateChangeListener() {
 		@Override public void onViewAttachedToWindow(View view) {}
@@ -57,7 +57,8 @@ public final class PredictiveBackMotion {
 						float direction = event.getSwipeEdge() == android.window.BackEvent.EDGE_LEFT ? 1f : -1f;
 						float distance = Math.min(decor.getWidth() * BackMotionSpec.DIALOG_TRAVEL,
 								ResourceUtils.obtainDensity(decor) * BackMotionSpec.DIALOG_MAX_TRAVEL_DP);
-						motion.start(decor, direction, distance, BackMotionSpec.DIALOG_SHRINK);
+						if (!motion.resumeCancelledGesture(decor, direction))
+							motion.start(decor, direction, distance, BackMotionSpec.DIALOG_SHRINK);
 					}
 				}
 				@Override public void onBackProgressed(android.window.BackEvent event) { motion.progress(event.getProgress()); }
@@ -125,12 +126,26 @@ public final class PredictiveBackMotion {
 		this.view = view; this.direction = direction; this.distance = distance; this.shrink = shrink;
 		x = view.getTranslationX(); scaleX = view.getScaleX(); scaleY = view.getScaleY();
 		view.addOnAttachStateChangeListener(attachment); view.addOnLayoutChangeListener(layout);
+		gestureStartProgress = 0f;
 		tracking = true; apply(0f);
 		return true;
 	}
 
+	public boolean resumeCancelledGesture(View expected, float direction) {
+		if (view == null || view != expected || this.direction != direction || tracking || committing
+				|| animator == null || !view.isAttachedToWindow() || !ValueAnimator.areAnimatorsEnabled()) return false;
+		ValueAnimator old = animator; animator = null;
+		old.removeAllUpdateListeners(); old.removeAllListeners(); old.cancel();
+		gestureStartProgress = progress;
+		tracking = true;
+		return true;
+	}
+
 	public void progress(float value) {
-		if (tracking) apply(Float.isNaN(value) ? 0f : Math.max(0f, Math.min(1f, value)));
+		if (tracking) {
+			float fraction = BackMotionSpec.fraction(value);
+			apply(gestureStartProgress + (1f - gestureStartProgress) * fraction);
+		}
 	}
 
 	private void apply(float value) {

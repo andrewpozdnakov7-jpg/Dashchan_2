@@ -8,6 +8,9 @@ import androidx.annotation.NonNull;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.storage.FavoritesStorage;
+import com.mishiranu.dashchan.ui.FavoriteFolderUi;
+import com.mishiranu.dashchan.ui.preference.core.CheckPreference;
+import com.mishiranu.dashchan.ui.preference.core.Preference;
 import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.preference.core.PreferenceFragment;
 import com.mishiranu.dashchan.util.SharedPreferences;
@@ -20,6 +23,17 @@ public class FavoritesFragment extends PreferenceFragment {
 				Preferences.DEFAULT_FAVORITES_ORDER.value, R.string.favorite_threads_order,
 				enumResList(Preferences.FavoritesOrder.values(), o -> o.titleResId))
 				.setOnAfterChangeListener(p -> FavoritesStorage.getInstance().sortIfNeeded());
+		CheckPreference folders = addCheck(true, Preferences.KEY_FAVORITE_FOLDERS,
+				Preferences.DEFAULT_FAVORITE_FOLDERS, R.string.favorite_folders, R.string.favorite_folders_summary);
+		Preference<Void> manage = addButton(getString(R.string.favorite_folder_manage), p -> {
+			int count = FavoritesStorage.getInstance().getFolders().list().size();
+			return getResources().getQuantityString(R.plurals.favorite_folder_count, count, count);
+		});
+		manage.setEnabled(folders.getValue());
+		folders.setOnAfterChangeListener(p -> manage.setEnabled(folders.getValue()));
+		manage.setOnClickListener(p -> FavoriteFolderUi.manage(getChildFragmentManager()));
+		getChildFragmentManager().setFragmentResultListener(FavoriteFolderUi.MANAGED,
+				getViewLifecycleOwner(), (key, result) -> manage.invalidate());
 		addCheck(true, Preferences.KEY_FAVORITES_GROUP_BY_BOARD, Preferences.DEFAULT_FAVORITES_GROUP_BY_BOARD,
 				R.string.favorites_group_by_board, R.string.favorites_group_by_board_summary);
 		addCheck(true, Preferences.KEY_FAVORITES_UNREAD_FIRST, Preferences.DEFAULT_FAVORITES_UNREAD_FIRST,

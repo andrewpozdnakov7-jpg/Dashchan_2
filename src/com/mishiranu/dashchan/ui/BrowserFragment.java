@@ -190,6 +190,8 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	private boolean onechanCloseScheduled;
 	private boolean fourchanCloseScheduled;
 	private long documentRevision;
+	private long backHistoryRevision;
+	@Override public long getBackActionRevision() { return documentRevision + backHistoryRevision; }
 	private long readRevision = -1;
 	private ValueCallback<Uri[]> replyFileCallback;
 	private final ActivityResultLauncher<Intent> replyFilePicker = ProtectedActivityResults.register(
@@ -709,6 +711,11 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 							+ " path=" + uri.getPath() + " query=" + uri.getQueryParameterNames());
 				}
 			}
+		}
+
+		@Override public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+			super.doUpdateVisitedHistory(view, url, isReload);
+			if (view == webView) backHistoryRevision++;
 		}
 
 		private void mainFrameError(WebView view, WebResourceRequest request) {

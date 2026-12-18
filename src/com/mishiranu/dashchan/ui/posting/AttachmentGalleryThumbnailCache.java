@@ -157,7 +157,8 @@ public final class AttachmentGalleryThumbnailCache {
 				&& AttachmentGalleryAlbums.DOWNLOADS.equals(target)
 				&& Preferences.getAttachmentGalleryDownloadsView() == Preferences.AttachmentGalleryDownloadsView.FOLDERS
 				? Preferences.getAttachmentGalleryLastDownloadsFolder() : null;
-		return Objects.equals(target, album) && Objects.equals(targetFolder, folder);
+		return (!AttachmentGalleryAlbums.CACHED_MEDIA.equals(target) || Preferences.isAttachmentGalleryCachedMediaEnabled())
+				&& Objects.equals(target, album) && Objects.equals(targetFolder, folder);
 	}
 
 	void rememberHotSet(String album, String folder, List<Source> sources) {
@@ -168,7 +169,8 @@ public final class AttachmentGalleryThumbnailCache {
 			if (!source.hasPersistentIdentity()) continue;
 			hot.add(source);
 			entries.put(new JSONArray().put(source.uri().toString()).put(source.size()).put(source.modified())
-					.put(source.revision()).put(source.length()).put(source.video()));
+					.put(source.revision()).put(source.length()).put(source.video())
+					.put(source.cachedThumbnail() != null ? source.cachedThumbnail().toString() : org.json.JSONObject.NULL));
 		}
 		JSONArray state = new JSONArray().put(album).put(folder).put(entries);
 		String snapshot = state.toString();
@@ -195,7 +197,8 @@ public final class AttachmentGalleryThumbnailCache {
 			for (int i = 0; i < Math.min(entries.length(), HOT_LIMIT); i++) {
 				JSONArray entry = entries.getJSONArray(i);
 				Source source = new Source(Uri.parse(entry.getString(0)), entry.getInt(1), entry.getLong(2),
-						entry.getLong(3), entry.getLong(4), entry.getBoolean(5));
+						entry.getLong(3), entry.getLong(4), entry.getBoolean(5),
+						entry.isNull(6) ? null : Uri.parse(entry.getString(6)));
 				if (source.size() > 0 && source.hasPersistentIdentity()) sources.add(source);
 			}
 			cache.warmedSnapshot = snapshot;

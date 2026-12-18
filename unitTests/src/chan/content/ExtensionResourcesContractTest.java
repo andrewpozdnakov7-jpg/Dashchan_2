@@ -61,7 +61,8 @@ public class ExtensionResourcesContractTest {
 		assertTrue(loader.contains("if (obsoleteResource)"));
 		assertTrue(loader.contains("callback.onResourcesChanged(chan, uri, key, memoryKey, fromCacheOnly)"));
 		assertTrue(loader.contains("taskKey.equals(currentTaskKey)"));
-		assertTrue(loader.contains("INSTANCE.loadImage(chan, uri, key, fromCacheOnly, Target.this)"));
+		assertTrue(loader.contains("target.requestedSize = targetSize"));
+		assertTrue(loader.contains("INSTANCE.loadImage(chan, uri, key, fromCacheOnly, Target.this, requestedSize)"));
 		assertFalse(loader.contains("bitmapCache.clear()"));
 	}
 

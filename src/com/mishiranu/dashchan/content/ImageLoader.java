@@ -2,8 +2,10 @@ package com.mishiranu.dashchan.content;
 
 import com.mishiranu.dashchan.util.AuditDiagnostics;
 import android.graphics.Bitmap;
+import android.content.res.AssetFileDescriptor;
 import android.media.ThumbnailUtils;
 import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
 import android.util.Size;
 import android.content.ComponentCallbacks2;
 import android.net.Uri;
@@ -23,7 +25,9 @@ import chan.http.HttpResponse;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.async.HttpHolderTask;
 import com.mishiranu.dashchan.content.model.ErrorItem;
+import com.mishiranu.dashchan.content.model.FileHolder;
 import com.mishiranu.dashchan.media.VideoDiagnostics;
+import com.mishiranu.dashchan.media.VideoPlayer;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.CancellableSleep;
 import com.mishiranu.dashchan.util.WeightedLruCache;
@@ -66,7 +70,7 @@ public class ImageLoader {
 	}
 
 	private interface TaskCallback {
-		void onTaskFinished(String key, String taskKey, Bitmap bitmap, boolean error);
+		void onTaskFinished(String key, String taskKey, Bitmap bitmap, Bitmap standardBitmap, boolean error);
 		void onResourcesChanged(Chan chan, Uri uri, String key, String taskKey, boolean fromCacheOnly);
 	}
 
@@ -75,7 +79,9 @@ public class ImageLoader {
 		public final Chan chan;
 		public final String key;
 		public final String memoryKey;
-		public final int targetSize;
+		public final int targetSize, standardSize;
+		private final String sizedMemoryKey;
+		private Bitmap standardBitmap;
 		public final boolean fromCacheOnly;
 		private final long resourcesGeneration;
 
@@ -90,17 +96,23 @@ public class ImageLoader {
 		private String diagnosticSource = "none";
 		private String diagnosticFailure = "none";
 		private final CancellationSignal localThumbnailCancellation = new CancellationSignal();
+		private final String sharedThumbnailKey, sharedMemoryKey;
+		private boolean reusedSharedThumbnail;
 
 		public LoaderTask(Uri uri, Chan chan, String key, String memoryKey, int targetSize, boolean fromCacheOnly,
-				long resourcesGeneration) {
+				long resourcesGeneration, String sharedThumbnailKey, String sharedMemoryKey, int standardSize, String sizedMemoryKey) {
 			super(chan);
 			this.uri = uri;
 			this.chan = chan;
 			this.key = key;
 			this.memoryKey = memoryKey;
 			this.targetSize = targetSize;
+			this.standardSize = standardSize;
+			this.sizedMemoryKey = sizedMemoryKey;
 			this.fromCacheOnly = fromCacheOnly;
 			this.resourcesGeneration = resourcesGeneration;
+			this.sharedThumbnailKey = sharedThumbnailKey;
+			this.sharedMemoryKey = sharedMemoryKey;
 		}
 
 		@Override
@@ -111,11 +123,17 @@ public class ImageLoader {
 			boolean dataScheme = "data".equals(scheme);
 			boolean localArchiveScheme = LocalArchiveManager.RESOURCE_SCHEME.equals(scheme);
 			boolean fileScheme = "file".equals(scheme);
-			boolean storeExternal = !chanScheme && !dataScheme && !fileScheme;
+			boolean enhancedCachedMedia = fileScheme && Preferences.isCachedMediaGalleryEnabled()
+					&& CachedMedia.isCachedThumbnail(uri);
+			boolean storeExternal = !chanScheme && !dataScheme && (!fileScheme || enhancedCachedMedia);
 			Bitmap bitmap = null;
 			try {
-				bitmap = storeExternal ? CacheManager.getInstance().loadThumbnailExternal(key, targetSize) : null;
-				if (bitmap != null) diagnosticSource = "disk";
+				if (storeExternal && sharedThumbnailKey != null) {
+					bitmap = CacheManager.getInstance().loadThumbnailExternal(sharedThumbnailKey, targetSize);
+					reusedSharedThumbnail = bitmap != null;
+				}
+				if (bitmap == null && storeExternal) bitmap = CacheManager.getInstance().loadThumbnailExternal(key, targetSize);
+				if (bitmap != null) diagnosticSource = reusedSharedThumbnail ? "shared_disk" : "disk";
 				VideoDiagnostics.recordImageCacheBitmap("thumbnail_loader", bitmap != null ? "disk_hit" : storeExternal ? "disk_miss" : "disk_bypassed",
 						uri.toString(), null, "cache_only=" + fromCacheOnly + " target_px=" + targetSize, bitmap);
 				if (isCancelled()) {
@@ -150,9 +168,24 @@ public class ImageLoader {
 						String path = uri.getPath();
 						File file = path != null ? new File(path) : null;
 						if (file != null && file.isFile()) {
-							bitmap = CachedMedia.isVideoThumbnail(uri)
-									? ThumbnailUtils.createVideoThumbnail(file, new Size(targetSize, targetSize), localThumbnailCancellation)
-									: ThumbnailDecoder.decode(file, targetSize);
+							if (CachedMedia.isVideoThumbnail(uri)) {
+								if (enhancedCachedMedia) {
+									try (AssetFileDescriptor source = new AssetFileDescriptor(ParcelFileDescriptor.open(file,
+											ParcelFileDescriptor.MODE_READ_ONLY), 0, file.length())) {
+										bitmap = VideoPlayer.decodeVideoThumbnail(MainApplication.getInstance(), source,
+												targetSize, localThumbnailCancellation);
+									} catch (IOException | RuntimeException e) {
+										localThumbnailCancellation.throwIfCanceled();
+									}
+								}
+								if (bitmap == null) bitmap = ThumbnailUtils.createVideoThumbnail(file,
+										new Size(targetSize, targetSize), localThumbnailCancellation);
+							} else {
+								bitmap = ThumbnailDecoder.decode(file, targetSize);
+								if (bitmap == null && enhancedCachedMedia) {
+									bitmap = FileHolder.obtain(file).readImageBitmap(targetSize, true, false);
+								}
+							}
 							}
 						// Local files never fall through to HTTP, even if evicted while opening.
 					} else if (localArchiveScheme) {
@@ -210,7 +243,9 @@ public class ImageLoader {
 						return null;
 					}
 					if (storeExternal && bitmap != null) {
-						CacheManager.getInstance().storeThumbnailExternal(key, bitmap);
+						// The ordinary disk key retains its 72dp contract for all other screens.
+						standardBitmap = standardBitmap(bitmap);
+						CacheManager.getInstance().storeThumbnailExternal(key, standardBitmap);
 					}
 				}
 			} catch (HttpException e) {
@@ -225,7 +260,18 @@ public class ImageLoader {
 				diagnosticFailure = e instanceof OutOfMemoryError ? "out_of_memory" : "decode_or_read";
 				e.printStackTrace();
 			}
+			if (bitmap != null && standardBitmap == null) {
+				try { standardBitmap = standardBitmap(bitmap); }
+				catch (RuntimeException | OutOfMemoryError e) { bitmap.recycle(); bitmap = null; }
+			}
 			return bitmap;
+		}
+
+		private Bitmap standardBitmap(Bitmap bitmap) {
+			if (targetSize == standardSize) return bitmap;
+			int[] size = ThumbnailSizing.dimensions(bitmap.getWidth(), bitmap.getHeight(), standardSize);
+			return size[0] == bitmap.getWidth() && size[1] == bitmap.getHeight() ? bitmap
+					: Bitmap.createScaledBitmap(bitmap, size[0], size[1], true);
 		}
 
 		@Override
@@ -238,7 +284,9 @@ public class ImageLoader {
 			if (obsoleteResource) {
 				VideoDiagnostics.recordImageCache("thumbnail_loader", "discard", uri.toString(), null, "reason=resource_generation_changed");
 				// Never publish a resource decoded while its extension/configuration was being replaced.
+				if (standardBitmap != null && standardBitmap != bitmap) standardBitmap.recycle();
 				if (bitmap != null) bitmap.recycle();
+				standardBitmap = null;
 				bitmap = null;
 				notFound = false;
 			}
@@ -256,13 +304,15 @@ public class ImageLoader {
 			}
 			if (bitmap != null) {
 				notFoundMap.remove(memoryKey);
-				bitmapCache.put(memoryKey, bitmap);
+				bitmapCache.put(reusedSharedThumbnail && sharedMemoryKey != null ? sharedMemoryKey : memoryKey,
+						standardBitmap != null ? standardBitmap : bitmap);
+				if (standardBitmap != bitmap && targetSize != standardSize) bitmapCache.put(sizedMemoryKey, bitmap);
 			}
 			VideoDiagnostics.recordImageCacheBitmap("thumbnail_loader", "result", uri.toString(), null,
 					"source=" + diagnosticSource + " success=" + (bitmap != null) + " not_found=" + notFound
 							+ " failure=" + diagnosticFailure + " cache_only=" + fromCacheOnly + " targets=" + completedCallbacks.size(), bitmap);
 			for (TaskCallback callback : completedCallbacks) {
-				callback.onTaskFinished(key, memoryKey, bitmap, !fromCacheOnly);
+				callback.onTaskFinished(key, memoryKey, bitmap, standardBitmap, !fromCacheOnly);
 			}
 		}
 
@@ -277,6 +327,7 @@ public class ImageLoader {
 		@Override
 		protected void onCancel(Bitmap bitmap) {
 			VideoDiagnostics.recordImageCache("thumbnail_loader", "discard", uri != null ? uri.toString() : null, null, "reason=task_cancelled had_bitmap=" + (bitmap != null));
+			if (standardBitmap != null && standardBitmap != bitmap) standardBitmap.recycle();
 			if (bitmap != null) bitmap.recycle(); // Never published to cache or a View.
 			callbacks.clear();
 		}
@@ -293,27 +344,31 @@ public class ImageLoader {
 		if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
 				level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
 			bitmapCache.trimToWeight(0);
+			GroupedAttachmentPreview.trimMemory();
 		} else if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
 				level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
 			bitmapCache.trimToWeight(bitmapCacheBytes / 2);
+			GroupedAttachmentPreview.trimMemory();
 		}
 	}
 
 	public static abstract class Target {
 		public String currentKey;
 		private String currentTaskKey;
+		private int requestedSize;
+		private boolean expandedPreview;
 
 		private final TaskCallback taskCallback = new TaskCallback() {
-			@Override public void onTaskFinished(String key, String taskKey, Bitmap bitmap, boolean error) {
+			@Override public void onTaskFinished(String key, String taskKey, Bitmap bitmap, Bitmap standardBitmap, boolean error) {
 				if (key.equals(currentKey) && taskKey.equals(currentTaskKey)) {
-					onResult(key, bitmap, error, false);
+					onResult(key, expandedPreview ? bitmap : standardBitmap, error, false);
 				}
 			}
 
 			@Override public void onResourcesChanged(Chan chan, Uri uri, String key, String taskKey,
 					boolean fromCacheOnly) {
 				if (key.equals(currentKey) && taskKey.equals(currentTaskKey)) {
-					INSTANCE.loadImage(chan, uri, key, fromCacheOnly, Target.this);
+					INSTANCE.loadImage(chan, uri, key, fromCacheOnly, Target.this, requestedSize);
 				}
 			}
 		};
@@ -433,6 +488,7 @@ public class ImageLoader {
 	}
 
 	public void cancel(View view) {
+		if (view instanceof AttachmentView attachment) attachment.cancelDeferredThumbnail();
 		WrapperTarget<?> wrapperTarget = getWrapperTarget(view, null);
 		if (wrapperTarget != null) {
 			cancel(wrapperTarget);
@@ -446,10 +502,25 @@ public class ImageLoader {
 
 	public void loadImage(Chan chan, Uri uri, String key, boolean fromCacheOnly, AttachmentView target) {
 		WrapperTarget<AttachmentView> wrapperTarget = getWrapperTarget(target, WRAPPER_CALLBACK_ATTACHMENT_VIEW);
-		loadImage(chan, uri, key, fromCacheOnly, wrapperTarget);
+		if (target.hasGroupedPreview()) {
+			int size = target.groupedThumbnailSize();
+			if (size == 0) {
+				long binding = target.getImageBindingGeneration();
+				target.deferThumbnailUntilLayout(() -> {
+					if (binding == target.getImageBindingGeneration() && target.isAttachedToWindow())
+						loadImage(chan, uri, key, fromCacheOnly, wrapperTarget, target.groupedThumbnailSize());
+				});
+				return;
+			}
+			loadImage(chan, uri, key, fromCacheOnly, wrapperTarget, size);
+		} else loadImage(chan, uri, key, fromCacheOnly, wrapperTarget);
 	}
 
 	public boolean loadImage(Chan chan, Uri uri, String key, boolean fromCacheOnly, Target target) {
+		return loadImage(chan, uri, key, fromCacheOnly, target, 0);
+	}
+
+	private boolean loadImage(Chan chan, Uri uri, String key, boolean fromCacheOnly, Target target, int requestedSize) {
 		boolean resource = uri != null && ChanConfiguration.SCHEME_CHAN.equals(uri.getScheme());
 		// Models may keep old chan URIs/objects across an extension update. Resolve the current owner.
 		if (resource) {
@@ -462,22 +533,31 @@ public class ImageLoader {
 		if (key == null) {
 			return false;
 		}
-		int targetSize = ThumbnailDecoder.targetSize(MainApplication.getInstance().getResources());
+		int standardSize = ThumbnailDecoder.targetSize(MainApplication.getInstance().getResources());
+		int targetSize = Math.max(standardSize, Math.min(ThumbnailSizing.MAX_EDGE, requestedSize));
 		// Keep the public attachment/disk key unchanged (also used by reverse image search).
 		long resourcesGeneration = resource ? chan.configuration.getResourcesGenerationInternal() : 0L;
-		String memoryKey = ImageMemoryKey.create(chan.name, targetSize, key, resource, resourcesGeneration);
+		String memoryKey = ImageMemoryKey.create(chan.name, standardSize, key, resource, resourcesGeneration);
+		String sizedMemoryKey = ImageMemoryKey.create(chan.name, targetSize, key, resource, resourcesGeneration);
+		CachedMediaThumbnailIndex.Link sharedThumbnail = Preferences.isCachedMediaGalleryEnabled()
+				? CachedMedia.sharedThumbnail(uri) : null;
+		String sharedThumbnailKey = sharedThumbnail != null ? sharedThumbnail.thumbnailKey()
+				: Preferences.isCachedMediaGalleryEnabled() ? CachedMedia.originalMediaKey(uri) : null;
+		String sharedMemoryKey = sharedThumbnail != null ? ImageMemoryKey.create(sharedThumbnail.chanName(),
+				targetSize, sharedThumbnail.thumbnailKey(), false, 0L) : null;
+		Uri lookupUri = uri;
 		boolean mainThread = ConcurrentUtils.isMain();
 		if (mainThread) {
 			cancel(target);
 		}
 		Bitmap memoryCachedBitmap;
 		if (mainThread) {
-			memoryCachedBitmap = bitmapCache.get(memoryKey);
+			memoryCachedBitmap = getThumbnailFromMemory(memoryKey, sizedMemoryKey, sharedMemoryKey, lookupUri);
 		} else {
 			try (AuditDiagnostics.Scope scope = AuditDiagnostics.begin("Audit/ImageLoader/workerMainRoundTrip")) {
 				memoryCachedBitmap = ConcurrentUtils.mainGet(() -> {
 					try (AuditDiagnostics.Scope lookup = AuditDiagnostics.begin("Audit/ImageLoader/mainLookup")) {
-						Bitmap bitmap = bitmapCache.get(memoryKey);
+						Bitmap bitmap = getThumbnailFromMemory(memoryKey, sizedMemoryKey, sharedMemoryKey, lookupUri);
 						lookup.result(bitmap != null ? "hit" : "miss");
 						return bitmap;
 					}
@@ -511,6 +591,8 @@ public class ImageLoader {
 		}
 		target.currentKey = key;
 		target.currentTaskKey = memoryKey;
+		target.requestedSize = targetSize;
+		target.expandedPreview = targetSize > standardSize;
 		target.onStart();
 		LoaderTask currentLoaderTask = loaderTasks.get(memoryKey);
 		boolean startTask = currentLoaderTask == null ||
@@ -520,7 +602,7 @@ public class ImageLoader {
 				"cache_only=" + fromCacheOnly + " target_px=" + targetSize);
 		if (startTask) {
 			LoaderTask loaderTask = new LoaderTask(uri, chan, key, memoryKey, targetSize, fromCacheOnly,
-					resourcesGeneration);
+					resourcesGeneration, sharedThumbnailKey, sharedMemoryKey, standardSize, sizedMemoryKey);
 			registerLoaderTask = loaderTask;
 			if (currentLoaderTask != null) {
 				currentLoaderTask.cancel();
@@ -528,9 +610,21 @@ public class ImageLoader {
 			}
 			loaderTasks.put(memoryKey, loaderTask);
 			// Debounce without occupying a worker thread. Cache-only work does not need a network delay.
-			ConcurrentUtils.HANDLER.postDelayed(loaderTask.startRunnable, fromCacheOnly ? 0L : 500L);
+			ConcurrentUtils.HANDLER.postDelayed(loaderTask.startRunnable,
+					fromCacheOnly || CachedMedia.isCachedThumbnail(uri) ? 0L : 500L);
 		}
 		registerLoaderTask.callbacks.add(target.taskCallback);
 		return false;
+	}
+
+	private Bitmap getThumbnailFromMemory(String memoryKey, String sizedMemoryKey, String sharedMemoryKey, Uri uri) {
+		if (!memoryKey.equals(sizedMemoryKey)) {
+			Bitmap sized = bitmapCache.get(sizedMemoryKey);
+			if (sized != null) return sized;
+		}
+		Bitmap bitmap = sharedMemoryKey != null ? bitmapCache.get(sharedMemoryKey) : null;
+		if (bitmap != null) VideoDiagnostics.recordImageCacheBitmap("thumbnail_loader", "shared_memory_hit",
+				uri.toString(), null, "source=thread_thumbnail", bitmap);
+		return bitmap != null ? bitmap : bitmapCache.get(memoryKey);
 	}
 }

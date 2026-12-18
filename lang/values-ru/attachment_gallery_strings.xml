@@ -49,6 +49,8 @@
 	<string name="attachment_gallery_video_off">Предпросмотр видео выключен</string>
 	<string name="attachment_gallery_preview_unavailable">Не удалось открыть предпросмотр</string>
 	<string name="attachment_gallery_format_unavailable">На этой доске такой формат не поддерживается</string>
+	<string name="attachment_gallery_show_cached_media">Показывать кэш медиа</string>
+	<string name="attachment_gallery_show_cached_media_summary">Добавлять альбом с ранее загруженными изображениями и видео.</string>
 	<string name="attachment_gallery_all_media">Все медиа</string>
 	<string name="attachment_gallery_all_videos">Все видео</string>
 	<string name="attachment_gallery_expand">Развернуть галерею</string>

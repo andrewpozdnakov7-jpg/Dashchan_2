@@ -32,6 +32,9 @@ public class AttachmentGallerySettingsFragment extends PreferenceFragment {
 		addList(Preferences.KEY_ATTACHMENT_GALLERY_DOWNLOADS_VIEW, enumList(views, mode -> mode.value),
 				Preferences.DEFAULT_ATTACHMENT_GALLERY_DOWNLOADS_VIEW.value, R.string.attachment_gallery_downloads_view,
 				enumResList(views, mode -> mode.titleResId));
+		addCheck(true, Preferences.KEY_ATTACHMENT_GALLERY_CACHED_MEDIA, Preferences.DEFAULT_ATTACHMENT_GALLERY_CACHED_MEDIA,
+				R.string.attachment_gallery_show_cached_media, R.string.attachment_gallery_show_cached_media_summary);
+		addDependency(Preferences.KEY_ATTACHMENT_GALLERY_CACHED_MEDIA, Preferences.KEY_ATTACHMENT_GALLERY, true);
 		Preferences.AttachmentGalleryAttachSide[] sides = Preferences.AttachmentGalleryAttachSide.values();
 		addList(Preferences.KEY_ATTACHMENT_GALLERY_ATTACH_SIDE, enumList(sides, side -> side.value),
 				Preferences.DEFAULT_ATTACHMENT_GALLERY_ATTACH_SIDE.value, R.string.attachment_gallery_attach_side,

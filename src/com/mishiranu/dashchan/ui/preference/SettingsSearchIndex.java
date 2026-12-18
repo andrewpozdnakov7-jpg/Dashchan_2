@@ -505,6 +505,7 @@ public final class SettingsSearchIndex {
 		add(context, entries, Screen.EXPERIMENTAL, R.string.s24_ultra_oneui9_toolbar_fix,
 				R.string.s24_ultra_oneui9_toolbar_fix_summary, Preferences.KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX);
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.lenovoTb375fcBackFix());
+		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.cachedMediaGallery());
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.pixel8Android17VideoFix());
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.playerPreviewSpeedTypography());
 		add(context, entries, Screen.DIAGNOSTICS, R.string.crash_report_prompt_enabled,
@@ -680,6 +681,9 @@ public final class SettingsSearchIndex {
 		add(context, entries, Screen.CONTENTS, R.string.cyclical_threads_refresh_mode, 0,
 				Preferences.KEY_CYCLICAL_REFRESH);
 		add(context, entries, Screen.FAVORITES, R.string.favorites, R.string.favorites_settings_summary, null);
+		add(context, entries, Screen.FAVORITES, R.string.favorite_folders,
+				R.string.favorite_folders_summary, Preferences.KEY_FAVORITE_FOLDERS);
+		add(context, entries, Screen.FAVORITES, R.string.favorite_folder_manage);
 		add(context, entries, Screen.FAVORITES, R.string.favorites_group_by_board,
 				R.string.favorites_group_by_board_summary, Preferences.KEY_FAVORITES_GROUP_BY_BOARD);
 		add(context, entries, Screen.FAVORITES, R.string.favorites_unread_first,
@@ -717,6 +721,8 @@ public final class SettingsSearchIndex {
 				Preferences.KEY_ATTACHMENT_GALLERY_START);
 		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_downloads_view, 0,
 				Preferences.KEY_ATTACHMENT_GALLERY_DOWNLOADS_VIEW);
+		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_show_cached_media,
+				R.string.attachment_gallery_show_cached_media_summary, Preferences.KEY_ATTACHMENT_GALLERY_CACHED_MEDIA);
 		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_attach_side, 0,
 				Preferences.KEY_ATTACHMENT_GALLERY_ATTACH_SIDE);
 		add(context, entries, Screen.ATTACHMENT_GALLERY, R.string.attachment_gallery_cache_size, 0,

@@ -1457,6 +1457,7 @@ public class DialogUnit {
 			ViewUtils.makeRoundedCorners(view, (int) ((materialGrid != null
 					? com.mishiranu.dashchan.widget.AppearanceShapes.MEDIUM : 2f) * density + 0.5f), true);
 			AttachmentView attachmentView = view.findViewById(R.id.thumbnail);
+			attachmentView.enableGroupedPreview();
 			TextView textView = view.findViewById(R.id.attachment_info);
 			textView.setBackgroundColor(0xcc222222);
 			textView.setTypeface(ResourceUtils.TYPEFACE_MEDIUM);

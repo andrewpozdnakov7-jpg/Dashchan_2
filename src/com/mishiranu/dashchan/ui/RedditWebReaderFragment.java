@@ -501,6 +501,9 @@ public class RedditWebReaderFragment extends ContentFragment {
 		// Start also resets the previous gesture's consumed result when only logical parentUrl remains.
 		if (webView != null && historyPreview != null) historyPreview.start(fromLeft, route);
 	}
+	public boolean resumeHistoryBackPreview(boolean fromLeft) {
+		return historyPreview != null && historyPreview.resumeCancelledGesture(fromLeft);
+	}
 	public void progressHistoryBackPreview(float fraction) { if (historyPreview != null) historyPreview.progress(fraction); }
 	public void cancelHistoryBackPreview() { if (historyPreview != null) historyPreview.cancel(); }
 	public void finishHistoryBackPreview() { if (historyPreview != null) historyPreview.finish(); }

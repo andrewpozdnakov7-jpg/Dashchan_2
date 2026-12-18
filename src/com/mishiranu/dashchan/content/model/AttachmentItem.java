@@ -6,6 +6,7 @@ import chan.content.ChanLocator;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.content.CacheManager;
+import com.mishiranu.dashchan.content.CachedMediaThumbnailIndex;
 import com.mishiranu.dashchan.content.ImageLoader;
 import com.mishiranu.dashchan.content.NetworkObserver;
 import com.mishiranu.dashchan.content.Preferences;
@@ -77,6 +78,7 @@ public abstract class AttachmentItem {
 		public final int height;
 
 		private String thumbnailKey;
+		private long thumbnailLinkGeneration = -1;
 
 		private final boolean originalFileAvailable;
 		private final boolean markedSpoiler;
@@ -130,7 +132,18 @@ public abstract class AttachmentItem {
 			if (thumbnailKey == null && thumbnailUri != null) {
 				thumbnailKey = CacheManager.getInstance().getCachedFileKey(getThumbnailUri(chan));
 			}
+			long generation = CachedMediaThumbnailIndex.generation();
+			if (thumbnailLinkGeneration != generation && thumbnailKey != null && allowsCachedThumbnailLink()
+					&& Preferences.isCachedMediaGalleryEnabled()) {
+				CachedMediaThumbnailIndex.remember(chan, getFileUri(chan), getThumbnailUri(chan), thumbnailKey);
+				thumbnailLinkGeneration = generation;
+			}
 			return thumbnailKey;
+		}
+
+		private boolean allowsCachedThumbnailLink() {
+			return originalFileAvailable && !markedSpoiler && getHiddenImageKey() == null
+					&& (type == Type.IMAGE || type == Type.VIDEO);
 		}
 
 		@Override
@@ -166,7 +179,7 @@ public abstract class AttachmentItem {
 		@Override
 		public GalleryItem createGalleryItem() {
 			return new GalleryItem(fileUri, thumbnailUri, getBoardName(), getThreadNumber(),
-					getPostNumber(), originalName, width, height, size);
+					getPostNumber(), originalName, width, height, size).withCachedThumbnailLink(allowsCachedThumbnailLink());
 		}
 
 		@Override
@@ -474,6 +487,12 @@ public abstract class AttachmentItem {
 		view.resetImage(key, overlay);
 		Uri mediaResource = getFileUri(chan);
 		view.setMediaResource(mediaResource != null ? mediaResource.toString() : null);
+		if (view.isGroupedPreviewEnabled() && type == Type.IMAGE && hasOriginalFile() && !isMarkedSpoiler() && getHiddenImageKey() == null
+				&& !"gif".equalsIgnoreCase(getExtension()) && !"apng".equalsIgnoreCase(getExtension())) {
+			// Only the grouped dialog opts in; all ordinary post thumbnails keep the 72dp path.
+			GalleryItem gallery = createGalleryItem();
+			view.setGroupedPreviewSource(mediaResource, gallery != null ? gallery.width : 0, gallery != null ? gallery.height : 0);
+		} else view.setGroupedPreviewSource(null, 0, 0);
 		if (view.isPostVideoStyle()) {
 			// Bind after both resets, including single post attachments and reply dialogs.
 			// A collapsed group keeps its original group thumbnail and MULTIPLE overlay.

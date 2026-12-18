@@ -49,6 +49,7 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.content.CachedMedia;
 import com.mishiranu.dashchan.content.security.AppSecurity;
 import com.mishiranu.dashchan.content.model.FileHolder;
 import com.mishiranu.dashchan.media.VideoPlayer;
@@ -104,6 +105,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 	private static final String GRID_STATE = "grid";
 	private static final String MEDIA_REQUESTED = "mediaRequested";
 	private static final String DOWNLOADS_REQUESTED = "downloadsRequested";
+	private static final String CACHE_REQUESTED = "cacheRequested";
 	private static final String OPENED_AT = "openedAt";
 
 	private record Library(List<AttachmentGalleryMedia.Item> items, int emptyMessage,
@@ -163,6 +165,8 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 	private AttachmentGalleryFlight flight;
 	private boolean returning;
 	private Runnable removeBack;
+	private AttachmentGallerySheetBack sheetBack;
+	private boolean rootBackMotion;
 	private final Runnable updateThumbnails = this::updateThumbnailViewport;
 	private AttachmentGalleryThumbnails thumbnails;
 	private AttachmentGalleryThumbnailPresentation thumbnailPresentation;
@@ -184,10 +188,10 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 	private boolean images, videos;
 	private int slots;
 	private String album, downloadsFolderKey;
-	private boolean showDownloadsFolders;
+	private boolean showDownloadsFolders, showCachedMedia;
 	private Bundle existing;
-	private Library mediaLibrary, downloadsLibrary;
-	private boolean mediaRequested, downloadsRequested, openAlbumsAfterLoad;
+	private Library mediaLibrary, downloadsLibrary, cacheLibrary;
+	private boolean mediaRequested, downloadsRequested, cacheRequested, openAlbumsAfterLoad;
 	private Parcelable gridState;
 	private RecyclerView grid;
 	private GridLayoutManager layout;
@@ -281,11 +285,13 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		videos = AttachmentGalleryMedia.supports(mimeTypes, "video")
 				|| AttachmentGalleryMedia.canOfferVideoConversion(mimeTypes);
 		showDownloadsFolders = Preferences.getAttachmentGalleryDownloadsView() == Preferences.AttachmentGalleryDownloadsView.FOLDERS;
+		showCachedMedia = Preferences.isAttachmentGalleryCachedMediaEnabled();
 		if (state != null) {
 			album = state.getString(ALBUM);
 			downloadsFolderKey = showDownloadsFolders ? state.getString(DOWNLOADS_FOLDER) : null;
 			mediaRequested = state.getBoolean(MEDIA_REQUESTED);
 			downloadsRequested = state.getBoolean(DOWNLOADS_REQUESTED);
+			cacheRequested = showCachedMedia && state.getBoolean(CACHE_REQUESTED);
 			wasExpanded = state.getBoolean("expanded");
 			if (state.getBundle(AttachmentGalleryStage.EDITS) != null) edits = state.getBundle(AttachmentGalleryStage.EDITS);
 			pendingEditor = state.getBundle("pendingEditor");
@@ -304,6 +310,10 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 			if (start == Preferences.AttachmentGalleryStart.LAST_ALBUM && isDownloadsAlbum() && showDownloadsFolders) {
 				downloadsFolderKey = Preferences.getAttachmentGalleryLastDownloadsFolder();
 			}
+		}
+		if (!showCachedMedia && isCachedMediaAlbum()) {
+			album = null;
+			gridState = null;
 		}
 	}
 
@@ -458,8 +468,12 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 				paintSheet(slide);
 			});
 			if (android.os.Build.VERSION.SDK_INT >= 34) {
-				removeBack = AttachmentGallerySheetBack.register(dialog, sheet, viewport, attachActionLayer,
-						this::sheetBackRoute, this::backInSheet);
+				sheetBack = AttachmentGallerySheetBack.register(dialog, sheet, viewport, attachActionLayer,
+						this::sheetBackRoute, this::backInSheet, moving -> {
+							rootBackMotion = moving;
+							if (!moving) { paintSheet(slide); updateAttachActionPosition(); }
+						});
+				removeBack = sheetBack::unregister;
 			} else if (android.os.Build.VERSION.SDK_INT >= 33) removeBack = registerSheetBack(dialog, this::backInSheet);
 			else dialog.getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
 				@Override public void handleOnBackPressed() { backInSheet(); }
@@ -490,7 +504,10 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 	};
 
 	private final View.OnLayoutChangeListener hostSizeListener = (v,l,t,r,b,ol,ot,or,ob) -> {
-		if (r-l != or-ol || b-t != ob-ot) resizeSheet(v, false);
+		if (r-l != or-ol || b-t != ob-ot) {
+			if (android.os.Build.VERSION.SDK_INT >= 34 && sheetBack != null) sheetBack.geometryChanged();
+			resizeSheet(v, false);
+		}
 	};
 
 	private final BottomSheetBehavior.BottomSheetCallback sheetObserver = new BottomSheetBehavior.BottomSheetCallback() {
@@ -525,6 +542,8 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		Dialog dialog = getDialog();
 		if (dialog == null || dialog.getWindow() == null) return;
 		WindowMetrics metrics = dialog.getWindow().getWindowManager().getCurrentWindowMetrics();
+		Rect oldBounds = new Rect(windowBounds);
+		int oldTop = insetTop, oldBottom = insetBottom, oldLeft = insetLeft, oldRight = insetRight;
 		windowBounds.set(metrics.getBounds());
 		var insets = metrics.getWindowInsets();
 		var bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
@@ -532,6 +551,9 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		int navigationBottom = insets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.navigationBars()
 				| android.view.WindowInsets.Type.displayCutout()).bottom;
 		insetBottom = Math.max(navigationBottom, insets.getInsets(android.view.WindowInsets.Type.mandatorySystemGestures()).bottom);
+		if (android.os.Build.VERSION.SDK_INT >= 34 && sheetBack != null
+				&& (!oldBounds.equals(windowBounds) || oldTop != insetTop || oldBottom != insetBottom
+				|| oldLeft != insetLeft || oldRight != insetRight)) sheetBack.geometryChanged();
 	}
 
 	private void installAttachAction(ViewGroup decor, Context context) {
@@ -548,6 +570,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 	}
 
 	private void updateAttachActionPosition() {
+		if (rootBackMotion) return;
 		FrameLayout layer = attachActionLayer;
 		if (layer == null || chrome == null || layer.getHeight() == 0 || chrome.getWidth() == 0
 				|| windowBounds.isEmpty()) return;
@@ -578,6 +601,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 
 	private void paintSheet(float offset) {
 		slide = offset;
+		if (rootBackMotion) return;
 		if (chrome == null || sheetView == null || sheetView.getParent() == null || windowBounds.isEmpty()) return;
 		float p = Math.max(0f, Math.min(1f, offset));
 		View host = (View) sheetView.getParent();
@@ -711,6 +735,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		state.putString(DOWNLOADS_FOLDER, downloadsFolderKey);
 		state.putBoolean(MEDIA_REQUESTED, mediaRequested);
 		state.putBoolean(DOWNLOADS_REQUESTED, downloadsRequested);
+		state.putBoolean(CACHE_REQUESTED, cacheRequested);
 		state.putBoolean("expanded", wasExpanded);
 		state.putBundle(AttachmentGalleryStage.EDITS, new Bundle(edits));
 		state.putBundle("pendingEditor", pendingEditor);
@@ -749,6 +774,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		closeThumbnailPresentation();
 		getChildFragmentManager().unregisterFragmentLifecycleCallbacks(viewerCallbacks);
 		if (removeBack != null) { removeBack.run(); removeBack = null; }
+		sheetBack = null; rootBackMotion = false;
 		if (albumPopup != null) { albumPopup.dismiss(); albumPopup = null; }
 		if (sheetView != null && sheetView.getParent() instanceof View host) host.removeOnLayoutChangeListener(hostSizeListener);
 		if (behavior != null) behavior.removeBottomSheetCallback(sheetObserver);
@@ -774,7 +800,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		if (query != null) query.cancel();
 		query = null;
 		albums = null;
-		mediaLibrary = downloadsLibrary = null;
+		mediaLibrary = downloadsLibrary = cacheLibrary = null;
 		RecyclerView oldGrid = grid;
 		grid = null;
 		if (oldGrid != null) {
@@ -805,16 +831,19 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		boolean canReadVideos = videos && AttachmentGalleryMedia.hasFullAccess(context, true);
 		needsAccess = images && !canReadImages || videos && !canReadVideos;
 		boolean canBrowse = partial || canReadImages || canReadVideos;
-		mediaRequested |= !isDownloadsAlbum();
+		mediaRequested |= !isDownloadsAlbum() && !isCachedMediaAlbum();
 		downloadsRequested |= isDownloadsAlbum();
+		cacheRequested |= showCachedMedia && isCachedMediaAlbum();
 		Library currentMedia = mediaLibrary;
 		Library currentDownloads = downloadsLibrary;
+		Library currentCache = cacheLibrary;
 		boolean readMedia = mediaRequested && (reload || currentMedia == null);
 		boolean readDownloads = downloadsRequested && (reload || currentDownloads == null);
+		boolean readCache = cacheRequested && (reload || currentCache == null);
 		if (albumPopup != null) { albumPopup.dismiss(); albumPopup = null; }
 		if (query != null) query.cancel();
 		if (readMedia && needsAccess && thumbnails != null) thumbnails.clearMediaStoreMemory();
-		if (!isDownloadsAlbum() && (needsAccess || !canBrowse)) {
+		if (!isDownloadsAlbum() && !isCachedMediaAlbum() && (needsAccess || !canBrowse)) {
 			// The visible set may have shrunk while we were away.
 			if (gridState == null && adapter.getItemCount() > 0) gridState = layout.onSaveInstanceState();
 			if (flight != null) flight.clear();
@@ -822,6 +851,8 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		}
 		if (isDownloadsAlbum()) {
 			header.setAlbum(getString(R.string.attachment_gallery_downloads), false);
+		} else if (isCachedMediaAlbum()) {
+			header.setAlbum(getString(R.string.cached_media), false);
 		} else {
 			header.setAvailable(false);
 		}
@@ -838,10 +869,13 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 			if (signal.isCanceled()) return;
 			Library downloads = readDownloads ? readDownloadsLibrary(context, signal) : currentDownloads;
 			if (signal.isCanceled()) return;
+			Library cached = readCache ? readCachedLibrary(signal) : currentCache;
+			if (signal.isCanceled()) return;
 			AttachmentGalleryAlbums indexed = new AttachmentGalleryAlbums(context,
-					media != null ? media.items() : null, downloads != null ? downloads.items() : null);
+					media != null ? media.items() : null, downloads != null ? downloads.items() : null,
+					showCachedMedia, cached != null ? cached.items() : null);
 			main.post(() -> {
-				if (grid != null && query == signal && !signal.isCanceled()) updateLibraries(media, downloads, indexed);
+				if (grid != null && query == signal && !signal.isCanceled()) updateLibraries(media, downloads, cached, indexed);
 			});
 		});
 	}
@@ -870,10 +904,22 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		return new Library(List.of(), R.string.attachment_gallery_downloads_unavailable);
 	}
 
-	private void updateLibraries(Library media, Library downloads, AttachmentGalleryAlbums indexed) {
+	private Library readCachedLibrary(CancellationSignal signal) {
+		try {
+			return new Library(AttachmentGalleryMedia.readCached(mimeTypes, signal), R.string.attachment_gallery_empty);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		} catch (IOException | RuntimeException e) {
+			// Cache can be cleared or become unavailable while opening the album.
+		}
+		return new Library(List.of(), R.string.attachment_gallery_unavailable);
+	}
+
+	private void updateLibraries(Library media, Library downloads, Library cached, AttachmentGalleryAlbums indexed) {
 		query = null;
 		mediaLibrary = media;
 		downloadsLibrary = downloads;
+		cacheLibrary = cached;
 		albums = indexed;
 		if (downloadsFolderKey != null && downloads != null && downloads.downloads() != null
 				&& downloads.downloads().folder(downloadsFolderKey) == null) {
@@ -895,7 +941,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		reviewItems.clear();
 		if (!wanted.isEmpty() || !edits.isEmpty()) {
 			HashSet<String> available = new HashSet<>();
-			for (Library lib : new Library[]{media, downloads}) if (lib != null) for (var item : lib.items()) {
+			for (Library lib : new Library[]{media, downloads, cached}) if (lib != null) for (var item : lib.items()) {
 				String key = item.uri().toString(); available.add(key);
 				if (wanted.contains(key)) reviewItems.put(key, item);
 			}
@@ -921,6 +967,10 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 
 	private static boolean isMediaStoreUri(String key) {
 		return MediaStore.AUTHORITY.equals(Uri.parse(key).getAuthority());
+	}
+
+	private boolean isCachedMediaAlbum() {
+		return AttachmentGalleryAlbums.CACHED_MEDIA.equals(album);
 	}
 
 	private boolean isDownloadsAlbum() {
@@ -957,9 +1007,9 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		String label = folder != null && folder.parentKey != null ? folder.name
 				: album == null || current == null ? getString(R.string.gallery) : current.label();
 		header.setAlbum(label, true);
-		Library library = isDownloadsAlbum() ? downloadsLibrary : mediaLibrary;
+		Library library = isDownloadsAlbum() ? downloadsLibrary : isCachedMediaAlbum() ? cacheLibrary : mediaLibrary;
 		List<AttachmentGalleryMedia.Item> shown = folder != null ? folder.items
-				: library == null ? List.of() : isDownloadsAlbum() ? library.items()
+				: library == null ? List.of() : isDownloadsAlbum() || isCachedMediaAlbum() ? library.items()
 				: AttachmentGalleryAlbums.filter(library.items(), album);
 		adapter.replace(shown, folder != null ? folder.children : List.of());
 		setStatus(adapter.getItemCount() == 0 && library != null ? library.emptyMessage() : 0);
@@ -979,7 +1029,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		accessButton.setText(downloads ? R.string.attachment_gallery_choose_downloads
 				: message == R.string.attachment_gallery_access_hint ? R.string.attachment_gallery_allow
 				: R.string.attachment_gallery_change_access);
-		accessButton.setVisibility((downloads ? chooseDownloads : needsAccess && fallback) ? View.VISIBLE : View.GONE);
+		accessButton.setVisibility(!isCachedMediaAlbum() && (downloads ? chooseDownloads : needsAccess && fallback) ? View.VISIBLE : View.GONE);
 		systemButton.setVisibility(fallback ? View.VISIBLE : View.GONE);
 	}
 
@@ -1031,7 +1081,7 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 					downloadsFolderKey = null;
 					if (isDownloadsAlbum() && showDownloadsFolders) Preferences.setAttachmentGalleryLastDownloadsFolder(null);
 					if (scrubber != null) scrubber.reset();
-					if (isDownloadsAlbum() && downloadsLibrary == null) {
+					if (isDownloadsAlbum() && downloadsLibrary == null || isCachedMediaAlbum() && cacheLibrary == null) {
 						adapter.replace(List.of());
 						refreshLibrary(false);
 					} else {
@@ -1495,6 +1545,13 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 
 	static Bitmap readContentThumbnail(Context context, Uri uri, int size, boolean video, CancellationSignal signal,
 			VideoRequest trace) throws IOException {
+		if ("file".equals(uri.getScheme())) {
+			signal.throwIfCanceled();
+			File file = CachedMedia.attachmentFile(uri);
+			if (file == null) return null;
+			if (video) return readVideoThumbnailAfterFailure(context, uri, size, signal, trace);
+			return FileHolder.obtain(file).readImageBitmap(size, true, false);
+		}
 		if (trace != null) trace.stage(VideoStage.PROVIDER);
 		if (video) {
 			Bitmap thumbnail = AttachmentGalleryVideoProvider.load(context.getContentResolver(), uri, size, signal, trace);
@@ -1523,7 +1580,11 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 			VideoRequest trace) throws IOException {
 		signal.throwIfCanceled();
 		if (trace != null) trace.stage(VideoStage.OPEN_FFMPEG_SOURCE);
-		try (AssetFileDescriptor source = context.getContentResolver().openAssetFileDescriptor(uri, "r", signal)) {
+		File cached = "file".equals(uri.getScheme()) ? CachedMedia.attachmentFile(uri) : null;
+		if ("file".equals(uri.getScheme()) && cached == null) return null;
+		try (AssetFileDescriptor source = cached != null ? new AssetFileDescriptor(android.os.ParcelFileDescriptor.open(cached,
+				android.os.ParcelFileDescriptor.MODE_READ_ONLY), 0, cached.length())
+				: context.getContentResolver().openAssetFileDescriptor(uri, "r", signal)) {
 			if (source != null) {
 				if (trace != null) trace.stage(VideoStage.EXTRACT_FFMPEG_FIRST_FRAME);
 				Bitmap thumbnail = VideoPlayer.decodeVideoThumbnail(context, source, size, signal);

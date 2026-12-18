@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -20,11 +21,13 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.util.InterfaceMotion;
+import com.mishiranu.dashchan.util.InputGestureDiagnostics;
 import com.mishiranu.dashchan.widget.ThemeEngine;
+import java.util.List;
 import java.util.function.IntToLongFunction;
 
 /** A floating 48dp target, not an invisible rail over the right column. */
-final class AttachmentGalleryScrubber {
+public final class AttachmentGalleryScrubber {
 	private static final int MIN_EXCLUSIVE = 30, DATE_HOLD = 2000;
 	private final FrameLayout parent, touch;
 	private final RecyclerView grid;
@@ -37,17 +40,22 @@ final class AttachmentGalleryScrubber {
 	private final Runnable timeout;
 	private final RecyclerView.OnScrollListener scrollListener;
 	private final View.OnLayoutChangeListener layoutListener;
+	private final boolean nativeScrollBarEnabled;
+	private final int[] touchLocation = new int[2];
+	private final View.OnLayoutChangeListener touchLayoutListener;
 	private ValueAnimator gripAnimation;
 	private OneShotPreDrawListener settling;
 	private boolean expanded, eligible, held, moved, dateVisible, disposed, targeting;
+	private boolean hostCaptured;
 	private float down, initial, finger, grip;
 	private int active = -1, top, bottom, travel, lastPosition = -1, direction = 1;
 	private String spoken;
 
-	AttachmentGalleryScrubber(FrameLayout parent, RecyclerView grid, GridLayoutManager lm, ThemeEngine.Theme theme,
+	public AttachmentGalleryScrubber(FrameLayout parent, RecyclerView grid, GridLayoutManager lm, ThemeEngine.Theme theme,
 			IntToLongFunction secondsAt, Runnable onScrollChanged) {
 		this.parent=parent; this.grid=grid; this.lm=lm; this.secondsAt=secondsAt;
 		this.onScrollChanged=onScrollChanged;
+		nativeScrollBarEnabled = grid.isVerticalScrollBarEnabled();
 		Context c=parent.getContext();
 		slop=ViewConfiguration.get(c).getScaledTouchSlop(); edge=dp(48);
 		int fill = ColorUtils.setAlphaComponent(ColorUtils.blendARGB(Color.rgb(45,57,68), theme.accent, .12f), 246);
@@ -91,6 +99,8 @@ final class AttachmentGalleryScrubber {
 		parent.addView(touch,new FrameLayout.LayoutParams(edge,edge,Gravity.RIGHT|Gravity.TOP));
 		touch.setOnClickListener(v -> { describe(rowAt(position())); if (!held) scheduleHide(); });
 		touch.setOnTouchListener((v,e) -> event(e));
+		touchLayoutListener = (v, l, t, r, b, ol, ot, or, ob) -> updateGestureExclusion();
+		touch.addOnLayoutChangeListener(touchLayoutListener);
 		scrollListener=new RecyclerView.OnScrollListener() {
 			@Override public void onScrolled(RecyclerView v, int dx, int dy) {
 				paint();
@@ -116,7 +126,10 @@ final class AttachmentGalleryScrubber {
 				active=e.getPointerId(0); down=e.getRawY(); touch.removeCallbacks(timeout);
 				touch.getParent().requestDisallowInterceptTouchEvent(true);
 				onScrollChanged.run();
-				describe(rowAt(finger)); return true;
+				describe(rowAt(finger));
+				if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(touch, "gallery_date_scrubber_down",
+						"row=" + rowAt(finger));
+				return true;
 			case MotionEvent.ACTION_MOVE: {
 				int i=e.findPointerIndex(active);
 				if (!held || i<0 || travel<=0) return held;
@@ -128,10 +141,31 @@ final class AttachmentGalleryScrubber {
 			case MotionEvent.ACTION_POINTER_UP:
 				if (held && e.getPointerId(e.getActionIndex())==active) release(false);
 				return true;
-			case MotionEvent.ACTION_CANCEL: reset(); return true;
+			case MotionEvent.ACTION_CANCEL:
+				if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(touch, "gallery_date_scrubber_cancel", "");
+				reset(); return true;
 			case MotionEvent.ACTION_UP: release(true); return true;
 			default: return held;
 		}
+	}
+
+	/** The full-screen gallery routes a grabbed thumb at the host, even as the thumb moves. */
+	public boolean dispatchHostTouchEvent(MotionEvent motion) {
+		int action = motion.getActionMasked();
+		if (action == MotionEvent.ACTION_DOWN) {
+			hostCaptured = false;
+			if (!eligible || touch.getVisibility() != View.VISIBLE) return false;
+			touch.getLocationOnScreen(touchLocation);
+			float x = motion.getRawX(), y = motion.getRawY();
+			if (x < touchLocation[0] || x >= touchLocation[0] + touch.getWidth()
+					|| y < touchLocation[1] || y >= touchLocation[1] + touch.getHeight()) return false;
+			hostCaptured = event(motion);
+			return hostCaptured;
+		}
+		if (!hostCaptured) return false;
+		event(motion);
+		if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) hostCaptured = false;
+		return true;
 	}
 	private void release(boolean up) {
 		if (!held) return;
@@ -191,14 +225,26 @@ final class AttachmentGalleryScrubber {
 		finger=clamp(p); targeting=true;
 		long px=offset(finger); int target=row(px);
 		place(finger); describe(target);
+		if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(touch, "gallery_date_scrubber_seek",
+				"row=" + target + " count=" + count());
 		lm.scrollToPositionWithOffset(target,-(int)(px%stride()));
 	}
 	private void place(float p) {
 		float y=top+clamp(p)*travel;
 		touch.setTranslationY(y); date.setTranslationY(y+(edge-date.getMeasuredHeight())/2f);
 	}
-	void geometry(boolean full,int safeTop,int safeBottom) {
+	public void geometry(boolean full,int safeTop,int safeBottom) {
 		expanded=full; top=safeTop; bottom=safeBottom; paint();
+	}
+	public void setRightInset(int inset) {
+		FrameLayout.LayoutParams touchParams = (FrameLayout.LayoutParams) touch.getLayoutParams();
+		FrameLayout.LayoutParams dateParams = (FrameLayout.LayoutParams) date.getLayoutParams();
+		if (touchParams.rightMargin != inset) {
+			touchParams.rightMargin = inset;
+			dateParams.rightMargin = inset + dp(35);
+			touch.setLayoutParams(touchParams);
+			date.setLayoutParams(dateParams);
+		}
 	}
 	void paint() {
 		if (disposed) return;
@@ -208,11 +254,19 @@ final class AttachmentGalleryScrubber {
 		if (eligible!=show) {
 			eligible=show;
 			if (!show) reset();
+			if (nativeScrollBarEnabled) grid.setVerticalScrollBarEnabled(!show);
 			touch.setFocusable(show);
 			touch.setImportantForAccessibility(show ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
 			fade(touch,show,100,false);
+			updateGestureExclusion();
 		}
 		if (eligible) place(position());
+	}
+
+	private void updateGestureExclusion() {
+		// Only the 48dp handle claims edge gestures; the rest of the window keeps system Back.
+		touch.setSystemGestureExclusionRects(eligible && touch.getWidth() > 0 && touch.getHeight() > 0
+				? List.of(new Rect(0, 0, touch.getWidth(), touch.getHeight())) : List.of());
 	}
 	private void describe(int index) {
 		long sec=index<0 || index>=count() ? 0 : secondsAt.applyAsLong(index);
@@ -255,15 +309,20 @@ final class AttachmentGalleryScrubber {
 	}
 	boolean isScrolling() { return held || targeting; }
 	void quiet() { touch.removeCallbacks(timeout); setDateVisible(false); }
-	void reset() {
+	public void reset() {
 		boolean scrolling = isScrolling();
 		if (held && touch.getParent()!=null) touch.getParent().requestDisallowInterceptTouchEvent(false);
 		cancelRejoin(); targeting=held=moved=false; active=-1; lastPosition=-1; spoken=null;
 		ViewCompat.setStateDescription(touch,null); quiet(); setGrip(false);
 		if (scrolling && !disposed) onScrollChanged.run();
 	}
-	void dispose() {
+	public void dispose() {
 		disposed=true; reset();
+		hostCaptured = false;
+		eligible = false;
+		updateGestureExclusion();
+		if (nativeScrollBarEnabled) grid.setVerticalScrollBarEnabled(true);
+		touch.removeOnLayoutChangeListener(touchLayoutListener);
 		grid.removeOnScrollListener(scrollListener); grid.removeOnLayoutChangeListener(layoutListener);
 		if (gripAnimation!=null) gripAnimation.cancel();
 		touch.animate().cancel(); date.animate().cancel(); date.clear();

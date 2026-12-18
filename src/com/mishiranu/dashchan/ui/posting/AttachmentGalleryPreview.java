@@ -3,7 +3,10 @@ package com.mishiranu.dashchan.ui.posting;
 import android.content.Context;
 import android.net.Uri;
 import android.os.Bundle;
+import chan.content.Chan;
 import chan.util.StringUtils;
+import com.mishiranu.dashchan.content.CachedMedia;
+import java.io.FileInputStream;
 import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.model.FileHolder;
@@ -24,6 +27,14 @@ final class AttachmentGalleryPreview {
 			boolean metadata, int width, int height) {}
 
 	static String accessibleType(Context context, Uri uri) throws IOException {
+		if ("file".equals(uri.getScheme())) {
+			var media = CachedMedia.describeAttachment(uri);
+			if (media == null) throw new IOException("Cached media unavailable");
+			Chan chan = Chan.getFallback();
+			String mime = AttachmentGalleryMedia.cachedMime(media.getFileName(chan), media.isVideo(chan));
+			if (mime == null) throw new IOException("Unsupported cached media type");
+			return mime;
+		}
 		String type = context.getContentResolver().getType(uri);
 		try (InputStream input = context.getContentResolver().openInputStream(uri)) {
 			if (input == null) throw new IOException("Source unavailable");
@@ -73,8 +84,13 @@ final class AttachmentGalleryPreview {
 		if (name == null || name.isEmpty()) throw new IOException("No media name");
 		if (item.video() && (!PostingAttachmentsController.videoPreviewAllowed(true) ||
 				!VideoPlayer.loadLibraries(context).first || !NavigationUtils.isOpenableVideoPath(name))) throw new IOException("No internal video preview");
-		String hash = edit != null ? edit.getString("hash") : AttachmentGalleryStage.copy(context, session,
-				context.getContentResolver().openInputStream(item.uri()));
+		String hash;
+		if (edit != null) hash = edit.getString("hash");
+		else if ("file".equals(item.uri().getScheme())) {
+			File cached = CachedMedia.attachmentFile(item.uri());
+			if (cached == null) throw new IOException("Cached media unavailable");
+			hash = AttachmentGalleryStage.copy(context, session, new FileInputStream(cached));
+		} else hash = AttachmentGalleryStage.copy(context, session, context.getContentResolver().openInputStream(item.uri()));
 		File file = AttachmentGalleryStage.file(context, session, hash);
 		if (file == null) throw new IOException("Staged file unavailable");
 		PhotoAttachmentOptions options = null;

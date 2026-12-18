@@ -18,7 +18,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Objects;
 
-public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStorage.FavoriteItem>> {
+public class FavoritesStorage extends StorageManager.Storage<FavoritesStorage.Snapshot> {
+	private static final String KEY_FOLDERS = "folders";
+	private static final String KEY_FOLDER_ID = "folderId";
 	private static final String KEY_DATA = "data";
 	private static final String KEY_CHAN_NAME = "chanName";
 	private static final String KEY_BOARD_NAME = "boardName";
@@ -37,6 +39,17 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 	private final HashMap<String, FavoriteItem> favoriteItemsMap = new HashMap<>();
 	private final ArrayList<FavoriteItem> favoriteItemsList = new ArrayList<>();
 	private boolean watcherDefaultsNeedSave;
+	private FavoriteFolders folders = new FavoriteFolders();
+
+	public static final class Snapshot {
+		final List<FavoriteItem> items;
+		final List<FavoriteFolders.Folder> folders;
+
+		Snapshot(List<FavoriteItem> items, List<FavoriteFolders.Folder> folders) {
+			this.items = items;
+			this.folders = folders;
+		}
+	}
 
 	private FavoritesStorage() {
 		super("favorites", 2000, 10000);
@@ -47,18 +60,19 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 	}
 
 	@Override
-	public List<FavoriteItem> onClone() {
+	public synchronized Snapshot onClone() {
 		ArrayList<FavoriteItem> favoriteItems = new ArrayList<>(favoriteItemsList.size());
 		for (FavoriteItem favoriteItem : favoriteItemsList) {
 			favoriteItems.add(new FavoriteItem(favoriteItem));
 		}
-		return favoriteItems;
+		return new Snapshot(favoriteItems, folders.list());
 	}
 
 	@Override
 	public void onRead(InputStream input) throws IOException {
 		try {
 			ArrayList<FavoriteItem> items = new ArrayList<>();
+			FavoriteFolders parsedFolders = new FavoriteFolders();
 			int watcherDefaultsVersion = 0;
 			JsonSerial.Reader reader = JsonSerial.reader(input);
 			reader.startObject();
@@ -68,6 +82,10 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 						watcherDefaultsVersion = reader.nextInt();
 						break;
 					}
+					case KEY_FOLDERS: {
+						parsedFolders.read(reader);
+						break;
+					}
 					case KEY_DATA: {
 						reader.startArray();
 						while (!reader.endStruct()) {
@@ -75,6 +93,7 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 							String boardName = null;
 							String threadNumber = null;
 							String title = null;
+							String folderId = null;
 							boolean modifiedTitle = false;
 							boolean watcherEnabled = false;
 							reader.startObject();
@@ -90,6 +109,10 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 									}
 									case KEY_THREAD_NUMBER: {
 										threadNumber = reader.nextString();
+										break;
+									}
+									case KEY_FOLDER_ID: {
+										folderId = FavoriteFolders.readScalar(reader);
 										break;
 									}
 									case KEY_TITLE: {
@@ -112,6 +135,7 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 							}
 							FavoriteItem favoriteItem = new FavoriteItem(chanName, boardName, threadNumber,
 									title, modifiedTitle, watcherEnabled);
+							favoriteItem.folderId = folderId;
 							items.add(favoriteItem);
 						}
 						break;
@@ -124,9 +148,12 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 			}
 			watcherDefaultsNeedSave = FavoritesWatcherMigration.enableExistingThreads(items, watcherDefaultsVersion);
 			// Do not expose a partially parsed list, or mark a failed read migrated.
+			// Resolve after both arrays, regardless of JSON property order.
+			folders = parsedFolders;
 			favoriteItemsMap.clear();
 			favoriteItemsList.clear();
 			for (FavoriteItem item : items) {
+				folders.repair(item);
 				favoriteItemsMap.put(makeKey(item), item);
 				favoriteItemsList.add(item);
 			}
@@ -136,14 +163,18 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 	}
 
 	@Override
-	public void onWrite(List<FavoriteItem> favoriteItems, OutputStream output) throws IOException {
+	public void onWrite(Snapshot snapshot, OutputStream output) throws IOException {
 		JsonSerial.Writer writer = JsonSerial.writer(output);
 		writer.startObject();
 		writer.name(KEY_WATCHER_DEFAULTS_VERSION);
 		writer.value(FavoritesWatcherMigration.VERSION);
+		if (!snapshot.folders.isEmpty()) {
+			writer.name(KEY_FOLDERS);
+			FavoriteFolders.write(writer, snapshot.folders);
+		}
 		writer.name(KEY_DATA);
 		writer.startArray();
-		for (FavoriteItem favoriteItem : favoriteItems) {
+		for (FavoriteItem favoriteItem : snapshot.items) {
 			writer.startObject();
 			writer.name(KEY_CHAN_NAME);
 			writer.value(favoriteItem.chanName);
@@ -158,6 +189,10 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 			if (!StringUtils.isEmpty(favoriteItem.title)) {
 				writer.name(KEY_TITLE);
 				writer.value(favoriteItem.title);
+			}
+			if (favoriteItem.threadNumber != null && favoriteItem.folderId != null) {
+				writer.name(KEY_FOLDER_ID);
+				writer.value(favoriteItem.folderId);
 			}
 			writer.name(KEY_MODIFIED_TITLE);
 			writer.value(favoriteItem.modifiedTitle);
@@ -176,10 +211,68 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 
 	public interface Observer {
 		void onFavoritesUpdate(FavoriteItem favoriteItem, Action action);
+		default void onFavoriteFoldersChanged() {}
 	}
 
 	public WeakObservable<Observer> getObservable() {
 		return observable;
+	}
+
+	public FavoriteFolders getFolders() {
+		return folders;
+	}
+
+	// Moving a selection is one edit. Do not send ADD/REMOVE or watcher events.
+	private void foldersChanged() {
+		serialize();
+		for (Observer observer : observable) observer.onFavoriteFoldersChanged();
+	}
+
+	private boolean isCurrent(FavoriteItem item) {
+		return favoriteItemsMap.get(makeKey(item)) == item;
+	}
+
+	public synchronized FavoriteFolders.Folder createFolder(String name, Collection<FavoriteItem> selected) {
+		if (!selected.isEmpty()) {
+			boolean hasCurrentThread = false;
+			for (FavoriteItem item : selected) {
+				if (item.threadNumber != null && isCurrent(item)) {
+					hasCurrentThread = true;
+					break;
+				}
+			}
+			if (!hasCurrentThread) return null;
+		}
+		FavoriteFolders.Folder folder = folders.create(name);
+		if (folder != null) {
+			folders.move(selected, folder.id, this::isCurrent);
+			foldersChanged();
+		}
+		return folder;
+	}
+
+	public synchronized boolean renameFolder(String id, String name) {
+		if (!folders.rename(id, name)) return false;
+		foldersChanged();
+		return true;
+	}
+
+	public synchronized void shiftFolder(String id, int step) {
+		if (folders.shift(id, step)) foldersChanged();
+	}
+
+	public synchronized void deleteFolder(String id) {
+		if (folders.delete(id, favoriteItemsList)) foldersChanged();
+	}
+
+	public synchronized int moveToFolder(Collection<FavoriteItem> selected, String destination) {
+		int changed = folders.move(selected, destination, this::isCurrent);
+		if (changed > 0) foldersChanged();
+		return changed;
+	}
+
+	public synchronized void reorderFolderThreads(List<FavoriteItem> order) {
+		if (canSortManually() && FavoriteFolders.reorder(favoriteItemsList, order)) serialize();
 	}
 
 	public boolean canSortManually() {
@@ -228,6 +321,7 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 
 	public void add(FavoriteItem favoriteItem) {
 		if (!hasFavorite(favoriteItem.chanName, favoriteItem.boardName, favoriteItem.threadNumber)) {
+			folders.repair(favoriteItem);
 			favoriteItemsMap.put(makeKey(favoriteItem), favoriteItem);
 			Preferences.FavoritesOrder order = Preferences.getFavoritesOrder();
 			if (order == Preferences.FavoritesOrder.DATE_DESC) {
@@ -427,6 +521,12 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 		public final String threadNumber;
 		public String title;
 
+		String folderId;
+
+		public String getFolderId() {
+			return folderId;
+		}
+
 		public boolean modifiedTitle;
 		public boolean watcherEnabled;
 
@@ -439,6 +539,7 @@ public class FavoritesStorage extends StorageManager.Storage<List<FavoritesStora
 		public FavoriteItem(FavoriteItem favoriteItem) {
 			this(favoriteItem.chanName, favoriteItem.boardName, favoriteItem.threadNumber, favoriteItem.title,
 					favoriteItem.modifiedTitle, favoriteItem.watcherEnabled);
+			folderId = favoriteItem.folderId;
 		}
 
 		public FavoriteItem(String chanName, String boardName, String threadNumber,

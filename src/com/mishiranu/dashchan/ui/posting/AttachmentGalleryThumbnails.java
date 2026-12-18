@@ -13,6 +13,7 @@ import android.util.LruCache;
 import android.widget.ImageView;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.content.CacheManager;
+import com.mishiranu.dashchan.content.CachedMedia;
 import com.mishiranu.dashchan.content.ThumbnailDecoder;
 import com.mishiranu.dashchan.content.model.FileHolder;
 import com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnailDiagnostics.MainThreadWait;
@@ -51,17 +52,18 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 				task.run();
 			}, "AttachmentThumbnailCache"));
 
-	record Source(Uri uri, int size, long modified, long revision, long length, boolean video) {
+	record Source(Uri uri, int size, long modified, long revision, long length, boolean video, Uri cachedThumbnail) {
 		static Source media(AttachmentGalleryMedia.Item item, int size) {
-			return new Source(item.uri(), size, item.modified(), item.revision(), item.sizeBytes(), item.video());
+			return new Source(item.uri(), size, item.modified(), item.revision(), item.sizeBytes(), item.video(), item.cachedThumbnail());
 		}
 
 		static Source local(File file, int size) {
-			return new Source(Uri.fromFile(file), size, file.lastModified(), 0, file.length(), false);
+			return new Source(Uri.fromFile(file), size, file.lastModified(), 0, file.length(), false, null);
 		}
 
 		boolean hasPersistentIdentity() {
-			return ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) && length >= 0 && (modified > 0 || revision > 0);
+			return (ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) || cachedThumbnail != null)
+					&& length >= 0 && (modified > 0 || revision > 0);
 		}
 
 		String diskKey() {
@@ -71,6 +73,26 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 					.calculate(identity.getBytes(StandardCharsets.UTF_8)));
 		}
 	}
+	static Bitmap readSourceThumbnail(Context context, Source source, CancellationSignal signal,
+			VideoRequest videoRequest) throws IOException {
+		signal.throwIfCanceled();
+		if (source.cachedThumbnail != null) {
+			if (CachedMedia.attachmentFile(source.uri) == null) return null;
+			CacheManager cache = CacheManager.getInstance();
+			String shared = CachedMedia.sharedThumbnailKey(source.cachedThumbnail);
+			Bitmap bitmap = shared != null ? cache.loadThumbnailExternal(shared, source.size) : null;
+			if (bitmap == null) {
+				String key = cache.getCachedFileKey(source.cachedThumbnail);
+				if (key != null) bitmap = cache.loadThumbnailExternal(key, source.size);
+			}
+			if (bitmap != null) return bitmap;
+		} else if (ContentResolver.SCHEME_FILE.equals(source.uri.getScheme())) {
+			String path = source.uri.getPath();
+			return path != null ? FileHolder.obtain(new File(path)).readImageBitmap(source.size, true, false) : null;
+		}
+		return AttachmentGalleryFragment.readContentThumbnail(context, source.uri, source.size, source.video, signal, videoRequest);
+	}
+
 	record Target(ImageView image, Source source, VideoFile videoFile) {
 		Target(ImageView image, Source source) {
 			this(image, source, null);
@@ -545,13 +567,7 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 				Source source = job.source;
 				if (stage == Stage.DISK) {
 					bitmap = CacheManager.getInstance().loadThumbnailExternal(job.diskKey, source.size, timing);
-				} else if (ContentResolver.SCHEME_FILE.equals(source.uri.getScheme())) {
-					String path = source.uri.getPath();
-					if (path != null) bitmap = FileHolder.obtain(new File(path)).readImageBitmap(source.size, true, false);
-				} else {
-					bitmap = AttachmentGalleryFragment.readContentThumbnail(context, source.uri, source.size, source.video,
-							signal, videoRequest);
-				}
+				} else bitmap = readSourceThumbnail(context, source, signal, videoRequest);
 			} catch (IOException | RuntimeException | OutOfMemoryError e) {
 				// An unavailable file keeps its placeholder. Other tiles continue.
 				if (videoRequest != null) videoRequest.recordFailure(e);

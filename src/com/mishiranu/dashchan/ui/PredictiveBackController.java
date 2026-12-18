@@ -59,7 +59,7 @@ final class PredictiveBackController {
 	private OneShotPreDrawListener preDraw;
 	private boolean tracking, committing, animationDone, destinationReady;
 	private float position, direction;
-	private float initialTouchY, verticalOffset;
+	private float initialTouchY, verticalOffset, gestureStartPosition, gestureStartVerticalOffset;
 	private int width, height;
 	private final Runnable timeout = this::finish;
 	private final Drawable layer = new BaseDrawable() {
@@ -293,7 +293,21 @@ final class PredictiveBackController {
 	boolean start(Object target, boolean fromLeft, float touchY) {
 		boolean started = start(target, fromLeft);
 		initialTouchY = Float.isFinite(touchY) ? touchY : 0f; verticalOffset = 0f;
+		gestureStartPosition = gestureStartVerticalOffset = 0f;
 		return started;
+	}
+
+	boolean resumeCancelledGesture(Object target, boolean fromLeft, float touchY) {
+		if (!busy || tracking || committing || animator == null || !enabled()
+				|| !java.util.Objects.equals(target, destinationKey) || direction != (fromLeft ? 1f : -1f)
+				|| width != host.getWidth() || height != host.getHeight() || externalSurface(host)) return false;
+		ValueAnimator old = animator; animator = null;
+		old.removeAllUpdateListeners(); old.removeAllListeners(); old.cancel();
+		gestureStartPosition = position;
+		gestureStartVerticalOffset = verticalOffset;
+		initialTouchY = Float.isFinite(touchY) ? touchY : 0f;
+		tracking = true;
+		return true;
 	}
 
 	private boolean enabled() {
@@ -309,6 +323,7 @@ final class PredictiveBackController {
 		busy = true;
 		width = host.getWidth(); height = host.getHeight();
 		direction = fromLeft ? 1f : -1f; position = 0f; tracking = true;
+		gestureStartPosition = gestureStartVerticalOffset = 0f;
 		layer.setBounds(0, 0, width, height);
 		if (liveHost != null) liveHost.setPresentation(livePresentation); else host.getOverlay().add(layer);
 		host.invalidate();
@@ -317,14 +332,14 @@ final class PredictiveBackController {
 
 	void progress(float progress) {
 		if (!tracking) return;
-		position = BackMotionSpec.SCREEN_TRAVEL * clamp(progress);
+		position = gestureStartPosition + (BackMotionSpec.SCREEN_TRAVEL - gestureStartPosition) * clamp(progress);
 		invalidate();
 	}
 	void progress(float progress, float touchY) {
 		if (!tracking) return;
 		float delta = Float.isFinite(touchY) ? touchY - initialTouchY : 0f;
 		float limit = height * BackMotionSpec.MAX_VERTICAL;
-		verticalOffset = Math.max(-limit, Math.min(limit, delta * BackMotionSpec.VERTICAL_RESPONSE));
+		verticalOffset = Math.max(-limit, Math.min(limit, gestureStartVerticalOffset + delta * BackMotionSpec.VERTICAL_RESPONSE));
 		progress(progress);
 	}
 

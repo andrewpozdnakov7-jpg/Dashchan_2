@@ -8,6 +8,7 @@ import chan.util.CommonUtils;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.storage.CombinedFeedStorage;
+import com.mishiranu.dashchan.content.storage.FavoriteFolders;
 import com.mishiranu.dashchan.content.storage.FavoritesStorage;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
 import com.mishiranu.dashchan.content.storage.RedditPageStorage;
@@ -30,7 +31,24 @@ final class DrawerContentController {
 	private final DrawerForm.Callback callback;
 	private final Predicate<FavoritesStorage.FavoriteItem> hiddenFavorite;
 	private final Predicate<ListItem> unreadFavorite;
+	boolean favoriteFoldersEnabled;
+	String folderFilter;
+	private String folderTitle;
+	// Forum-scoped, after hiding deleted threads but before choosing a folder.
+	private final HashMap<Long, String> scopedFolders = new HashMap<>();
+
+	int totalThreadCount() {
+		return favoriteFoldersEnabled ? scopedFolders.size() : getVisibleFavoriteThreadCount();
+	}
+
+	HashMap<String, Integer> folderCounts() {
+		HashMap<String, Integer> counts = new HashMap<>();
+		for (String key : scopedFolders.values()) counts.merge(key, 1, Integer::sum);
+		return counts;
+	}
+
 	boolean favoritesGroupedByBoard, favoritesUnreadFirst;
+	boolean expandGroupsForSelection;
 	boolean freezeFavoriteUnreadOrder;
 	private final HashMap<Long, Boolean> favoriteUnreadSnapshot = new HashMap<>();
 	final HashSet<String> collapsedFavoriteBoardGroups = new HashSet<>();
@@ -51,6 +69,7 @@ final class DrawerContentController {
 	boolean combinedFeedsEnabled = false;
 	boolean redditWebReaderEnabled = false;
 	boolean trackMyPostsEnabled;
+	boolean cachedMediaGalleryEnabled;
 	boolean collapseLongOpenThreadsEnabled;
 	boolean pagesExpanded;
 	Preferences.PagesListMode pagesListMode = null;
@@ -233,14 +252,26 @@ final class DrawerContentController {
 		FavoritesStorage favoritesStorage = FavoritesStorage.getInstance();
 		updateListFavorites(favoritesStorage.getBoards(mergeChans ? null : chanName),
 				favoritesStorage.getThreads(mergeChans || chanName == null ? null : chanName),
-				Preferences.isFavoritesHidedDeleted(), Preferences.isFavoriteThreadsCollapsed());
+				Preferences.isFavoritesHidedDeleted(), Preferences.isFavoriteThreadsCollapsed(),
+				favoritesStorage.getFolders());
 	}
 
 	/** Build from snapshots without changing persisted favorites or preferences. */
 	void updateListFavorites(List<FavoritesStorage.FavoriteItem> favoriteBoards,
 			List<FavoritesStorage.FavoriteItem> favoriteThreads, boolean hideDeleted, boolean collapsed) {
+		updateListFavorites(favoriteBoards, favoriteThreads, hideDeleted, collapsed, null);
+	}
+
+	void updateListFavorites(List<FavoritesStorage.FavoriteItem> favoriteBoards,
+			List<FavoritesStorage.FavoriteItem> favoriteThreads, boolean hideDeleted, boolean collapsed,
+			FavoriteFolders folders) {
 		String chanName = currentChan.get();
 		this.favorites.clear();
+		scopedFolders.clear();
+		folderFilter = favoriteFoldersEnabled && folders != null ? folders.validFilter(folderFilter) : null;
+		folderTitle = !favoriteFoldersEnabled ? null : folderFilter == null
+				? context.getString(R.string.favorite_folder_all) : FavoriteFolders.UNFILED.equals(folderFilter)
+				? context.getString(R.string.favorite_folder_unfiled) : folders.get(folderFilter).name;
 		boolean mergeChans = this.mergeChans;
 		boolean showAllFavoriteThreads = mergeChans || chanName == null;
 		boolean addSection = true;
@@ -260,9 +291,20 @@ final class DrawerContentController {
 				if (!(hideDeleted && hiddenFavorite.test(favoriteItem))) {
 					ListItem listItem = new ListItem(ListItem.Type.FAVORITE, 0, favoriteItem.chanName,
 							favoriteItem.boardName, favoriteItem.threadNumber, favoriteItem.title);
+					if (favoriteFoldersEnabled) {
+						String id = favoriteItem.getFolderId();
+						scopedFolders.put(listItem.id, id != null ? id : FavoriteFolders.UNFILED);
+						if (!FavoriteFolders.matches(folderFilter, id)) continue;
+					}
 					favorites.add(listItem);
 				}
 			}
+		}
+		if (addSection && favoriteFoldersEnabled) {
+			// Empty folders remain reachable, even after the last thread is removed.
+			favorites.add(new ListItem(ListItem.Type.SECTION, SECTION_ACTION_FAVORITES_MENU,
+					ResourceUtils.getResourceId(context, R.attr.iconButtonMore, 0),
+					context.getString(R.string.favorite_threads)));
 		}
 		addSection = true;
 		for (int i = 0; i < favoriteBoards.size(); i++) {
@@ -289,7 +331,7 @@ final class DrawerContentController {
 	}
 
 	void updateDisplayedFavorites(boolean collapsed) {
-		int threadCount = getVisibleFavoriteThreadCount();
+		int threadCount = totalThreadCount();
 		ArrayList<ListItem> next = new ArrayList<>();
 		ArrayList<ListItem> snapshot = new ArrayList<>(favorites);
 		ArrayList<ListItem> threads = new ArrayList<>();
@@ -302,6 +344,10 @@ final class DrawerContentController {
 				next.add(new ListItem(item.type, item.data, false, item.iconResId,
 						null, null, null, context.getString(R.string.favorite_threads_count__format, threadCount),
 						0, !collapsed));
+				if (favoriteFoldersEnabled && !collapsed) {
+					next.add(new ListItem(ListItem.Type.FOLDER_FILTER, folderFilter == null ? 0 : 1,
+							0, folderTitle, threads.size()));
+				}
 			} else if (item.type == ListItem.Type.FAVORITE && item.isThreadItem()) {
 				if (!addedThreads && !collapsed) appendFavoriteThreads(next, threads);
 				addedThreads = true;
@@ -320,7 +366,8 @@ final class DrawerContentController {
 				favoritesGroupedByBoard, favoritesUnreadFirst)) {
 			boolean collapsed = false;
 			if (favoritesGroupedByBoard) {
-				collapsed = collapsedFavoriteBoardGroups.contains(Preferences.favoriteBoardGroupKey(group.forum, group.board));
+				collapsed = !expandGroupsForSelection && collapsedFavoriteBoardGroups.contains(
+						Preferences.favoriteBoardGroupKey(group.forum, group.board));
 				Chan chan = Chan.get(group.forum);
 				String boardTitle = chan.configuration.formatBoardTitle(group.board,
 						chan.configuration.getBoardTitle(group.board));
@@ -387,6 +434,7 @@ final class DrawerContentController {
 				case MENU_ITEM_MY_POSTS: section = Preferences.DrawerSection.REPLIES; break;
 				case MENU_ITEM_HISTORY: section = Preferences.DrawerSection.HISTORY; break;
 				case MENU_ITEM_LOCAL_ARCHIVES: section = Preferences.DrawerSection.ARCHIVES; break;
+				case MENU_ITEM_CACHED_MEDIA: section = Preferences.DrawerSection.CACHED_MEDIA; break;
 				case MENU_ITEM_REDDIT_OFFICIAL_APP: section = Preferences.DrawerSection.REDDIT_APP; break;
 				case MENU_ITEM_PREFERENCES: section = Preferences.DrawerSection.SETTINGS; break;
 				default: throw new IllegalStateException("Unknown drawer menu item: " + item.data);
@@ -419,7 +467,8 @@ final class DrawerContentController {
 	}
 
 	boolean removeFavoriteThreadFromList(String chanName, String boardName, String threadNumber, boolean collapsed) {
-		boolean removed = false;
+		boolean removed = favoriteFoldersEnabled && scopedFolders.remove(ListItem.calculateId(
+				ListItem.Type.FAVORITE, 0, chanName, boardName, threadNumber, null)) != null;
 		for (int i = favorites.size() - 1; i >= 0; i--) {
 			ListItem favorite = favorites.get(i);
 			if (favorite.type == ListItem.Type.FAVORITE && favorite.isThreadItem() &&
@@ -438,7 +487,9 @@ final class DrawerContentController {
 		boolean combinedFeedsEnabled = Preferences.isCombinedFeedsEnabled();
 		boolean redditWebReaderEnabled = Preferences.isRedditWebReaderEnabled();
 		boolean trackMyPostsEnabled = Preferences.isTrackMyPostsEnabled();
+		boolean cachedMediaGalleryEnabled = Preferences.isCachedMediaGalleryEnabled();
 		boolean collapseLongOpenThreadsEnabled = Preferences.isCollapseLongOpenThreadsEnabled();
+		boolean favoriteFoldersEnabled = Preferences.isFavoriteFoldersEnabled();
 		boolean favoritesGroupedByBoard = Preferences.isFavoritesGroupedByBoard();
 		boolean favoritesUnreadFirst = Preferences.isFavoritesUnreadFirst();
 		Preferences.FavoritesOrder favoritesOrder = Preferences.getFavoritesOrder();
@@ -455,7 +506,9 @@ final class DrawerContentController {
 				this.combinedFeedsEnabled != combinedFeedsEnabled ||
 				this.redditWebReaderEnabled != redditWebReaderEnabled ||
 				this.trackMyPostsEnabled != trackMyPostsEnabled ||
+				this.cachedMediaGalleryEnabled != cachedMediaGalleryEnabled ||
 				this.collapseLongOpenThreadsEnabled != collapseLongOpenThreadsEnabled ||
+				this.favoriteFoldersEnabled != favoriteFoldersEnabled ||
 				this.favoritesGroupedByBoard != favoritesGroupedByBoard ||
 				this.favoritesUnreadFirst != favoritesUnreadFirst || this.favoritesOrder != favoritesOrder ||
 				!this.collapsedFavoriteBoardGroups.equals(collapsedFavoriteBoardGroups) ||
@@ -464,12 +517,15 @@ final class DrawerContentController {
 				!CommonUtils.equals(this.drawerSectionOrder, drawerSectionOrder)) {
 			this.drawerSectionOrder = drawerSectionOrder;
 			this.hiddenDrawerSections = hiddenDrawerSections;
+			if (!favoriteFoldersEnabled || this.mergeChans != mergeChans) folderFilter = null;
 			this.mergeChans = mergeChans;
 			this.showHistory = showHistory;
 			this.combinedFeedsEnabled = combinedFeedsEnabled;
 			this.redditWebReaderEnabled = redditWebReaderEnabled;
 			this.trackMyPostsEnabled = trackMyPostsEnabled;
+			this.cachedMediaGalleryEnabled = cachedMediaGalleryEnabled;
 			this.collapseLongOpenThreadsEnabled = collapseLongOpenThreadsEnabled;
+			this.favoriteFoldersEnabled = favoriteFoldersEnabled;
 			this.favoritesGroupedByBoard = favoritesGroupedByBoard;
 			this.favoritesUnreadFirst = favoritesUnreadFirst;
 			this.favoritesOrder = favoritesOrder;
@@ -525,6 +581,7 @@ final class DrawerContentController {
 					context.getString(R.string.reddit_sections)));
 			menu.add(new ListItem(ListItem.Type.MENU, MENU_ITEM_REDDIT_OFFICIAL_APP, R.drawable.ic_reddit,
 					context.getString(R.string.reddit_official_app)));
+			addCachedMediaMenuItem();
 			menu.add(new ListItem(ListItem.Type.MENU, MENU_ITEM_PREFERENCES, preferencesIcon,
 					context.getString(R.string.preferences)));
 			typedArray.recycle();
@@ -551,14 +608,22 @@ final class DrawerContentController {
 		}
 		menu.add(new ListItem(ListItem.Type.MENU, MENU_ITEM_LOCAL_ARCHIVES, typedArray.getResourceId(3, 0),
 				context.getString(R.string.local_archives)));
+		addCachedMediaMenuItem();
 		menu.add(new ListItem(ListItem.Type.MENU, MENU_ITEM_PREFERENCES, typedArray.getResourceId(4, 0),
 				context.getString(R.string.preferences)));
 		typedArray.recycle();
 	}
 
+	private void addCachedMediaMenuItem() {
+		if (cachedMediaGalleryEnabled) {
+			menu.add(new ListItem(ListItem.Type.MENU, MENU_ITEM_CACHED_MEDIA, R.drawable.ic_photo_library,
+					context.getString(R.string.cached_media)));
+		}
+	}
+
 	static class ListItem {
 		public enum Type {HEADER, RESTART, SECTION, COMBINED_FEED, PAGE, REDDIT_PAGE,
-			PAGES_TOGGLE, FAVORITE, MENU, CHAN, FAVORITE_GROUP}
+			PAGES_TOGGLE, FAVORITE, MENU, CHAN, FAVORITE_GROUP, FOLDER_FILTER}
 
 		public static final ListItem HEADER = new ListItem(Type.HEADER, null, null, null, null);
 		public static final ListItem RESTART = new ListItem(Type.RESTART, null, null, null, null);
@@ -611,6 +676,7 @@ final class DrawerContentController {
 				case CHAN: {
 					return appendIdHash(hash, chanName);
 				}
+				case FOLDER_FILTER:
 				case PAGES_TOGGLE: {
 					return hash;
 				}
