@@ -247,6 +247,7 @@ public class PikabuChanPerformer extends ChanPerformer {
 
 	@Override
 	public ReadPostsResult onReadPosts(ReadPostsData data) throws HttpException, InvalidResponseException {
+		data.holder.setNetworkActivityOperation("pikabu_story");
 		PikabuChanLocator locator = PikabuChanLocator.get(this);
 		android.net.Uri uri = locator.createThreadUri(data.boardName, data.threadNumber);
 		HttpResponse response = perform(uri, preparePageRequest(uri, data)
@@ -273,6 +274,7 @@ public class PikabuChanPerformer extends ChanPerformer {
 		}
 		if (!fullThread) {
 			try {
+				data.holder.setNetworkActivityOperation("pikabu_xml");
 				android.net.Uri commentsUri = locator.createThreadCommentsUri(data.threadNumber);
 				ArrayList<Post> comments = PikabuHtmlParser.parseCommentsXml(perform(commentsUri,
 						prepareRequest(commentsUri, data)).readString(), locator,
@@ -309,6 +311,7 @@ public class PikabuChanPerformer extends ChanPerformer {
 
 	private ArrayList<Post> readCommentsByIds(PikabuChanLocator locator, HttpRequest.Preset preset,
 			String threadNumber, List<String> commentIds) throws HttpException {
+		preset.getHolder().setNetworkActivityOperation("pikabu_comments");
 		ArrayList<Post> comments = new ArrayList<>();
 		for (int start = 0; start < commentIds.size(); start += COMMENTS_BATCH_SIZE) {
 			int end = Math.min(start + COMMENTS_BATCH_SIZE, commentIds.size());

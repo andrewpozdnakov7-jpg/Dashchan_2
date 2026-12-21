@@ -28,6 +28,20 @@ public final class HttpHolder {
 	NetworkDiagnostics.Origin requestOrigin = NetworkDiagnostics.Origin.UNSPECIFIED;
 	NetworkDiagnostics.PostTrace postTrace;
 	String activityComponent = "unspecified";
+	com.mishiranu.dashchan.util.NetworkActivityCheck activityCheck;
+	String activityOperation = "unspecified";
+
+	public void setNetworkActivityCheck(com.mishiranu.dashchan.util.NetworkActivityCheck check) {
+		checkThread();
+		activityCheck = check;
+	}
+
+	public com.mishiranu.dashchan.util.NetworkActivityCheck getNetworkActivityCheck() { return activityCheck; }
+
+	public void setNetworkActivityOperation(String operation) {
+		checkThread();
+		if (activityCheck != null) activityOperation = operation;
+	}
 	private boolean watcherRead, watcherAutomatic, watcherChallenge;
 	private int watcherStatus;
 	private long watcherRetryAfter;

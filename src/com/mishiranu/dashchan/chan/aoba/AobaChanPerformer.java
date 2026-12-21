@@ -157,6 +157,7 @@ public class AobaChanPerformer extends ChanPerformer {
 
 	@Override
 	public ReadPostsResult onReadPosts(ReadPostsData data) throws HttpException, InvalidResponseException {
+		data.holder.setNetworkActivityOperation("aoba_thread");
 		try {
 			JSONObject params = new JSONObject().put("board", data.boardName).put("thread_id", data.threadNumber)
 					.put("replyformat", "array").put("skipreflinks", true);

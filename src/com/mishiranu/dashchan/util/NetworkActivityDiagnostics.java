@@ -110,10 +110,23 @@ public final class NetworkActivityDiagnostics {
 
     private static long[] counters() {
         int uid = Process.myUid();
-        try {
-            return new long[] {TrafficStats.getUidRxBytes(uid), TrafficStats.getUidTxBytes(uid),
-                    TrafficStats.getUidRxPackets(uid), TrafficStats.getUidTxPackets(uid)};
-        } catch (RuntimeException e) { return new long[] {-1L, -1L, -1L, -1L}; }
+        long[] result = {-1L, -1L, -1L, -1L};
+        try { result[0] = TrafficStats.getUidRxBytes(uid); } catch (RuntimeException ignored) {}
+        try { result[1] = TrafficStats.getUidTxBytes(uid); } catch (RuntimeException ignored) {}
+        try { result[2] = TrafficStats.getUidRxPackets(uid); } catch (RuntimeException ignored) {}
+        try { result[3] = TrafficStats.getUidTxPackets(uid); } catch (RuntimeException ignored) {}
+        return result;
+    }
+
+    private static boolean httpObserved(File file) {
+        try (java.io.BufferedReader reader = Files.newBufferedReader(file.toPath(), StandardCharsets.UTF_8)) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.contains("event=http_response status=") || line.contains("event=tls_handshake_finished")
+                        || line.contains("event=websocket_connected")) return true;
+            }
+        } catch (IOException ignored) {}
+        return false;
     }
 
     private static int bootCount() {
@@ -277,20 +290,22 @@ public final class NetworkActivityDiagnostics {
                     File file = sessionFile(token);
                     while (!file.createNewFile()) file = sessionFile(++token);
                     long[] baseline = counters();
+                    int originalBoot = bootCount();
                     String header = "Slooop network activity\nschema=1\napp=" + BuildConfig.VERSION_NAME
                             + " code=" + BuildConfig.VERSION_CODE + "\n"
-                            + "traffic_scope=application_uid_all_interfaces counters_since_boot=true\n"
+                            + "traffic_scope=application_uid_all_interfaces counters_since_boot=true source=TrafficStats.getUid\n"
                             + "payload_bytes_separate_from_uid_counters=true\n"
                             + "capture_source=event_driven no_periodic_sampling=true\n"
                             + "foreground_scope=process webview_resources_are_observed_requests_not_wire_bytes\n"
                             + "may_omit_isolated_process_and_google_services_traffic=true\n"
-                            + line("event=capture_start" + traffic(baseline) + " boot_count=" + bootCount() + battery(), false);
+                            + line("event=capture_start" + traffic(baseline) + " process_uid=" + Process.myUid()
+                                    + " boot_count=" + originalBoot + battery(), false);
                     try (FileOutputStream output = new FileOutputStream(file)) {
                         output.write(header.getBytes(StandardCharsets.UTF_8));
                     }
                     File temp = new File(directory, "active.tmp");
                     String session = token + " " + SystemClock.elapsedRealtime() + " " + baseline[0] + " " + baseline[1]
-                            + " " + baseline[2] + " " + baseline[3] + " " + bootCount();
+                            + " " + baseline[2] + " " + baseline[3] + " " + originalBoot + " " + Process.myUid();
                     Files.write(temp.toPath(), session.getBytes(StandardCharsets.UTF_8));
                     Files.move(temp.toPath(), marker.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                     mainCapture = token;
@@ -311,6 +326,7 @@ public final class NetworkActivityDiagnostics {
         busy = true;
         long token = mainCapture;
         mainCapture = 0L;
+        NetworkActivityCheck.clear();
         stopObserving();
         WRITER.execute(() -> {
             drain();
@@ -319,21 +335,31 @@ public final class NetworkActivityDiagnostics {
                     FileLock ignored = lock.getChannel().lock()) {
                 String[] parts = new String(Files.readAllBytes(marker.toPath()), StandardCharsets.UTF_8).trim().split(" ");
                 if (Long.parseLong(parts[0]) != token) throw new IOException("Capture replaced");
+                File source = sessionFile(token);
+                boolean http = httpObserved(source);
                 long[] end = counters();
                 int originalBoot = parts.length > 6 ? Integer.parseInt(parts[6]) : -1;
                 int currentBoot = bootCount();
-                boolean sameBoot = originalBoot < 0 || currentBoot < 0 || originalBoot == currentBoot;
+                boolean bootKnown = originalBoot >= 0 && currentBoot >= 0;
+                boolean sameBoot = !bootKnown || originalBoot == currentBoot;
+                int originalUid = parts.length > 7 ? Integer.parseInt(parts[7]) : Process.myUid();
+                boolean sameUid = originalUid == Process.myUid();
                 long duration = sameBoot ? SystemClock.elapsedRealtime() - Long.parseLong(parts[1]) : -1L;
                 StringBuilder summary = new StringBuilder("event=capture_stop duration_ms=").append(Math.max(-1L, duration));
                 String[] keys = {"rx_bytes", "tx_bytes", "rx_packets", "tx_packets"};
                 for (int i = 0; i < keys.length; i++) {
                     long start = Long.parseLong(parts[i + 2]);
-                    long delta = duration >= 0 && start >= 0 && end[i] >= start ? end[i] - start : -1L;
-                    summary.append(" total_uid_").append(keys[i]).append('=').append(delta);
+                    NetworkTrafficDelta.Value delta = NetworkTrafficDelta.calculate(start, end[i],
+                            sameBoot && duration >= 0L, sameUid, http);
+                    summary.append(" initial_uid_").append(keys[i]).append('=').append(start)
+                            .append(" final_uid_").append(keys[i]).append('=').append(end[i])
+                            .append(" total_uid_").append(keys[i]).append('=').append(delta.delta())
+                            .append(" uid_").append(keys[i]).append("_status=").append(delta.status());
                 }
-                File source = sessionFile(token);
                 try (FileOutputStream output = new FileOutputStream(source, true)) {
-                    output.write(line(summary + " same_boot=" + sameBoot + battery(), true).getBytes(StandardCharsets.UTF_8));
+                    output.write(line(summary + " same_boot=" + sameBoot + " boot_known=" + bootKnown
+                            + " same_uid=" + sameUid + " process_uid=" + Process.myUid()
+                            + " http_observed=" + http + battery() + traffic(end), false).getBytes(StandardCharsets.UTF_8));
                 }
                 File target = new File(directory, "network-activity.txt");
                 Files.move(source.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

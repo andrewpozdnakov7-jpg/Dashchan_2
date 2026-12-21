@@ -40,7 +40,7 @@ public final class HttpSession {
 		this.holder = holder;
 		this.client = client;
 		diagnostics = NetworkDiagnostics.start(holder.chan, uri, holder.requestOrigin, holder.postTrace,
-				holder.activityComponent, false);
+				holder.activityComponent, false, holder.activityCheck, holder.activityOperation);
 		this.proxy = proxy;
 		this.verifyCertificate = verifyCertificate;
 		this.mayCheckFirewallBlock = mayCheckFirewallBlock;

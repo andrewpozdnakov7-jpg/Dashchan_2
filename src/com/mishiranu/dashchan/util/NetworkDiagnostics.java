@@ -19,13 +19,18 @@ public final class NetworkDiagnostics {
 	private static final AtomicLong NEXT_REQUEST = new AtomicLong();
 	private static final AtomicLong NEXT_POST = new AtomicLong();
 	private final long capture, activityCapture;
+	private final NetworkActivityCheck check;
+	private final String operation;
 	private final java.util.concurrent.atomic.AtomicBoolean activityFinished = new java.util.concurrent.atomic.AtomicBoolean();
 	private final long requestId = NEXT_REQUEST.incrementAndGet();
 	private final long started = SystemClock.elapsedRealtime();
 
-	private NetworkDiagnostics(long capture, long activityCapture) {
+	private NetworkDiagnostics(long capture, long activityCapture, NetworkActivityCheck check, String operation) {
 		this.capture = capture;
 		this.activityCapture = activityCapture;
+		this.check = check != null && check.matches(activityCapture) ? check : null;
+		this.operation = operation;
+		if (this.check != null) this.check.request();
 	}
 
 	public static NetworkDiagnostics start(Chan chan, Uri uri, Origin origin, PostTrace post) {
@@ -34,12 +39,17 @@ public final class NetworkDiagnostics {
 
 	public static NetworkDiagnostics start(Chan chan, Uri uri, Origin origin, PostTrace post,
 			String component, boolean activityOnly) {
+		return start(chan, uri, origin, post, component, activityOnly, null, "unspecified");
+	}
+
+	public static NetworkDiagnostics start(Chan chan, Uri uri, Origin origin, PostTrace post,
+			String component, boolean activityOnly, NetworkActivityCheck check, String operation) {
 		long capture = !activityOnly && PostingFormDiagnostics.isRecording() ? PostingFormDiagnostics.captureId() : 0L;
 		long activity = NetworkActivityDiagnostics.captureId();
 		if (capture == 0L && activity == 0L) return null;
 		String source = chan.name == null ? "app"
 				: ChanManager.getInstance().isBuiltInChan(chan.name) ? chan.name : "extension";
-		return start(source, route(uri, source), origin, post, component, capture, activity);
+		return start(source, route(uri, source), origin, post, component, capture, activity, check, operation);
 	}
 
 	/** The source label is a fixed name for an app component, never an address. */
@@ -47,12 +57,12 @@ public final class NetworkDiagnostics {
 		long capture = PostingFormDiagnostics.isRecording() ? PostingFormDiagnostics.captureId() : 0L;
 		long activity = NetworkActivityDiagnostics.captureId();
 		return capture != 0L || activity != 0L
-				? start(component, "app", Origin.UNSPECIFIED, null, component, capture, activity) : null;
+				? start(component, "app", Origin.UNSPECIFIED, null, component, capture, activity, null, "unspecified") : null;
 	}
 
 	private static NetworkDiagnostics start(String source, String route, Origin origin, PostTrace post,
-			String component, long capture, long activity) {
-		NetworkDiagnostics trace = new NetworkDiagnostics(capture, activity);
+			String component, long capture, long activity, NetworkActivityCheck check, String operation) {
+		NetworkDiagnostics trace = new NetworkDiagnostics(capture, activity, check, operation);
 		NetworkObserver.Snapshot network = NetworkObserver.getInstance().getSnapshot();
 		String details = "request_start source=" + source + " route=" + route + " origin=" + origin;
 		String state = " available=" + network.available + " wifi=" + network.wifi + " cellular=" + network.cellular
@@ -149,8 +159,25 @@ public final class NetworkDiagnostics {
 		if (capture != 0L) PostingFormDiagnostics.recordNetwork(capture, format(details));
 	}
 
+	public boolean recordsActivity() {
+		return activityCapture != 0L && activityCapture == NetworkActivityDiagnostics.captureId();
+	}
+
 	public void activityEvent(String details, boolean snapshot) {
-		if (activityCapture != 0L) NetworkActivityDiagnostics.event(activityCapture, format(details), snapshot);
+		if (activityCapture == 0L) return;
+		if (check != null && details.startsWith("request_attempt")) check.attempt();
+		String prefix = check != null ? check.fields() + " operation=" + operation + " " : "";
+		NetworkActivityDiagnostics.event(activityCapture, prefix + format(details), snapshot);
+	}
+
+	public void activityResponse(int status, boolean etag, boolean modified) {
+		if (check != null) check.response(status);
+		activityEvent("response_validators status=" + status + " etag=" + etag + " last_modified=" + modified, false);
+	}
+
+	public void activityBodyComplete(long payloadBytes, long transportBytes, String details) {
+		if (check != null) check.body(payloadBytes, transportBytes);
+		activityEvent(details, true);
 	}
 
 	public void finishActivity(String outcome) {

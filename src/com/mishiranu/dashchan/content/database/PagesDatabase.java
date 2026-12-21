@@ -365,11 +365,13 @@ public class PagesDatabase {
 		public final Cache.State cacheState;
 		public final List<Reply> replies;
 		public final int newCount;
+		public final int newPosts;
 
-		public InsertResult(Cache.State cacheState, List<Reply> replies, int newCount) {
+		public InsertResult(Cache.State cacheState, List<Reply> replies, int newCount, int newPosts) {
 			this.cacheState = cacheState;
 			this.replies = replies;
 			this.newCount = newCount;
+			this.newPosts = newPosts;
 		}
 	}
 
@@ -949,6 +951,12 @@ public class PagesDatabase {
 	public InsertResult insertNewPosts(@NonNull ThreadKey threadKey, @NonNull List<Post> posts, @NonNull Meta meta,
 			boolean temporary, boolean newThread, boolean partial, PostNumber lastKnownPostNumber,
 			boolean preserveExisting) throws IOException {
+		return insertNewPosts(threadKey, posts, meta, temporary, newThread, partial, lastKnownPostNumber, preserveExisting, false);
+	}
+
+	public InsertResult insertNewPosts(ThreadKey threadKey, List<Post> posts, Meta meta, boolean temporary,
+			boolean newThread, boolean partial, PostNumber lastKnownPostNumber, boolean preserveExisting,
+			boolean collectStatistics) throws IOException {
 		Objects.requireNonNull(threadKey);
 		Objects.requireNonNull(posts);
 		Objects.requireNonNull(meta);
@@ -975,7 +983,7 @@ public class PagesDatabase {
 			database.beginTransaction();
 			try {
 				result = insertNewPostsLocked(threadKey, meta, temporary, newThread, partial,
-						serializedMap, userPosts, lastKnownPostNumber, preserveExisting);
+						serializedMap, userPosts, lastKnownPostNumber, preserveExisting, collectStatistics);
 				database.setTransactionSuccessful();
 			} finally {
 				database.endTransaction();
@@ -990,10 +998,11 @@ public class PagesDatabase {
 	private InsertResult insertNewPostsLocked(ThreadKey threadKey,
 			Meta meta, boolean temporary, boolean newThread, boolean partial,
 			HashMap<PostNumber, Serialized> serializedMap, Set<PostNumber> userPosts,
-			PostNumber lastKnownPostNumber, boolean preserveExisting) throws IOException {
+			PostNumber lastKnownPostNumber, boolean preserveExisting, boolean collectStatistics) throws IOException {
 		LongSparseArray<Void> deleted = null;
 		LongSparseArray<Void> restored = null;
 		int newCount = 0;
+		int newPosts = 0;
 		LongSparseArray<byte[]> recoveredMedia = preserveExisting && "soyjak".equals(threadKey.chanName)
 				? new LongSparseArray<>() : null;
 		String[] projection = {"rowid", Schema.Posts.Columns.POST_NUMBER_MAJOR,
@@ -1017,11 +1026,20 @@ public class PagesDatabase {
 					}
 				}
 			}
+			if (collectStatistics) {
+				for (Serialized candidate : serializedMap.values()) {
+					if (FlagUtils.get(candidate.flags, Schema.Posts.Flags.MARK_NEW)) newPosts++;
+				}
+			}
 			while (cursor.moveToNext()) {
 				long id = cursor.getLong(0);
 				PostNumber postNumber = new PostNumber(cursor.getInt(1), cursor.getInt(2));
 				int flags = cursor.getInt(3);
 				byte[] hash = cursor.getBlob(4);
+				if (collectStatistics) {
+					Serialized candidate = serializedMap.get(postNumber);
+					if (candidate != null && FlagUtils.get(candidate.flags, Schema.Posts.Flags.MARK_NEW)) newPosts--;
+				}
 				Serialized serialized;
 				if (preserveExisting) {
 					Serialized incoming = serializedMap.remove(postNumber);
@@ -1151,7 +1169,7 @@ public class PagesDatabase {
 		}
 
 		Cache.State state = new Cache.State(UUID.randomUUID(), newThread);
-		return new InsertResult(state, replies, newCount);
+		return new InsertResult(state, replies, newCount, newPosts);
 	}
 
 	private static byte[] mergeRecoveredSoyjakMedia(byte[] oldData, Post incoming) throws IOException {

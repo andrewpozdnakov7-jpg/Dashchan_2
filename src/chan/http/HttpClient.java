@@ -526,6 +526,13 @@ public class HttpClient {
 			if (validator != null) {
 				validator.write(connection);
 			}
+			if (session.diagnostics != null && session.diagnostics.recordsActivity()) {
+				try {
+					session.diagnostics.activityEvent("request_validators if_none_match="
+							+ (connection.getRequestProperty("If-None-Match") != null)
+							+ " if_modified_since=" + (connection.getRequestProperty("If-Modified-Since") != null), false);
+				} catch (IllegalStateException ignored) {}
+			}
 			if (request.rangeStart >= 0 || request.rangeEnd >= 0) {
 				connection.setRequestProperty("Range", "bytes=" +
 						(request.rangeStart >= 0 ? request.rangeStart : "") + "-" +
@@ -580,6 +587,9 @@ public class HttpClient {
 			}
 			session.closeInput = true;
 			boolean challenge = "challenge".equalsIgnoreCase(connection.getHeaderField("CF-Mitigated"));
+			if (session.diagnostics != null && session.diagnostics.recordsActivity())
+				session.diagnostics.activityResponse(responseCode, connection.getHeaderField("ETag") != null,
+						connection.getHeaderField("Last-Modified") != null);
 			if (session.holder.isWatcherRead()) session.holder.recordWatcherResponse(responseCode,
 					connection.getHeaderField("CF-Mitigated"), connection.getHeaderField("Retry-After"));
 			boolean soyjakChallenge = challenge && "soyjak".equals(session.holder.chan.name);
@@ -1095,8 +1105,8 @@ public class HttpClient {
 		private void reportBody(boolean eof) {
 			if (!bodyReported && session != null && session.diagnostics != null) {
 				bodyReported = true;
-				session.diagnostics.activityEvent("body_complete payload_rx_bytes=" + position
-						+ " eof=" + eof + " expected_bytes=" + expectedLength, true);
+				session.diagnostics.activityBodyComplete(position, -1L, "body_complete payload_rx_bytes=" + position
+						+ " eof=" + eof + " expected_bytes=" + expectedLength);
 			}
 		}
 

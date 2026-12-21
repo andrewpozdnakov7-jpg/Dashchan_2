@@ -31,6 +31,7 @@ import com.mishiranu.dashchan.content.storage.MyPostsStorage;
 import com.mishiranu.dashchan.content.service.WatcherScheduleStore;
 import com.mishiranu.dashchan.content.service.WatcherSiteAvailability;
 import com.mishiranu.dashchan.util.NetworkActivityDiagnostics;
+import com.mishiranu.dashchan.util.NetworkActivityCheck;
 import com.mishiranu.dashchan.content.storage.SoyjakPendingMediaStorage;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.Logger;
@@ -69,13 +70,20 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 			public final Set<PendingUserPost> removedPendingUserPosts;
 			public final List<PagesDatabase.InsertResult.Reply> replies;
 			public final Integer newCount;
+			public final int newPosts;
 
 			public Success(PagesDatabase.Cache.State cacheState, Set<PendingUserPost> removedPendingUserPosts,
 					List<PagesDatabase.InsertResult.Reply> replies, Integer newCount) {
+				this(cacheState, removedPendingUserPosts, replies, newCount, 0);
+			}
+
+			public Success(PagesDatabase.Cache.State cacheState, Set<PendingUserPost> removedPendingUserPosts,
+					List<PagesDatabase.InsertResult.Reply> replies, Integer newCount, int newPosts) {
 				this.cacheState = cacheState;
 				this.removedPendingUserPosts = removedPendingUserPosts;
 				this.replies = replies;
 				this.newCount = newCount;
+				this.newPosts = newPosts;
 			}
 		}
 
@@ -118,6 +126,9 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 	private PagesDatabase.ThreadKey scheduleLease;
 	private boolean automaticSiteLease;
 	private HttpException observedHttpFailure;
+	private NetworkActivityCheck networkCheck;
+	private Result checkResult;
+	private String checkMode = "unknown";
 
 	public ReadPostsTask(Callback callback, Chan chan, String boardName, String threadNumber,
 			boolean loadFullThread, Collection<PendingUserPost> pendingUserPosts) {
@@ -228,6 +239,17 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 
 	@Override
 	protected Result run(HttpHolder holder) {
+		String reason = recovered != null ? "recovered" : postTrace != null ? "after_post"
+				: automatic ? requestOrigin == NetworkDiagnostics.Origin.THREAD_SCREEN ? "screen_timer" : "automatic"
+				: requestOrigin == NetworkDiagnostics.Origin.THREAD_SCREEN ? "screen_manual" : "manual";
+		networkCheck = NetworkActivityCheck.start(chan, boardName, threadNumber, requestOrigin, reason,
+				loadFullThread, Preferences.isAdaptiveWatcherEnabled());
+		holder.setNetworkActivityCheck(networkCheck);
+		checkResult = runScheduled(holder);
+		return checkResult;
+	}
+
+	private Result runScheduled(HttpHolder holder) {
 		if (!Preferences.isAdaptiveWatcherEnabled()
 				|| chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE)) return runRead(holder);
 		if (recovered != null) {
@@ -241,6 +263,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		WatcherScheduleStore store = WatcherScheduleStore.getInstance();
 		try {
 			if (!store.acquire(key, automatic)) {
+				checkMode = "target_in_flight";
 				NetworkActivityDiagnostics.event("event=watcher_read_deferred reason=target_in_flight", false);
 				return new Result.Skipped();
 			}
@@ -252,13 +275,15 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		if (isCancelled()) return new Result.Skipped();
 		long lastSuccess = store.load(key).lastSuccess;
 		if (automatic && lastSuccess >= queuedAt && lastSuccess <= System.currentTimeMillis()) {
-			NetworkActivityDiagnostics.event("event=watcher_read_deferred reason=already_refreshed", false);
+			checkMode = "already_refreshed";
+				NetworkActivityDiagnostics.event("event=watcher_read_deferred reason=already_refreshed", false);
 			return new Result.Skipped();
 		}
 		if (automatic) {
 			try {
 				if (!WatcherSiteAvailability.acquireAutomatic(chan.name, boardName)) {
-					NetworkActivityDiagnostics.event("event=watcher_read_deferred reason=site_paused_or_network_unavailable", true);
+					checkMode = "site_paused_or_network_unavailable";
+				NetworkActivityDiagnostics.event("event=watcher_read_deferred reason=site_paused_or_network_unavailable", true);
 					return new Result.Skipped();
 				}
 				automaticSiteLease = true;
@@ -289,6 +314,16 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 
 	@Override
 	protected void onHolderReleased() {
+		if (networkCheck != null) {
+			Result result = checkResult;
+			String outcome = isCancelled() ? "cancelled" : result instanceof Result.Success
+					? recovered != null ? "recovered" : "success" : result instanceof Result.Skipped ? "skipped"
+					: result instanceof Result.Redirect ? "redirect" : "failed";
+			Result.Success success = result instanceof Result.Success ? (Result.Success) result : null;
+			networkCheck.finish(outcome, success != null ? success.newPosts : 0,
+					success != null ? success.replies.size() : 0, checkMode);
+			networkCheck = null;
+		}
 		if (scheduleLease != null) {
 			WatcherScheduleStore.getInstance().release(scheduleLease);
 			scheduleLease = null;
@@ -324,6 +359,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		boolean resolvePendingReplies = recovered == null && !temporary;
 		PostNumber cachedOriginalPostNumber = originalPostNumber;
 		HttpValidator useValidator = !loadFullThread && meta != null ? meta.validator : null;
+		checkMode = recovered != null ? "recovered" : partial ? "partial_requested" : "full_requested";
 		try {
 			ChanPerformer.ReadPostsResult result;
 			try {
@@ -383,6 +419,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 			}
 			if (posts.isEmpty()) {
 				if (partial) {
+					checkMode = "unchanged_partial";
 					if (resolvePendingReplies) {
 						reconcilePendingReplies(threadKey, posts, cachedOriginalPostNumber, true);
 					}
@@ -446,8 +483,9 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 				if (recovered == null || meta == null) {
 					meta = new PagesDatabase.Meta(validator, archivedThreadUri, uniquePosters, false, false);
 				}
+				checkMode = recovered != null ? "recovered" : partial ? "partial_applied" : "full_applied";
 				insertResult = PagesDatabase.getInstance().insertNewPosts(threadKey,
-						posts, meta, temporary, newThread, partial, lastKnownPostNumber, recovered != null);
+						posts, meta, temporary, newThread, partial, lastKnownPostNumber, recovered != null, networkCheck != null);
 			} catch (IOException e) {
 				if (recovered == null) updateMeta = new UpdateMeta(false, true);
 				return new Result.Fail(new ErrorItem(ErrorItem.Type.NO_ACCESS_TO_MEMORY));
@@ -456,11 +494,12 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 				ConcurrentUtils.HANDLER.post(() -> SoyjakPendingMediaStorage.reconcile(boardName, threadNumber, posts));
 			}
 			return new Result.Success(insertResult.cacheState, removedPendingUserPosts,
-					insertResult.replies, insertResult.newCount);
+					insertResult.replies, insertResult.newCount, insertResult.newPosts);
 		} catch (HttpException e) {
 			observedHttpFailure = e;
 			int responseCode = e.getResponseCode();
 			if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
+				checkMode = "not_modified";
 				if (resolvePendingReplies) {
 					reconcilePendingReplies(threadKey, Collections.emptyList(), cachedOriginalPostNumber, true);
 				}

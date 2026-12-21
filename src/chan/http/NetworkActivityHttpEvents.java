@@ -26,7 +26,7 @@ final class NetworkActivityHttpEvents extends EventListener {
 		if (!NetworkActivityDiagnostics.isRecording()) return;
 		HttpHolder holder = request.getHolder();
 		NetworkDiagnostics trace = NetworkDiagnostics.start(holder.chan, request.uri,
-				holder.requestOrigin, holder.postTrace, holder.activityComponent, true);
+				holder.requestOrigin, holder.postTrace, holder.activityComponent, true, holder.activityCheck, holder.activityOperation);
 		if (trace != null) builder.tag(NetworkDiagnostics.class, trace);
 	}
 
@@ -59,16 +59,21 @@ final class NetworkActivityHttpEvents extends EventListener {
 	}
 	@Override public void connectionReleased(Call call, Connection connection) { event("connection_released"); }
 	@Override public void requestHeadersStart(Call call) { event("request_attempt exchange=" + ++exchanges); }
+	@Override public void requestHeadersEnd(Call call, Request request) {
+		event("request_validators if_none_match=" + (request.header("If-None-Match") != null)
+				+ " if_modified_since=" + (request.header("If-Modified-Since") != null));
+	}
 	@Override public void requestBodyStart(Call call) { event("body_write_start"); }
 	@Override public void requestBodyEnd(Call call, long byteCount) { boundary("body_sent payload_tx_bytes=" + byteCount); }
 	@Override public void responseHeadersStart(Call call) { event("response_headers_wait_end"); }
 	@Override public void responseHeadersEnd(Call call, Response response) {
 		boundary("http_response status=" + response.code() + " protocol=" + response.protocol()
 				+ " redirect=" + response.isRedirect() + " exchange=" + exchanges);
+		trace.activityResponse(response.code(), response.header("ETag") != null, response.header("Last-Modified") != null);
 	}
 	@Override public void responseBodyStart(Call call) { event("body_open"); }
 	@Override public void responseBodyEnd(Call call, long byteCount) {
-		boundary("body_complete transport_rx_bytes=" + byteCount);
+		trace.activityBodyComplete(-1L, byteCount, "body_complete transport_rx_bytes=" + byteCount);
 	}
 	@Override public void callEnd(Call call) { trace.finishActivity("complete"); }
 	@Override public void callFailed(Call call, IOException error) {
