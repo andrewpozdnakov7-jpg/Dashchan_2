@@ -46,6 +46,11 @@ final class ExperimentalPreferenceDescriptors {
 				true, R.string.oneplus_le2101_back_fix, R.string.oneplus_le2101_back_fix_summary);
 	}
 
+	static Toggle adaptiveWatcher() {
+		return new Toggle(Preferences.KEY_ADAPTIVE_WATCHER, Preferences.DEFAULT_ADAPTIVE_WATCHER,
+				true, R.string.adaptive_watcher, R.string.adaptive_watcher_summary);
+	}
+
 	static Toggle cachedMediaGallery() {
 		return new Toggle(Preferences.KEY_CACHED_MEDIA_GALLERY, Preferences.DEFAULT_CACHED_MEDIA_GALLERY,
 				true, R.string.cached_media_gallery, R.string.cached_media_gallery_summary);

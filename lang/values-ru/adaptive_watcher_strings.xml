@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="adaptive_watcher">Адаптивное обновление тредов</string>
+	<string name="adaptive_watcher_summary">Учитывает активность тредов и доступность форумов при автоматическом обновлении.</string>
+</resources>

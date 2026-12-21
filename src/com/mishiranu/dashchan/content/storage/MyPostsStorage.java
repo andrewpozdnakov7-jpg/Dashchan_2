@@ -572,6 +572,14 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 		return getThreadKeys(true);
 	}
 
+	public synchronized java.util.Map<ThreadKey, Long> getLastOwnPostTimes() {
+		java.util.HashMap<ThreadKey, Long> times = new java.util.HashMap<>();
+		for (TrackedPost post : posts) {
+			times.merge(post.getThreadKey(), post.time, Math::max);
+		}
+		return times;
+	}
+
 	public synchronized List<ThreadKey> getActiveThreadKeys() {
 		return getThreadKeys(false);
 	}

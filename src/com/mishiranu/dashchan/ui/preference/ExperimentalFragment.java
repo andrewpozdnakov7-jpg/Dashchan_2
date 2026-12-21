@@ -41,6 +41,7 @@ public class ExperimentalFragment extends PreferenceFragment {
 				R.string.s24_ultra_oneui9_toolbar_fix, R.string.s24_ultra_oneui9_toolbar_fix_summary);
 		addExperimentalToggle(ExperimentalPreferenceDescriptors.lenovoTb375fcBackFix());
 		addExperimentalToggle(ExperimentalPreferenceDescriptors.onePlusLe2101BackFix());
+		addExperimentalToggle(ExperimentalPreferenceDescriptors.adaptiveWatcher());
 		addExperimentalToggle(ExperimentalPreferenceDescriptors.cachedMediaGallery());
 		addExperimentalToggle(ExperimentalPreferenceDescriptors.pixel8Android17VideoFix());
 		addExperimentalToggle(ExperimentalPreferenceDescriptors.playerPreviewSpeedTypography());

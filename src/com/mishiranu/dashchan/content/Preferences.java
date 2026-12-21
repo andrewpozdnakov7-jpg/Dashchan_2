@@ -3568,6 +3568,17 @@ public class Preferences {
 		return PREFERENCES.getBoolean(KEY_ATTACHMENT_VIDEO_PREVIEW, DEFAULT_ATTACHMENT_VIDEO_PREVIEW);
 	}
 
+	public static final String KEY_ADAPTIVE_WATCHER = "experimental_adaptive_watcher";
+	public static final boolean DEFAULT_ADAPTIVE_WATCHER = false;
+
+	public static boolean isAdaptiveWatcherEnabled() {
+		return PREFERENCES.getBoolean(KEY_ADAPTIVE_WATCHER, DEFAULT_ADAPTIVE_WATCHER);
+	}
+
+	public static long getExplicitFavoriteWatcherInterval() {
+		return PREFERENCES.contains(KEY_WATCHER_REFRESH_INTERVAL) ? getWatcherRefreshInterval() * 1000L : 0L;
+	}
+
 	public static final String KEY_WATCHER_REFRESH_INTERVAL = "watcher_refresh_interval";
 	public static final int DISABLED_WATCHER_REFRESH_INTERVAL = 0;
 	public static final int MIN_WATCHER_REFRESH_INTERVAL = 15;

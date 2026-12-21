@@ -26,6 +26,7 @@ import com.mishiranu.dashchan.content.storage.FavoritesStorage;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.NetworkDiagnostics;
+import com.mishiranu.dashchan.util.NetworkActivityDiagnostics;
 import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 import java.util.ArrayList;
@@ -216,7 +217,8 @@ public class WatcherService extends BaseService {
 			BackgroundWatcherWorker.cancelForForeground();
 			WatcherService service = getService();
 			if (service != null) {
-				service.startNextFinished(true);
+				if (Preferences.isAdaptiveWatcherEnabled()) service.refreshAll(null, false, false);
+				else service.startNextFinished(true);
 			}
 		}
 
@@ -321,7 +323,7 @@ public class WatcherService extends BaseService {
 				if (shouldStart) {
 					running = reload ? Running.RELOAD : Running.REFRESH;
 					if (!hasTask || reload) {
-						service.refreshForeground(threadKey, reload, null, postTrace);
+						service.refreshForeground(threadKey, reload, null, postTrace, checkInterval > 0 && !reload && postTrace == null);
 					} else if (postTrace != null) {
 						postTrace.event("thread_refresh_joined_existing");
 					}
@@ -550,6 +552,10 @@ public class WatcherService extends BaseService {
 				PagesDatabase.WatcherState watcherState = PagesDatabase.getInstance()
 						.getWatcherState(new PagesDatabase.ThreadKey(threadKey.chanName,
 								threadKey.boardName, threadKey.threadNumber));
+				if (Preferences.isAdaptiveWatcherEnabled()) {
+					WatcherScheduleStore.getInstance().load(new PagesDatabase.ThreadKey(threadKey.chanName,
+							threadKey.boardName, threadKey.threadNumber));
+				}
 				long now = SystemClock.elapsedRealtime();
 				long lastUpdate = Math.min(now, watcherState.time - System.currentTimeMillis() + now);
 				items.add(new Item(threadKey, watcherState.newCount,
@@ -592,6 +598,12 @@ public class WatcherService extends BaseService {
 		public boolean deleted;
 		public boolean error;
 		public long lastUpdate;
+		private boolean manualQueued;
+		private boolean firstTrackedCheck;
+
+		private PagesDatabase.ThreadKey databaseKey() {
+			return new PagesDatabase.ThreadKey(threadKey.chanName, threadKey.boardName, threadKey.threadNumber);
+		}
 
 		public WatcherTask task;
 		public WatcherState state = WatcherState.IDLE;
@@ -609,13 +621,13 @@ public class WatcherService extends BaseService {
 
 		private void createAndExecuteTask(Worker worker, boolean reload, boolean notifyBeforeStart,
 				ChanPerformer.ReadPostsResult recovered, NetworkDiagnostics.Origin origin,
-				NetworkDiagnostics.PostTrace postTrace) {
+				NetworkDiagnostics.PostTrace postTrace, boolean automatic) {
 			cancel();
 			Set<PendingUserPost> pendingUserPosts = PostingService.getPendingUserPosts(threadKey.chanName,
 					threadKey.boardName, threadKey.threadNumber);
 			ReadPostsTask task = new ReadPostsTask(this, Chan.get(threadKey.chanName),
 					threadKey.boardName, threadKey.threadNumber, reload, recovered == null ? pendingUserPosts : null,
-					recovered, origin, postTrace);
+					recovered, origin, postTrace, automatic);
 			task.execute(worker.executor);
 			if (notifyBeforeStart) {
 				for (InternalSession session : getSessionConcurrentIterable(threadKey)) {
@@ -720,10 +732,20 @@ public class WatcherService extends BaseService {
 			}
 		}
 
+		@Override
+		public void onReadPostsSkipped() {
+			onTaskFinished();
+			for (InternalSession session : getSessionConcurrentIterable(threadKey)) {
+				session.onReadPostsSuccess(PagesDatabase.getInstance().getCacheState(databaseKey()), CONSUME_REPLIES_EMPTY);
+			}
+		}
+
 		private void onTaskFinished() {
 			task.worker.release();
 			task = null;
 			lastUpdate = SystemClock.elapsedRealtime();
+			manualQueued = false;
+			firstTrackedCheck = false;
 			state = WatcherState.IDLE;
 			enqueuedWatcherItems.remove(this);
 			if (deleted) {
@@ -740,6 +762,7 @@ public class WatcherService extends BaseService {
 	private final HashMap<ThreadKey, WatcherItem> watcherItems = new HashMap<>();
 	private final ArrayList<WatcherItem> enqueuedWatcherItems = new ArrayList<>();
 	private final HashSet<ThreadKey> trackedThreadKeys = new HashSet<>();
+	private java.util.Map<MyPostsStorage.ThreadKey, Long> lastOwnPosts = Collections.emptyMap();
 
 	private final Iterable<ThreadKey> workWatcherKeys = new ConcurrentIterable<>(watcherItems::keySet);
 	private final Iterable<Client> workClients = new ConcurrentIterable<>(clients::keySet);
@@ -758,6 +781,7 @@ public class WatcherService extends BaseService {
 		updateNotificationColor();
 		addOnDestroyListener(ChanDatabase.getInstance().requireCookies());
 		Preferences.PREFERENCES.register(preferencesListener);
+		if (Preferences.isAdaptiveWatcherEnabled()) NetworkObserver.getInstance().addListener(adaptiveNetworkListener);
 		FavoritesStorage.getInstance().getObservable().register(favoritesObserver);
 		MyPostsStorage.getInstance().getObservable().register(myPostsObserver);
 		for (FavoritesStorage.FavoriteItem favoriteItem : FavoritesStorage.getInstance().getThreads(null)) {
@@ -767,7 +791,7 @@ public class WatcherService extends BaseService {
 		}
 		syncTrackedThreads(false);
 		resolveWatcherItems();
-		refreshAll(null, false, true);
+		refreshAll(null, false, !Preferences.isAdaptiveWatcherEnabled());
 	}
 
 	@Override
@@ -787,6 +811,7 @@ public class WatcherService extends BaseService {
 			resolveItemsTask = null;
 		}
 		Preferences.PREFERENCES.unregister(preferencesListener);
+		NetworkObserver.getInstance().removeListener(adaptiveNetworkListener);
 		FavoritesStorage.getInstance().getObservable().unregister(favoritesObserver);
 		MyPostsStorage.getInstance().getObservable().unregister(myPostsObserver);
 		ConcurrentUtils.HANDLER.removeCallbacks(refreshAllRunnable);
@@ -810,6 +835,13 @@ public class WatcherService extends BaseService {
 			}
 			case WATCHER_ENABLE: {
 				WatcherItem watcherItem = watcherItems.get(threadKey);
+				if (Preferences.isAdaptiveWatcherEnabled()) {
+					if (watcherItem != null) {
+						watcherItem.firstTrackedCheck = watcherItem.task == null;
+						refreshAll(null, false, false);
+					}
+					break;
+				}
 				if (watcherItem.state != WatcherState.ENQUEUED) {
 					watcherItem.state = WatcherState.ENQUEUED;
 					enqueuedWatcherItems.add(watcherItem);
@@ -834,6 +866,7 @@ public class WatcherService extends BaseService {
 	private final Runnable myPostsObserver = () -> syncTrackedThreads(true);
 
 	private void syncTrackedThreads(boolean refreshAdded) {
+		if (Preferences.isAdaptiveWatcherEnabled()) lastOwnPosts = MyPostsStorage.getInstance().getLastOwnPostTimes();
 		HashSet<ThreadKey> updatedKeys = new HashSet<>();
 		if (Preferences.isTrackMyPostsEnabled() && Preferences.isTrackedRepliesLocalCheckEnabled()) {
 			for (MyPostsStorage.ThreadKey key : MyPostsStorage.getInstance().getActiveThreadKeys()) {
@@ -841,6 +874,7 @@ public class WatcherService extends BaseService {
 			}
 		}
 		if (trackedThreadKeys.equals(updatedKeys)) {
+			if (refreshAdded && Preferences.isAdaptiveWatcherEnabled()) startNextFinished(false);
 			return;
 		}
 		HashSet<ThreadKey> previousKeys = new HashSet<>(trackedThreadKeys);
@@ -849,7 +883,10 @@ public class WatcherService extends BaseService {
 		boolean added = false;
 		for (ThreadKey threadKey : updatedKeys) {
 			if (!previousKeys.remove(threadKey)) {
-				addWatcherItem(threadKey, false);
+				WatcherItem item = addWatcherItem(threadKey, false);
+				if (refreshAdded && Preferences.isAdaptiveWatcherEnabled() && item.task == null) {
+					item.firstTrackedCheck = true;
+				}
 				added = true;
 			}
 		}
@@ -859,7 +896,7 @@ public class WatcherService extends BaseService {
 		if (added) {
 			resolveWatcherItems();
 			if (refreshAdded) {
-				refreshAll(null, false, true);
+				refreshAll(null, false, !Preferences.isAdaptiveWatcherEnabled());
 			}
 		}
 	}
@@ -868,7 +905,8 @@ public class WatcherService extends BaseService {
 		if (resolveItemsTask == null) {
 			HashSet<ThreadKey> resolveThreads = null;
 			for (WatcherItem watcherItem : watcherItems.values()) {
-				if (!watcherItem.resolved) {
+				if (!watcherItem.resolved || Preferences.isAdaptiveWatcherEnabled()
+						&& WatcherScheduleStore.getInstance().cached(watcherItem.databaseKey()) == null) {
 					if (resolveThreads == null) {
 						resolveThreads = new HashSet<>();
 					}
@@ -897,7 +935,8 @@ public class WatcherService extends BaseService {
 		}
 		Collections.sort(enqueuedWatcherItems);
 		resolveWatcherItems();
-		startNext();
+		if (Preferences.isAdaptiveWatcherEnabled()) refreshAll(null, false, false);
+		else startNext();
 	}
 
 	private void startNext() {
@@ -908,6 +947,12 @@ public class WatcherService extends BaseService {
 		while (iterator.hasNext()) {
 			WatcherItem watcherItem = iterator.next();
 			if (watcherItem.resolved) {
+				if (Preferences.isAdaptiveWatcherEnabled() && watcherItem.task == null
+						&& !watcherItem.manualQueued && !hasForegroundClient()) {
+					watcherItem.state = WatcherState.IDLE;
+					iterator.remove();
+					continue;
+				}
 				if (watcherItem.state != WatcherState.ENQUEUED) {
 					iterator.remove();
 				} else if (watcherItem.task == null) {
@@ -934,7 +979,8 @@ public class WatcherService extends BaseService {
 							com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=watcher_dispatch origin=" + origin
 									+ " worker=" + (worker == WORKER_FOREGROUND ? "foreground"
 									: worker == WORKER_PRIORITY ? "priority" : "background"), true);
-							watcherItem.createAndExecuteTask(worker, false, true, null, origin, null);
+							watcherItem.createAndExecuteTask(worker, false, true, null, origin, null, !watcherItem.manualQueued);
+							watcherItem.firstTrackedCheck = false;
 						}
 					} else {
 						watcherItem.state = WatcherState.IDLE;
@@ -948,6 +994,10 @@ public class WatcherService extends BaseService {
 
 	private void startNextFinished(boolean forceForeground) {
 		ConcurrentUtils.HANDLER.removeCallbacks(refreshAllRunnable);
+		if (Preferences.isAdaptiveWatcherEnabled()) {
+			scheduleAdaptiveRefresh(forceForeground);
+			return;
+		}
 		if (enqueuedWatcherItems.isEmpty()) {
 			boolean foreground = forceForeground;
 			if (!foreground) {
@@ -1090,12 +1140,91 @@ public class WatcherService extends BaseService {
 		return workSessions;
 	}
 
+	private boolean hasForegroundClient() {
+		for (Client client : clients.keySet()) {
+			Client.Callback callback = client.getCallback();
+			if (callback != null && callback.isWatcherClientForeground()) return true;
+		}
+		return false;
+	}
+
+	private boolean adaptiveEligible(WatcherItem item) {
+		return item.resolved && item.task == null && item.state != WatcherState.ENQUEUED
+				&& isWatcherSupported(Chan.get(item.threadKey.chanName)) && !isBlocked(item.threadKey)
+				&& (isTracked(item.threadKey) || isFavoriteEnabled(item.threadKey) && Preferences.getWatcherRefreshInterval() > 0);
+	}
+
+	private long adaptiveDueAt(WatcherItem item, long now) {
+		WatcherScheduleStore store = WatcherScheduleStore.getInstance();
+		WatcherSchedule.State state = store.cached(item.databaseKey());
+		if (state == null) return Long.MAX_VALUE;
+		if (store.isInFlight(item.databaseKey())) return now + 1000L;
+		boolean favorite = isFavoriteEnabled(item.threadKey) && Preferences.getWatcherRefreshInterval() > 0;
+		long own = lastOwnPosts.getOrDefault(new MyPostsStorage.ThreadKey(item.threadKey.chanName,
+				item.threadKey.boardName, item.threadKey.threadNumber), 0L);
+		long interval = WatcherSchedule.interval(now, state.lastPost, own, true, favorite,
+				sessionsMap.containsKey(item.threadKey), Preferences.getExplicitFavoriteWatcherInterval());
+		if (item.firstTrackedCheck) {
+			if (state.lastSuccess <= 0L || now - state.lastSuccess > 1000L) return now;
+			item.firstTrackedCheck = false;
+		}
+		return state.dueAt(now, interval, true);
+	}
+
+	private void scheduleAdaptiveRefresh(boolean forceForeground) {
+		if (!forceForeground && !hasForegroundClient()) return;
+		if (!NetworkObserver.getInstance().getSnapshot().available
+				|| Preferences.isWatcherWifiOnly() && !NetworkObserver.getInstance().hasActiveWifiTransport()) return;
+		long now = System.currentTimeMillis();
+		long next = Long.MAX_VALUE;
+		for (WatcherItem item : watcherItems.values()) {
+			if (adaptiveEligible(item)) next = Math.min(next, adaptiveDueAt(item, now));
+		}
+		if (next != Long.MAX_VALUE) {
+			ConcurrentUtils.HANDLER.postDelayed(refreshAllRunnable, Math.max(1000L, next - now));
+		}
+	}
+
+	private void refreshAdaptive(String chanName) {
+		if (hasForegroundClient()) {
+			boolean available = NetworkObserver.getInstance().getSnapshot().available
+					&& (!Preferences.isWatcherWifiOnly() || NetworkObserver.getInstance().hasActiveWifiTransport());
+			long now = System.currentTimeMillis();
+			int due = 0;
+			for (WatcherItem item : watcherItems.values()) {
+				if ((chanName == null || chanName.equals(item.threadKey.chanName)) && adaptiveEligible(item)) {
+					if (!available) {
+						item.state = WatcherState.UNAVAILABLE;
+						notifyWatcherUpdate(item);
+					} else if (adaptiveDueAt(item, now) <= now) {
+						item.state = WatcherState.ENQUEUED;
+						item.manualQueued = false;
+						enqueuedWatcherItems.add(item);
+						notifyWatcherUpdate(item);
+						due++;
+					}
+				}
+			}
+			NetworkActivityDiagnostics.event("event=watcher_adaptive_dispatch due=" + due + " available=" + available, false);
+		}
+		Collections.sort(enqueuedWatcherItems);
+		startNext();
+	}
+
+	private final Runnable adaptiveNetworkListener = () -> {
+		if (Preferences.isAdaptiveWatcherEnabled()) refreshAll(null, false, false);
+	};
+
 	private final Runnable refreshAllRunnable = () -> {
 		lastRefreshAll = 0;
 		refreshAll(null, false, false);
 	};
 
 	private void refreshAll(String chanName, boolean forceNetwork, boolean forceNow) {
+		if (Preferences.isAdaptiveWatcherEnabled() && !forceNetwork) {
+			refreshAdaptive(chanName);
+			return;
+		}
 		long now = SystemClock.elapsedRealtime();
 		boolean unavailable = !forceNetwork && Preferences.isWatcherWifiOnly() &&
 				!NetworkObserver.getInstance().hasActiveWifiTransport();
@@ -1114,6 +1243,7 @@ public class WatcherService extends BaseService {
 						if (watcherItem.state != WatcherState.ENQUEUED &&
 								(forceNow || watcherItem.checkInterval(now, interval))) {
 							watcherItem.state = WatcherState.ENQUEUED;
+							watcherItem.manualQueued = forceNetwork;
 							notifyWatcherUpdate(watcherItem);
 							enqueuedWatcherItems.add(watcherItem);
 						}
@@ -1135,6 +1265,7 @@ public class WatcherService extends BaseService {
 		// Explicit user refresh uses the same queue/network policy as manual refreshAll.
 		// It does not enable monitoring, reload the whole thread, or cancel a running task.
 		item.state = WatcherState.ENQUEUED;
+		item.manualQueued = true;
 		enqueuedWatcherItems.add(item);
 		notifyWatcherUpdate(item);
 		Collections.sort(enqueuedWatcherItems);
@@ -1147,13 +1278,18 @@ public class WatcherService extends BaseService {
 
 	private void refreshForeground(ThreadKey threadKey, boolean reload, ChanPerformer.ReadPostsResult recovered,
 			NetworkDiagnostics.PostTrace postTrace) {
+		refreshForeground(threadKey, reload, recovered, postTrace, false);
+	}
+
+	private void refreshForeground(ThreadKey threadKey, boolean reload, ChanPerformer.ReadPostsResult recovered,
+			NetworkDiagnostics.PostTrace postTrace, boolean automatic) {
 		WatcherItem watcherItem = watcherItems.get(threadKey);
 		if (watcherItem != null) {
 			NetworkDiagnostics.Origin origin = postTrace != null
 					? NetworkDiagnostics.Origin.AFTER_POST : NetworkDiagnostics.Origin.THREAD_SCREEN;
 			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=watcher_screen_request origin=" + origin
 					+ " reload=" + reload + " recovered=" + (recovered != null), true);
-			watcherItem.createAndExecuteTask(WORKER_FOREGROUND, reload, false, recovered, origin, postTrace);
+			watcherItem.createAndExecuteTask(WORKER_FOREGROUND, reload, false, recovered, origin, postTrace, automatic);
 		}
 	}
 
@@ -1220,7 +1356,26 @@ public class WatcherService extends BaseService {
 	}
 
 	private final SharedPreferences.Listener preferencesListener = key -> {
-		if (Preferences.KEY_WATCHER_REFRESH_INTERVAL.equals(key)
+		if (Preferences.KEY_ADAPTIVE_WATCHER.equals(key)) {
+			ConcurrentUtils.HANDLER.removeCallbacks(refreshAllRunnable);
+			for (Iterator<WatcherItem> iterator = enqueuedWatcherItems.iterator(); iterator.hasNext();) {
+				WatcherItem item = iterator.next();
+				if (item.task == null && !item.manualQueued) {
+					item.state = WatcherState.IDLE;
+					iterator.remove();
+				}
+			}
+			if (Preferences.isAdaptiveWatcherEnabled()) {
+				NetworkObserver.getInstance().addListener(adaptiveNetworkListener);
+				lastOwnPosts = MyPostsStorage.getInstance().getLastOwnPostTimes();
+				resolveWatcherItems();
+				refreshAll(null, false, false);
+			} else {
+				NetworkObserver.getInstance().removeListener(adaptiveNetworkListener);
+				lastRefreshAll = 0L;
+				startNext();
+			}
+		} else if (Preferences.KEY_WATCHER_REFRESH_INTERVAL.equals(key)
 				|| Preferences.KEY_TRACKED_REPLIES_REFRESH_INTERVAL.equals(key)) {
 			ConcurrentUtils.HANDLER.removeCallbacks(refreshAllRunnable);
 			startNext();

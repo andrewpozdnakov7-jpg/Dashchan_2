@@ -224,7 +224,8 @@ public class BackgroundWatcherWorker extends Worker {
 	}
 
 	private static boolean isWatcherNetworkAllowed() {
-		return !Preferences.isWatcherWifiOnly() || NetworkObserver.getInstance().hasActiveWifiTransport();
+		return (!Preferences.isAdaptiveWatcherEnabled() || NetworkObserver.getInstance().getSnapshot().available)
+				&& (!Preferences.isWatcherWifiOnly() || NetworkObserver.getInstance().hasActiveWifiTransport());
 	}
 
 	private boolean beginRun() {
@@ -285,7 +286,8 @@ public class BackgroundWatcherWorker extends Worker {
 			LinkedHashMap<String, CheckTarget> result = new LinkedHashMap<>();
 			if (Preferences.isBackgroundReplyCheckEnabled()) {
 				for (FavoritesStorage.FavoriteItem favoriteItem : FavoritesStorage.getInstance().getThreads(null)) {
-					if (!favoriteItem.watcherEnabled) continue;
+					if (!favoriteItem.watcherEnabled || Preferences.isAdaptiveWatcherEnabled()
+							&& Preferences.getWatcherRefreshInterval() <= 0) continue;
 					FavoritesStorage.FavoriteItem copy = new FavoritesStorage.FavoriteItem(favoriteItem);
 					result.put(makeTargetKey(copy.chanName, copy.boardName, copy.threadNumber),
 							new CheckTarget(copy.chanName, copy.boardName, copy.threadNumber, copy, false));
@@ -328,19 +330,25 @@ public class BackgroundWatcherWorker extends Worker {
 		for (CheckTarget target : targets) {
 			PagesDatabase.ThreadKey threadKey = new PagesDatabase.ThreadKey(target.chanName,
 					target.boardName, target.threadNumber);
-			Post lastPost = database.getLastExistingPost(threadKey);
-			long interval = getCheckIntervalMillis(now, lastPost);
+			boolean adaptive = Preferences.isAdaptiveWatcherEnabled();
+			WatcherSchedule.State schedule = adaptive ? WatcherScheduleStore.getInstance().load(threadKey) : null;
+			Post lastPost = adaptive ? null : database.getLastExistingPost(threadKey);
+			long interval = adaptive ? WatcherSchedule.interval(now, schedule.lastPost, 0L, false,
+					target.favoriteItem != null, false, Preferences.getExplicitFavoriteWatcherInterval())
+					: getCheckIntervalMillis(now, lastPost);
 			if (interval <= TimeUnit.MINUTES.toMillis(INTERVAL_MINUTES)) {
 				recentTargets++;
-			} else if (interval <= TimeUnit.MINUTES.toMillis(30)) {
+			} else if (interval <= TimeUnit.MINUTES.toMillis(adaptive ? 60 : 30)) {
 				dailyTargets++;
-			} else if (interval <= TimeUnit.HOURS.toMillis(1)) {
+			} else if (interval <= TimeUnit.HOURS.toMillis(adaptive ? 6 : 1)) {
 				weeklyTargets++;
 			} else {
 				oldTargets++;
 			}
-			PagesDatabase.WatcherState watcherState = database.getWatcherState(threadKey);
-			if (watcherState.time <= 0L || now - watcherState.time >= interval) {
+			PagesDatabase.WatcherState watcherState = adaptive ? null : database.getWatcherState(threadKey);
+			boolean due = adaptive ? schedule.dueAt(now, interval, false) <= now
+					: watcherState.time <= 0L || now - watcherState.time >= interval;
+			if (due) {
 				dueTargets.add(target);
 			} else {
 				deferredTargets++;
@@ -381,7 +389,7 @@ public class BackgroundWatcherWorker extends Worker {
 					latch, acceptResults, stats);
 			ReadPostsTask task = new ReadPostsTask(callback, Chan.get(target.chanName),
 					target.boardName, target.threadNumber, false, pendingUserPosts, null,
-					NetworkDiagnostics.watcherOrigin(target.favoriteItem != null, target.tracked), null);
+					NetworkDiagnostics.watcherOrigin(target.favoriteItem != null, target.tracked), null, true);
 			tasks.add(task);
 			try {
 				task.execute(executor);
@@ -562,6 +570,12 @@ public class BackgroundWatcherWorker extends Worker {
 				FavoritesStorage.getInstance().setWatcherEnabled(target.chanName,
 						target.boardName, target.threadNumber, false);
 			}
+			finish();
+		}
+
+		@Override
+		public void onReadPostsSkipped() {
+			log("target_skipped", "reason", "adaptive_deferred");
 			finish();
 		}
 

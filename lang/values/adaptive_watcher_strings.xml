@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="adaptive_watcher">Adaptive thread updates</string>
+	<string name="adaptive_watcher_summary">Uses thread activity and forum availability to schedule automatic updates.</string>
+</resources>

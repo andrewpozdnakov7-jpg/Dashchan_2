@@ -28,6 +28,8 @@ import com.mishiranu.dashchan.content.model.Post;
 import com.mishiranu.dashchan.content.model.PostNumber;
 import com.mishiranu.dashchan.content.push.ReplyPushManager;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
+import com.mishiranu.dashchan.content.service.WatcherScheduleStore;
+import com.mishiranu.dashchan.util.NetworkActivityDiagnostics;
 import com.mishiranu.dashchan.content.storage.SoyjakPendingMediaStorage;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.Logger;
@@ -56,9 +58,11 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 				List<PagesDatabase.InsertResult.Reply> replies, Integer newCount);
 		void onReadPostsRedirect(RedirectException.Target target);
 		void onReadPostsFail(ErrorItem errorItem);
+		default void onReadPostsSkipped() { onReadPostsFail(new ErrorItem(ErrorItem.Type.UNKNOWN)); }
 	}
 
 	public interface Result {
+		class Skipped implements Result {}
 		class Success implements Result {
 			public final PagesDatabase.Cache.State cacheState;
 			public final Set<PendingUserPost> removedPendingUserPosts;
@@ -108,6 +112,9 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 	private final ChanPerformer.ReadPostsResult recovered;
 	private final NetworkDiagnostics.Origin requestOrigin;
 	private final NetworkDiagnostics.PostTrace postTrace;
+	private final boolean automatic;
+	private final long queuedAt = System.currentTimeMillis();
+	private PagesDatabase.ThreadKey scheduleLease;
 
 	public ReadPostsTask(Callback callback, Chan chan, String boardName, String threadNumber,
 			boolean loadFullThread, Collection<PendingUserPost> pendingUserPosts) {
@@ -123,6 +130,13 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 	public ReadPostsTask(Callback callback, Chan chan, String boardName, String threadNumber,
 			boolean loadFullThread, Collection<PendingUserPost> pendingUserPosts, ChanPerformer.ReadPostsResult recovered,
 			NetworkDiagnostics.Origin requestOrigin, NetworkDiagnostics.PostTrace postTrace) {
+		this(callback, chan, boardName, threadNumber, loadFullThread, pendingUserPosts, recovered,
+				requestOrigin, postTrace, false);
+	}
+
+	public ReadPostsTask(Callback callback, Chan chan, String boardName, String threadNumber,
+			boolean loadFullThread, Collection<PendingUserPost> pendingUserPosts, ChanPerformer.ReadPostsResult recovered,
+			NetworkDiagnostics.Origin requestOrigin, NetworkDiagnostics.PostTrace postTrace, boolean automatic) {
 		super(chan);
 		this.callback = callback;
 		this.chan = chan;
@@ -132,6 +146,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		this.recovered = recovered;
 		this.requestOrigin = requestOrigin;
 		this.postTrace = postTrace;
+		this.automatic = automatic;
 		this.pendingUserPosts = pendingUserPosts != null ? new HashSet<>(pendingUserPosts) : null;
 	}
 
@@ -210,6 +225,50 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 
 	@Override
 	protected Result run(HttpHolder holder) {
+		if (!Preferences.isAdaptiveWatcherEnabled()
+				|| chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE)) return runRead(holder);
+		if (recovered != null) {
+			Result result = runRead(holder);
+			if (result instanceof Result.Success && !isCancelled()) {
+				WatcherScheduleStore.getInstance().observePost(new PagesDatabase.ThreadKey(chan.name, boardName, threadNumber));
+			}
+			return result;
+		}
+		PagesDatabase.ThreadKey key = new PagesDatabase.ThreadKey(chan.name, boardName, threadNumber);
+		WatcherScheduleStore store = WatcherScheduleStore.getInstance();
+		try {
+			if (!store.acquire(key, automatic)) {
+				NetworkActivityDiagnostics.event("event=watcher_read_deferred reason=target_in_flight", false);
+				return new Result.Skipped();
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			return new Result.Skipped();
+		}
+		scheduleLease = key;
+		if (isCancelled()) return new Result.Skipped();
+		if (automatic && store.load(key).lastSuccess >= queuedAt) {
+			NetworkActivityDiagnostics.event("event=watcher_read_deferred reason=already_refreshed", false);
+			return new Result.Skipped();
+		}
+		store.attempt(key, System.currentTimeMillis());
+		Result result = runRead(holder);
+		if (result instanceof Result.Success && !isCancelled() && !holder.isInterrupted()) {
+			store.success(key, System.currentTimeMillis());
+			NetworkActivityDiagnostics.event("event=watcher_read_success automatic=" + automatic, true);
+		}
+		return result;
+	}
+
+	@Override
+	protected void onHolderReleased() {
+		if (scheduleLease != null) {
+			WatcherScheduleStore.getInstance().release(scheduleLease);
+			scheduleLease = null;
+		}
+	}
+
+	private Result runRead(HttpHolder holder) {
 		holder.setNetworkDiagnostics(requestOrigin, postTrace);
 		if (postTrace != null) postTrace.event("thread_refresh_started");
 		boolean temporary = chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE);
@@ -440,6 +499,8 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		} else if (result instanceof Result.Redirect) {
 			Result.Redirect redirect = (Result.Redirect) result;
 			callback.onReadPostsRedirect(redirect.target);
+		} else if (result instanceof Result.Skipped) {
+			callback.onReadPostsSkipped();
 		} else if (result instanceof Result.Fail) {
 			Result.Fail fail = (Result.Fail) result;
 			callback.onReadPostsFail(fail.errorItem);
