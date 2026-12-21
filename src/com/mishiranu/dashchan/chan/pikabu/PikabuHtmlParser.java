@@ -221,6 +221,10 @@ final class PikabuHtmlParser {
 	}
 
 	public static ParsedPosts parsePosts(String html, PikabuChanLocator locator, String threadNumber) {
+		return parsePosts(html, locator, threadNumber, false);
+	}
+
+	static ParsedPosts parsePosts(String html, PikabuChanLocator locator, String threadNumber, boolean strict) {
 		Document document = Jsoup.parse(html, "https://pikabu.ru/");
 		Element article = document.selectFirst("article.story[data-story-id=" + threadNumber + "][data-page=true]");
 		if (article == null) {
@@ -231,55 +235,85 @@ final class PikabuHtmlParser {
 				}
 			}
 		}
-		if (article == null) return new ParsedPosts(new Posts(), false, false, -1, new ArrayList<>());
+		if (article == null) return new ParsedPosts(new Posts(), false, false, -1, new ArrayList<>(), false, false);
 
 		Post originalPost = parseStory(article, locator);
-		if (originalPost == null) return new ParsedPosts(new Posts(), false, false, -1, new ArrayList<>());
+		if (originalPost == null) return new ParsedPosts(new Posts(), false, false, -1, new ArrayList<>(), false, false);
 		originalPost.setThreadNumber(threadNumber).setOriginalPoster(true);
 		LinkedHashMap<String, Post> posts = new LinkedHashMap<>();
 		posts.put(threadNumber, originalPost);
+		boolean htmlReliable = true;
 		for (Element element : document.select("div.comments__container div.comment[data-id]")) {
-			Post post = parseComment(element, locator, threadNumber);
-			if (post != null) posts.putIfAbsent(post.getPostNumber(), post);
+			if (strict && !hasOwnCommentContent(element)) continue;
+			if (strict && !PikabuCommentPlan.validId(element.attr("data-id").trim())) { htmlReliable = false; continue; }
+			Post post;
+			try { post = parseComment(element, locator, threadNumber); }
+			catch (IllegalArgumentException e) { if (!strict) throw e; htmlReliable = false; continue; }
+			if (post != null && (!strict || PikabuCommentPlan.validId(post.getPostNumber()) && post.getTimestamp() > 0L)) {
+				if (posts.putIfAbsent(post.getPostNumber(), post) != null) htmlReliable = false;
+			} else htmlReliable = false;
 		}
 		int expectedComments = parseInteger(article.attr("data-comments"), -1);
 		boolean fullThread = expectedComments >= 0 && posts.size() - 1 >= expectedComments;
-		return new ParsedPosts(new Posts(posts.values()), true, fullThread, expectedComments,
-				parseCommentTreeIds(document));
+		CommentTree tree = parseCommentTreeIds(document, strict);
+		return new ParsedPosts(new Posts(posts.values()), true, fullThread, expectedComments, tree.ids(),
+				tree.reliable(), htmlReliable);
 	}
 
-	private static ArrayList<String> parseCommentTreeIds(Document document) {
+	private record CommentTree(ArrayList<String> ids, boolean reliable) {}
+
+	private static CommentTree parseCommentTreeIds(Document document, boolean strict) {
 		Element script = document.selectFirst("script[type=application/json][data-entry=comments-tree]");
-		if (script == null) return new ArrayList<>();
+		if (script == null) return new CommentTree(new ArrayList<>(), false);
 		String json = script.data();
 		if (StringUtils.isEmpty(json)) json = script.html();
 		try {
 			JSONObject object = new JSONObject(json);
 			long minimum = object.optLong("min", -1L);
 			JSONArray tree = object.optJSONArray("tree");
-			if (minimum < 0L || tree == null) return new ArrayList<>();
+			if (minimum < 0L || tree == null) return new CommentTree(new ArrayList<>(), false);
 			LinkedHashSet<String> ids = new LinkedHashSet<>();
-			collectCommentTreeIds(tree, minimum, ids);
-			return new ArrayList<>(ids);
+			boolean reliable = collectCommentTreeIds(tree, minimum, ids, strict);
+			return new CommentTree(new ArrayList<>(ids), reliable);
 		} catch (JSONException e) {
-			return new ArrayList<>();
+			return new CommentTree(new ArrayList<>(), false);
 		}
 	}
 
-	private static void collectCommentTreeIds(JSONArray tree, long minimum, LinkedHashSet<String> ids)
+	private static boolean collectCommentTreeIds(JSONArray tree, long minimum, LinkedHashSet<String> ids, boolean strict)
 			throws JSONException {
+		boolean valid = true;
 		for (int i = 0; i < tree.length(); i++) {
 			JSONArray node = tree.optJSONArray(i);
-			if (node == null || node.length() == 0) continue;
+			if (node == null || node.length() == 0) { valid = false; continue; }
 			Object offsetValue = node.opt(0);
 			Long offset = parseLong(offsetValue);
 			if (offset != null) {
 				long id = minimum + offset;
-				if (id > 0L) ids.add(Long.toString(id));
-			}
+				if (id > 0L) {
+					if (!ids.add(Long.toString(id))) valid = false;
+					if (strict && (offset < 0L || !PikabuCommentPlan.validId(Long.toString(id))
+							|| !String.valueOf(offsetValue).matches("[0-9]+"))) valid = false;
+				} else valid = false;
+			} else valid = false;
 			JSONArray children = node.optJSONArray(2);
-			if (children != null) collectCommentTreeIds(children, minimum, ids);
+			if (children != null) {
+				if (!collectCommentTreeIds(children, minimum, ids, strict)) valid = false;
+			} else if (strict && node.length() > 2 && !node.isNull(2)
+					&& !Integer.valueOf(0).equals(node.opt(2))) valid = false;
 		}
+		return valid;
+	}
+
+	/** Do not mistake a descendant comment or a collapsed placeholder for a loaded body. */
+	private static boolean hasOwnCommentContent(Element comment) {
+		for (Element content : comment.select("div.comment__content")) {
+			Element owner = content.parent();
+			while (owner != null && !(owner.hasClass("comment") && owner.hasAttr("data-id"))) owner = owner.parent();
+			if (owner == comment && (!content.text().trim().isEmpty()
+					|| content.selectFirst("img, video, audio, iframe, a[href], [data-src]") != null)) return true;
+		}
+		return false;
 	}
 
 	private static Long parseLong(Object value) {
@@ -296,6 +330,11 @@ final class PikabuHtmlParser {
 
 	public static ArrayList<Post> parseCommentsJson(String json, PikabuChanLocator locator,
 			String threadNumber) {
+		return parseCommentsJson(json, locator, threadNumber, false);
+	}
+
+	static ArrayList<Post> parseCommentsJson(String json, PikabuChanLocator locator,
+			String threadNumber, boolean strict) {
 		try {
 			JSONObject object = new JSONObject(json);
 			if (!object.optBoolean("result", false)) return null;
@@ -304,15 +343,18 @@ final class PikabuHtmlParser {
 			ArrayList<Post> posts = new ArrayList<>();
 			for (int i = 0; i < data.length(); i++) {
 				JSONObject item = data.optJSONObject(i);
-				if (item == null) continue;
+				if (item == null) { if (strict) return null; continue; }
 				String id = item.optString("id", "").trim();
 				String html = item.optString("html", "");
-				if (!NUMBER.matcher(id).matches() || StringUtils.isEmpty(html)) continue;
+				if (!NUMBER.matcher(id).matches() || StringUtils.isEmpty(html) || strict && !PikabuCommentPlan.validId(id)) { if (strict) return null; continue; }
 				Document document = Jsoup.parseBodyFragment(html, "https://pikabu.ru/");
 				Element element = document.selectFirst("div.comment[data-id=" + id + "]");
-				if (element == null) continue;
-				Post post = parseComment(element, locator, threadNumber);
-				if (post != null) posts.add(post);
+				if (element == null || strict && !hasOwnCommentContent(element)) { if (strict) return null; continue; }
+				Post post;
+				try { post = parseComment(element, locator, threadNumber); }
+				catch (IllegalArgumentException e) { if (!strict) throw e; return null; }
+				if (post != null && (!strict || post.getTimestamp() > 0L)) posts.add(post);
+				else if (strict) return null;
 			}
 			return posts;
 		} catch (JSONException e) {
@@ -321,6 +363,10 @@ final class PikabuHtmlParser {
 	}
 
 	public static ArrayList<Post> parseCommentsXml(String xml, PikabuChanLocator locator, String threadNumber) {
+		return parseCommentsXml(xml, locator, threadNumber, false);
+	}
+
+	static ArrayList<Post> parseCommentsXml(String xml, PikabuChanLocator locator, String threadNumber, boolean strict) {
 		try {
 			XmlPullParser parser = Xml.newPullParser();
 			parser.setInput(new StringReader(xml));
@@ -335,11 +381,18 @@ final class PikabuHtmlParser {
 					continue;
 				}
 				if (!"comment".equals(parser.getName())) continue;
-				Post post = parseXmlComment(parser.getAttributeValue(null, "id"),
-						parser.getAttributeValue(null, "answer"), parser.getAttributeValue(null, "nick"),
-						parser.getAttributeValue(null, "date"), parser.getAttributeValue(null, "rating"),
-						parser.nextText(), locator, threadNumber);
-				if (post != null) posts.add(post);
+				String id = parser.getAttributeValue(null, "id");
+				String parent = parser.getAttributeValue(null, "answer");
+				String author = parser.getAttributeValue(null, "nick");
+				String date = parser.getAttributeValue(null, "date");
+				String rating = parser.getAttributeValue(null, "rating");
+				String body = parser.nextText();
+				if (strict && (StringUtils.isEmpty(body) || !PikabuCommentPlan.validId(id))) return null;
+				Post post;
+				try { post = parseXmlComment(id, parent, author, date, rating, body, locator, threadNumber); }
+				catch (IllegalArgumentException e) { if (!strict) throw e; return null; }
+				if (post != null && (!strict || post.getTimestamp() > 0L)) posts.add(post);
+				else if (strict) return null;
 			}
 			return validRoot ? posts : null;
 		} catch (IOException | XmlPullParserException e) {
@@ -734,14 +787,17 @@ final class PikabuHtmlParser {
 		public final boolean fullThread;
 		public final int expectedComments;
 		public final ArrayList<String> commentIds;
+		public final boolean treeReliable, htmlReliable;
 
 		private ParsedPosts(Posts posts, boolean validPage, boolean fullThread, int expectedComments,
-				ArrayList<String> commentIds) {
+				ArrayList<String> commentIds, boolean treeReliable, boolean htmlReliable) {
 			this.posts = posts;
 			this.validPage = validPage;
 			this.fullThread = fullThread;
 			this.expectedComments = expectedComments;
 			this.commentIds = commentIds;
+			this.treeReliable = treeReliable;
+			this.htmlReliable = htmlReliable;
 		}
 	}
 }

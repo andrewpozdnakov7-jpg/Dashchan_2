@@ -11,6 +11,7 @@ import chan.content.ChanPerformer;
 import chan.content.RedirectException;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
+import com.mishiranu.dashchan.chan.pikabu.PikabuChanPerformer;
 import com.mishiranu.dashchan.content.NetworkObserver;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.WatcherNotifications;
@@ -322,6 +323,9 @@ public class WatcherService extends BaseService {
 			if (service != null) {
 				boolean shouldStart = checkInterval <= 0 || reload;
 				boolean hasTask = service.hasTask(threadKey);
+				WatcherItem active = service.watcherItems.get(threadKey);
+				boolean promote = active != null && active.task != null && active.task.task.mayUsePikabuPartial();
+				if (promote) shouldStart = true;
 				if (!shouldStart && !hasTask) {
 					WatcherItem watcherItem = service.watcherItems.get(threadKey);
 					shouldStart = watcherItem != null && watcherItem
@@ -329,7 +333,7 @@ public class WatcherService extends BaseService {
 				}
 				if (shouldStart) {
 					running = reload ? Running.RELOAD : Running.REFRESH;
-					if (!hasTask || reload) {
+					if (!hasTask || reload || promote) {
 						service.refreshForeground(threadKey, reload, null, postTrace, automatic);
 					} else if (postTrace != null) {
 						postTrace.event("thread_refresh_joined_existing");
@@ -432,7 +436,7 @@ public class WatcherService extends BaseService {
 			} else {
 				if (running != Running.NONE) {
 					boolean reload = running == Running.RELOAD;
-					if (!service.hasTask(threadKey) || reload) {
+					if (!service.hasTask(threadKey) || reload || service.isPartialObservationRunning(threadKey)) {
 						service.refreshForeground(threadKey, reload, null, postTrace, automatic);
 					} else if (postTrace != null) {
 						postTrace.event("thread_refresh_joined_existing");
@@ -640,7 +644,7 @@ public class WatcherService extends BaseService {
 					threadKey.boardName, threadKey.threadNumber);
 			ReadPostsTask task = new ReadPostsTask(this, Chan.get(threadKey.chanName),
 					threadKey.boardName, threadKey.threadNumber, reload, recovered == null ? pendingUserPosts : null,
-					recovered, origin, postTrace, automatic);
+					recovered, origin, postTrace, automatic, automatic && !sessionsMap.containsKey(threadKey));
 			task.execute(worker.executor);
 			if (notifyBeforeStart) {
 				for (InternalSession session : getSessionConcurrentIterable(threadKey)) {
@@ -1288,7 +1292,19 @@ public class WatcherService extends BaseService {
 							notifyWatcherUpdate(watcherItem);
 						}
 					} else {
-						if (watcherItem.state != WatcherState.ENQUEUED &&
+						if (forceNetwork && watcherItem.task != null && watcherItem.task.task.mayUsePikabuPartial()) {
+							watcherItem.cancel();
+							watcherItem.manualQueued = true;
+							if (watcherItem.state != WatcherState.ENQUEUED) {
+								watcherItem.state = WatcherState.ENQUEUED;
+								enqueuedWatcherItems.add(watcherItem);
+							}
+							notifyWatcherUpdate(watcherItem);
+						} else if (forceNetwork && watcherItem.state == WatcherState.ENQUEUED
+								&& watcherItem.task == null && Preferences.isAdaptiveWatcherEnabled()
+								&& chan.performer instanceof PikabuChanPerformer) {
+							watcherItem.manualQueued = true;
+						} else if (watcherItem.state != WatcherState.ENQUEUED &&
 								(forceNow || watcherItem.checkInterval(now, interval))) {
 							watcherItem.state = WatcherState.ENQUEUED;
 							watcherItem.manualQueued = forceNetwork;
@@ -1305,16 +1321,19 @@ public class WatcherService extends BaseService {
 
 	private void refreshThread(ThreadKey threadKey) {
 		WatcherItem item = watcherItems.get(threadKey);
-		if (item == null || item.task != null || item.state == WatcherState.ENQUEUED
+		if (item == null || item.task != null && !item.task.task.mayUsePikabuPartial()
+				|| item.state == WatcherState.ENQUEUED && !isPartialObservationRunning(threadKey)
+						&& !(item.task == null && Preferences.isAdaptiveWatcherEnabled()
+								&& Chan.get(threadKey.chanName).performer instanceof PikabuChanPerformer)
 				|| !isFavoriteEnabled(threadKey) || !isWatcherSupported(Chan.get(threadKey.chanName))
 				|| isBlocked(threadKey)) {
 			return;
 		}
-		// Explicit user refresh uses the same queue/network policy as manual refreshAll.
-		// It does not enable monitoring, reload the whole thread, or cancel a running task.
+		// Explicit refresh can promote a partial observer to a complete read.
+		if (item.task != null) item.cancel();
+		if (item.state != WatcherState.ENQUEUED) enqueuedWatcherItems.add(item);
 		item.state = WatcherState.ENQUEUED;
 		item.manualQueued = true;
-		enqueuedWatcherItems.add(item);
 		notifyWatcherUpdate(item);
 		Collections.sort(enqueuedWatcherItems);
 		startNext();
@@ -1355,6 +1374,11 @@ public class WatcherService extends BaseService {
 			watcherItem.cancel();
 			notifyWatcherUpdate(watcherItem);
 		}
+	}
+
+	private boolean isPartialObservationRunning(ThreadKey threadKey) {
+		WatcherItem item = watcherItems.get(threadKey);
+		return item != null && item.task != null && item.task.task.mayUsePikabuPartial();
 	}
 
 	private boolean hasTask(ThreadKey threadKey) {

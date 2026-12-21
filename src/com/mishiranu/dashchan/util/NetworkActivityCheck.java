@@ -65,10 +65,11 @@ public final class NetworkActivityCheck {
 		if (transport >= 0L) transportBytes += transport;
 	}
 
-	public synchronized void finish(String outcome, int newPosts, int replies, String mode) {
+	public synchronized void finish(String outcome, int newPosts, int replies, int trackedNewReplies, String mode) {
 		event("check_end outcome=" + outcome + " mode=" + mode + " status=" + lastStatus
 				+ " requests=" + requests + " attempts=" + attempts + " payload_rx_bytes=" + payloadBytes
 				+ " transport_rx_bytes=" + transportBytes + " new_posts=" + newPosts + " replies=" + replies
+				+ " tracked_new_replies=" + trackedNewReplies
 				+ " duration_ms=" + (SystemClock.elapsedRealtime() - started), true);
 	}
 }

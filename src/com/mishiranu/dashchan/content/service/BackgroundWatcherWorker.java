@@ -402,7 +402,7 @@ public class BackgroundWatcherWorker extends Worker {
 					latch, acceptResults, stats);
 			ReadPostsTask task = new ReadPostsTask(callback, Chan.get(target.chanName),
 					target.boardName, target.threadNumber, false, pendingUserPosts, null,
-					NetworkDiagnostics.watcherOrigin(target.favoriteItem != null, target.tracked), null, true);
+					NetworkDiagnostics.watcherOrigin(target.favoriteItem != null, target.tracked), null, true, true);
 			tasks.add(task);
 			try {
 				task.execute(executor);

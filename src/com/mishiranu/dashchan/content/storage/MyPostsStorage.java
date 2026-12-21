@@ -890,6 +890,10 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 	}
 
 	public synchronized void updateThread(ThreadKey key, List<Post> threadPosts) {
+		updateThread(key, threadPosts, false);
+	}
+
+	public synchronized int updateThread(ThreadKey key, List<Post> threadPosts, boolean collectDiagnostics) {
 		ArrayList<TrackedPost> tracked = new ArrayList<>();
 		HashMap<PostNumber, TrackedPost> trackedByNumber = new HashMap<>();
 		HashMap<TrackedPost, HashMap<PostNumber, Reply>> knownRepliesByTrackedPost = new HashMap<>();
@@ -905,8 +909,9 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 			}
 		}
 		if (tracked.isEmpty()) {
-			return;
+			return 0;
 		}
+		HashSet<PostNumber> newTrackedReplies = collectDiagnostics ? new HashSet<>() : null;
 		long now = System.currentTimeMillis();
 		boolean changed = false;
 		LinkedHashSet<PostNumber> received = new LinkedHashSet<>();
@@ -946,6 +951,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 				HashMap<PostNumber, Reply> knownReplies = knownRepliesByTrackedPost.get(trackedPost);
 				Reply knownReply = knownReplies.get(post.number);
 				if (knownReply == null) {
+					if (newTrackedReplies != null && !own) newTrackedReplies.add(post.number);
 					if (clearedComment == null) {
 						clearedComment = HtmlParser.clear(post.comment);
 					}
@@ -977,5 +983,6 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 			serialize();
 			notifyChanged();
 		}
+		return newTrackedReplies != null ? newTrackedReplies.size() : 0;
 	}
 }
