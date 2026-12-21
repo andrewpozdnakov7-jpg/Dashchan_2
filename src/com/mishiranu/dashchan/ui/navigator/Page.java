@@ -63,7 +63,7 @@ public final class Page implements Parcelable {
 	}
 
 	public boolean canDestroyIfNotInStack() {
-		return content == Content.COMBINED_THREADS || content == Content.SEARCH || content == Content.ARCHIVE
+		return content == Content.SEARCH || content == Content.ARCHIVE
 				|| content == Content.BOARDS
 				|| content == Content.MY_POSTS
 				|| content == Content.HISTORY;
@@ -95,6 +95,9 @@ public final class Page implements Parcelable {
 	public boolean is(Content content, String chanName, String boardName, String threadNumber) {
 		if (this.content != content) {
 			return false;
+		}
+		if (content == Content.COMBINED_THREADS) {
+			return CommonUtils.equals(this.boardName, boardName) && CommonUtils.equals(this.threadNumber, threadNumber);
 		}
 		if (!CommonUtils.equals(this.chanName, chanName) && !(isMultiChanAllowed() && Preferences.isMergeChans())) {
 			return false;

@@ -13,6 +13,8 @@ import chan.util.CommonUtils;
 import com.mishiranu.dashchan.content.database.CommonDatabase;
 import com.mishiranu.dashchan.content.model.ErrorItem;
 import com.mishiranu.dashchan.content.model.PostItem;
+import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.util.NetworkActivityCheck;
 import java.net.HttpURLConnection;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,6 +34,13 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 	private PostItem.HideState.Map<String> hiddenThreads;
 
 	private RedirectException.Target target;
+	private boolean combinedFeed;
+	private String expectedFeedAccess, resultFeedAccess;
+	private boolean usedFeedValidator;
+	private NetworkActivityCheck.FeedOperation feedOperation;
+	private NetworkActivityCheck networkCheck;
+	private String outcome = "unknown";
+
 	private ErrorItem errorItem;
 
 	public interface Callback {
@@ -59,19 +68,50 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 		this.recovered = recovered;
 	}
 
+	public ReadThreadsTask forCombinedFeed(String expectedAccess, NetworkActivityCheck.FeedOperation operation) {
+		combinedFeed = true;
+		expectedFeedAccess = expectedAccess;
+		feedOperation = operation;
+		return this;
+	}
+
+	public String getFeedAccess() { return resultFeedAccess; }
+	public boolean usedFeedValidator() { return usedFeedValidator; }
+
+	public void recordFeedApplication(boolean applied, boolean reusedSnapshot) {
+		if (networkCheck != null) networkCheck.event("feed_result_applied applied=" + applied
+				+ " reused_snapshot=" + reusedSnapshot, false);
+	}
+
 	public int getPageNumber() {
 		return pageNumber;
 	}
 
 	@Override
 	protected Boolean run(HttpHolder holder) {
+		boolean excluded = combinedFeed && (isCancelled() || chan.name == null
+				|| !Preferences.isChanEnabled(chan.name) || Chan.get(chan.name).name == null);
+		String accessBefore = combinedFeed && !excluded ? FeedReadAccess.fingerprint(chan) : null;
+		HttpValidator requestValidator = !combinedFeed || accessBefore != null && accessBefore.equals(expectedFeedAccess)
+				? validator : null;
+		usedFeedValidator = combinedFeed && requestValidator != null;
+		networkCheck = NetworkActivityCheck.startBoard(chan, boardName, pageNumber, combinedFeed, feedOperation,
+				requestValidator != null);
+		holder.setNetworkActivityCheck(networkCheck);
+		holder.setNetworkActivityOperation(combinedFeed ? "combined_feed" : "board_threads");
+		if (excluded || combinedFeed && (isCancelled() || !Preferences.isChanEnabled(chan.name)
+				|| Chan.get(chan.name).name == null)) {
+			outcome = "cancelled";
+			errorItem = new ErrorItem(ErrorItem.Type.UNSUPPORTED_SERVICE);
+			return false;
+		}
 		boolean adaptive = com.mishiranu.dashchan.content.Preferences.isAdaptiveWatcherEnabled() && recovered == null;
 		if (adaptive) holder.setWatcherRead(false);
 		try {
 			ChanPerformer.ReadThreadsResult result;
 			try {
 				result = recovered != null ? recovered : chan.performer.safe().onReadThreads(new ChanPerformer.ReadThreadsData(boardName,
-						pageNumber, holder, validator));
+						pageNumber, holder, requestValidator));
 			} catch (RedirectException e) {
 				RedirectException.Target target = e.obtainTarget(chan.name);
 				if (target == null) {
@@ -85,6 +125,7 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 					throw HttpException.createNotFoundException();
 				} else {
 					this.target = target;
+					outcome = "redirect";
 					return true;
 				}
 			}
@@ -107,10 +148,12 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 					.getFlags(chan.name, threadBoardName, threadNumbers);
 			if (adaptive && !isCancelled() && !holder.isWatcherChallenge() && holder.getWatcherStatus() < 400)
 				com.mishiranu.dashchan.content.service.WatcherSiteAvailability.onSuccess(chan.name, boardName);
+			outcome = "success";
 			return true;
 		} catch (HttpException e) {
 			int responseCode = e.getResponseCode();
 			if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
+				outcome = "not_modified";
 				if (adaptive && !isCancelled() && !holder.isWatcherChallenge())
 					com.mishiranu.dashchan.content.service.WatcherSiteAvailability.onSuccess(chan.name, boardName);
 				return true;
@@ -127,7 +170,16 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 			return false;
 		} finally {
 			chan.configuration.commit();
+			if (combinedFeed && accessBefore != null && accessBefore.equals(FeedReadAccess.fingerprint(chan))) {
+				resultFeedAccess = accessBefore;
+			}
 		}
+	}
+
+	@Override
+	protected void onHolderReleased() {
+		if (networkCheck != null) networkCheck.finishBoard(isCancelled() ? "cancelled"
+				: "unknown".equals(outcome) ? "failed" : outcome);
 	}
 
 	@Override

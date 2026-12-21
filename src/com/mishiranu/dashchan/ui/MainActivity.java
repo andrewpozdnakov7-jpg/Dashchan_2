@@ -1423,6 +1423,9 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		if (page.content == Page.Content.MY_POSTS) {
 			return true;
 		}
+		if (page.content == Page.Content.COMBINED_THREADS) {
+			return CombinedFeedStorage.getInstance().getFeed(page.boardName) != null;
+		}
 		return Chan.get(page.chanName).name != null && Preferences.isChanEnabled(page.chanName);
 	}
 
@@ -3350,6 +3353,11 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 
 	@Override
 	public void onCombinedFeedsChanged() {
+		Iterator<SavedPageItem> iterator = new ConcatIterable<>(preservedPageItems, stackPageItems).iterator();
+		while (iterator.hasNext()) {
+			Page page = getSavedPage(iterator.next());
+			if (page.content == Page.Content.COMBINED_THREADS && !isPageEnabled(page)) iterator.remove();
+		}
 		if (drawerForm != null) {
 			drawerForm.updateItems(true, false);
 		}
@@ -3860,13 +3868,16 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			}
 			Iterator<SavedPageItem> iterator = new ConcatIterable<>(preservedPageItems, stackPageItems).iterator();
 			while (iterator.hasNext()) {
-				if (unavailableChanNames.contains(getSavedPage(iterator.next()).chanName)) {
+				Page savedPage = getSavedPage(iterator.next());
+				if (unavailableChanNames.contains(savedPage.chanName)
+						&& !(savedPage.content == Page.Content.COMBINED_THREADS && isPageEnabled(savedPage))) {
 					iterator.remove();
 				}
 			}
 			ContentFragment currentFragment = getCurrentFragment("FragmentAccess/handleChansChangedDelayed");
 			if (currentFragment instanceof PageFragment
 					&& ((PageFragment) currentFragment).getPage().content != Page.Content.MY_POSTS
+					&& ((PageFragment) currentFragment).getPage().content != Page.Content.COMBINED_THREADS
 					&& removedChanNames.contains(((PageFragment) currentFragment).getPage().chanName)) {
 				PageFragment pageFragment = (PageFragment) currentFragment;
 				if (!unavailableChanNames.contains(pageFragment.getPage().chanName) && currentPageItem != null) {
