@@ -27,6 +27,8 @@ final class VideoStartupPreview extends BaseDrawable implements View.OnAttachSta
 	private final BooleanSupplier current;
 	private final Window window;
 	private final Geometry startupGeometry;
+	private final int displayWidth;
+	private final int displayHeight;
 	private final Runnable onReady;
 	private final long started = SystemClock.elapsedRealtime();
 	private final Runnable frameCallback = this::onFrame;
@@ -41,7 +43,8 @@ final class VideoStartupPreview extends BaseDrawable implements View.OnAttachSta
 	private long firstPaintMs = -1L;
 	private long lastPaintMs = -1L;
 
-	VideoStartupPreview(ViewGroup parent, View video, VideoPlayer player, Drawable thumbnail, Geometry startupGeometry, Window window,
+	VideoStartupPreview(ViewGroup parent, View video, VideoPlayer player, Drawable thumbnail, Geometry startupGeometry,
+			int displayWidth, int displayHeight, Window window,
 			BooleanSupplier current, Runnable onReady) {
 		this.parent = parent;
 		this.video = video;
@@ -50,6 +53,8 @@ final class VideoStartupPreview extends BaseDrawable implements View.OnAttachSta
 		this.current = current;
 		this.window = window;
 		this.startupGeometry = startupGeometry;
+		this.displayWidth = displayWidth;
+		this.displayHeight = displayHeight;
 		this.onReady = onReady;
 		setBounds(0, 0, parent.getWidth(), parent.getHeight());
 		// An overlay does not add a child, change layout, intercept touches or replace the surface.
@@ -59,7 +64,10 @@ final class VideoStartupPreview extends BaseDrawable implements View.OnAttachSta
 		parent.addOnLayoutChangeListener(this);
 		player.setVideoViewFrameCallback(frameCallback);
 		VideoDiagnostics.recordUi("gallery startup_preview_waiting");
-		record("attached", " captured_geometry=" + (startupGeometry != null));
+		record("attached", " captured_geometry=" + (startupGeometry != null)
+				+ " captured_aspect_matches=" + (startupGeometry != null
+				&& startupGeometry.matchesAspect(displayWidth, displayHeight))
+				+ " display_size=" + displayWidth + "x" + displayHeight);
 	}
 
 	/** Immutable geometry captured before PhotoView is cleared; it never owns the cached bitmap. */
@@ -74,6 +82,12 @@ final class VideoStartupPreview extends BaseDrawable implements View.OnAttachSta
 			this.viewport = new RectF(viewport);
 			this.localToParent = new Matrix(localToParent);
 			this.alpha = alpha;
+		}
+
+		boolean matchesAspect(int width, int height) {
+			if (width <= 0 || height <= 0 || imageBounds.isEmpty()) return false;
+			double expectedWidth = (double) imageBounds.height() * width / height;
+			return Math.abs(imageBounds.width() - expectedWidth) <= Math.max(1.0, expectedWidth * .01);
 		}
 
 		boolean draw(Canvas canvas, Drawable thumbnail, Rect diagnosticClip) {
@@ -118,17 +132,15 @@ final class VideoStartupPreview extends BaseDrawable implements View.OnAttachSta
 		return new Geometry(imageBounds, viewport, matrix, source.getAlpha());
 	}
 
-	static Geometry resolveGeometry(ViewGroup parent, View video, Geometry captured, Drawable thumbnail) {
+	static Geometry resolveGeometry(ViewGroup parent, View video, Geometry captured, int imageWidth, int imageHeight) {
 		if (video.getWidth() > 0 && video.getHeight() > 0) {
 			return geometryFromView(video, parent, new RectF(0, 0, video.getWidth(), video.getHeight()));
 		}
-		if (captured != null) return captured;
-		// First-open layouts may not have a measured PhotoView either. The existing
-		// cached thumbnail still has dimensions, so fit it inside the measured viewport.
+		if (captured != null && captured.matchesAspect(imageWidth, imageHeight)) return captured;
+		// Before the video View is measured, fit the decoder's presentation dimensions.
+		// The site's thumbnail geometry may describe coded pixels or omit stream rotation.
 		int width = parent.getWidth();
 		int height = parent.getHeight();
-		int imageWidth = thumbnail.getIntrinsicWidth();
-		int imageHeight = thumbnail.getIntrinsicHeight();
 		if (width <= 0 || height <= 0 || imageWidth <= 0 || imageHeight <= 0) return null;
 		float scale = Math.min((float) width / imageWidth, (float) height / imageHeight);
 		float fittedWidth = imageWidth * scale;
@@ -186,13 +198,13 @@ final class VideoStartupPreview extends BaseDrawable implements View.OnAttachSta
 			recordDrawState("skipped_" + skipped, "");
 			return;
 		}
-		Geometry geometry = resolveGeometry(parent, video, startupGeometry, thumbnail);
+		Geometry geometry = resolveGeometry(parent, video, startupGeometry, displayWidth, displayHeight);
 		if (geometry == null) {
 			recordDrawState("skipped_no_geometry", "");
 			return;
 		}
 		String geometrySource = video.getWidth() > 0 && video.getHeight() > 0 ? "video"
-				: startupGeometry != null ? "captured_photo" : "fitted_thumbnail";
+				: geometry == startupGeometry ? "captured_photo" : "fitted_video";
 		boolean diagnostics = VideoDiagnostics.isExtendedRecording();
 		boolean nonEmptyClip = geometry.draw(canvas, thumbnail, diagnostics ? diagnosticClip : null);
 		paintedDraws++;

@@ -59,16 +59,25 @@ public class VideoStartupPreviewGeometryTest {
 				assertEquals(0, video.getWidth());
 				assertEquals(0, video.getHeight());
 				VideoStartupPreview.Geometry selected =
-						VideoStartupPreview.resolveGeometry(surfaceParent, video, captured, thumbnail);
+						VideoStartupPreview.resolveGeometry(surfaceParent, video, captured, 400, 200);
 				assertSame(captured, selected);
 				assertTrue(selected.draw(new Canvas(frame), thumbnail, null));
 				assertEquals(Color.GREEN, frame.getPixel(200, 300));
 				assertEquals(Color.TRANSPARENT, frame.getPixel(200, 100));
 				assertEquals(Color.TRANSPARENT, frame.getPixel(200, 500));
 
+				// The site's horizontal preview must not dictate the bounds of an anamorphic portrait video.
+				selected = VideoStartupPreview.resolveGeometry(surfaceParent, video, captured, 270, 480);
+				assertNotSame(captured, selected);
+				frame.eraseColor(Color.TRANSPARENT);
+				assertTrue(selected.draw(new Canvas(frame), thumbnail, null));
+				assertEquals(Color.GREEN, frame.getPixel(200, 100));
+				assertEquals(Color.GREEN, frame.getPixel(200, 500));
+				assertEquals(Color.TRANSPARENT, frame.getPixel(10, 300));
+
 				// Once laid out, the live video bounds supersede the captured photo rectangle.
 				video.layout(20, 40, 220, 140);
-				selected = VideoStartupPreview.resolveGeometry(surfaceParent, video, captured, thumbnail);
+				selected = VideoStartupPreview.resolveGeometry(surfaceParent, video, captured, 400, 200);
 				assertNotSame(captured, selected);
 				frame.eraseColor(Color.TRANSPARENT);
 				assertTrue(selected.draw(new Canvas(frame), thumbnail, null));
@@ -116,7 +125,7 @@ public class VideoStartupPreviewGeometryTest {
 			try {
 				SimpleBitmapDrawable thumbnail = new SimpleBitmapDrawable(cached, 200, 400, false);
 				VideoStartupPreview.Geometry geometry =
-						VideoStartupPreview.resolveGeometry(parent, video, null, thumbnail);
+						VideoStartupPreview.resolveGeometry(parent, video, null, 200, 400);
 				assertNotNull(geometry);
 				assertTrue(geometry.draw(new Canvas(frame), thumbnail, null));
 				assertEquals(Color.GREEN, frame.getPixel(200, 300));

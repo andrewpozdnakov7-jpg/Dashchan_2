@@ -1199,6 +1199,7 @@ public class VideoUnit {
 		if (startupThumbnail != null) {
 			VideoPlayer owner = player;
 			startupPreview = new VideoStartupPreview(holder.surfaceParent, videoView, owner, startupThumbnail, startupGeometry,
+					dimensions.x, dimensions.y,
 					instance.galleryInstance.callback.getWindow(),
 					() -> player == owner && instance.currentHolder == holder && !pictureInPictureTransferred,
 					() -> onFirstVideoFrame(owner, holder));

@@ -928,11 +928,23 @@ public class PagerUnit implements PagerInstance.Callback {
 		boolean isImage = galleryItem.isImage(chan);
 		boolean isVideo = galleryItem.isVideo(chan);
 		boolean isOpenableVideo = isVideo && galleryItem.isOpenableVideo(chan);
+		Uri uri = galleryItem.getFileUri(chan);
 		if (waitBeforeVideo > 0 && thumbnailReady && isOpenableVideo && !mayShowThumbnailOnly
 				&& holder.videoPageFrame == null
 				&& !videoUnit.isNextVideoPrepared(galleryItem)) {
-			viewPagerParent.postDelayed(() -> loadImageVideo(reload, false, 0), waitBeforeVideo);
-			return;
+			// A cached video's container can supply its presentation geometry before the
+			// opening animation. Waiting here would expand the site's coded-size thumbnail
+			// first and then abruptly resize it as soon as the decoder initializes.
+			File availableFile = !reload && uri != null ? cacheManager.getMediaFile(uri, false) : null;
+			if (availableFile == null || !availableFile.isFile()) {
+				viewPagerParent.postDelayed(() -> {
+					if (pagerInstance.currentHolder == holder && holder.galleryItem == galleryItem) {
+						loadImageVideo(reload, false, 0);
+					}
+				}, waitBeforeVideo);
+				return;
+			}
+			VideoDiagnostics.recordUi("gallery video_open_geometry_before_animation source=local_file");
 		}
 		if (isVideo && !isOpenableVideo || isOpenableVideo && mayShowThumbnailOnly) {
 			holder.playButton.setVisibility(View.VISIBLE);
@@ -943,7 +955,6 @@ public class PagerUnit implements PagerInstance.Callback {
 			holder.photoView.setDrawDimForCurrentImage(false);
 		}
 		holder.playButton.setVisibility(View.GONE);
-		Uri uri = galleryItem.getFileUri(chan);
 		File cachedFile;
 		if (uri != null && "file".equals(uri.getScheme())) {
 			String path = uri.getPath();
