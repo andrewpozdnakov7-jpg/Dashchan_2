@@ -41,6 +41,11 @@ final class ExperimentalPreferenceDescriptors {
 				true, R.string.lenovo_tb375fc_back_fix, R.string.lenovo_tb375fc_back_fix_summary);
 	}
 
+	static Toggle onePlusLe2101BackFix() {
+		return new Toggle(Preferences.KEY_ONEPLUS_LE2101_BACK_FIX, Preferences.DEFAULT_ONEPLUS_LE2101_BACK_FIX,
+				true, R.string.oneplus_le2101_back_fix, R.string.oneplus_le2101_back_fix_summary);
+	}
+
 	static Toggle cachedMediaGallery() {
 		return new Toggle(Preferences.KEY_CACHED_MEDIA_GALLERY, Preferences.DEFAULT_CACHED_MEDIA_GALLERY,
 				true, R.string.cached_media_gallery, R.string.cached_media_gallery_summary);

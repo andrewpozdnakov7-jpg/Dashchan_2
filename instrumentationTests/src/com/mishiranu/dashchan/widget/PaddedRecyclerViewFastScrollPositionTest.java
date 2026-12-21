@@ -2,14 +2,19 @@ package com.mishiranu.dashchan.widget;
 
 import static org.junit.Assert.*;
 import android.content.Context;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.util.SharedPreferences;
 import java.util.Arrays;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -175,4 +180,49 @@ public class PaddedRecyclerViewFastScrollPositionTest {
 			assertEquals(list.getFastScrollGeometry().offset(), shownOffset(list), 0f);
 		});
 	}
+
+	@Test public void cancelledPredictiveBackReleasesThreadTouchOnlyWithFixEnabled() {
+		String key = Preferences.KEY_ONEPLUS_LE2101_BACK_FIX;
+		Object old = Preferences.PREFERENCES.getAll().get(key);
+		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+			scenario.onActivity(activity -> {
+				PaddedRecyclerView list = createList(new int[] {400, 400, 400, 400, 400, 400});
+				list.setThreadList(true);
+				list.setFastScrollerEnabled(true);
+				activity.setContentView(list);
+			});
+			InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+			scenario.onActivity(activity -> {
+				ViewGroup root = activity.findViewById(android.R.id.content);
+				PaddedRecyclerView list = (PaddedRecyclerView) root.getChildAt(0);
+				int[] cancellations = {0};
+				list.setReplySwipeTouchObserver(event -> {
+					if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) cancellations[0]++;
+				});
+				for (boolean enabled : new boolean[] {false, true}) {
+					Preferences.PREFERENCES.edit().put(key, enabled).close();
+					long now = SystemClock.uptimeMillis();
+					float x = list.getWidth() - 2f, y = list.getHeight() / 2f;
+					MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0);
+					try { assertTrue(list.dispatchTouchEvent(down)); } finally { down.recycle(); }
+					int before = cancellations[0];
+					list.onThreadPredictiveBack("cancel", true);
+					assertEquals(before + (enabled ? 1 : 0), cancellations[0]);
+					if (enabled) {
+						assertEquals(RecyclerView.SCROLL_STATE_IDLE, list.getScrollState());
+						list.onThreadPredictiveBack("cancel", true);
+						assertEquals(before + 1, cancellations[0]);
+					} else {
+						MotionEvent cancel = MotionEvent.obtain(now, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, x, y, 0);
+						try { list.dispatchTouchEvent(cancel); } finally { cancel.recycle(); }
+					}
+				}
+			});
+		} finally {
+			try (SharedPreferences.Editor editor = Preferences.PREFERENCES.edit()) {
+				if (old instanceof Boolean value) editor.put(key, value); else editor.remove(key);
+			}
+		}
+	}
+
 }

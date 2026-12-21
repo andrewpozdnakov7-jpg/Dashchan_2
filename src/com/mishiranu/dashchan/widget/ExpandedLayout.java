@@ -55,6 +55,10 @@ public class ExpandedLayout extends FrameLayout implements ExpandedScreen.Layout
 	}
 
 	@Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+		if (expandedThread && com.mishiranu.dashchan.content.Preferences.isOnePlusLe2101BackFixEnabled()
+				&& event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) {
+			return super.dispatchTouchEvent(event);
+		}
 		return ContentStateMotion.isActive(this) || super.dispatchTouchEvent(event);
 	}
 

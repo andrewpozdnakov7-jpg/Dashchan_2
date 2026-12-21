@@ -435,6 +435,8 @@
 	<string name="pixel_8_android_17_video_fix_summary">При открытии заранее подготовленного видео использует новую поверхность. Применяется при следующем открытии видео.</string>
 	<string name="lenovo_tb375fc_back_fix">Фикс для Lenovo TB375FC</string>
 	<string name="lenovo_tb375fc_back_fix_summary">Защищает нажатия на крайние кнопки панели и предотвращает ложное открытие меню медиафайла.</string>
+	<string name="oneplus_le2101_back_fix">Фикс для OnePlus LE2101</string>
+	<string name="oneplus_le2101_back_fix_summary">Восстанавливает прокрутку треда после отмены жеста «Назад».</string>
 	<string name="player_preview_speed_typography">Шрифт скорости в предпросмотре</string>
 	<string name="player_preview_speed_typography_summary">Показывает «×1» в настройках кнопок со шрифтом и размером нового плеера.</string>
 	<string name="video_diagnostics_begin">Начать</string>

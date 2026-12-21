@@ -12,6 +12,7 @@ public final class ThreadMotionLayout extends FrameLayout {
 	public ThreadMotionLayout(Context context, AttributeSet attrs) { super(context, attrs); }
 
 	public void setMotionBlocking(boolean blocking) { motionBlocking = blocking; }
+	public boolean isMotionBlocking() { return motionBlocking; }
 
 	@Override public boolean dispatchTouchEvent(MotionEvent event) {
 		// The visible, transformed page must not have invisible full-screen touch targets.

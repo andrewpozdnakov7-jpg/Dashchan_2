@@ -2451,6 +2451,13 @@ public class Preferences {
 		return PREFERENCES.getBoolean(KEY_LENOVO_TB375FC_BACK_FIX, DEFAULT_LENOVO_TB375FC_BACK_FIX);
 	}
 
+	public static final String KEY_ONEPLUS_LE2101_BACK_FIX = "experimental_oneplus_le2101_back_fix";
+	public static final boolean DEFAULT_ONEPLUS_LE2101_BACK_FIX = false;
+
+	public static boolean isOnePlusLe2101BackFixEnabled() {
+		return PREFERENCES.getBoolean(KEY_ONEPLUS_LE2101_BACK_FIX, DEFAULT_ONEPLUS_LE2101_BACK_FIX);
+	}
+
 	public static final String KEY_CACHED_MEDIA_GALLERY = "experimental_cached_media_gallery";
 	public static final boolean DEFAULT_CACHED_MEDIA_GALLERY = false;
 

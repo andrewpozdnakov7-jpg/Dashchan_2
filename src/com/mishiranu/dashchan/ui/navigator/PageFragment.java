@@ -250,6 +250,20 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 	public View getPredictiveSearchView() { return searchMode ? searchView : null; }
 	public long getSearchBackRevision() { return searchBackRevision; }
 	@Override public long getBackActionRevision() { return searchBackRevision; }
+
+	public boolean isThreadPage() { return getPage().content == Page.Content.POSTS; }
+
+	public void onThreadPredictiveBack(String stage, boolean repair) {
+		if (recyclerView == null || !isThreadPage()) return;
+		if (com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording()) {
+			View root = getView();
+			com.mishiranu.dashchan.util.InputGestureDiagnostics.event(recyclerView, "thread_back_page",
+					"stage=" + stage + " contentMotion=" + ContentStateMotion.isActive(root)
+							+ " listMotion=" + ContentStateMotion.isActive(recyclerView)
+							+ " listShown=" + recyclerView.isShown() + " alpha=" + recyclerView.getAlpha());
+		}
+		recyclerView.onThreadPredictiveBack(stage, repair);
+	}
 	public boolean commitPredictiveSearchBack(View expected, long revision) {
 		if (!searchMode || searchView != expected || searchBackRevision != revision) return false;
 		predictiveSearchCommit = true;
@@ -296,6 +310,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 
 		ExpandedLayout layout = new ExpandedLayout(container.getContext(), false, getPage().content == Page.Content.POSTS);
 		recyclerView = new PaddedRecyclerView(layout.getContext());
+		recyclerView.setThreadList(getPage().content == Page.Content.POSTS);
 		layout.addView(recyclerView, ExpandedLayout.LayoutParams.MATCH_PARENT,
 				ExpandedLayout.LayoutParams.MATCH_PARENT);
 		WallpaperManager.applyToPage(layout, recyclerView);
