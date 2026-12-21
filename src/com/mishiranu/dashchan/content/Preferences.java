@@ -2428,6 +2428,24 @@ public class Preferences {
 
 	public static final String KEY_LENOVO_TB375FC_BACK_FIX = "experimental_lenovo_tb375fc_back_fix";
 	public static final boolean DEFAULT_LENOVO_TB375FC_BACK_FIX = true;
+	private static final String KEY_DEVICE_COMPATIBILITY_DEFAULTS_MIGRATED = "device_compatibility_defaults_v1_migrated";
+
+	static {
+		if (PREFERENCES != null && MainApplication.getInstance().isMainProcess()) {
+			migrateDeviceCompatibilityDefaults(PREFERENCES);
+		}
+	}
+
+	static void migrateDeviceCompatibilityDefaults(SharedPreferences preferences) {
+		if (!preferences.getBoolean(KEY_DEVICE_COMPATIBILITY_DEFAULTS_MIGRATED, false)) {
+			// Enable both fixes for existing installations once, then preserve subsequent choices.
+			try (SharedPreferences.Editor editor = preferences.edit()) {
+				editor.put(KEY_LENOVO_TB375FC_BACK_FIX, DEFAULT_LENOVO_TB375FC_BACK_FIX);
+				editor.put(KEY_PIXEL_8_ANDROID_17_VIDEO_FIX, DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX);
+				editor.put(KEY_DEVICE_COMPATIBILITY_DEFAULTS_MIGRATED, true);
+			}
+		}
+	}
 
 	public static boolean isLenovoTb375fcBackFixEnabled() {
 		return PREFERENCES.getBoolean(KEY_LENOVO_TB375FC_BACK_FIX, DEFAULT_LENOVO_TB375FC_BACK_FIX);
