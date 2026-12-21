@@ -177,7 +177,9 @@ JNIEXPORT jobject JNICALL Java_com_mishiranu_dashchan_media_VideoPlayer_00024Hol
 	frame = av_frame_alloc();
 	if (!packet || !frame || !decode_first_frame(format, index, decoder, packet, frame, &input) ||
 			thumbnail_interrupted(&input) || (int64_t) frame->width * frame->height > THUMBNAIL_MAX_PIXELS) goto finish;
-	bitmap = makeScaledFrameBitmap(env, frame, max_side < THUMBNAIL_MAX_SIDE ? max_side : THUMBNAIL_MAX_SIDE);
+	AVRational sar = av_guess_sample_aspect_ratio(format, stream, frame);
+	if (sar.num <= 0 || sar.den <= 0) sar = decoder->sample_aspect_ratio;
+	bitmap = makeScaledFrameBitmap(env, frame, max_side < THUMBNAIL_MAX_SIDE ? max_side : THUMBNAIL_MAX_SIDE, sar);
 	if (bitmap) {
 		jint angle = playerReadVideoRotation(stream);
 		(*env)->SetIntArrayRegion(env, rotation, 0, 1, &angle);

@@ -416,6 +416,13 @@ void init(JNIEnv * env, jlong pointer, jobject nativeBridge, jboolean seekAnyFra
 		}
 		player->av.videoStreamIndex = videoStreamIndex;
 		player->av.videoContext = videoContext;
+		AVRational sar = av_guess_sample_aspect_ratio(formatContext, videoStream, NULL);
+		if (sar.num <= 0 || sar.den <= 0) sar = videoContext->sample_aspect_ratio;
+		if (sar.num <= 0 || sar.den <= 0) sar = (AVRational) {1, 1};
+		player->av.videoSampleAspectRatio = sar;
+		diagnosticsLog("player=%u video_geometry coded=%dx%d sar=%d:%d rotation=%d",
+				player->meta.diagnosticsId, videoContext->width, videoContext->height,
+				sar.num, sar.den, player->av.videoRotation);
 	}
 	// A truncated WebM may retain a plausible container duration while every
 	// active stream has no duration at all. Treat that value as unverified until
@@ -599,15 +606,17 @@ jint getErrorCode(jlong pointer) {
 
 void getSummary(JNIEnv * env, jlong pointer, jintArray output) {
 	Player * player = POINTER_CAST(pointer);
-	jint result[4];
+	jint result[6];
 	AVCodecContext * context = GET_CONTEXT(player, video);
 	result[0] = context ? context->width : 0;
 	result[1] = context ? context->height : 0;
 	result[2] = HAS_STREAM(player, audio);
 	result[3] = player->av.videoRotation;
-	// Preserve the first three slots and tolerate older Java callers of the same JNI method.
+	result[4] = player->av.videoSampleAspectRatio.num;
+	result[5] = player->av.videoSampleAspectRatio.den;
+	// Preserve the existing summary slots for older Java callers.
 	jsize length = (*env)->GetArrayLength(env, output);
-	if (length >= 3) (*env)->SetIntArrayRegion(env, output, 0, length >= 4 ? 4 : 3, result);
+	if (length >= 3) (*env)->SetIntArrayRegion(env, output, 0, length >= 6 ? 6 : (length >= 4 ? 4 : 3), result);
 }
 
 jlong getDuration(jlong pointer) {

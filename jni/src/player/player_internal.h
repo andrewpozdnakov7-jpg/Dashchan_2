@@ -113,6 +113,7 @@ struct Player {
 		AVCodecContext * videoContext;
 		// Immutable after init: presentation rotation, clockwise, separate from coded dimensions.
 		int videoRotation;
+		AVRational videoSampleAspectRatio;
 		int64_t timelineOffsetMs;
 
 		struct {

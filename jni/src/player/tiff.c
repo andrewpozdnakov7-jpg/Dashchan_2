@@ -64,7 +64,7 @@ JNIEXPORT jobject JNICALL Java_com_mishiranu_dashchan_media_VideoPlayer_00024Hol
 	if (frame == NULL) return NULL;
 
 	int limit = max_size > 0 && max_size < TIFF_MAX_BITMAP_SIDE ? max_size : TIFF_MAX_BITMAP_SIDE;
-	jobject bitmap = makeScaledFrameBitmap(env, frame, limit);
+	jobject bitmap = makeScaledFrameBitmap(env, frame, limit, (AVRational) {1, 1});
 	av_frame_free(&frame);
 	return bitmap;
 }

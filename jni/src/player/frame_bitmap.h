@@ -4,6 +4,6 @@
 #include <jni.h>
 #include <libavutil/frame.h>
 
-jobject makeScaledFrameBitmap(JNIEnv * env, const AVFrame * frame, int max_side);
+jobject makeScaledFrameBitmap(JNIEnv * env, const AVFrame * frame, int max_side, AVRational sar);
 
 #endif
