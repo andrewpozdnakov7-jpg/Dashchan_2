@@ -114,6 +114,10 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
     private Runnable toolBinding;
     private boolean exportPng, busy, completed, restoredWithLoss, maskAll = true;
     private boolean pageSwitching, ignorePageTouch;
+    private int pageSwipeVelocity;
+    private volatile int pagePreviewGeneration;
+    private LoadedPhoto pendingPagePhoto;
+    private Runnable pendingPageInstall;
     private int originalWidth, originalHeight, stickerGroup;
     private volatile boolean destroyed;
     private Section section = Section.HOME;
@@ -450,6 +454,7 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
     private static final class LoadedPhoto implements AutoCloseable {
         final HashMap<String, Bitmap> assets = new HashMap<>();
         Bitmap bitmap;
+        Bitmap pagePreview;
         com.mishiranu.dashchan.media.AnimatedPhoto animation;
         int width, height;
         boolean animated, loss;
@@ -458,6 +463,7 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
 
         @Override public void close() {
             if (bitmap != null) bitmap.recycle();
+            if (pagePreview != null) pagePreview.recycle();
             if (animation != null) animation.close();
             for (Bitmap asset : assets.values()) asset.recycle();
         }
@@ -486,6 +492,13 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
             }
             EditorSessionSnapshot snapshot = sessionBuilder(document.copy()).build();
             beginPageSwitch();
+            EditorCanvasView owner = canvas;
+            owner.post(() -> {
+                if (!destroyed && pageSwitching && canvas == owner && owner.hasPagePreview(step)
+                        && getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                    owner.animatePageTurn(step, pageSwipeVelocity, null);
+                }
+            });
             loadPage(pages.position + step, snapshot);
         } catch (OutOfMemoryError e) {
             if (pageSwitching) setBusy(false, 0);
@@ -513,6 +526,7 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
     private void loadPage(int target, EditorSessionSnapshot outgoing) {
         DraftEditorPages.Page previous = pages.current(), next = pages.all.get(target);
         boolean initial = outgoing == null;
+        boolean needsTransitionPreview = !initial && !canvas.hasPagePreview(target - pages.position);
         worker.execute(() -> {
             boolean writing = !initial;
             LoadedPhoto loaded = new LoadedPhoto();
@@ -526,47 +540,34 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
                     writing = false;
                 }
                 readPhoto(next, loaded, true, initial && pages.all.size() == 1);
+                if (needsTransitionPreview) {
+                    try { loaded.pagePreview = renderPagePreview(loaded); }
+                    catch (RuntimeException | OutOfMemoryError ignored) {}
+                }
                 handler.post(() -> {
                     if (destroyed || completed || isFinishing()) {
                         loaded.close();
                         return;
                     }
                     int step = target - pages.position;
-                    if (!initial) previous.saved = previous.saved || previous.dirty || outgoing.document.canUndo()
-                            || outgoing.document.canRedo() || outgoing.section != Section.HOME;
-                    pages.position = target;
-                    selectPage(next);
-                    if (animation != null) animation.close();
-                    var oldAssets = assets;
-                    assets = loaded.assets;
-                    originalWidth = loaded.width;
-                    originalHeight = loaded.height;
-                    initialOptions = loaded.initial;
-                    fileOptions = initialOptions;
-                    applySession(loaded.snapshot);
-                    restoredWithLoss = loaded.loss;
+                    Runnable install = () -> installLoadedPage(target, previous, outgoing, loaded);
                     if (initial) {
-                        PhotoAttachmentOptions savedOptions = PhotoAttachmentOptions.parse(savedFileOptions);
-                        if (savedOptions != null) fileOptions = savedOptions;
-                        if (savedFileSheet != null) fileSheetState = savedFileSheet;
+                        install.run();
+                    } else {
+                        if (loaded.pagePreview != null) {
+                            if (canvas.hasPagePreview(step)) loaded.pagePreview.recycle();
+                            else canvas.setPagePreview(step, loaded.pagePreview);
+                            loaded.pagePreview = null;
+                        }
+                        if (canvas.hasPagePreview(step) && canvas.isShown()
+                                && getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                            pendingPagePhoto = loaded;
+                            pendingPageInstall = install;
+                            canvas.animatePageTurn(step, pageSwipeVelocity, () -> finishPageInstall(loaded));
+                        } else {
+                            install.run();
+                        }
                     }
-                    animatedInput = loaded.animated;
-                    animation = loaded.animation;
-                    installCanvas(loaded.bitmap);
-                    worker.execute(() -> {
-                        for (Bitmap asset : oldAssets.values()) if (!asset.isRecycled()) asset.recycle();
-                    });
-                    if (!initial) {
-                        setBusy(false, 0);
-                        canvas.settlePage(step * content.getWidth() * .22f);
-                    }
-                    if (animation != null) {
-                        canvas.setAnimatedPreview(animation.drawable());
-                        if (getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
-                            animation.start();
-                    }
-                    if (restoredWithLoss) failure(R.string.pe_restore_failed);
-                    else if (fileSheetState != null) showExport();
                 });
             } catch (IOException | JSONException | RuntimeException | OutOfMemoryError e) {
                 loaded.close();
@@ -584,6 +585,98 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
                 });
             }
         });
+    }
+
+    private void installLoadedPage(int target, DraftEditorPages.Page previous,
+            EditorSessionSnapshot outgoing, LoadedPhoto loaded) {
+        boolean initial = outgoing == null;
+        if (!initial) previous.saved = previous.saved || previous.dirty || outgoing.document.canUndo()
+                || outgoing.document.canRedo() || outgoing.section != Section.HOME;
+        pages.position = target;
+        selectPage(pages.current());
+        if (animation != null) animation.close();
+        var oldAssets = assets;
+        assets = loaded.assets;
+        originalWidth = loaded.width;
+        originalHeight = loaded.height;
+        initialOptions = loaded.initial;
+        fileOptions = initialOptions;
+        applySession(loaded.snapshot);
+        restoredWithLoss = loaded.loss;
+        if (initial) {
+            PhotoAttachmentOptions savedOptions = PhotoAttachmentOptions.parse(savedFileOptions);
+            if (savedOptions != null) fileOptions = savedOptions;
+            if (savedFileSheet != null) fileSheetState = savedFileSheet;
+        }
+        animatedInput = loaded.animated;
+        animation = loaded.animation;
+        installCanvas(loaded.bitmap);
+        worker.execute(() -> {
+            for (Bitmap asset : oldAssets.values()) if (!asset.isRecycled()) asset.recycle();
+        });
+        if (!initial) setBusy(false, 0);
+        if (animation != null) {
+            canvas.setAnimatedPreview(animation.drawable());
+            if (getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
+                animation.start();
+        }
+        if (restoredWithLoss) failure(R.string.pe_restore_failed);
+        else if (fileSheetState != null) showExport();
+        com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("editor_page installed index=" + target
+                + " count=" + pages.all.size());
+    }
+
+    private void finishPageInstall(LoadedPhoto loaded) {
+        if (loaded == null || loaded != pendingPagePhoto) return;
+        Runnable install = pendingPageInstall;
+        pendingPageInstall = null;
+        pendingPagePhoto = null;
+        if (destroyed || completed || isFinishing()) loaded.close();
+        else install.run();
+    }
+
+    private static Bitmap renderPagePreview(LoadedPhoto photo) {
+        Bitmap bitmap = photo.bitmap;
+        float scale = Math.min(1f, 768f / Math.max(bitmap.getWidth(), bitmap.getHeight()));
+        Bitmap small = Bitmap.createScaledBitmap(bitmap, Math.max(1, Math.round(bitmap.getWidth() * scale)),
+                Math.max(1, Math.round(bitmap.getHeight() * scale)), true);
+        if (!photo.snapshot.document.hasChanges()) {
+            return small != bitmap ? small : bitmap.copy(Bitmap.Config.ARGB_8888, false);
+        }
+        try {
+            return EditorRenderer.export(small, photo.snapshot.document.state(), 768, false, photo.assets);
+        } finally {
+            if (small != bitmap) small.recycle();
+        }
+    }
+
+    private void preloadPagePreviews(EditorCanvasView owner) {
+        int generation = ++pagePreviewGeneration;
+        for (int step : new int[] {-1, 1}) {
+            if (!pages.has(step)) continue;
+            DraftEditorPages.Page adjacent = pages.all.get(pages.position + step);
+            worker.execute(() -> {
+                if (destroyed || generation != pagePreviewGeneration) return;
+                Bitmap preview = null;
+                try (LoadedPhoto photo = new LoadedPhoto()) {
+                    readPhoto(adjacent, photo, false, false);
+                    File frozen = new File(adjacent.directory, "animation-frame.png");
+                    File input = frozen.isFile() ? frozen : AttachmentGalleryStage.editorInputFile(this,
+                            adjacent.input, adjacent.hash);
+                    if (input != null && input.isFile()) {
+                        photo.bitmap = FileHolder.obtain(input).readImageBitmap(768, false, false);
+                        if (photo.bitmap != null) preview = renderPagePreview(photo);
+                    }
+                } catch (IOException | JSONException | RuntimeException | OutOfMemoryError ignored) {}
+                if (preview == null) return;
+                Bitmap ready = preview;
+                handler.post(() -> {
+                    if (!destroyed && canvas == owner && generation == pagePreviewGeneration) {
+                        owner.setPagePreview(step, ready);
+                    } else ready.recycle();
+                });
+            });
+        }
     }
 
     private void readPhoto(DraftEditorPages.Page page, LoadedPhoto loaded, boolean preview, boolean allowFallback)
@@ -655,7 +748,10 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
                 if (!document.isInTransaction() && toolBinding != null) toolBinding.run();
             }
             @Override public boolean canPage(int step) { return ExperimentalImageEditorActivity.this.canPage(step); }
-            @Override public void onPage(int step) { pageBy(step); }
+            @Override public void onPage(int step, int velocity) {
+                pageSwipeVelocity = velocity;
+                pageBy(step);
+            }
             @Override public void onRenderFailure() { failure(R.string.pe_preview_failed); }
             @Override public void onLimit() {
                 android.widget.Toast.makeText(ExperimentalImageEditorActivity.this, R.string.pe_limit,
@@ -669,6 +765,7 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
         changed();
         if (attachmentMotion != null) attachmentMotion.showPhoto(canvas, () -> source, canvas::attachmentPhotoFrame);
         if (previous != null) worker.execute(previous::recycle);
+        preloadPagePreviews(canvas);
     }
 
     private AtomicFile frameFile() {
@@ -1915,6 +2012,7 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
 
     private void settleEditor() {
         panelMotion.release();
+        finishPageInstall(pendingPagePhoto);
         if (canvas != null) {
             canvas.finishGesture(true);
             canvas.settlePresentation();
@@ -1944,6 +2042,12 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
         // RESULT_OK and keep deletion ordered behind outstanding worker jobs.
         final boolean removeSession = completed || isFinishing() && !isChangingConfigurations();
         destroyed = true;
+        pagePreviewGeneration++;
+        if (pendingPagePhoto != null) {
+            pendingPagePhoto.close();
+            pendingPagePhoto = null;
+            pendingPageInstall = null;
+        }
         if(fileSheet!=null){fileSheet.detach();fileSheet=null;}
         panelMotion.release();
         if (canvas != null) canvas.release();

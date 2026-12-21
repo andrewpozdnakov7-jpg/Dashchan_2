@@ -20,6 +20,10 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.view.VelocityTracker;
+import android.view.ViewConfiguration;
+import android.widget.OverScroller;
+import com.mishiranu.dashchan.widget.HorizontalPageScroll;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -33,11 +37,17 @@ public final class EditorCanvasView extends View {
         void onLimit();
         default boolean canPage(int step) { return false; }
         default void onPage(int step) {}
+        default void onPage(int step, int velocity) { onPage(step); }
     }
 
     private final EditorPageSwipe pageSwipe;
-    private float pageOffset;
-    private android.animation.ValueAnimator pageMotion;
+    private int pageOffset;
+    private final OverScroller pageMotion;
+    private boolean pageSettling;
+    private Runnable pageMotionEnd;
+    private VelocityTracker pageVelocity;
+    private Bitmap previousPagePreview, nextPagePreview;
+    private final RectF neighborBounds = new RectF();
     private final Bitmap source;
     private Drawable animatedPreview;
     private final Map<String, Bitmap> assets;
@@ -118,6 +128,7 @@ public final class EditorCanvasView extends View {
         super(context);
         pageSwipe = new EditorPageSwipe(android.view.ViewConfiguration.get(context).getScaledTouchSlop(),
                 getResources().getDisplayMetrics().density);
+        pageMotion = new OverScroller(context);
         this.source = source; this.document = document; this.assets = assets; this.worker = worker; this.listener = listener;
         setBackgroundColor(0xff121316); setFocusable(true); refresh();
     }
@@ -482,10 +493,59 @@ public final class EditorCanvasView extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         if (released) return;
+        int viewport = canvas.save();
+        if (pageOffset != 0) canvas.clipRect(0, 0, getWidth(), getHeight());
+        if (pageOffset < 0) drawNeighbor(canvas, nextPagePreview, pageOffset + pageSpan());
+        else if (pageOffset > 0) drawNeighbor(canvas, previousPagePreview, pageOffset - pageSpan());
         int original = canvas.save();
-        if (pageOffset != 0) canvas.translate(pageOffset, 0);
+        if (pageOffset != 0) {
+            canvas.clipRect(pageOffset, 0, pageOffset + getWidth(), getHeight());
+            canvas.translate(pageOffset, 0);
+        }
         drawEditor(canvas);
         canvas.restoreToCount(original);
+        canvas.restoreToCount(viewport);
+    }
+
+    private int pageSpan() { return getWidth() + Math.round(dp(16)); }
+
+    private Bitmap pagePreview(int step) {
+        return step < 0 ? previousPagePreview : nextPagePreview;
+    }
+
+    public boolean hasPagePreview(int step) {
+        Bitmap bitmap = pagePreview(step);
+        return bitmap != null && !bitmap.isRecycled();
+    }
+
+    /** Transfers ownership of a bounded, fully composited adjacent-page preview to this view. */
+    public void setPagePreview(int step, Bitmap bitmap) {
+        if (released || (step != -1 && step != 1)) {
+            if (bitmap != null) bitmap.recycle();
+            return;
+        }
+        Bitmap previous = pagePreview(step);
+        if (step < 0) previousPagePreview = bitmap;
+        else nextPagePreview = bitmap;
+        if (previous != null && previous != bitmap) previous.recycle();
+        if (bitmap != null) {
+            com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("editor_page preview_ready step=" + step
+                    + " size=" + bitmap.getWidth() + "x" + bitmap.getHeight());
+        }
+        invalidate();
+    }
+
+    private void drawNeighbor(Canvas canvas, Bitmap bitmap, int left) {
+        if (bitmap == null || bitmap.isRecycled()) return;
+        float margin = dp(12);
+        float scale = Math.min(Math.max(1, getWidth() - 2 * margin) / bitmap.getWidth(),
+                Math.max(1, getHeight() - insetTop - insetBottom - 2 * margin) / bitmap.getHeight());
+        float width = bitmap.getWidth() * scale;
+        float height = bitmap.getHeight() * scale;
+        float x = left + (getWidth() - width) / 2f;
+        float y = (getHeight() + insetTop - insetBottom - height) / 2f;
+        neighborBounds.set(x, y, x + width, y + height);
+        canvas.drawBitmap(bitmap, null, neighborBounds, bitmapPaint);
     }
 
     private void drawEditor(Canvas canvas) {
@@ -706,28 +766,69 @@ public final class EditorCanvasView extends View {
 
     private void endPageMotion() {
         pageSwipe.cancel();
-        if (pageMotion != null) {
-            pageMotion.cancel();
-            pageMotion = null;
+        if (pageVelocity != null) {
+            pageVelocity.recycle();
+            pageVelocity = null;
         }
+        pageMotion.abortAnimation();
+        pageSettling = false;
+        pageMotionEnd = null;
         if (pageOffset != 0) { pageOffset = 0; invalidate(); }
     }
 
     public void returnPage() { settlePage(pageOffset); }
 
-    public void settlePage(float from) {
+    private void settlePage(int from) {
+        scrollPage(from, 0, 0, null);
+    }
+
+    public void animatePageTurn(int step, int velocity, Runnable finished) {
+        int target = -step * pageSpan();
+        if (pageSettling && pageMotion.getFinalX() == target) {
+            if (finished != null) pageMotionEnd = finished;
+        } else {
+            scrollPage(pageOffset, target, velocity, finished);
+        }
+    }
+
+    private void scrollPage(int from, int to, int velocity, Runnable finished) {
         endPageMotion();
-        if (from == 0 || !EditorMotion.enabled() || released
-                || !com.mishiranu.dashchan.util.InterfaceMotion.isEnabled()) return;
+        if (released) return;
+        int duration = EditorMotion.enabled() && com.mishiranu.dashchan.util.InterfaceMotion.isEnabled()
+                ? HorizontalPageScroll.settleDuration(to - from, getWidth(), velocity,
+                        (int) dp(HorizontalPageScroll.MIN_FLING_VELOCITY_DP)) : 0;
+        if (duration <= 0) {
+            pageOffset = to;
+            invalidate();
+            if (finished != null) finished.run();
+            return;
+        }
         pageOffset = from;
-        pageMotion = android.animation.ValueAnimator.ofFloat(from, 0);
-        pageMotion.setDuration(EditorMotion.PANELS);
-        pageMotion.setInterpolator(EditorMotion.GEOMETRY);
-        pageMotion.addUpdateListener(value -> { pageOffset = (float) value.getAnimatedValue(); invalidate(); });
-        pageMotion.start();
+        pageMotionEnd = finished;
+        pageSettling = true;
+        pageMotion.startScroll(from, 0, to - from, 0, duration);
+        com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("editor_page settle from=" + from
+                + " to=" + to + " velocity=" + velocity + " duration_ms=" + duration);
+        postInvalidateOnAnimation();
+    }
+
+    @Override public void computeScroll() {
+        if (!pageSettling || released) return;
+        if (pageMotion.computeScrollOffset()) {
+            pageOffset = pageMotion.getCurrX();
+            postInvalidateOnAnimation();
+        }
+        if (pageMotion.isFinished()) {
+            pageSettling = false;
+            pageOffset = pageMotion.getFinalX();
+            Runnable finished = pageMotionEnd;
+            pageMotionEnd = null;
+            if (finished != null) post(finished);
+        }
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
+        if (!enabled || released) return true;
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             endPageMotion();
@@ -737,27 +838,45 @@ public final class EditorCanvasView extends View {
                     && drawing == null && selected == null && !objectDelete && !objectRotate && !objectResize
                     && !document.isInTransaction() && (listener.canPage(-1) || listener.canPage(1));
             pageSwipe.begin(event.getX(), event.getY(), event.getEventTime(), zoom, free);
+            if (free) {
+                pageVelocity = VelocityTracker.obtain();
+                pageVelocity.addMovement(event);
+            }
             return accepted;
         }
+        if (pageVelocity != null) pageVelocity.addMovement(event);
         if (event.getPointerCount() != 1 || action == MotionEvent.ACTION_CANCEL || comparing
                 || twoPointers || zoom != 1f || !enabled || released || ignoreUntilUp
                 || singlePointerId != event.getPointerId(0)) {
+            int offset = pageOffset;
             endPageMotion(); // Pinching back to fit must never recycle the remaining finger as a swipe.
+            if (action == MotionEvent.ACTION_CANCEL && offset != 0) {
+                editTouch(event);
+                settlePage(offset);
+                return true;
+            }
         } else if ((action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)
                 && pageSwipe.drag(event.getX(), event.getY())) {
             handler.removeCallbacks(compareHold);
             dragging = true;
             float dx = pageSwipe.displacement(event.getX());
-            float limit = getWidth() * .35f;
-            pageOffset = listener.canPage(dx < 0 ? 1 : -1)
-                    ? Math.max(-limit, Math.min(limit, dx)) : Math.signum(dx) * Math.min(dp(20), Math.abs(dx) * .12f);
+            int stepDirection = dx < 0 ? 1 : -1;
+            int limit = listener.canPage(stepDirection) && pagePreview(stepDirection) != null ? pageSpan() : 0;
+            pageOffset = HorizontalPageScroll.clamp(Math.round(dx), -limit, limit);
             invalidate();
             if (action == MotionEvent.ACTION_UP) {
-                int step = pageSwipe.release(event.getX(), event.getY(), event.getEventTime(), getWidth());
-                float offset = pageOffset;
+                int velocity = 0;
+                if (pageVelocity != null) {
+                    pageVelocity.computeCurrentVelocity(1000, ViewConfiguration.get(getContext()).getScaledMaximumFlingVelocity());
+                    velocity = (int) pageVelocity.getXVelocity(event.getPointerId(0));
+                }
+                int step = pageSwipe.releaseWithVelocity(event.getX(), event.getY(), getWidth(), velocity);
+                int offset = pageOffset;
                 finishGesture(true);
+                com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("editor_page release step=" + step
+                        + " offset=" + offset + " velocity=" + velocity + " preview=" + (step != 0 && hasPagePreview(step)));
                 if (step != 0 && listener.canPage(step)) {
-                    listener.onPage(step);
+                    listener.onPage(step, velocity);
                     // The activity disables input while loading. Hold this frame until the replacement is ready.
                     if (!enabled && !released) { pageOffset = offset; invalidate(); }
                 } else settlePage(offset);
@@ -1070,6 +1189,8 @@ public final class EditorCanvasView extends View {
     /** Source and asset lifetime is owned by the Activity's single worker, not by this View. */
     public void release() {
         endPageMotion();
+        setPagePreview(-1, null);
+        setPagePreview(1, null);
         setAnimatedPreview(null);
         released = true; previewScheduler.change(false); handler.removeCallbacks(compareHold); handler.removeCallbacks(renderRequest);
         settlePresentation();
