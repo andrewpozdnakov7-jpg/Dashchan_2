@@ -323,6 +323,14 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 				&& ChanManager.getInstance().getFirstUntrustedExtension() == null);
 		CrashReportPrompt.install(this, () -> storageRequestState == StorageRequestState.NONE
 				&& ChanManager.getInstance().getFirstUntrustedExtension() == null);
+		ReplyPushWarningPrompt.install(this, () -> storageRequestState == StorageRequestState.NONE
+				&& ChanManager.getInstance().getFirstUntrustedExtension() == null
+				&& getCurrentFragment("FragmentAccess/replyPushFallback") instanceof PageFragment
+				&& !contentNavigation.isPending() && !contentNavigation.hasRequests() && !backGestureStarted
+				&& !isContentObscured() && !isInPictureInPictureMode()
+				&& (screenMotion == null || !screenMotion.hasActiveSession())
+				&& (threadMotion == null || !threadMotion.hasActiveSession())
+				&& getSupportFragmentManager().findFragmentByTag(GalleryOverlay.class.getName()) == null);
 		PageCleanupNotice.install(this, () -> storageRequestState == StorageRequestState.NONE
 				&& ChanManager.getInstance().getFirstUntrustedExtension() == null
 				&& !contentNavigation.isPending() && !contentNavigation.hasRequests() && !backGestureStarted

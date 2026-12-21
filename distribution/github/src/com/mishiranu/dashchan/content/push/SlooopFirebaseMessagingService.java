@@ -23,12 +23,14 @@ public class SlooopFirebaseMessagingService extends FirebaseMessagingService {
 	@Override
 	public void onUnregistered(@NonNull String installationId) {
 		com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=push_unregistered", true);
-		ReplyPushPrivateStore.setFirebaseRegistrationId(this, null);
+		ReplyPushPrivateStore.onFirebaseUnregistered(this, installationId);
 	}
 
 	@Override
 	public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
 		com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=push_message_received", true);
-		ReplyPushDeliveryWorker.enqueue(this, remoteMessage.getData());
+		if (Preferences.isTrackMyPostsEnabled() && Preferences.isReplyPushEnabled()) {
+			ReplyPushDeliveryWorker.enqueue(this, remoteMessage.getData());
+		}
 	}
 }

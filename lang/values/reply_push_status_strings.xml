@@ -1,0 +1,17 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="reply_push_status">Server reply checks</string>
+    <string name="reply_push_cleanup_pending">Server reply checks are off. Waiting to remove the server registration.</string>
+    <string name="reply_push_next_attempt">Next attempt no earlier than %1$s</string>
+    <string name="reply_push_waiting_network">Waiting for an internet connection</string>
+    <string name="reply_push_sync_failed">Server reply checks could not be configured</string>
+    <string name="reply_push_server_error">Notification server unavailable (HTTP %1$d)</string>
+    <string name="reply_push_firebase_error">Unable to register for Firebase notifications</string>
+    <string name="reply_push_server_unavailable">Notification server temporarily unavailable</string>
+    <string name="reply_push_last_success">Subscriptions synchronized at %1$s</string>
+    <string name="reply_push_local_active">On-device reply checks are enabled</string>
+    <string name="reply_push_fallback_title">Notification server temporarily unavailable</string>
+    <string name="reply_push_fallback_message">Reply notifications may be delayed. Enable on-device checks along with server checks?\n\nSlooop will keep retrying the server. On-device checks may increase data and battery usage.</string>
+    <string name="reply_push_fallback_enable">Enable both methods</string>
+    <string name="reply_push_fallback_keep">Keep current method</string>
+</resources>

@@ -28,11 +28,19 @@ final class ReplyPushBackendClient {
 		public final Kind kind;
 		public final int retryAfterSeconds;
 		public final String installationSecret;
+		public final int httpStatus;
+		public final String errorType;
 
 		private Result(Kind kind, int retryAfterSeconds, String installationSecret) {
+			this(kind, retryAfterSeconds, installationSecret, 0, null);
+		}
+
+		private Result(Kind kind, int retryAfterSeconds, String installationSecret, int httpStatus, String errorType) {
 			this.kind = kind;
 			this.retryAfterSeconds = retryAfterSeconds;
 			this.installationSecret = installationSecret;
+			this.httpStatus = httpStatus;
+			this.errorType = errorType;
 		}
 
 		public static Result success(String installationSecret) {
@@ -64,7 +72,7 @@ final class ReplyPushBackendClient {
 			body.put("application_id", APPLICATION_ID);
 			body.put("app_version", BuildConfig.VERSION_NAME);
 			body.put("platform", "android");
-			Response response = execute("PUT", "/v1/installations/" + installationId, secret, body);
+			Response response = execute("installation_put", "PUT", "/v1/installations/" + installationId, secret, body);
 			Result failure = classifyFailure(response);
 			if (failure != null) {
 				return failure;
@@ -93,7 +101,7 @@ final class ReplyPushBackendClient {
 			}
 			return Result.success(null);
 		} catch (IOException e) {
-			return temporary(0);
+			return new Result(Kind.TEMPORARY, 0, null, 0, e.getClass().getSimpleName());
 		} catch (JSONException | RuntimeException e) {
 			return permanent();
 		}
@@ -112,7 +120,7 @@ final class ReplyPushBackendClient {
 			body.put("board", boardName);
 			body.put("thread_id", threadNumber);
 			body.put("post_id", postNumber);
-			Response response = execute("PUT", "/v1/installations/" + installationId
+			Response response = execute("watch_put", "PUT", "/v1/installations/" + installationId
 					+ "/watches/" + watchId, secret, body);
 			Result failure = classifyFailure(response);
 			if (failure != null) {
@@ -134,7 +142,7 @@ final class ReplyPushBackendClient {
 			String expiresAt = value instanceof String ? (String) value : "";
 			return expiresAt.length() > 0 && expiresAt.length() <= 64 ? Result.success(null) : permanent();
 		} catch (IOException e) {
-			return temporary(0);
+			return new Result(Kind.TEMPORARY, 0, null, 0, e.getClass().getSimpleName());
 		} catch (JSONException | RuntimeException e) {
 			return permanent();
 		}
@@ -147,7 +155,7 @@ final class ReplyPushBackendClient {
 			return permanent();
 		}
 		try {
-			Response response = execute("DELETE", "/v1/installations/" + installationId
+			Response response = execute("watch_delete", "DELETE", "/v1/installations/" + installationId
 					+ "/watches/" + watchId, secret, null);
 			Result failure = classifyFailure(response);
 			if (failure != null) {
@@ -156,7 +164,7 @@ final class ReplyPushBackendClient {
 			return response.status == HttpURLConnection.HTTP_NO_CONTENT
 					&& response.body.isEmpty() ? Result.success(null) : permanent();
 		} catch (IOException e) {
-			return temporary(0);
+			return new Result(Kind.TEMPORARY, 0, null, 0, e.getClass().getSimpleName());
 		}
 	}
 
@@ -166,7 +174,7 @@ final class ReplyPushBackendClient {
 			return permanent();
 		}
 		try {
-			Response response = execute("DELETE", "/v1/installations/" + installationId,
+			Response response = execute("installation_delete", "DELETE", "/v1/installations/" + installationId,
 					secret, null);
 			Result failure = classifyFailure(response);
 			if (failure != null) {
@@ -175,11 +183,11 @@ final class ReplyPushBackendClient {
 			return response.status == HttpURLConnection.HTTP_NO_CONTENT
 					&& response.body.isEmpty() ? Result.success(null) : permanent();
 		} catch (IOException e) {
-			return temporary(0);
+			return new Result(Kind.TEMPORARY, 0, null, 0, e.getClass().getSimpleName());
 		}
 	}
 
-	private static Response execute(String method, String path, String secret, JSONObject json)
+	private static Response execute(String operation, String method, String path, String secret, JSONObject json)
 			throws IOException {
 		NetworkDiagnostics trace = NetworkDiagnostics.startApp("reply_push");
 		byte[] request = json != null ? json.toString().getBytes(StandardCharsets.UTF_8) : null;
@@ -197,7 +205,7 @@ final class ReplyPushBackendClient {
 			connection.setRequestProperty("Authorization", "Bearer " + secret);
 		}
 		try {
-			if (trace != null) trace.activityEvent("request_attempt method=" + method, true);
+			if (trace != null) trace.activityEvent("request_attempt method=" + method + " push_operation=" + operation, true);
 			if (request != null) {
 				connection.setDoOutput(true);
 				connection.setFixedLengthStreamingMode(request.length);
@@ -208,7 +216,7 @@ final class ReplyPushBackendClient {
 				}
 			}
 			int status = connection.getResponseCode();
-			if (trace != null) trace.event("http_response status=" + status);
+			if (trace != null) trace.event("http_response status=" + status + " push_operation=" + operation);
 			InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
 			String body = input != null ? readResponse(input) : "";
 			if (trace != null) {
@@ -246,15 +254,15 @@ final class ReplyPushBackendClient {
 		switch (response.status) {
 			case HttpURLConnection.HTTP_UNAUTHORIZED:
 			case HttpURLConnection.HTTP_FORBIDDEN:
-				return new Result(Kind.AUTH_INVALID, 0, null);
+				return new Result(Kind.AUTH_INVALID, 0, null, response.status, null);
 			case HttpURLConnection.HTTP_CONFLICT:
-				return new Result(Kind.CONFLICT, 0, null);
+				return new Result(Kind.CONFLICT, 0, null, response.status, null);
 			case 429:
 			case HttpURLConnection.HTTP_INTERNAL_ERROR:
 			case HttpURLConnection.HTTP_BAD_GATEWAY:
 			case HttpURLConnection.HTTP_UNAVAILABLE:
 			case HttpURLConnection.HTTP_GATEWAY_TIMEOUT:
-				return temporary(response.retryAfterSeconds);
+				return new Result(Kind.TEMPORARY, response.retryAfterSeconds, null, response.status, null);
 			case HttpURLConnection.HTTP_BAD_REQUEST:
 			case HttpURLConnection.HTTP_ENTITY_TOO_LARGE:
 			case HttpURLConnection.HTTP_UNSUPPORTED_TYPE:
@@ -264,24 +272,12 @@ final class ReplyPushBackendClient {
 		}
 	}
 
-	private static Result temporary(int retryAfterSeconds) {
-		return new Result(Kind.TEMPORARY, retryAfterSeconds, null);
-	}
-
 	private static Result permanent() {
 		return new Result(Kind.PERMANENT, 0, null);
 	}
 
 	private static int parseRetryAfter(String value) {
-		try {
-			if (value == null) {
-				return 0;
-			}
-			long seconds = Long.parseLong(value.trim());
-			return seconds > 0L ? (int) Math.min(Integer.MAX_VALUE, seconds) : 0;
-		} catch (NumberFormatException e) {
-			return 0;
-		}
+		return ReplyPushRetryPolicy.parseRetryAfter(value, System.currentTimeMillis());
 	}
 
 	private static Set<String> setOf(String... values) {

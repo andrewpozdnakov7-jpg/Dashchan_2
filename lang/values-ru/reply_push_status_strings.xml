@@ -1,0 +1,17 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="reply_push_status">Серверная проверка ответов</string>
+    <string name="reply_push_cleanup_pending">Серверная проверка выключена. Удаление регистрации на сервере ожидает повтора.</string>
+    <string name="reply_push_next_attempt">Следующая попытка не раньше %1$s</string>
+    <string name="reply_push_waiting_network">Ожидаем подключения к интернету</string>
+    <string name="reply_push_sync_failed">Не удалось настроить серверную проверку</string>
+    <string name="reply_push_server_error">Сервер уведомлений недоступен (HTTP %1$d)</string>
+    <string name="reply_push_firebase_error">Не удалось зарегистрироваться в Firebase</string>
+    <string name="reply_push_server_unavailable">Сервер уведомлений временно недоступен</string>
+    <string name="reply_push_last_success">Подписки синхронизированы в %1$s</string>
+    <string name="reply_push_local_active">Проверка на устройстве включена</string>
+    <string name="reply_push_fallback_title">Сервер уведомлений временно недоступен</string>
+    <string name="reply_push_fallback_message">Уведомления об ответах могут задерживаться. Включить проверку на устройстве вместе с серверной?\n\nSlooop продолжит попытки подключения к серверу. Локальная проверка может увеличить расход трафика и заряда.</string>
+    <string name="reply_push_fallback_enable">Включить оба способа</string>
+    <string name="reply_push_fallback_keep">Оставить как есть</string>
+</resources>

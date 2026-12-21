@@ -23,6 +23,7 @@ import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.ReplyNotificationTargets;
 import com.mishiranu.dashchan.content.WatcherNotifications;
 import com.mishiranu.dashchan.content.push.ReplyPushManager;
+import com.mishiranu.dashchan.content.push.ReplyPushStatus;
 import com.mishiranu.dashchan.content.service.BackgroundWatcherWorker;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
 import com.mishiranu.dashchan.ui.FragmentHandler;
@@ -91,11 +92,13 @@ public class ReplyNotificationsFragment extends PreferenceFragment {
 	@Override public void onResume() {
 		super.onResume();
 		getPreferences().register(pendingListener);
+		ReplyPushManager.statusObservers.register(refresh);
 		refreshPreferences();
 	}
 
 	@Override public void onPause() {
 		getPreferences().unregister(pendingListener);
+		ReplyPushManager.statusObservers.unregister(refresh);
 		if (getView() != null) getView().removeCallbacks(refresh);
 		super.onPause();
 	}
@@ -143,13 +146,53 @@ public class ReplyNotificationsFragment extends PreferenceFragment {
 			if (mode.local) summary = getString(R.string.reply_method_with_interval, summary,
 					Preferences.getTrackedRepliesRefreshIntervalMinutes());
 			if (mode == Mode.MANUAL) summary += "\n" + getString(R.string.reply_manual_hint);
+			String pushStatus = getPushStatusText(mode);
+			if (pushStatus != null) summary += "\n" + pushStatus;
 			addButton(getString(R.string.reply_method), summary).setOnClickListener(p -> Choice.show(this, Choice.METHOD, null));
 			addNotificationSwitch();
 			addButton(R.string.reply_advanced, R.string.reply_advanced_summary).setOnClickListener(p -> open(ADVANCED));
 		} else {
+			String status = getPushStatusText(Mode.MANUAL);
+			if (status != null) addButton(getString(R.string.reply_push_status), status);
 			addHeader(R.string.reply_device_data);
 			addErase();
 		}
+	}
+
+	private String getPushStatusText(Mode mode) {
+		if (!ReplyPushManager.isSupported()) return null;
+		ReplyPushStatus status = ReplyPushManager.getStatus(requireContext());
+		if (status.cleanupPending() && !mode.server) {
+			String text = getString(R.string.reply_push_cleanup_pending);
+			if (status.nextAttemptAt() > 0L) text += "\n" + getString(R.string.reply_push_next_attempt,
+					formatPushTime(status.nextAttemptAt()));
+			return text;
+		}
+		if (!mode.server) return null;
+		StringBuilder text = new StringBuilder();
+		com.mishiranu.dashchan.content.NetworkObserver.Snapshot network =
+				com.mishiranu.dashchan.content.NetworkObserver.getInstance().getSnapshot();
+		if (!network.available || !network.internet) text.append(getString(R.string.reply_push_waiting_network));
+		else if (status.terminal()) text.append(getString(R.string.reply_push_sync_failed));
+		else if (status.failures() > 0) text.append(status.httpStatus() > 0
+				? getString(R.string.reply_push_server_error, status.httpStatus())
+				: getString("firebase_register".equals(status.failureStep())
+						? R.string.reply_push_firebase_error : R.string.reply_push_server_unavailable));
+		else if (status.lastSuccess() <= 0L) text.append(getString(R.string.reply_push_waiting_for_configuration));
+		if (status.lastSuccess() > 0L) {
+			if (text.length() > 0) text.append('\n');
+			text.append(getString(R.string.reply_push_last_success, formatPushTime(status.lastSuccess())));
+		}
+		if (status.nextAttemptAt() > 0L) text.append('\n').append(getString(R.string.reply_push_next_attempt,
+				formatPushTime(status.nextAttemptAt())));
+		if (mode.local) text.append('\n').append(getString(R.string.reply_push_local_active));
+		return text.toString();
+	}
+
+	private String formatPushTime(long time) {
+		java.util.Date date = new java.util.Date(time);
+		return DateFormat.getDateFormat(requireContext()).format(date) + " "
+				+ DateFormat.getTimeFormat(requireContext()).format(date);
 	}
 
 	private void addErase() {
@@ -227,16 +270,10 @@ public class ReplyNotificationsFragment extends PreferenceFragment {
 			ClickableToast.show(R.string.reply_push_reset_pending);
 			return;
 		}
-		if (!getPreferences().edit().put(Preferences.KEY_TRACKED_REPLIES_LOCAL_CHECK, next.local)
-				.put(Preferences.KEY_REPLY_PUSH_ENABLED, next.server).commitChecked()) {
+		if (!ReplyPushManager.setCheckMode(requireContext(), next.local, next.server)) {
 			ClickableToast.show(R.string.unknown_error);
 			return;
 		}
-		if (next.server != before) {
-			if (next.server) ReplyPushManager.enable(requireContext());
-			else ReplyPushManager.disable(requireContext());
-		}
-		BackgroundWatcherWorker.updateSchedule(requireContext());
 		refreshPreferences();
 	}
 

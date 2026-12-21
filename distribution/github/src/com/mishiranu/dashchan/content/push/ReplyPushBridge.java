@@ -42,22 +42,36 @@ public final class ReplyPushBridge {
 	}
 
 	public static void setEnabled(Context context, boolean enabled, String installationId) {
+		applyEnabled(context, enabled, installationId, false);
+	}
+
+	public static void resume(Context context, boolean enabled, String installationId) {
+		if (enabled || ReplyPushPrivateStore.isCleanupPending(context)
+				|| ReplyPushPrivateStore.getFirebaseRegistrationId(context) != null || installationId != null) {
+			applyEnabled(context, enabled, installationId, true);
+		}
+	}
+
+	private static void applyEnabled(Context context, boolean enabled, String installationId, boolean restoring) {
 		Context applicationContext = context.getApplicationContext();
 		if (enabled) {
+			ReplyPushSyncWorker.cancelCleanup(applicationContext);
+			if (!restoring) ReplyPushPrivateStore.allowNewSync(applicationContext);
 			ReplyPushPrivateStore.setConsent(applicationContext, true);
 			try {
 				ReplyPushFirebase.setAutoInitEnabled(applicationContext, true);
 			} catch (RuntimeException ignored) {
 				// The worker retries initialization without blocking the settings screen.
 			}
-			ReplyPushSyncWorker.enqueueSync(applicationContext);
+			if (restoring) ReplyPushSyncWorker.resumeSync(applicationContext);
+			else ReplyPushSyncWorker.enqueueSync(applicationContext);
 			ReplyPushSyncWorker.updatePeriodicSchedule(applicationContext, true);
 		} else {
-			ReplyPushPrivateStore.setConsent(applicationContext, false);
+			ReplyPushPrivateStore.beginCleanup(applicationContext);
 			try {
 				ReplyPushFirebase.setAutoInitEnabled(applicationContext, false);
 			} catch (RuntimeException ignored) {
-				// Deletion work still removes the server registration and retries local cleanup.
+				// Cleanup work retries local unregistration independently of the server.
 			}
 			ReplyPushSyncWorker.enqueueDelete(applicationContext, installationId);
 		}
@@ -82,6 +96,18 @@ public final class ReplyPushBridge {
 			ReplyPushPrivateStore.markIdentityResetFailed(applicationContext);
 			return false;
 		}
+	}
+
+	public static void resumeIdentityReset(Context context, String installationId) {
+		ReplyPushSyncWorker.resumeIdentityReset(context, installationId);
+	}
+
+	public static ReplyPushStatus getStatus(Context context) {
+		return ReplyPushPrivateStore.getStatus(context.getApplicationContext());
+	}
+
+	public static boolean claimWarning(Context context, long generation) {
+		return ReplyPushPrivateStore.claimWarning(context.getApplicationContext(), generation);
 	}
 
 	public static boolean isIdentityResetPending(Context context) {

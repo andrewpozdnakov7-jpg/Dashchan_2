@@ -28,6 +28,47 @@ public final class ReplyPushManager {
 
 	private ReplyPushManager() {}
 
+	public static final com.mishiranu.dashchan.util.WeakObservable<Runnable> statusObservers =
+			new com.mishiranu.dashchan.util.WeakObservable<>();
+
+	public static void notifyStatusChanged() {
+		com.mishiranu.dashchan.util.ConcurrentUtils.HANDLER.post(() -> {
+			for (Runnable observer : statusObservers) observer.run();
+		});
+	}
+
+	public static ReplyPushStatus getStatus(Context context) {
+		return ReplyPushBridge.getStatus(context);
+	}
+
+	public static boolean isWarningCurrent(Context context, long generation) {
+		if (!isSupported() || !Preferences.isTrackMyPostsEnabled() || !Preferences.isReplyPushEnabled()
+				|| Preferences.isTrackedRepliesLocalCheckEnabled() || isIdentityResetPending(context)) return false;
+		ReplyPushStatus status = getStatus(context);
+		return status.isOutage(generation);
+	}
+
+	public static boolean claimWarning(Context context, long generation) {
+		return isWarningCurrent(context, generation) && ReplyPushBridge.claimWarning(context, generation);
+	}
+
+	/** One shared mode change for the settings screen and a confirmed fallback offer. */
+	public static boolean setCheckMode(Context context, boolean local, boolean server) {
+		if (!Preferences.isTrackMyPostsEnabled() || server && !isSupported()) return false;
+		boolean before = Preferences.isReplyPushEnabled();
+		if (!before && server && isIdentityResetPending(context)) return false;
+		if (!Preferences.PREFERENCES.edit().put(Preferences.KEY_TRACKED_REPLIES_LOCAL_CHECK, local)
+				.put(Preferences.KEY_REPLY_PUSH_ENABLED, server).commitChecked()) return false;
+		if (server != before) {
+			if (server) enable(context);
+			else disable(context);
+		}
+		com.mishiranu.dashchan.content.service.BackgroundWatcherWorker.updateSchedule(context);
+		notifyStatusChanged();
+		return true;
+	}
+
+
 	public static boolean isSupported() {
 		return ReplyPushBridge.isSupported();
 	}
@@ -70,6 +111,10 @@ public final class ReplyPushManager {
 	}
 
 	public static void enable(Context context) {
+		enable(context, false);
+	}
+
+	private static void enable(Context context, boolean restoring) {
 		if (!Preferences.isTrackMyPostsEnabled() || !Preferences.isReplyPushEnabled() || !isSupported()
 				|| isIdentityResetPending(context)) {
 			return;
@@ -79,12 +124,13 @@ public final class ReplyPushManager {
 			installationId = ReplyPushContract.newInstallationId();
 			ReplyPushBridge.setInstallationId(context.getApplicationContext(), installationId);
 		}
-		ReplyPushBridge.setEnabled(context.getApplicationContext(), true, installationId);
+		if (restoring) ReplyPushBridge.resume(context.getApplicationContext(), true, installationId);
+		else ReplyPushBridge.setEnabled(context.getApplicationContext(), true, installationId);
 	}
 
 	public static void disable(Context context) {
 		String installationId = getInstallationId(context);
-		if (isSupported() && !StringUtils.isEmpty(installationId)) {
+		if (isSupported()) {
 			ReplyPushBridge.setEnabled(context.getApplicationContext(), false, installationId);
 		}
 	}
@@ -104,10 +150,13 @@ public final class ReplyPushManager {
 				ReplyPushBridge.setInstallationId(context.getApplicationContext(), null);
 			}
 		} else if (Preferences.isReplyPushEnabled()) {
-			enable(context);
+			if (isIdentityResetPending(context)) ReplyPushBridge.resumeIdentityReset(context, getInstallationId(context));
+			else enable(context, true);
 		} else if (isSupported() && hasConsent(context)) {
 			// Recover an interrupted switch-off after the preference commit.
 			disable(context);
+		} else if (isSupported()) {
+			ReplyPushBridge.resume(context.getApplicationContext(), false, getInstallationId(context));
 		}
 	}
 
