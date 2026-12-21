@@ -2094,7 +2094,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	private void setDrawerIndicatorMode(DrawerToggle.Mode mode) {
 		drawerToggle.setDrawerIndicatorMode(mode);
 		if (toolbarHolder != null && toolbarHolder.toolbar instanceof CompactToolbar toolbar) {
-			toolbar.setBackButtonGestureProtection(mode == DrawerToggle.Mode.UP && Preferences.isLenovoTb375fcBackFixEnabled());
+			toolbar.setButtonGestureProtection(Preferences.isLenovoTb375fcBackFixEnabled(), mode == DrawerToggle.Mode.UP);
 		}
 	}
 
@@ -2603,8 +2603,11 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 							+ " effectiveThreadAction=" + Preferences.getEffectiveThreadToolbarAction()
 							+ " edge=" + backEvent.getSwipeEdge() + " wide=" + wideMode + " " + toolbarState);
 		}
-		if (!wideMode && drawerLayout != null && lenovoBackFix) {
-			drawerLayout.cancelEdgePeekForSystemBack();
+		if (lenovoBackFix) {
+			if (toolbarHolder != null && toolbarHolder.toolbar instanceof CompactToolbar toolbar) {
+				toolbar.cancelEdgeButtonTouchForSystemBack();
+			}
+			if (!wideMode && drawerLayout != null) drawerLayout.cancelEdgePeekForSystemBack();
 		}
 		if (webBack != null && webBack.isHistoryBackCommitting()) return;
 		if (searchBack != null && searchBack.isCommitting()) return;

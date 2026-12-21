@@ -3,6 +3,7 @@ package com.mishiranu.dashchan.widget;
 import static org.junit.Assert.*;
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.os.SystemClock;
 import android.view.Menu;
@@ -16,6 +17,7 @@ import android.widget.Toolbar;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.mishiranu.dashchan.content.Preferences;
+import java.util.List;
 import org.junit.Test;
 
 /** Real native menu items: geometry, overflow anchor, visibility and touch routing. */
@@ -122,4 +124,53 @@ public class CompactToolbarSpacingTest {
 			}
 		}
 	}
+
+	@Test public void lenovoFixProtectsOverflowWithoutBackArrowAndCancelsAbandonedPress() {
+		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+			for (boolean rtl : new boolean[] {false, true}) {
+				scenario.onActivity(a -> {
+					CompactToolbar toolbar = new CompactToolbar(ThemeEngine.attach(a), null);
+					configure(toolbar, rtl);
+					FrameLayout root = new FrameLayout(a);
+					int height = Math.round(64f * a.getResources().getDisplayMetrics().density);
+					root.addView(toolbar, new FrameLayout.LayoutParams(-1, height));
+					a.setContentView(root);
+				});
+				InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+				scenario.onActivity(a -> {
+					FrameLayout content = a.findViewById(android.R.id.content);
+					FrameLayout root = (FrameLayout) content.getChildAt(0);
+					CompactToolbar toolbar = (CompactToolbar) root.getChildAt(0);
+					float density = a.getResources().getDisplayMetrics().density;
+					layout(root, Math.round(400f * density), Math.round(64f * density));
+					View more = overflow(toolbar);
+					Rect target = new Rect();
+					more.getDrawingRect(target);
+					toolbar.offsetDescendantRectToMyCoords(more, target);
+					toolbar.setButtonGestureProtection(true, false);
+					assertEquals(List.of(target), toolbar.getSystemGestureExclusionRects());
+					int[] events = {0, 0};
+					more.setOnTouchListener((view, event) -> {
+						if (event.getActionMasked() == MotionEvent.ACTION_DOWN) events[0]++;
+						if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) events[1]++;
+						return false;
+					});
+					long now = SystemClock.uptimeMillis();
+					MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN,
+							target.exactCenterX(), target.exactCenterY(), 0);
+					try { toolbar.dispatchTouchEvent(down); } finally { down.recycle(); }
+					assertEquals(1, events[0]);
+					// Simulate the missing terminal event when Android takes over an edge touch.
+					toolbar.cancelEdgeButtonTouchForSystemBack();
+					assertEquals(1, events[1]);
+					assertFalse(more.isPressed());
+					toolbar.cancelEdgeButtonTouchForSystemBack();
+					assertEquals(1, events[1]);
+					toolbar.setButtonGestureProtection(false, false);
+					assertTrue(toolbar.getSystemGestureExclusionRects().isEmpty());
+				});
+			}
+		}
+	}
+
 }
