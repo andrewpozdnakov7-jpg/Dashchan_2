@@ -86,6 +86,8 @@ public class NetworkObserver {
 		getSnapshot();
 	}
 
+	public long getNetworkGeneration() { return state.networkGeneration(); }
+
 	public Snapshot getSnapshot() {
 		Snapshot snapshot = state.get();
 		if (observing && snapshot != null) return snapshot;

@@ -114,6 +114,7 @@ public class MainApplication extends Application {
 			PerformanceDiagnostics.run("startup.ChanDatabase", () -> ChanDatabase.getInstance());
 			PerformanceDiagnostics.run("startup.CacheManager", () -> CacheManager.getInstance());
 			PerformanceDiagnostics.run("startup.loadLibraries", () -> ChanManager.getInstance().loadLibraries());
+			com.mishiranu.dashchan.content.service.WatcherSiteAvailability.install();
 			BackgroundWatcherWorker.restoreSchedule(this);
 			ReplyPushManager.restore(this);
 			cleanupRemovedAutoBump();

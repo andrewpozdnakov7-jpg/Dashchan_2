@@ -2,4 +2,5 @@
 <resources>
 	<string name="adaptive_watcher">Адаптивное обновление тредов</string>
 	<string name="adaptive_watcher_summary">Учитывает активность тредов и доступность форумов при автоматическом обновлении.</string>
+	<string name="adaptive_watcher_challenge_paused">Автообновление приостановлено. Откройте форум для прохождения проверки в браузере.</string>
 </resources>

@@ -33,6 +33,8 @@ public class ReadBoardsTask extends HttpHolderTask<Void, ErrorItem> {
 
 	@Override
 	protected ErrorItem run(HttpHolder holder) {
+		boolean adaptive = com.mishiranu.dashchan.content.Preferences.isAdaptiveWatcherEnabled() && recovered == null;
+		if (adaptive) holder.setWatcherRead(false);
 		try {
 			ChanPerformer.ReadBoardsResult result = recovered != null ? recovered : chan.performer.safe()
 					.onReadBoards(new ChanPerformer.ReadBoardsData(holder));
@@ -46,6 +48,8 @@ public class ReadBoardsTask extends HttpHolderTask<Void, ErrorItem> {
 			if (!ChanDatabase.getInstance().setBoards(chan.name, boardCategories)) {
 				return new ErrorItem(ErrorItem.Type.EMPTY_RESPONSE);
 			}
+			if (adaptive && !isCancelled() && !holder.isWatcherChallenge() && holder.getWatcherStatus() < 400)
+				com.mishiranu.dashchan.content.service.WatcherSiteAvailability.onSuccess(chan.name, null);
 			return null;
 		} catch (ExtensionException | HttpException | InvalidResponseException e) {
 			return e.getErrorItemAndHandle();

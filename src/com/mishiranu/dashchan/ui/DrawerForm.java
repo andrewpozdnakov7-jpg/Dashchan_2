@@ -470,6 +470,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 			this.chanName = chanName;
 			chanNameView.setText(CHAN_REDDIT.equals(chanName) ? context.getString(R.string.forum_reddit)
 					: Chan.get(chanName).configuration.getTitle());
+			setWatcherSiteIndicator(chanNameView, chanName);
 			content.updateMenu(chanName);
 			updateItems(true, true, previousItems);
 		}
@@ -1913,6 +1914,8 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 		}
 		if (holder.text != null) {
 			holder.text.setContentDescription(null);
+			if (holder.text.getCompoundDrawablesRelative()[2] != null)
+				holder.text.setCompoundDrawablesRelative(null, null, null, null);
 			boolean multiline = drawerStyle != null && listItem.type == ListItem.Type.SECTION ||
 					Preferences.getDrawerTextScalePercent() > Preferences.DEFAULT_TEXT_SCALE ||
 					listItem.type == ListItem.Type.PAGES_TOGGLE ||
@@ -2004,6 +2007,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 			case MENU:
 			case CHAN: {
 				holder.text.setText(listItem.title);
+				if (listItem.type == ListItem.Type.CHAN) setWatcherSiteIndicator(holder.text, listItem.chanName);
 				break;
 			}
 		}
@@ -2330,6 +2334,34 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 				}
 			} finally {
 				Trace.endSection();
+			}
+		}
+	}
+
+	private void setWatcherSiteIndicator(TextView text, String chan) {
+		boolean paused = com.mishiranu.dashchan.content.service.WatcherSiteAvailability.isChallengePaused(chan);
+		if (paused) {
+			android.graphics.drawable.Drawable icon = context.getDrawable(R.drawable.ic_warning);
+			if (icon != null) {
+				icon = icon.mutate();
+				icon.setTint(text.getCurrentTextColor());
+				int size = Math.round(18 * context.getResources().getDisplayMetrics().density);
+				icon.setBounds(0, 0, size, size);
+				text.setCompoundDrawablePadding(Math.round(8 * context.getResources().getDisplayMetrics().density));
+				text.setCompoundDrawablesRelative(null, null, icon, null);
+			}
+			text.setContentDescription(text.getText() + ", " + context.getString(R.string.adaptive_watcher_challenge_paused));
+		} else {
+			text.setCompoundDrawablesRelative(null, null, null, null);
+			text.setContentDescription(null);
+		}
+	}
+
+	public void onWatcherSiteStateChanged() {
+		setWatcherSiteIndicator(chanNameView, chanName);
+		if (chanSelectMode) {
+			for (int position = 0; position < getItemCount(); position++) {
+				if (getItem(position).type == ListItem.Type.CHAN) notifyItemChanged(position);
 			}
 		}
 	}

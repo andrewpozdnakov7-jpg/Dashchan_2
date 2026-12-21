@@ -27,9 +27,48 @@ public final class WatcherScheduleStore {
 			db.execSQL("CREATE TABLE schedule (chan TEXT NOT NULL, board TEXT NOT NULL, thread TEXT NOT NULL, "
 					+ "last_post INTEGER NOT NULL, last_attempt INTEGER NOT NULL, last_success INTEGER NOT NULL, "
 					+ "initial_reference INTEGER NOT NULL, PRIMARY KEY (chan, board, thread))");
+			createSiteTable(db);
 		}
 		@Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {}
+		@Override public void onOpen(SQLiteDatabase db) { createSiteTable(db); }
+		private void createSiteTable(SQLiteDatabase db) {
+			db.execSQL("CREATE TABLE IF NOT EXISTS site_pause (scope TEXT PRIMARY KEY NOT NULL, reason TEXT NOT NULL, "
+					+ "since INTEGER NOT NULL, until INTEGER NOT NULL, failures INTEGER NOT NULL)");
+		}
 	};
+
+	public java.util.Map<String, WatcherSitePolicy.Pause> loadPauses() {
+		java.util.HashMap<String, WatcherSitePolicy.Pause> result = new java.util.HashMap<>();
+		try (Cursor cursor = helper.getReadableDatabase().query("site_pause",
+				new String[] {"scope", "reason", "since", "until", "failures"}, null, null, null, null, null)) {
+			while (cursor.moveToNext()) {
+				try {
+					result.put(cursor.getString(0), new WatcherSitePolicy.Pause(
+							WatcherSitePolicy.Reason.valueOf(cursor.getString(1)), cursor.getLong(2),
+							cursor.getLong(3), cursor.getInt(4)));
+				} catch (IllegalArgumentException ignored) {}
+			}
+		} catch (RuntimeException e) {
+			NetworkActivityDiagnostics.event("event=watcher_pause_read_error error=" + e.getClass().getSimpleName(), false);
+		}
+		return result;
+	}
+
+	public void savePause(String key, WatcherSitePolicy.Pause pause) {
+		try {
+			SQLiteDatabase database = helper.getWritableDatabase();
+			if (pause == null) {
+				database.delete("site_pause", "scope=?", new String[] {key});
+			} else {
+				ContentValues values = new ContentValues();
+				values.put("scope", key); values.put("reason", pause.reason.name());
+				values.put("since", pause.since); values.put("until", pause.until); values.put("failures", pause.failures);
+				database.insertWithOnConflict("site_pause", null, values, SQLiteDatabase.CONFLICT_REPLACE);
+			}
+		} catch (RuntimeException e) {
+			NetworkActivityDiagnostics.event("event=watcher_pause_write_error error=" + e.getClass().getSimpleName(), false);
+		}
+	}
 
 	private WatcherScheduleStore() {}
 

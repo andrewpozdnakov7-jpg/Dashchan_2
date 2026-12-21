@@ -74,4 +74,21 @@ public class DefaultNetworkStateTest {
 		state.capabilities("wifi", "wifi");
 		assertEquals("wifi", state.get());
 	}
+	@Test public void networkGenerationIgnoresDuplicateCapabilitiesButTracksReplacement() {
+		DefaultNetworkState<String, String> state = new DefaultNetworkState<>("offline");
+		state.available("wifi");
+		long generation = state.networkGeneration();
+		state.capabilities("wifi", "wifi");
+		state.available("wifi");
+		state.capabilities("wifi", "wifi+vpn");
+		assertEquals(generation, state.networkGeneration());
+		state.available("other-wifi");
+		assertTrue(state.networkGeneration() > generation);
+		long next = state.networkGeneration();
+		assertFalse(state.lost("wifi"));
+		assertEquals(next, state.networkGeneration());
+		assertTrue(state.lost("other-wifi"));
+		assertTrue(state.networkGeneration() > next);
+	}
+
 }

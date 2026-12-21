@@ -224,8 +224,8 @@ public class BackgroundWatcherWorker extends Worker {
 	}
 
 	private static boolean isWatcherNetworkAllowed() {
-		return (!Preferences.isAdaptiveWatcherEnabled() || NetworkObserver.getInstance().getSnapshot().available)
-				&& (!Preferences.isWatcherWifiOnly() || NetworkObserver.getInstance().hasActiveWifiTransport());
+		return Preferences.isAdaptiveWatcherEnabled() ? WatcherSiteAvailability.networkAllowed()
+				: !Preferences.isWatcherWifiOnly() || NetworkObserver.getInstance().hasActiveWifiTransport();
 	}
 
 	private boolean beginRun() {
@@ -320,6 +320,7 @@ public class BackgroundWatcherWorker extends Worker {
 			}
 		}
 		long now = System.currentTimeMillis();
+		if (Preferences.isAdaptiveWatcherEnabled()) WatcherSiteAvailability.ensureLoaded();
 		PagesDatabase database = PagesDatabase.getInstance();
 		ArrayList<CheckTarget> dueTargets = new ArrayList<>(targets.size());
 		int deferredTargets = 0;
@@ -327,12 +328,20 @@ public class BackgroundWatcherWorker extends Worker {
 		int dailyTargets = 0;
 		int weeklyTargets = 0;
 		int oldTargets = 0;
+		int[] adaptiveAges = new int[6];
 		for (CheckTarget target : targets) {
 			PagesDatabase.ThreadKey threadKey = new PagesDatabase.ThreadKey(target.chanName,
 					target.boardName, target.threadNumber);
 			boolean adaptive = Preferences.isAdaptiveWatcherEnabled();
 			WatcherSchedule.State schedule = adaptive ? WatcherScheduleStore.getInstance().load(threadKey) : null;
 			Post lastPost = adaptive ? null : database.getLastExistingPost(threadKey);
+			if (adaptive) {
+				long age = schedule.lastPost > 0L && schedule.lastPost <= now ? now - schedule.lastPost : 0L;
+				int group = age < 3 * WatcherSchedule.HOUR ? 0 : age < WatcherSchedule.DAY ? 1
+						: age < 7 * WatcherSchedule.DAY ? 2 : age < 30 * WatcherSchedule.DAY ? 3
+						: age < 90 * WatcherSchedule.DAY ? 4 : 5;
+				adaptiveAges[group]++;
+			}
 			long interval = adaptive ? WatcherSchedule.interval(now, schedule.lastPost, 0L, false,
 					target.favoriteItem != null, false, Preferences.getExplicitFavoriteWatcherInterval())
 					: getCheckIntervalMillis(now, lastPost);
@@ -346,7 +355,8 @@ public class BackgroundWatcherWorker extends Worker {
 				oldTargets++;
 			}
 			PagesDatabase.WatcherState watcherState = adaptive ? null : database.getWatcherState(threadKey);
-			boolean due = adaptive ? schedule.dueAt(now, interval, false) <= now
+			boolean due = adaptive ? WatcherSiteAvailability.adjustDueAt(target.chanName, target.boardName, now,
+					schedule.dueAt(now, interval, false), schedule) <= now
 					: watcherState.time <= 0L || now - watcherState.time >= interval;
 			if (due) {
 				dueTargets.add(target);
@@ -354,7 +364,10 @@ public class BackgroundWatcherWorker extends Worker {
 				deferredTargets++;
 			}
 		}
-		targets = dueTargets;
+		if (Preferences.isAdaptiveWatcherEnabled()) log("adaptive_ages", "under3Hours", adaptiveAges[0],
+				"threeTo24Hours", adaptiveAges[1], "oneToSevenDays", adaptiveAges[2],
+				"sevenToThirtyDays", adaptiveAges[3], "thirtyToNinetyDays", adaptiveAges[4], "overNinetyDays", adaptiveAges[5]);
+		targets = Preferences.isAdaptiveWatcherEnabled() ? interleaveSites(dueTargets) : dueTargets;
 		log("targets", "collected", collectedTargets, "eligible", eligibleTargets,
 				"due", targets.size(), "filtered", collectedTargets - eligibleTargets,
 				"deferred", deferredTargets, "favorites", favoriteTargets,
@@ -429,6 +442,22 @@ public class BackgroundWatcherWorker extends Worker {
 		}
 		logRunStats("success", stats);
 		return Result.success();
+	}
+
+	private static List<CheckTarget> interleaveSites(List<CheckTarget> targets) {
+		LinkedHashMap<String, java.util.ArrayDeque<CheckTarget>> groups = new LinkedHashMap<>();
+		for (CheckTarget target : targets) groups.computeIfAbsent(target.chanName,
+				ignored -> new java.util.ArrayDeque<>()).add(target);
+		ArrayList<CheckTarget> result = new ArrayList<>(targets.size());
+		while (!groups.isEmpty()) {
+			java.util.Iterator<java.util.ArrayDeque<CheckTarget>> iterator = groups.values().iterator();
+			while (iterator.hasNext()) {
+				java.util.ArrayDeque<CheckTarget> group = iterator.next();
+				result.add(group.removeFirst());
+				if (group.isEmpty()) iterator.remove();
+			}
+		}
+		return result;
 	}
 
 	private static void logRunStats(String result, RunStats stats) {

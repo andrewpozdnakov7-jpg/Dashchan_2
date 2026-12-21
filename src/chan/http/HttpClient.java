@@ -580,6 +580,8 @@ public class HttpClient {
 			}
 			session.closeInput = true;
 			boolean challenge = "challenge".equalsIgnoreCase(connection.getHeaderField("CF-Mitigated"));
+			if (session.holder.isWatcherRead()) session.holder.recordWatcherResponse(responseCode,
+					connection.getHeaderField("CF-Mitigated"), connection.getHeaderField("Retry-After"));
 			boolean soyjakChallenge = challenge && "soyjak".equals(session.holder.chan.name);
 			String contentType = connection.getHeaderField("Content-Type");
 			if (session.diagnostics != null) {
@@ -593,6 +595,10 @@ public class HttpClient {
 						+ " cfMitigated=" + challenge
 						+ " type=" + NetworkDiagnostics.contentType(contentType)
 						+ " encoding=" + Encoding.get(connection));
+			}
+			if (challenge && session.holder.isAdaptiveAutomaticRead()) {
+				session.disconnectAndClear();
+				throw new HttpException(ErrorItem.Type.FIREWALL_BLOCK, true, false);
 			}
 			if (soyjakChallenge && (!SoyjakHeadlessChallenge.ENABLED || SoyjakHeadlessChallenge.isSuppressed())) {
 				if (soyjakDiagnostics) {
@@ -677,6 +683,11 @@ public class HttpClient {
 					throw new InterruptedHttpException();
 				}
 				if (result != null) {
+					if (session.holder.isAdaptiveAutomaticRead()) {
+						session.holder.markWatcherChallenge();
+						session.disconnectAndClear();
+						throw new HttpException(ErrorItem.Type.FIREWALL_BLOCK, true, false);
+					}
 					if (result.resolved && session.nextAttempt()) {
 						if (result.retransmitOnSuccess) {
 							session.forceGet = false;
@@ -693,6 +704,7 @@ public class HttpClient {
 						}
 						throw new RetryException();
 					} else {
+						session.holder.markWatcherChallenge();
 						session.disconnectAndClear();
 						if (soyjakChallenge) {
 							// Suppress only a resolution that was really attempted, so a background

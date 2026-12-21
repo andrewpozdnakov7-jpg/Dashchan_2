@@ -28,6 +28,44 @@ public final class HttpHolder {
 	NetworkDiagnostics.Origin requestOrigin = NetworkDiagnostics.Origin.UNSPECIFIED;
 	NetworkDiagnostics.PostTrace postTrace;
 	String activityComponent = "unspecified";
+	private boolean watcherRead, watcherAutomatic, watcherChallenge;
+	private int watcherStatus;
+	private long watcherRetryAfter;
+
+	public void setWatcherRead(boolean automatic) {
+		checkThread();
+		watcherRead = true;
+		watcherAutomatic = automatic;
+		if (automatic) setMayResolveFirewallBlock(false);
+	}
+
+	public boolean isWatcherRead() { return watcherRead; }
+	public boolean isAdaptiveAutomaticRead() { return watcherAutomatic; }
+	public int getWatcherStatus() { return watcherStatus; }
+	public boolean isWatcherChallenge() { return watcherChallenge; }
+	public long getWatcherRetryAfter() { return watcherRetryAfter; }
+
+	void markWatcherChallenge() { if (watcherRead) watcherChallenge = true; }
+
+	void recordWatcherResponse(int status, String mitigation, String retryAfter) {
+		if (!watcherRead) return;
+		watcherStatus = status;
+		watcherChallenge = "challenge".equalsIgnoreCase(mitigation);
+		watcherRetryAfter = 0L;
+		if (status != 429 || retryAfter == null) return;
+		try {
+			long seconds = Long.parseLong(retryAfter.trim());
+			if (seconds >= 0L) {
+				long now = System.currentTimeMillis();
+				watcherRetryAfter = now + Math.min(seconds, (Long.MAX_VALUE - now) / 1000L) * 1000L;
+			}
+		} catch (NumberFormatException e) {
+			try {
+				watcherRetryAfter = java.time.ZonedDateTime.parse(retryAfter.trim(),
+						java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli();
+			} catch (java.time.DateTimeException ignored) {}
+		}
+	}
 
 	public void setNetworkActivityComponent(String component) {
 		checkThread();

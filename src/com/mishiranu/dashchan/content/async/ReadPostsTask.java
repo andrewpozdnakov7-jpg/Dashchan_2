@@ -29,6 +29,7 @@ import com.mishiranu.dashchan.content.model.PostNumber;
 import com.mishiranu.dashchan.content.push.ReplyPushManager;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
 import com.mishiranu.dashchan.content.service.WatcherScheduleStore;
+import com.mishiranu.dashchan.content.service.WatcherSiteAvailability;
 import com.mishiranu.dashchan.util.NetworkActivityDiagnostics;
 import com.mishiranu.dashchan.content.storage.SoyjakPendingMediaStorage;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
@@ -115,6 +116,8 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 	private final boolean automatic;
 	private final long queuedAt = System.currentTimeMillis();
 	private PagesDatabase.ThreadKey scheduleLease;
+	private boolean automaticSiteLease;
+	private HttpException observedHttpFailure;
 
 	public ReadPostsTask(Callback callback, Chan chan, String boardName, String threadNumber,
 			boolean loadFullThread, Collection<PendingUserPost> pendingUserPosts) {
@@ -247,15 +250,39 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		}
 		scheduleLease = key;
 		if (isCancelled()) return new Result.Skipped();
-		if (automatic && store.load(key).lastSuccess >= queuedAt) {
+		long lastSuccess = store.load(key).lastSuccess;
+		if (automatic && lastSuccess >= queuedAt && lastSuccess <= System.currentTimeMillis()) {
 			NetworkActivityDiagnostics.event("event=watcher_read_deferred reason=already_refreshed", false);
 			return new Result.Skipped();
 		}
+		if (automatic) {
+			try {
+				if (!WatcherSiteAvailability.acquireAutomatic(chan.name, boardName)) {
+					NetworkActivityDiagnostics.event("event=watcher_read_deferred reason=site_paused_or_network_unavailable", true);
+					return new Result.Skipped();
+				}
+				automaticSiteLease = true;
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return new Result.Skipped();
+			}
+		}
+		if (isCancelled() || automatic && !WatcherSiteAvailability.networkAllowed()) return new Result.Skipped();
+		holder.setWatcherRead(automatic);
 		store.attempt(key, System.currentTimeMillis());
 		Result result = runRead(holder);
-		if (result instanceof Result.Success && !isCancelled() && !holder.isInterrupted()) {
-			store.success(key, System.currentTimeMillis());
-			NetworkActivityDiagnostics.event("event=watcher_read_success automatic=" + automatic, true);
+		if (!isCancelled() && !holder.isInterrupted()) {
+			int status = observedHttpFailure != null && observedHttpFailure.getResponseCode() > 0
+					? observedHttpFailure.getResponseCode() : holder.getWatcherStatus();
+			if (result instanceof Result.Success && !holder.isWatcherChallenge() && status < 400) {
+				store.success(key, System.currentTimeMillis());
+				WatcherSiteAvailability.onSuccess(chan.name, boardName);
+				NetworkActivityDiagnostics.event("event=watcher_read_success automatic=" + automatic, true);
+			} else if (result instanceof Result.Fail || holder.isWatcherChallenge() || status >= 400) {
+				ErrorItem error = result instanceof Result.Fail ? ((Result.Fail) result).errorItem : null;
+				WatcherSiteAvailability.onFailure(key, error, observedHttpFailure, status,
+						holder.isWatcherChallenge(), holder.getWatcherRetryAfter());
+			}
 		}
 		return result;
 	}
@@ -265,6 +292,10 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		if (scheduleLease != null) {
 			WatcherScheduleStore.getInstance().release(scheduleLease);
 			scheduleLease = null;
+			if (automaticSiteLease) {
+				WatcherSiteAvailability.releaseAutomatic(chan.name);
+				automaticSiteLease = false;
+			} else WatcherSiteAvailability.targetReleased();
 		}
 	}
 
@@ -427,6 +458,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 			return new Result.Success(insertResult.cacheState, removedPendingUserPosts,
 					insertResult.replies, insertResult.newCount);
 		} catch (HttpException e) {
+			observedHttpFailure = e;
 			int responseCode = e.getResponseCode();
 			if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
 				if (resolvePendingReplies) {

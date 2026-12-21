@@ -65,6 +65,8 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 
 	@Override
 	protected Boolean run(HttpHolder holder) {
+		boolean adaptive = com.mishiranu.dashchan.content.Preferences.isAdaptiveWatcherEnabled() && recovered == null;
+		if (adaptive) holder.setWatcherRead(false);
 		try {
 			ChanPerformer.ReadThreadsResult result;
 			try {
@@ -103,10 +105,14 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 			this.resultValidator = result.validator != null ? result.validator : holder.extractValidator();
 			hiddenThreads = CommonDatabase.getInstance().getThreads()
 					.getFlags(chan.name, threadBoardName, threadNumbers);
+			if (adaptive && !isCancelled() && !holder.isWatcherChallenge() && holder.getWatcherStatus() < 400)
+				com.mishiranu.dashchan.content.service.WatcherSiteAvailability.onSuccess(chan.name, boardName);
 			return true;
 		} catch (HttpException e) {
 			int responseCode = e.getResponseCode();
 			if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
+				if (adaptive && !isCancelled() && !holder.isWatcherChallenge())
+					com.mishiranu.dashchan.content.service.WatcherSiteAvailability.onSuccess(chan.name, boardName);
 				return true;
 			}
 			if (responseCode == HttpURLConnection.HTTP_NOT_FOUND ||

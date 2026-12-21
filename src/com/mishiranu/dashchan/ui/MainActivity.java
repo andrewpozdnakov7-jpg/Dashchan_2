@@ -4184,6 +4184,11 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	}
 
 	@Override
+	public void onWatcherSiteStateChanged() {
+		if (drawerForm != null) drawerForm.onWatcherSiteStateChanged();
+	}
+
+	@Override
 	public void onWatcherUpdate(String chanName, String boardName, String threadNumber,
 			WatcherService.Counter counter) {
 		drawerForm.onWatcherUpdate(chanName, boardName, threadNumber, counter);
