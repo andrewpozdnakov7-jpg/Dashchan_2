@@ -2420,14 +2420,14 @@ public class Preferences {
 	}
 
 	public static final String KEY_PIXEL_8_ANDROID_17_VIDEO_FIX = "experimental_pixel_8_android_17_video_fix";
-	public static final boolean DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX = false;
+	public static final boolean DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX = true;
 
 	public static boolean isPixel8Android17VideoFixEnabled() {
 		return PREFERENCES.getBoolean(KEY_PIXEL_8_ANDROID_17_VIDEO_FIX, DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX);
 	}
 
 	public static final String KEY_LENOVO_TB375FC_BACK_FIX = "experimental_lenovo_tb375fc_back_fix";
-	public static final boolean DEFAULT_LENOVO_TB375FC_BACK_FIX = false;
+	public static final boolean DEFAULT_LENOVO_TB375FC_BACK_FIX = true;
 
 	public static boolean isLenovoTb375fcBackFixEnabled() {
 		return PREFERENCES.getBoolean(KEY_LENOVO_TB375FC_BACK_FIX, DEFAULT_LENOVO_TB375FC_BACK_FIX);
