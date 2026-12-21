@@ -114,6 +114,24 @@ public class VideoStartupPreviewGeometryTest {
 		}
 	}
 
+	@Test public void fadingTheRememberedFrameRevealsTheUnderlyingVideo() {
+		Bitmap cached = greenBitmap();
+		Bitmap output = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888);
+		try {
+			output.eraseColor(Color.RED);
+			VideoStartupPreview.Geometry geometry = new VideoStartupPreview.Geometry(
+					new RectF(0, 0, 20, 20), new RectF(0, 0, 20, 20), new Matrix(), 1f);
+			assertTrue(geometry.draw(new Canvas(output), new SimpleBitmapDrawable(cached, 20, 20, false), null, .5f));
+			int pixel = output.getPixel(10, 10);
+			assertEquals(127, Color.red(pixel), 2);
+			assertEquals(128, Color.green(pixel), 2);
+			assertEquals(0, Color.blue(pixel));
+		} finally {
+			cached.recycle();
+			output.recycle();
+		}
+	}
+
 	@Test public void firstOpenCanFitACachedThumbnailWithoutEitherMeasuredImageView() {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
