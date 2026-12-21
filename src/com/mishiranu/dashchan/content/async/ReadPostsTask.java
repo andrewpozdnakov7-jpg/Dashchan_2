@@ -32,6 +32,7 @@ import com.mishiranu.dashchan.content.push.ReplyPushManager;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
 import com.mishiranu.dashchan.content.service.WatcherScheduleStore;
 import com.mishiranu.dashchan.content.service.WatcherSiteAvailability;
+import com.mishiranu.dashchan.content.service.WatcherService;
 import com.mishiranu.dashchan.util.NetworkActivityDiagnostics;
 import com.mishiranu.dashchan.util.NetworkActivityCheck;
 import com.mishiranu.dashchan.content.storage.SoyjakPendingMediaStorage;
@@ -273,7 +274,15 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		return checkResult;
 	}
 
+	private boolean isAutomaticForumExcluded() {
+		if (!automatic || WatcherService.isForumCheckAllowed(chan.name, boardName, threadNumber)) return false;
+		checkMode = "forum_disabled";
+		if (networkCheck != null) networkCheck.event("watcher_read_deferred reason=forum_disabled", false);
+		return true;
+	}
+
 	private Result runScheduled(HttpHolder holder) {
+		if (isCancelled() || isAutomaticForumExcluded()) return new Result.Skipped();
 		if (!Preferences.isAdaptiveWatcherEnabled()
 				|| chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE)) return runRead(holder);
 		if (recovered != null) {
@@ -316,11 +325,12 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 				return new Result.Skipped();
 			}
 		}
-		if (isCancelled() || automatic && !WatcherSiteAvailability.networkAllowed()) return new Result.Skipped();
+		if (isCancelled() || isAutomaticForumExcluded()
+				|| automatic && !WatcherSiteAvailability.networkAllowed()) return new Result.Skipped();
 		holder.setWatcherRead(automatic);
 		store.attempt(key, System.currentTimeMillis());
 		Result result = runRead(holder);
-		if (!isCancelled() && !holder.isInterrupted()) {
+		if (!(result instanceof Result.Skipped) && !isCancelled() && !holder.isInterrupted()) {
 			int status = observedHttpFailure != null && observedHttpFailure.getResponseCode() > 0
 					? observedHttpFailure.getResponseCode() : holder.getWatcherStatus();
 			if (result instanceof Result.Success && ((Result.Success) result).confirmedRead && !holder.isWatcherChallenge() && status < 400) {
@@ -407,11 +417,13 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		try {
 			ChanPerformer.ReadPostsResult result;
 			try {
+				if (isCancelled() || isAutomaticForumExcluded()) return new Result.Skipped();
 				String lastPostNumber = lastExistingPostNumber != null ? lastExistingPostNumber.toString() : null;
 				result = recovered != null ? recovered : chan.performer.safe().onReadPosts(pikabu != null ? pikabu
 						: new ChanPerformer.ReadPostsData(chan.name, boardName, threadNumber, lastPostNumber,
 								partial, lastPostNumber != null, holder, useValidator));
 			} catch (ThreadRedirectException e) {
+				if (automatic && (isCancelled() || isAutomaticForumExcluded())) return new Result.Skipped();
 				RedirectException.Target target = e.obtainTarget(chan.name, boardName);
 				if (target == null) {
 					throw HttpException.createNotFoundException();
@@ -420,6 +432,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 				markTrackedThreadDeleted();
 				return new Result.Redirect(target);
 			} catch (RedirectException e) {
+				if (automatic && (isCancelled() || isAutomaticForumExcluded())) return new Result.Skipped();
 				RedirectException.Target target = e.obtainTarget(chan.name);
 				if (target == null) {
 					throw HttpException.createNotFoundException();
@@ -437,6 +450,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 					return new Result.Redirect(target);
 				}
 			}
+			if (automatic && (isCancelled() || isAutomaticForumExcluded())) return new Result.Skipped();
 			HttpValidator validator = result != null ? result.validator : null;
 			if (pikabu == null) {
 				if (validator == null) validator = holder.extractValidator();
@@ -565,6 +579,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 			return new Result.Success(insertResult.cacheState, removedPendingUserPosts,
 					insertResult.replies, insertResult.newCount, insertResult.newPosts, confirmedRead);
 		} catch (HttpException e) {
+			if (automatic && (isCancelled() || isAutomaticForumExcluded())) return new Result.Skipped();
 			observedHttpFailure = e;
 			int responseCode = e.getResponseCode();
 			if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
@@ -607,6 +622,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 				return new Result.Fail(e.getErrorItemAndHandle());
 			}
 		} catch (ExtensionException | InvalidResponseException e) {
+			if (automatic && (isCancelled() || isAutomaticForumExcluded())) return new Result.Skipped();
 			updateMeta = new UpdateMeta(false, true);
 			return new Result.Fail(e.getErrorItemAndHandle());
 		} finally {

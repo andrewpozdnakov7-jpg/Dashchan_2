@@ -304,6 +304,13 @@ public class BackgroundWatcherWorker extends Worker {
 			return new ArrayList<>(result.values());
 		});
 		int collectedTargets = targets.size();
+		List<CheckTarget> collected = targets;
+		ConcurrentUtils.mainGet(() -> {
+			collected.removeIf(target -> !WatcherService.isForumCheckAllowed(target.chanName, target.boardName,
+					target.threadNumber));
+			return null;
+		});
+		int excludedForums = collectedTargets - targets.size();
 		targets.removeIf(target -> {
 			Chan chan = Chan.get(target.chanName);
 			return chan.name == null || chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE);
@@ -370,7 +377,7 @@ public class BackgroundWatcherWorker extends Worker {
 		targets = Preferences.isAdaptiveWatcherEnabled() ? interleaveSites(dueTargets) : dueTargets;
 		log("targets", "collected", collectedTargets, "eligible", eligibleTargets,
 				"due", targets.size(), "filtered", collectedTargets - eligibleTargets,
-				"deferred", deferredTargets, "favorites", favoriteTargets,
+				"disabledForumTargets", excludedForums, "deferred", deferredTargets, "favorites", favoriteTargets,
 				"tracked", trackedTargets, "recent", recentTargets, "oneToSevenDays", dailyTargets,
 				"sevenToThirtyDays", weeklyTargets, "olderThanThirtyDays", oldTargets);
 		if (targets.isEmpty()) {
@@ -392,6 +399,11 @@ public class BackgroundWatcherWorker extends Worker {
 						getApplicationImportance(), "startedTargets", stats.started.get());
 				stopRun(true);
 				break;
+			}
+			if (!WatcherService.isForumCheckAllowed(target.chanName, target.boardName, target.threadNumber)) {
+				log("target_skipped", "reason", "forum_disabled");
+				latch.countDown();
+				continue;
 			}
 			Set<PendingUserPost> pendingUserPosts = ConcurrentUtils.mainGet(() -> {
 				Set<PendingUserPost> pending = PostingService.getPendingUserPosts(target.chanName,

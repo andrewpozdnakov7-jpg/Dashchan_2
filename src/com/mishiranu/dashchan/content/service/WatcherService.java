@@ -7,6 +7,7 @@ import androidx.annotation.NonNull;
 import androidx.lifecycle.ViewModelProvider;
 import chan.content.Chan;
 import chan.content.ChanConfiguration;
+import chan.content.ChanManager;
 import chan.content.ChanPerformer;
 import chan.content.RedirectException;
 import chan.util.CommonUtils;
@@ -316,6 +317,7 @@ public class WatcherService extends BaseService {
 		@Override
 		public boolean refresh(boolean reload, int checkInterval, NetworkDiagnostics.PostTrace postTrace) {
 			boolean automatic = checkInterval > 0 && !reload && postTrace == null;
+			if (automatic && !isForumCheckAllowed(threadKey)) return false;
 			if (automatic && Preferences.isAdaptiveWatcherEnabled()
 					&& WatcherSiteAvailability.allowedAt(threadKey.chanName, threadKey.boardName,
 							System.currentTimeMillis()) > System.currentTimeMillis()) return false;
@@ -464,6 +466,21 @@ public class WatcherService extends BaseService {
 
 	private static boolean isWatcherSupported(Chan chan) {
 		return chan.name != null && !chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE);
+	}
+
+	/** A disabled forum may still have explicitly saved threads. */
+	public static boolean isForumCheckAllowed(String chanName, String boardName, String threadNumber) {
+		if (Preferences.isChanEnabled(chanName)) return true;
+		// FavoritesStorage belongs to the main thread.
+		if (ConcurrentUtils.isMain()) {
+			return FavoritesStorage.getInstance().hasFavorite(chanName, boardName, threadNumber);
+		}
+		return ConcurrentUtils.mainGet(() ->
+				FavoritesStorage.getInstance().hasFavorite(chanName, boardName, threadNumber));
+	}
+
+	private static boolean isForumCheckAllowed(ThreadKey key) {
+		return isForumCheckAllowed(key.chanName, key.boardName, key.threadNumber);
 	}
 
 	private static class ConcurrentIterable<T> implements Iterable<T> {
@@ -849,6 +866,8 @@ public class WatcherService extends BaseService {
 				break;
 			}
 			case REMOVE: {
+				WatcherItem item = watcherItems.get(threadKey);
+				if (item != null && !isForumCheckAllowed(threadKey)) suspendForumCheck(item);
 				removeOrCancelWatcherItemIfNotNeeded(threadKey);
 				break;
 			}
@@ -976,7 +995,8 @@ public class WatcherService extends BaseService {
 					iterator.remove();
 				} else if (watcherItem.task == null) {
 					Chan chan = Chan.get(watcherItem.threadKey.chanName);
-					if (isWatcherSupported(chan) && !isBlocked(watcherItem.threadKey)) {
+					if (isWatcherSupported(chan) && !isBlocked(watcherItem.threadKey)
+							&& isForumCheckAllowed(watcherItem.threadKey)) {
 						HashSet<InternalSession> sessions = sessionsMap.get(watcherItem.threadKey);
 						Worker worker;
 						if (sessions != null && !sessions.isEmpty()) {
@@ -1083,7 +1103,7 @@ public class WatcherService extends BaseService {
 	}
 
 	private boolean isWorkEnabled(ThreadKey threadKey) {
-		return isFavoriteEnabled(threadKey) || isTracked(threadKey);
+		return isForumCheckAllowed(threadKey) && (isFavoriteEnabled(threadKey) || isTracked(threadKey));
 	}
 
 	private boolean isNeeded(WatcherItem watcherItem, boolean enabledOnly) {
@@ -1185,10 +1205,14 @@ public class WatcherService extends BaseService {
 		return false;
 	}
 
-	private boolean adaptiveEligible(WatcherItem item) {
+	private boolean adaptiveCandidate(WatcherItem item) {
 		return item.resolved && item.task == null && item.state != WatcherState.ENQUEUED
 				&& isWatcherSupported(Chan.get(item.threadKey.chanName)) && !isBlocked(item.threadKey)
 				&& (isTracked(item.threadKey) || isFavoriteEnabled(item.threadKey) && Preferences.getWatcherRefreshInterval() > 0);
+	}
+
+	private boolean adaptiveEligible(WatcherItem item) {
+		return adaptiveCandidate(item) && isForumCheckAllowed(item.threadKey);
 	}
 
 	private long adaptiveDueAt(WatcherItem item, long now) {
@@ -1226,9 +1250,13 @@ public class WatcherService extends BaseService {
 		if (hasForegroundClient()) {
 			boolean available = WatcherSiteAvailability.networkAllowed();
 			long now = System.currentTimeMillis();
-			int due = 0, eligible = 0, paused = 0;
+			int due = 0, eligible = 0, paused = 0, disabledForums = 0;
 			for (WatcherItem item : watcherItems.values()) {
-				if ((chanName == null || chanName.equals(item.threadKey.chanName)) && adaptiveEligible(item)) {
+				if ((chanName == null || chanName.equals(item.threadKey.chanName)) && adaptiveCandidate(item)) {
+					if (!isForumCheckAllowed(item.threadKey)) {
+						disabledForums++;
+						continue;
+					}
 					eligible++;
 					if (!available || WatcherSiteAvailability.allowedAt(item.threadKey.chanName, item.threadKey.boardName, now) > now) {
 						paused++;
@@ -1249,7 +1277,8 @@ public class WatcherService extends BaseService {
 				}
 			}
 			NetworkActivityDiagnostics.event("event=watcher_adaptive_dispatch due=" + due + " eligible=" + eligible
-					+ " paused=" + paused + " available=" + available, false);
+					+ " paused=" + paused + " disabled_forum_targets=" + disabledForums
+					+ " available=" + available, false);
 		}
 		Collections.sort(enqueuedWatcherItems);
 		startNext();
@@ -1352,6 +1381,13 @@ public class WatcherService extends BaseService {
 			NetworkDiagnostics.PostTrace postTrace, boolean automatic) {
 		WatcherItem watcherItem = watcherItems.get(threadKey);
 		if (watcherItem != null) {
+			if (automatic && !isForumCheckAllowed(threadKey)) {
+				for (InternalSession session : getSessionConcurrentIterable(threadKey)) {
+					session.onReadPostsSuccess(PagesDatabase.getInstance().getCacheState(watcherItem.databaseKey()),
+							CONSUME_REPLIES_EMPTY);
+				}
+				return;
+			}
 			NetworkDiagnostics.Origin origin = postTrace != null
 					? NetworkDiagnostics.Origin.AFTER_POST : NetworkDiagnostics.Origin.THREAD_SCREEN;
 			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=watcher_screen_request origin=" + origin
@@ -1427,8 +1463,47 @@ public class WatcherService extends BaseService {
 		return interval;
 	}
 
+	private void suspendForumCheck(WatcherItem item) {
+		if (item.task != null && !item.task.automatic) return;
+		boolean running = item.task != null;
+		boolean queued = item.state == WatcherState.ENQUEUED;
+		item.cancel();
+		item.state = WatcherState.IDLE;
+		item.manualQueued = false;
+		enqueuedWatcherItems.remove(item);
+		if (running) {
+			PagesDatabase.Cache.State cacheState = PagesDatabase.getInstance().getCacheState(item.databaseKey());
+			for (InternalSession session : getSessionConcurrentIterable(item.threadKey)) {
+				session.onReadPostsSuccess(cacheState, CONSUME_REPLIES_EMPTY);
+			}
+		}
+		if (running || queued) notifyWatcherUpdate(item);
+	}
+
+	private void onForumEnabledChanged(String chanName) {
+		boolean enabled = Preferences.isChanEnabled(chanName);
+		int excluded = 0;
+		int saved = 0;
+		for (WatcherItem item : new ArrayList<>(watcherItems.values())) {
+			if (!chanName.equals(item.threadKey.chanName)) continue;
+			if (!isForumCheckAllowed(item.threadKey)) {
+				suspendForumCheck(item);
+				excluded++;
+			} else if (!enabled) {
+				saved++;
+			}
+		}
+		String source = ChanManager.getInstance().isBuiltInChan(chanName) ? chanName : "extension";
+		NetworkActivityDiagnostics.event("event=watcher_forum_enabled_changed source=" + source + " enabled=" + enabled
+				+ " excluded=" + excluded + " saved=" + saved, true);
+		refreshAll(chanName, false, false);
+	}
+
 	private final SharedPreferences.Listener preferencesListener = key -> {
-		if (Preferences.KEY_ADAPTIVE_WATCHER.equals(key)) {
+		String chanName = Preferences.getChanNameByEnabledKey(key);
+		if (chanName != null) {
+			onForumEnabledChanged(chanName);
+		} else if (Preferences.KEY_ADAPTIVE_WATCHER.equals(key)) {
 			ConcurrentUtils.HANDLER.removeCallbacks(refreshAllRunnable);
 			for (Iterator<WatcherItem> iterator = enqueuedWatcherItems.iterator(); iterator.hasNext();) {
 				WatcherItem item = iterator.next();
