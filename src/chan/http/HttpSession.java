@@ -39,7 +39,8 @@ public final class HttpSession {
 			boolean verifyCertificate, boolean mayCheckFirewallBlock, int delay, int maxAttempts) {
 		this.holder = holder;
 		this.client = client;
-		diagnostics = NetworkDiagnostics.start(holder.chan, uri, holder.requestOrigin, holder.postTrace);
+		diagnostics = NetworkDiagnostics.start(holder.chan, uri, holder.requestOrigin, holder.postTrace,
+				holder.activityComponent, false);
 		this.proxy = proxy;
 		this.verifyCertificate = verifyCertificate;
 		this.mayCheckFirewallBlock = mayCheckFirewallBlock;

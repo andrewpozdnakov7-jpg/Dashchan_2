@@ -931,6 +931,9 @@ public class WatcherService extends BaseService {
 							if (origin == NetworkDiagnostics.Origin.UNSPECIFIED && worker == WORKER_FOREGROUND) {
 								origin = NetworkDiagnostics.Origin.THREAD_SCREEN;
 							}
+							com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=watcher_dispatch origin=" + origin
+									+ " worker=" + (worker == WORKER_FOREGROUND ? "foreground"
+									: worker == WORKER_PRIORITY ? "priority" : "background"), true);
 							watcherItem.createAndExecuteTask(worker, false, true, null, origin, null);
 						}
 					} else {
@@ -1148,6 +1151,8 @@ public class WatcherService extends BaseService {
 		if (watcherItem != null) {
 			NetworkDiagnostics.Origin origin = postTrace != null
 					? NetworkDiagnostics.Origin.AFTER_POST : NetworkDiagnostics.Origin.THREAD_SCREEN;
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=watcher_screen_request origin=" + origin
+					+ " reload=" + reload + " recovered=" + (recovered != null), true);
 			watcherItem.createAndExecuteTask(WORKER_FOREGROUND, reload, false, recovered, origin, postTrace);
 		}
 	}

@@ -62,6 +62,7 @@ final class OkHttpTransport implements HttpTransport {
 		client = new OkHttpClient.Builder()
 				.connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
 				.readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+				.eventListenerFactory(NetworkActivityHttpEvents::create)
 				.build();
 		noRedirectClient = client.newBuilder()
 				.followRedirects(false)
@@ -177,6 +178,7 @@ final class OkHttpTransport implements HttpTransport {
 		}
 		OkHttpClient httpClient = request.redirectHandler == HttpRequest.RedirectHandler.NONE
 				? noRedirectClient : client;
+		NetworkActivityHttpEvents.tag(builder, request);
 		Request okRequest = builder.build();
 		if (diagnostics != null && "fourchan".equalsIgnoreCase(chanName)) {
 			StringBuilder headerLog = new StringBuilder();

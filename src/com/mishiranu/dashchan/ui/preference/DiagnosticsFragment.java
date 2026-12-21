@@ -9,6 +9,7 @@ import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.preference.core.Preference;
 import com.mishiranu.dashchan.ui.preference.core.PreferenceFragment;
 import com.mishiranu.dashchan.util.AppDiagnostics;
+import com.mishiranu.dashchan.util.NetworkActivityDiagnostics;
 import com.mishiranu.dashchan.util.DiagnosticReportSharing;
 import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.widget.ClickableToast;
@@ -25,6 +26,7 @@ public class DiagnosticsFragment extends PreferenceFragment {
 		if (getView() == null) return;
 		removeAllPreferences();
 		addAppDiagnosticsPreferences();
+		addNetworkActivityPreferences();
 		addHeader(R.string.crash_reports_title);
 		addCheck(true, Preferences.KEY_CRASH_REPORT_PROMPTS, Preferences.DEFAULT_CRASH_REPORT_PROMPTS,
 				R.string.crash_report_prompt_enabled, R.string.crash_report_prompt_summary);
@@ -69,6 +71,50 @@ public class DiagnosticsFragment extends PreferenceFragment {
 				if (AppDiagnostics.deleteLastFile(requireContext())) {
 					ClickableToast.show(R.string.video_diagnostics_deleted); refreshPreferences();
 				} else ClickableToast.show(R.string.unknown_error);
+			});
+		}
+	}
+	private void addNetworkActivityPreferences() {
+		addHeader(R.string.network_activity_title);
+		boolean recording = NetworkActivityDiagnostics.isRecording();
+		boolean busy = NetworkActivityDiagnostics.isBusy();
+		Preference<Void> capture = addButton(busy ? R.string.video_diagnostics_saving
+				: recording ? R.string.network_activity_stop : R.string.network_activity_start,
+				recording ? R.string.network_activity_recording : R.string.network_activity_summary);
+		capture.setEnabled(!busy);
+		capture.setOnClickListener(p -> {
+			if (NetworkActivityDiagnostics.isRecording()) {
+				NetworkActivityDiagnostics.stopAndSave(file -> {
+					if (!isAdded() || getView() == null) return;
+					refreshPreferences();
+					if (file != null) {
+						new MessageDialog.Builder(requireContext()).setTitle(R.string.video_diagnostics_saved)
+								.setMessage(R.string.video_diagnostics_saved__message)
+								.setPositiveButton(R.string.share, (dialog, which) -> DiagnosticReportSharing.share(requireActivity(), file))
+								.setNegativeButton(android.R.string.ok, null).show();
+					} else ClickableToast.show(R.string.video_diagnostics_save_failed);
+				});
+				refreshPreferences();
+			} else {
+				new MessageDialog.Builder(requireContext()).setTitle(R.string.network_activity_title)
+						.setMessage(R.string.network_activity_notice)
+						.setPositiveButton(R.string.video_diagnostics_begin, (dialog, which) -> {
+							NetworkActivityDiagnostics.start(success -> {
+								if (!isAdded() || getView() == null) return;
+								if (!success) ClickableToast.show(R.string.video_diagnostics_save_failed);
+								refreshPreferences();
+							});
+							refreshPreferences();
+						}).setNegativeButton(android.R.string.cancel, null).show();
+			}
+		});
+		File report = NetworkActivityDiagnostics.getLastFile();
+		if (!recording && !busy && report != null) {
+			addButton(R.string.network_activity_share, 0)
+					.setOnClickListener(p -> DiagnosticReportSharing.share(requireActivity(), report));
+			addButton(R.string.network_activity_delete, 0).setOnClickListener(p -> {
+				if (NetworkActivityDiagnostics.deleteLastFile()) refreshPreferences();
+				else ClickableToast.show(R.string.unknown_error);
 			});
 		}
 	}

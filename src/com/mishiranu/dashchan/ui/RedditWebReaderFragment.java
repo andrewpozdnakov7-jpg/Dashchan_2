@@ -862,6 +862,11 @@ public class RedditWebReaderFragment extends ContentFragment {
 	}
 
 	private class RedditWebViewClient extends WebViewClient {
+		@Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,
+				android.webkit.WebResourceRequest request) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.webResource("reddit_reader", request);
+			return super.shouldInterceptRequest(view, request);
+		}
 		@Override
 		public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
 			return view != webView || request.isForMainFrame() && !isAllowedRedditPage(request.getUrl()) &&
@@ -879,6 +884,7 @@ public class RedditWebReaderFragment extends ContentFragment {
 
 		@Override
 		public void onPageStarted(WebView view, String url, Bitmap favicon) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_page_start source=reddit_reader", true);
 			if (view != webView) return;
 			if (historyPreview != null) historyPreview.pageStarted();
 			backActionRevision++;
@@ -903,6 +909,7 @@ public class RedditWebReaderFragment extends ContentFragment {
 
 		@Override
 		public void onPageFinished(WebView view, String url) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_page_finish source=reddit_reader", true);
 			if (view != webView) return;
 			logDiagnostic("event=page_finished generation=" + pageLoadGeneration + " host=" + getLogHost(url));
 			String clearHistoryUrl = RedditWebReaderFragment.this.clearHistoryUrl;
@@ -932,6 +939,7 @@ public class RedditWebReaderFragment extends ContentFragment {
 
 		@Override
 		public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_error source=reddit_reader main_frame=" + request.isForMainFrame(), true);
 			if (request.isForMainFrame()) {
 				if (historyPreview != null) historyPreview.clear();
 				logDiagnosticError("event=main_frame_error code=" + error.getErrorCode());
@@ -940,6 +948,7 @@ public class RedditWebReaderFragment extends ContentFragment {
 
 		@Override
 		public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_http_error source=reddit_reader main_frame=" + request.isForMainFrame(), true);
 			if (request.isForMainFrame()) {
 				if (historyPreview != null) historyPreview.clear();
 				logDiagnosticError("event=main_frame_http_error status=" + errorResponse.getStatusCode());

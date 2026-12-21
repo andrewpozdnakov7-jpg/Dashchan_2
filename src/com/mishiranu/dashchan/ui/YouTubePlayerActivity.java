@@ -281,6 +281,24 @@ public class YouTubePlayerActivity extends ComponentActivity {
 	}
 
 	private class PlayerWebViewClient extends WebViewClient {
+		@Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,
+				android.webkit.WebResourceRequest request) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.webResource("youtube", request);
+			return super.shouldInterceptRequest(view, request);
+		}
+		@Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_page_start source=youtube", true);
+			super.onPageStarted(view, url, favicon);
+		}
+		@Override public void onPageFinished(WebView view, String url) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_page_finish source=youtube", true);
+			super.onPageFinished(view, url);
+		}
+		@Override public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse response) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_http_error source=youtube main_frame="
+					+ request.isForMainFrame() + " status=" + response.getStatusCode(), true);
+			super.onReceivedHttpError(view, request, response);
+		}
 		@Override
 		public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
 			if (!request.isForMainFrame() || isEmbedUri(request.getUrl(), videoId)) {
@@ -299,6 +317,7 @@ public class YouTubePlayerActivity extends ComponentActivity {
 
 		@Override
 		public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_error source=youtube main_frame=" + request.isForMainFrame() + " code=" + error.getErrorCode(), true);
 			if (request.isForMainFrame()) {
 				openOriginalExternally();
 			}

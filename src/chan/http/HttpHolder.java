@@ -27,6 +27,12 @@ public final class HttpHolder {
 	private boolean requestBodyStarted;
 	NetworkDiagnostics.Origin requestOrigin = NetworkDiagnostics.Origin.UNSPECIFIED;
 	NetworkDiagnostics.PostTrace postTrace;
+	String activityComponent = "unspecified";
+
+	public void setNetworkActivityComponent(String component) {
+		checkThread();
+		activityComponent = component;
+	}
 
 	final Chan chan;
 
@@ -61,6 +67,7 @@ public final class HttpHolder {
 				sessions.add(session);
 				if (session != null) {
 					session.disconnectAndClear();
+					if (session.diagnostics != null) session.diagnostics.finishActivity("nested_request");
 				}
 				session = null;
 				return () -> {
@@ -100,6 +107,7 @@ public final class HttpHolder {
 		checkThread();
 		if (session != null) {
 			session.disconnectAndClear();
+			if (session.diagnostics != null) session.diagnostics.finishActivity("session_replaced");
 		}
 		boolean mayCheckFirewallBlock = sessions == null || sessions.isEmpty();
 		session = new HttpSession(this, client, uri, proxy,
@@ -111,6 +119,7 @@ public final class HttpHolder {
 		checkThread();
 		if (session != null) {
 			session.disconnectAndClear();
+			if (session.diagnostics != null) session.diagnostics.finishActivity("holder_released");
 		}
 	}
 

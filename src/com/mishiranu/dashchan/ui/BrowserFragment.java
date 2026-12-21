@@ -624,6 +624,11 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	}
 
 	private class CustomWebViewClient extends WebViewClient {
+		@Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,
+				android.webkit.WebResourceRequest request) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.webResource("browser", request);
+			return super.shouldInterceptRequest(view, request);
+		}
 		@Override
 		public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
 			boolean current = webView == view;
@@ -700,6 +705,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 
 		@Override
 		public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_page_start source=browser", true);
 			if (view == webView) {
 				documentRevision++;
 				readyDocument = null;
@@ -842,11 +848,13 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 
 		@Override
 		public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_error source=browser main_frame=" + request.isForMainFrame(), true);
 			mainFrameError(view, request);
 		}
 
 		@Override
 		public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_http_error source=browser main_frame=" + request.isForMainFrame(), true);
 			mainFrameError(view, request);
 			if (isFourchanSite()) {
 				FourchanBrowserSession.log("webview_http_error mainFrame=" + request.isForMainFrame()
@@ -862,6 +870,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 
 		@Override
 		public void onPageFinished(WebView view, String url) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_page_finish source=browser", true);
 			if (view != webView || !isAdded() || url == null) return;
 			if (isFourchanEmail()) {
 				((FragmentHandler) requireActivity()).setTitleSubtitle(getString(R.string.fourchan_verify_email), null);

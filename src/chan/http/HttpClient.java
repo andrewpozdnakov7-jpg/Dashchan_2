@@ -343,6 +343,7 @@ public class HttpClient {
 			if (session.diagnostics != null) {
 				session.diagnostics.failure("http_failed status=" + e.getResponseCode()
 						+ " type=" + e.getErrorItemAndHandle().type, e);
+				session.diagnostics.finishActivity("failed");
 			}
 			throw e;
 		} finally {
@@ -1077,6 +1078,15 @@ public class HttpClient {
 		private final HttpSession session;
 		private final long expectedLength;
 		private long position;
+		private boolean bodyReported;
+
+		private void reportBody(boolean eof) {
+			if (!bodyReported && session != null && session.diagnostics != null) {
+				bodyReported = true;
+				session.diagnostics.activityEvent("body_complete payload_rx_bytes=" + position
+						+ " eof=" + eof + " expected_bytes=" + expectedLength, true);
+			}
+		}
 
 		public ClientInputStream(InputStream input, HttpSession session, long expectedLength) {
 			this.input = input;
@@ -1087,9 +1097,11 @@ public class HttpClient {
 		private int checkResult(int result) throws EOFException {
 			if (result < 0) {
 				if (expectedLength >= 0 && position < expectedLength) {
+					reportBody(false);
 					throw new EOFException("Unexpected end of response body: " + position + " of "
 							+ expectedLength + " bytes received");
 				}
+				reportBody(true);
 			} else {
 				position += result;
 			}
@@ -1133,6 +1145,7 @@ public class HttpClient {
 			try {
 				input.close();
 			} finally {
+				reportBody(false);
 				if (session != null) {
 					boolean validThread = false;
 					try {
@@ -1172,6 +1185,8 @@ public class HttpClient {
 		private final long contentLength;
 
 		private final AtomicLong progress = new AtomicLong();
+		private long activityWritten;
+		private boolean outputReported;
 
 		public ClientOutputStream(OutputStream output, HttpSession session,
 				HttpRequest.OutputListener listener, long contentLength) {
@@ -1206,6 +1221,7 @@ public class HttpClient {
 		}
 
 		private void updateProgress(long value) {
+			activityWritten += value;
 			if (listener != null && value > 0) {
 				long progress = this.progress.addAndGet(value);
 				listener.onOutputProgressChange(progress, contentLength);
@@ -1214,7 +1230,14 @@ public class HttpClient {
 
 		@Override
 		public void close() throws IOException {
-			output.close();
+			try {
+				output.close();
+			} finally {
+				if (!outputReported && session != null && session.diagnostics != null) {
+					outputReported = true;
+					session.diagnostics.activityEvent("body_sent payload_tx_bytes=" + activityWritten, true);
+				}
+			}
 		}
 
 		@Override

@@ -159,12 +159,14 @@ public class SendPostTask<Key> extends ExecutorTask<long[], Boolean> {
 			}
 		}
 		try (HttpHolder.Use ignore1 = chanHolder.use()) {
+			chanHolder.setNetworkActivityComponent("SendPostTask");
 			chanHolder.setNetworkDiagnostics(NetworkDiagnostics.Origin.SEND_POST, postTrace);
 			ChanPerformer.SendPostData data = this.data;
 			if (data.captchaNeedLoad) {
 				boolean success = false;
 				if (data.captchaData != null) {
 					try (HttpHolder.Use ignore2 = fallbackHolder.use()) {
+						fallbackHolder.setNetworkActivityComponent("SendPostTask");
 						String response = ReadCaptchaTask.readForegroundCaptcha(fallbackHolder,
 							data.captchaData, data.captchaType);
 						if (response != null) {

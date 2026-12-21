@@ -197,25 +197,32 @@ final class ReplyPushBackendClient {
 			connection.setRequestProperty("Authorization", "Bearer " + secret);
 		}
 		try {
+			if (trace != null) trace.activityEvent("request_attempt method=" + method, true);
 			if (request != null) {
 				connection.setDoOutput(true);
 				connection.setFixedLengthStreamingMode(request.length);
 				connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
 				try (OutputStream output = connection.getOutputStream()) {
 					output.write(request);
+					if (trace != null) trace.activityEvent("body_sent payload_tx_bytes=" + request.length, true);
 				}
 			}
 			int status = connection.getResponseCode();
 			if (trace != null) trace.event("http_response status=" + status);
 			InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
 			String body = input != null ? readResponse(input) : "";
-			if (trace != null) trace.event("body_read");
+			if (trace != null) {
+				trace.event("body_read");
+				trace.activityEvent("body_complete payload_rx_bytes=" + body.getBytes(StandardCharsets.UTF_8).length, true);
+			}
 			return new Response(status, parseRetryAfter(connection.getHeaderField("Retry-After")), body);
 		} catch (IOException e) {
 			if (trace != null) trace.failure("request_failed", e);
+			if (trace != null) trace.finishActivity("failed");
 			throw e;
 		} finally {
 			connection.disconnect();
+			if (trace != null) trace.finishActivity("connection_closed");
 		}
 	}
 

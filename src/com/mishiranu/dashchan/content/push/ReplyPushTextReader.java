@@ -32,6 +32,7 @@ public final class ReplyPushTextReader implements AutoCloseable {
 		Runnable deadline = current::interrupt;
 		ConcurrentUtils.HANDLER.postDelayed(deadline, 15000);
 		try (HttpHolder.Use ignored = current.use()) {
+			current.setNetworkActivityComponent("ReplyPushTextReader");
 			current.setMayResolveFirewallBlock(false);
 			if (cancelled) { current.interrupt(); return null; }
 			ChanPerformer.ReadSinglePostResult result = chan.performer.safe().onReadSinglePost(new Data(message, current));

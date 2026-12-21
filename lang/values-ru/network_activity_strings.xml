@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="network_activity_title">Диагностика сетевой активности</string>
+	<string name="network_activity_start">Записать сетевую активность</string>
+	<string name="network_activity_stop">Остановить и сохранить сетевой отчёт</string>
+	<string name="network_activity_summary">Запись сетевых запросов, фоновых проверок и объёма трафика</string>
+	<string name="network_activity_recording">Запись продолжается и при свёрнутом приложении</string>
+	<string name="network_activity_notice">До остановки записи сохраняются время сетевых запросов, счётчики трафика и фоновые проверки. Отчёт хранится на устройстве, пока вы сами им не поделитесь.</string>
+	<string name="network_activity_share">Поделиться сетевым отчётом</string>
+	<string name="network_activity_delete">Удалить сетевой отчёт</string>
+</resources>

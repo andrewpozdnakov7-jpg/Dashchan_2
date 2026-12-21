@@ -462,6 +462,7 @@ public class RecaptchaReader {
 
 			@Override
 			public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+				com.mishiranu.dashchan.util.NetworkActivityDiagnostics.webResource("captcha_webview", request);
 				return handleInterceptRequest(request.getUrl());
 			}
 

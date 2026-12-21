@@ -73,6 +73,7 @@ public class ReadPrivacyPolicyTask extends ExecutorTask<Void, ReadPrivacyPolicyT
 		NetworkResult result = new NetworkResult();
 		Thread thread = new Thread(() -> {
 			try (HttpHolder.Use ignored = holder.use()) {
+				holder.setNetworkActivityComponent("ReadPrivacyPolicyTask");
 				HttpResponse response = new HttpRequest(Uri.parse(BuildConfig.PRIVACY_POLICY_URL), holder).perform();
 				response.setEncoding("UTF-8");
 				result.text = validate(response.readString());

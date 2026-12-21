@@ -1058,6 +1058,7 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 
 			@Override
 			public void onPageStarted(WebView view, String url, Bitmap favicon) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_page_start source=forum_settings_webview", true);
 				Uri uri = Uri.parse(url);
 				updateDomain(uri);
 				updateSettingsPage(uri);
@@ -1065,6 +1066,7 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 
 			@Override
 			public void onPageFinished(WebView view, String url) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_page_finish source=forum_settings_webview", true);
 				Uri uri = Uri.parse(url);
 				updateDomain(uri);
 				updateSettingsPage(uri);

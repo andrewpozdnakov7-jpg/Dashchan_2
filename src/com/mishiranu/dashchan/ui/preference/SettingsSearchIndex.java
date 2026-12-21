@@ -565,6 +565,7 @@ public final class SettingsSearchIndex {
 			}
 		}
 		add(context, entries, Preferences.isTrackMyPostsEnabled() ? Screen.REPLY_ADVANCED : Screen.REPLY_NOTIFICATIONS, R.string.reply_erase);
+		add(context, entries, Screen.DIAGNOSTICS, R.string.network_activity_title, R.string.network_activity_summary, null);
 		add(context, entries, Screen.DIAGNOSTICS, R.string.video_diagnostics_start,
 				R.string.app_diagnostics_summary, null);
 		add(context, entries, Screen.APPEARANCE, R.string.wallpaper_background,

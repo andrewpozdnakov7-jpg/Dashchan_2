@@ -95,6 +95,7 @@ public class MainApplication extends Application {
 			WebView.setDataDirectorySuffix(processSuffix);
 		}
 		if (checkProcess("security")) return;
+		com.mishiranu.dashchan.util.NetworkActivityDiagnostics.install(this, isMainProcess(), super.getCacheDir());
 		if (isMainProcess() || isPrivateBrowserProcess()) AppSecurity.install(this, isMainProcess());
 		if (isMainProcess() || isPrivateBrowserProcess() || checkProcess(PROCESS_TRANSLATION)) {
 			com.mishiranu.dashchan.util.CrashReports.install(this, isMainProcess());

@@ -171,6 +171,7 @@ public class ReadChangelogTask extends ExecutorTask<Void, ReadChangelogTask.Resu
 			throws HttpException {
 		Uri uri = buildRawGithubUri(githubUri, metadataPath, pathSegments);
 		try (HttpHolder.Use ignored = holder.use()) {
+			holder.setNetworkActivityComponent("ReadChangelogTask");
 			HttpResponse response = new HttpRequest(uri, holder).perform();
 			response.setEncoding("UTF-8");
 			return response.readString();

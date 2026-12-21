@@ -179,6 +179,7 @@ public class ReadCaptchaTask extends ExecutorTask<Void, Pair<ErrorItem, ReadCapt
 	protected Pair<ErrorItem, Result> run() {
 		RemoteResult result;
 		try (HttpHolder.Use ignore = chanHolder.use()) {
+			chanHolder.setNetworkActivityComponent("ReadCaptchaTask");
 			result = captchaReader.onReadCaptcha(new ChanPerformer.ReadCaptchaData(captchaType,
 					CommonUtils.toArray(captchaPass, String.class), mayShowLoadButton,
 					requirement, boardName, threadNumber, chanHolder));
@@ -224,6 +225,7 @@ public class ReadCaptchaTask extends ExecutorTask<Void, Pair<ErrorItem, ReadCapt
 					? loadedCaptchaType : this.captchaType);
 			if (foregroundCaptcha != null) {
 				try (HttpHolder.Use ignore = fallbackHolder.use()) {
+					fallbackHolder.setNetworkActivityComponent("ReadCaptchaTask");
 					boolean mtcaptcha = foregroundCaptcha == ForegroundCaptcha.MTCAPTCHA;
 					captchaState = mtcaptcha ? CaptchaState.NEED_LOAD : CaptchaState.MAY_LOAD;
 					if (!mayShowLoadButton) {

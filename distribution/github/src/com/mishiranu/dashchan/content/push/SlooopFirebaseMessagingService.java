@@ -8,6 +8,7 @@ import com.mishiranu.dashchan.content.Preferences;
 public class SlooopFirebaseMessagingService extends FirebaseMessagingService {
 	@Override
 	public void onRegistered(@NonNull String installationId) {
+		com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=push_registration_received", true);
 		if (Preferences.isTrackMyPostsEnabled() && Preferences.isReplyPushEnabled()) {
 			String previousInstallationId = ReplyPushPrivateStore.getFirebaseRegistrationId(this);
 			ReplyPushPrivateStore.setFirebaseRegistrationId(this, installationId);
@@ -21,11 +22,13 @@ public class SlooopFirebaseMessagingService extends FirebaseMessagingService {
 
 	@Override
 	public void onUnregistered(@NonNull String installationId) {
+		com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=push_unregistered", true);
 		ReplyPushPrivateStore.setFirebaseRegistrationId(this, null);
 	}
 
 	@Override
 	public void onMessageReceived(@NonNull RemoteMessage remoteMessage) {
+		com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=push_message_received", true);
 		ReplyPushDeliveryWorker.enqueue(this, remoteMessage.getData());
 	}
 }

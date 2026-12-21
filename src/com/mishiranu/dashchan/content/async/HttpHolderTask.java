@@ -13,6 +13,7 @@ public abstract class HttpHolderTask<Progress, Result> extends ExecutorTask<Prog
 	@Override
 	protected final Result run() {
 		try (HttpHolder.Use ignored = holder.use()) {
+			holder.setNetworkActivityComponent(getClass().getSimpleName());
 			return run(holder);
 		}
 	}

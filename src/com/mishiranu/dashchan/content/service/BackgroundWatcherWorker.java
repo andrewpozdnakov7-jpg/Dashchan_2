@@ -67,6 +67,15 @@ public class BackgroundWatcherWorker extends Worker {
 
 	private static void log(Object... data) {
 		Logger.write(Logger.Type.DEBUG, LOG_TAG, data);
+		if (com.mishiranu.dashchan.util.NetworkActivityDiagnostics.isRecording() && data.length > 0) {
+			StringBuilder details = new StringBuilder("event=background_watcher stage=").append(data[0]);
+			for (int i = 1; i + 1 < data.length; i += 2) {
+				Object value = data[i + 1];
+				details.append(' ').append(data[i]).append('=').append(value instanceof Result
+						? value.getClass().getSimpleName() : value);
+			}
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event(details.toString(), true);
+		}
 	}
 
 	private static void logError(Object... data) {

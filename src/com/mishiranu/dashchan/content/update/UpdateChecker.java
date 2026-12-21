@@ -163,8 +163,10 @@ public class UpdateChecker {
 			}
 		} catch (IOException e) {
 			if (trace != null) trace.failure("request_failed", e);
+			if (trace != null) trace.finishActivity("failed");
 			throw e;
 		} finally {
+			if (trace != null) trace.finishActivity("connection_closed");
 			if (httpConnection != null) {
 				httpConnection.disconnect();
 			}

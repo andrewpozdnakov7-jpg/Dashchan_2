@@ -197,6 +197,7 @@ public class WebViewService extends Service {
 
 		@Override
 		public void onPageFinished(WebView view, String url) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_page_finish source=challenge_webview", true);
 			if (view != webView || destroyed) return;
 			super.onPageFinished(view, url);
 
@@ -248,6 +249,7 @@ public class WebViewService extends Service {
 
 		@Override
 		public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_error source=challenge_webview main_frame=" + request.isForMainFrame(), true);
 			if (view != webView || destroyed) return;
 			super.onReceivedError(view, request, error);
 
@@ -262,6 +264,7 @@ public class WebViewService extends Service {
 
 		@Override
 		public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse response) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_http_error source=challenge_webview main_frame=" + request.isForMainFrame(), true);
 			super.onReceivedHttpError(view, request, response);
 			CookieRequest current = WebViewService.this.cookieRequest;
 			if (view == webView && !destroyed && current != null && request.isForMainFrame()) {
@@ -283,6 +286,7 @@ public class WebViewService extends Service {
 
 		@Override
 		public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.webResource("challenge_webview", request);
 			if (view != webView || destroyed) return new WebResourceResponse("text/plain", "UTF-8", null);
 			return handleInterceptRequest(request.getUrl().toString());
 		}

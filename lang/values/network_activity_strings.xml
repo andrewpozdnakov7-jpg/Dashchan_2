@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="network_activity_title">Network activity diagnostics</string>
+	<string name="network_activity_start">Record network activity</string>
+	<string name="network_activity_stop">Stop and save network report</string>
+	<string name="network_activity_summary">Record network requests, background checks and traffic counters</string>
+	<string name="network_activity_recording">Recording continues while the app is in the background</string>
+	<string name="network_activity_notice">Records network request timing, traffic counters and background checks until stopped. The report stays on this device until you share it.</string>
+	<string name="network_activity_share">Share network report</string>
+	<string name="network_activity_delete">Delete network report</string>
+</resources>
