@@ -13,14 +13,19 @@ import chan.http.CookieBuilder;
 import chan.http.HttpException;
 import chan.http.HttpRequest;
 import chan.http.HttpResponse;
+import chan.http.HttpValidator;
 import chan.http.UrlEncodedEntity;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.net.UserAgentProvider;
+import com.mishiranu.dashchan.util.Hasher;
+import com.mishiranu.dashchan.util.NetworkActivityCheck;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Objects;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,7 +41,7 @@ import org.json.JSONObject;
 import org.jsoup.Jsoup;
 
 public class PikabuChanPerformer extends ChanPerformer {
-	private static final int COMMENTS_BATCH_SIZE = 300;
+	private static final int COMMENTS_BATCH_SIZE = PikabuCommentPlan.BATCH_SIZE;
 	private static final int COMMUNITIES_PAGE_SIZE = 50;
 	private static final int MAX_COMMUNITIES = 200;
 	private static final String PIKABU_REFERER = "https://pikabu.ru/";
@@ -247,6 +252,8 @@ public class PikabuChanPerformer extends ChanPerformer {
 
 	@Override
 	public ReadPostsResult onReadPosts(ReadPostsData data) throws HttpException, InvalidResponseException {
+		data.holder.setNetworkActivityOperation("pikabu_story");
+		if (data instanceof PikabuReadData adaptive) return readAdaptivePosts(adaptive);
 		PikabuChanLocator locator = PikabuChanLocator.get(this);
 		android.net.Uri uri = locator.createThreadUri(data.boardName, data.threadNumber);
 		HttpResponse response = perform(uri, preparePageRequest(uri, data)
@@ -273,6 +280,7 @@ public class PikabuChanPerformer extends ChanPerformer {
 		}
 		if (!fullThread) {
 			try {
+				data.holder.setNetworkActivityOperation("pikabu_xml");
 				android.net.Uri commentsUri = locator.createThreadCommentsUri(data.threadNumber);
 				ArrayList<Post> comments = PikabuHtmlParser.parseCommentsXml(perform(commentsUri,
 						prepareRequest(commentsUri, data)).readString(), locator,
@@ -288,6 +296,178 @@ public class PikabuChanPerformer extends ChanPerformer {
 			}
 		}
 		return new ReadPostsResult(posts).setValidator(response.getValidator()).setFullThread(fullThread);
+	}
+
+	public String authorizationContext() {
+		PikabuChanConfiguration configuration = PikabuChanConfiguration.getConfiguration(this);
+		if (!configuration.isAuthorized()) return "anonymous";
+		String user = configuration.getAuthorizedUserName();
+		if (StringUtils.isEmpty(user)) return null;
+		return StringUtils.formatHex(Hasher.getInstanceSha256().calculate(
+				("pikabu_account:" + user).getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+	}
+
+	private static LinkedHashMap<String, Post> indexPosts(Posts posts) {
+		LinkedHashMap<String, Post> result = new LinkedHashMap<>();
+		for (Post post : posts.getPosts()) result.put(post.getPostNumber(), post);
+		return result;
+	}
+
+	private static List<String> postIds(List<Post> posts) {
+		ArrayList<String> ids = new ArrayList<>(posts.size());
+		for (Post post : posts) ids.add(post.getPostNumber());
+		return ids;
+	}
+
+	private static boolean formatUnavailable(HttpException exception) {
+		// The comment endpoint is optional. Its absence is not a missing story.
+		int status = exception.getResponseCode();
+		return status == 304 || status == 400 || status == 404 || status == 405 || status == 410
+				|| status == 415 || status == 422;
+	}
+
+	private ArrayList<Post> readStrictComments(PikabuChanLocator locator, PikabuReadData data, List<String> ids)
+			throws HttpException {
+		try {
+			return readCommentsByIds(locator, data, data.threadNumber, ids, true);
+		} catch (HttpException e) {
+			if (!formatUnavailable(e)) throw e;
+			return null;
+		}
+	}
+
+	private static boolean belongToTree(Iterable<Post> posts, Set<String> all, String op) {
+		for (Post post : posts) {
+			String id = post.getPostNumber();
+			if (!all.contains(id) || !op.equals(post.getThreadNumber())) return false;
+			if (!op.equals(id) && !PikabuCommentPlan.validId(post.getParentPostNumber())) return false;
+		}
+		return true;
+	}
+
+	private static void recordPlan(PikabuReadData data, PikabuHtmlParser.ParsedPosts parsed,
+			int html, int cacheHits, int missing, String reason) {
+		NetworkActivityCheck check = data.holder.getNetworkActivityCheck();
+		if (check != null) check.event("pikabu_plan reason=" + reason + " tree_ids=" + parsed.commentIds.size()
+				+ " tree_reliable=" + parsed.treeReliable + " expected_comments=" + parsed.expectedComments
+				+ " html_ids=" + html + " cache_hits=" + cacheHits + " missing_ids=" + missing, false);
+	}
+
+	private ReadPostsResult completePikabu(PikabuReadData data, LinkedHashMap<String, Post> posts,
+			HttpValidator pageValidator, String context, PikabuReadData.Mode mode, int count) throws InvalidResponseException {
+		if (data.holder.isInterrupted() || !Objects.equals(context, authorizationContext())) {
+			throw new InvalidResponseException();
+		}
+		long fullTime = mode == PikabuReadData.Mode.FULL ? context != null ? System.currentTimeMillis() : 0L
+				: mode == PikabuReadData.Mode.INCREMENTAL ? data.baseline.fullTime : 0L;
+		data.complete(mode, fullTime, context, count);
+		NetworkActivityCheck check = data.holder.getNetworkActivityCheck();
+		if (check != null) check.event("pikabu_result mode=" + mode + " applied_candidates=" + posts.size()
+				+ " expected_live=" + count, false);
+		// Only the story's validator belongs to the story. Incomplete results must not hide
+		// missing comments behind a future conditional response.
+		return new ReadPostsResult(posts.values())
+				.setValidator(mode == PikabuReadData.Mode.INCOMPLETE ? null : pageValidator)
+				.setFullThread(mode == PikabuReadData.Mode.FULL);
+	}
+
+	private ReadPostsResult readAdaptivePosts(PikabuReadData data) throws HttpException, InvalidResponseException {
+		data.reset();
+		PikabuChanLocator locator = PikabuChanLocator.get(this);
+		String op = data.threadNumber;
+		String context = authorizationContext();
+		android.net.Uri uri = locator.createThreadUri(data.boardName, op);
+		// Obtain the current tree every time. The page validator is not known to cover
+		// changes in the separately loaded comments.
+		HttpResponse response = perform(uri, preparePageRequest(uri, data));
+		HttpValidator pageValidator = response.getValidator();
+		String storyHtml = response.readString();
+		PikabuHtmlParser.ParsedPosts parsed = PikabuHtmlParser.parsePosts(storyHtml, locator, op, true);
+		if (!parsed.validPage || parsed.posts.length() == 0) throw new InvalidResponseException();
+		LinkedHashMap<String, Post> html = indexPosts(parsed.posts);
+		LinkedHashMap<String, Post> available = new LinkedHashMap<>(html);
+		boolean treeReliable = PikabuCommentPlan.validTree(op, parsed.commentIds, parsed.expectedComments, parsed.treeReliable);
+		HashSet<String> tree = new HashSet<>(parsed.commentIds);
+		tree.add(op);
+		if (parsed.htmlReliable && PikabuCommentPlan.fullCoverage(op, html.keySet(), parsed.commentIds,
+				parsed.expectedComments, treeReliable) && (!treeReliable || belongToTree(html.values(), tree, op))) {
+			recordPlan(data, parsed, html.size() - 1, 0, 0, "html_complete");
+			return completePikabu(data, html, pageValidator, context, PikabuReadData.Mode.FULL, html.size());
+		}
+
+		boolean triedBatches = false;
+		if (data.mayReuse(context, System.currentTimeMillis()) && parsed.htmlReliable) {
+			PikabuCommentPlan.Plan plan = PikabuCommentPlan.plan(op, parsed.commentIds, parsed.expectedComments,
+					treeReliable, html.keySet(), data.baseline.liveIds());
+			if (plan.partial() && belongToTree(html.values(), tree, op)) {
+				recordPlan(data, parsed, html.size() - 1, plan.cacheHits(), plan.missing().size(), plan.reason());
+				ArrayList<Post> missing = plan.missing().isEmpty() ? new ArrayList<>()
+						: readStrictComments(locator, data, plan.missing());
+				triedBatches = !plan.missing().isEmpty();
+				if (missing != null && belongToTree(missing, tree, op)) {
+					LinkedHashMap<String, Post> posts = new LinkedHashMap<>(html);
+					for (Post post : missing) posts.putIfAbsent(post.getPostNumber(), post);
+					return completePikabu(data, posts, pageValidator, context, PikabuReadData.Mode.INCREMENTAL, tree.size());
+				}
+			} else recordPlan(data, parsed, html.size() - 1, 0, 0, plan.reason());
+		} else {
+			recordPlan(data, parsed, html.size() - 1, 0, 0,
+					!data.observation ? "explicit_full" : data.baseline == null ? "no_confirmed_cache" : "periodic_or_context_full");
+		}
+
+		// Full reconciliation. Reuse the HTML already received; the current cache
+		// cannot establish completeness after a changed or unreliable tree.
+		if (!triedBatches && treeReliable && parsed.htmlReliable && belongToTree(html.values(), tree, op)) {
+			ArrayList<String> needed = new ArrayList<>();
+			for (String id : parsed.commentIds) if (!html.containsKey(id)) needed.add(id);
+			recordPlan(data, parsed, html.size() - 1, 0, needed.size(), "full_reconcile");
+			ArrayList<Post> fetched = needed.isEmpty() ? new ArrayList<>() : readStrictComments(locator, data, needed);
+			if (fetched != null && belongToTree(fetched, tree, op)) {
+				for (Post post : fetched) available.putIfAbsent(post.getPostNumber(), post);
+				LinkedHashMap<String, Post> posts = new LinkedHashMap<>(html);
+				for (Post post : fetched) posts.putIfAbsent(post.getPostNumber(), post);
+				if (PikabuCommentPlan.fullCoverage(op, posts.keySet(), parsed.commentIds, parsed.expectedComments, true)) {
+					return completePikabu(data, posts, pageValidator, context, PikabuReadData.Mode.FULL, posts.size());
+				}
+			}
+		}
+
+		// A format mismatch may use the existing XML reader once; HTTP rate limits,
+		// challenge pages, and transport failures leave the operation immediately.
+		if (!data.holder.isInterrupted()) {
+			try {
+				data.holder.setNetworkActivityOperation("pikabu_xml");
+				android.net.Uri commentsUri = locator.createThreadCommentsUri(op);
+				String xml = perform(commentsUri, prepareRequest(commentsUri, data)).readString();
+				ArrayList<Post> comments = PikabuHtmlParser.parseCommentsXml(xml, locator, op, true);
+				if (comments != null) {
+					List<String> ids = postIds(comments);
+					LinkedHashMap<String, Post> posts = new LinkedHashMap<>();
+					if (parsed.htmlReliable) posts.putAll(html);
+					else posts.put(op, html.get(op));
+					for (Post post : comments) posts.putIfAbsent(post.getPostNumber(), post);
+					if (new HashSet<>(ids).size() == ids.size() && !ids.contains(op)
+							&& PikabuCommentPlan.fullCoverage(op, posts.keySet(), parsed.commentIds,
+									parsed.expectedComments, treeReliable)
+							&& (!treeReliable || belongToTree(posts.values(), tree, op))) {
+						return completePikabu(data, posts, pageValidator, context, PikabuReadData.Mode.FULL, posts.size());
+					}
+				}
+				if (!data.observation) {
+					ArrayList<Post> display = comments != null ? comments : PikabuHtmlParser.parseCommentsXml(xml, locator, op);
+					if (display != null) for (Post post : display) available.putIfAbsent(post.getPostNumber(), post);
+				}
+			} catch (HttpException e) {
+				if (!formatUnavailable(e)) throw e;
+			}
+		}
+		// A background check cannot claim a complete read. The visible thread may
+		// still display known HTML posts, with partial insertion preserving old rows.
+		if (data.observation || data.holder.isInterrupted()) throw new InvalidResponseException();
+		for (Post post : PikabuHtmlParser.parsePosts(storyHtml, locator, op).posts.getPosts()) {
+			available.putIfAbsent(post.getPostNumber(), post);
+		}
+		return completePikabu(data, available, null, context, PikabuReadData.Mode.INCOMPLETE, 0);
 	}
 
 	@Override
@@ -309,6 +489,12 @@ public class PikabuChanPerformer extends ChanPerformer {
 
 	private ArrayList<Post> readCommentsByIds(PikabuChanLocator locator, HttpRequest.Preset preset,
 			String threadNumber, List<String> commentIds) throws HttpException {
+		return readCommentsByIds(locator, preset, threadNumber, commentIds, false);
+	}
+
+	private ArrayList<Post> readCommentsByIds(PikabuChanLocator locator, HttpRequest.Preset preset,
+			String threadNumber, List<String> commentIds, boolean strict) throws HttpException {
+		preset.getHolder().setNetworkActivityOperation("pikabu_comments");
 		ArrayList<Post> comments = new ArrayList<>();
 		for (int start = 0; start < commentIds.size(); start += COMMENTS_BATCH_SIZE) {
 			int end = Math.min(start + COMMENTS_BATCH_SIZE, commentIds.size());
@@ -325,8 +511,11 @@ public class PikabuChanPerformer extends ChanPerformer {
 					.addHeader("Referer", locator.createThreadUri(PikabuChanLocator.BOARD_HOT,
 							threadNumber).toString())
 					.setPostMethod(entity)).readString();
-			ArrayList<Post> batch = PikabuHtmlParser.parseCommentsJson(json, locator, threadNumber);
-			if (batch == null) return null;
+			ArrayList<Post> batch = PikabuHtmlParser.parseCommentsJson(json, locator, threadNumber, strict);
+			NetworkActivityCheck check = preset.getHolder().getNetworkActivityCheck();
+			if (check != null) check.event("pikabu_batch batch=" + (start / COMMENTS_BATCH_SIZE + 1)
+					+ " requested_ids=" + (end - start) + " received_ids=" + (batch != null ? batch.size() : 0), false);
+			if (batch == null || strict && !PikabuCommentPlan.exactBatch(commentIds.subList(start, end), postIds(batch))) return null;
 			comments.addAll(batch);
 		}
 		return comments;

@@ -249,6 +249,14 @@ public class UiManager {
 					.copyDisplayStateFrom(this);
 		}
 
+		public ConfigurationSet forChan(String sourceChan) {
+			if (java.util.Objects.equals(chanName, sourceChan)) return this;
+			return new ConfigurationSet(sourceChan, replyable, postsProvider, postStateProvider,
+					galleryProvider, fragmentManager, stackInstance, linkListener, clickCallback,
+					mayCollapse, isDialog, allowMyMarkEdit, allowHiding, allowGoToPost, repliesToPost)
+					.copyDisplayStateFrom(this);
+		}
+
 		ConfigurationSet copyDisplayStateFrom(ConfigurationSet source) {
 			contextCacheOnly = source.contextCacheOnly;
 			contextSelect = source.contextSelect;

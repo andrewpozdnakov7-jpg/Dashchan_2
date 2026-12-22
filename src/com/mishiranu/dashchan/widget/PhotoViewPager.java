@@ -19,9 +19,6 @@ import java.util.ArrayList;
 
 @SuppressLint("ViewConstructor")
 public class PhotoViewPager extends ViewGroup {
-	private static final int MAX_SETTLE_DURATION = 600;
-	private static final int MIN_FLING_VELOCITY = 400;
-
 	private final int flingDistance;
 	private final int minimumVelocity;
 	private final int maximumVelocity;
@@ -48,9 +45,9 @@ public class PhotoViewPager extends ViewGroup {
 		super(context);
 		setWillNotDraw(false);
 		float density = ResourceUtils.obtainDensity(context);
-		flingDistance = (int) (24 * density);
+		flingDistance = (int) (HorizontalPageScroll.FLING_DISTANCE_DP * density);
 		ViewConfiguration configuration = ViewConfiguration.get(context);
-		minimumVelocity = (int) (MIN_FLING_VELOCITY * density);
+		minimumVelocity = (int) (HorizontalPageScroll.MIN_FLING_VELOCITY_DP * density);
 		maximumVelocity = configuration.getScaledMaximumFlingVelocity();
 		touchSlop = configuration.getScaledTouchSlop();
 		scroller = new OverScroller(context);
@@ -545,7 +542,7 @@ public class PhotoViewPager extends ViewGroup {
 					int width = getWidth();
 					int deltaX = (int) (startX - x);
 					int desiredScroll = startScrollX + deltaX;
-					int actualScroll = Math.max(0, Math.min((count - 1) * (width + innerPadding), desiredScroll));
+					int actualScroll = HorizontalPageScroll.clamp(desiredScroll, 0, (count - 1) * (width + innerPadding));
 					boolean canFocusPhotoView = currentScrollX < startScrollX && actualScroll >= startScrollX ||
 							currentScrollX > startScrollX && actualScroll <= startScrollX;
 					if (canFocusPhotoView && canScrollPhotoView) {
@@ -675,15 +672,8 @@ public class PhotoViewPager extends ViewGroup {
 	}
 
 	private int determineTargetIndex(int velocity, int deltaX) {
-		int index = currentIndex;
-		int targetIndex;
-		if (Math.abs(deltaX) > flingDistance && Math.abs(velocity) > minimumVelocity) {
-			// First condition to ensure not scrolling through 2 pages (from 4.8 to 3, for example)
-			targetIndex = deltaX * velocity > 0 ? index : velocity > 0 ? index - 1 : index + 1;
-		} else {
-			targetIndex = (int) (index + (float) deltaX / getWidth() + 0.5f);
-		}
-		return Math.max(0, Math.min(count - 1, targetIndex));
+		return HorizontalPageScroll.targetIndex(currentIndex, count, getWidth(), deltaX, velocity,
+				flingDistance, minimumVelocity);
 	}
 
 	private void smoothScrollTo(int index, int velocity) {
@@ -691,14 +681,7 @@ public class PhotoViewPager extends ViewGroup {
 		int endX = index * (getWidth() + innerPadding);
 		int deltaX = endX - startX;
 		if (startX != endX) {
-			int duration;
-			if (Math.abs(velocity) > minimumVelocity) {
-				duration = 4 * Math.round(1000 * Math.abs((float) deltaX / velocity));
-			} else {
-				float pageDelta = (float) Math.abs(deltaX) / getWidth();
-				duration = (int) ((pageDelta + 1) * 200);
-			}
-			duration = Math.min(duration, MAX_SETTLE_DURATION);
+			int duration = HorizontalPageScroll.settleDuration(deltaX, getWidth(), velocity, minimumVelocity);
 			queueScrollFinish = true;
 			notifySwiping(true);
 			scroller.startScroll(startX, 0, deltaX, 0, duration);

@@ -2420,17 +2420,42 @@ public class Preferences {
 	}
 
 	public static final String KEY_PIXEL_8_ANDROID_17_VIDEO_FIX = "experimental_pixel_8_android_17_video_fix";
-	public static final boolean DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX = false;
+	public static final boolean DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX = true;
 
 	public static boolean isPixel8Android17VideoFixEnabled() {
 		return PREFERENCES.getBoolean(KEY_PIXEL_8_ANDROID_17_VIDEO_FIX, DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX);
 	}
 
 	public static final String KEY_LENOVO_TB375FC_BACK_FIX = "experimental_lenovo_tb375fc_back_fix";
-	public static final boolean DEFAULT_LENOVO_TB375FC_BACK_FIX = false;
+	public static final boolean DEFAULT_LENOVO_TB375FC_BACK_FIX = true;
+	private static final String KEY_DEVICE_COMPATIBILITY_DEFAULTS_MIGRATED = "device_compatibility_defaults_v1_migrated";
+
+	static {
+		if (PREFERENCES != null && MainApplication.getInstance().isMainProcess()) {
+			migrateDeviceCompatibilityDefaults(PREFERENCES);
+		}
+	}
+
+	static void migrateDeviceCompatibilityDefaults(SharedPreferences preferences) {
+		if (!preferences.getBoolean(KEY_DEVICE_COMPATIBILITY_DEFAULTS_MIGRATED, false)) {
+			// Enable both fixes for existing installations once, then preserve subsequent choices.
+			try (SharedPreferences.Editor editor = preferences.edit()) {
+				editor.put(KEY_LENOVO_TB375FC_BACK_FIX, DEFAULT_LENOVO_TB375FC_BACK_FIX);
+				editor.put(KEY_PIXEL_8_ANDROID_17_VIDEO_FIX, DEFAULT_PIXEL_8_ANDROID_17_VIDEO_FIX);
+				editor.put(KEY_DEVICE_COMPATIBILITY_DEFAULTS_MIGRATED, true);
+			}
+		}
+	}
 
 	public static boolean isLenovoTb375fcBackFixEnabled() {
 		return PREFERENCES.getBoolean(KEY_LENOVO_TB375FC_BACK_FIX, DEFAULT_LENOVO_TB375FC_BACK_FIX);
+	}
+
+	public static final String KEY_ONEPLUS_LE2101_BACK_FIX = "experimental_oneplus_le2101_back_fix";
+	public static final boolean DEFAULT_ONEPLUS_LE2101_BACK_FIX = false;
+
+	public static boolean isOnePlusLe2101BackFixEnabled() {
+		return PREFERENCES.getBoolean(KEY_ONEPLUS_LE2101_BACK_FIX, DEFAULT_ONEPLUS_LE2101_BACK_FIX);
 	}
 
 	public static final String KEY_CACHED_MEDIA_GALLERY = "experimental_cached_media_gallery";
@@ -3541,6 +3566,17 @@ public class Preferences {
 
 	public static boolean isAttachmentVideoPreview() {
 		return PREFERENCES.getBoolean(KEY_ATTACHMENT_VIDEO_PREVIEW, DEFAULT_ATTACHMENT_VIDEO_PREVIEW);
+	}
+
+	public static final String KEY_ADAPTIVE_WATCHER = "experimental_adaptive_watcher";
+	public static final boolean DEFAULT_ADAPTIVE_WATCHER = false;
+
+	public static boolean isAdaptiveWatcherEnabled() {
+		return PREFERENCES.getBoolean(KEY_ADAPTIVE_WATCHER, DEFAULT_ADAPTIVE_WATCHER);
+	}
+
+	public static long getExplicitFavoriteWatcherInterval() {
+		return PREFERENCES.contains(KEY_WATCHER_REFRESH_INTERVAL) ? getWatcherRefreshInterval() * 1000L : 0L;
 	}
 
 	public static final String KEY_WATCHER_REFRESH_INTERVAL = "watcher_refresh_interval";

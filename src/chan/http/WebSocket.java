@@ -50,6 +50,7 @@ public final class WebSocket {
 	private CookieBuilder cookieBuilder;
 
 	private InetSocket socket;
+	private volatile com.mishiranu.dashchan.util.NetworkDiagnostics activityTrace;
 	private InputStream inputStream;
 	private OutputStream outputStream;
 	private volatile boolean closed = false;
@@ -207,6 +208,8 @@ public final class WebSocket {
 				throw e;
 			}
 			if (session.diagnostics != null) session.diagnostics.event("websocket_open");
+			activityTrace = session.diagnostics;
+			if (activityTrace != null) activityTrace.activityEvent("websocket_connected", true);
 			socket = socketResult.socket;
 			inputStream = socketResult.inputStream;
 			outputStream = socketResult.outputStream;
@@ -219,6 +222,8 @@ public final class WebSocket {
 					ArrayList<ReadFrame> frames = new ArrayList<>();
 					while (true) {
 						ReadFrame frame = ReadFrame.read(inputStream);
+						if (session.diagnostics != null) session.diagnostics.activityEvent("websocket_rx opcode="
+								+ frame.opcode + " payload_bytes=" + frame.data.length, true);
 						if (frame.fin) {
 							if (frames.size() > 0) {
 								ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
@@ -300,6 +305,8 @@ public final class WebSocket {
 							return;
 						}
 						frame.write(outputStream, buffer);
+						if (session.diagnostics != null) session.diagnostics.activityEvent("websocket_tx opcode="
+								+ frame.opcode + " payload_bytes=" + frame.length, true);
 					}
 				} catch (IOException e) {
 					handleException(e, true, !(e instanceof WebSocketException));
@@ -593,6 +600,10 @@ public final class WebSocket {
 			IOUtils.close(inputStream);
 			IOUtils.close(outputStream);
 			IOUtils.close(socket);
+			if (activityTrace != null) {
+				activityTrace.activityEvent("websocket_closed", true);
+				activityTrace.finishActivity("websocket_closed");
+			}
 		}
 	}
 

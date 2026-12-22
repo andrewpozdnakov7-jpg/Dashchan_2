@@ -505,6 +505,8 @@ public final class SettingsSearchIndex {
 		add(context, entries, Screen.EXPERIMENTAL, R.string.s24_ultra_oneui9_toolbar_fix,
 				R.string.s24_ultra_oneui9_toolbar_fix_summary, Preferences.KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX);
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.lenovoTb375fcBackFix());
+		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.onePlusLe2101BackFix());
+		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.adaptiveWatcher());
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.cachedMediaGallery());
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.pixel8Android17VideoFix());
 		addExperimentalToggle(context, entries, ExperimentalPreferenceDescriptors.playerPreviewSpeedTypography());
@@ -564,6 +566,7 @@ public final class SettingsSearchIndex {
 			}
 		}
 		add(context, entries, Preferences.isTrackMyPostsEnabled() ? Screen.REPLY_ADVANCED : Screen.REPLY_NOTIFICATIONS, R.string.reply_erase);
+		add(context, entries, Screen.DIAGNOSTICS, R.string.network_activity_title, R.string.network_activity_summary, null);
 		add(context, entries, Screen.DIAGNOSTICS, R.string.video_diagnostics_start,
 				R.string.app_diagnostics_summary, null);
 		add(context, entries, Screen.APPEARANCE, R.string.wallpaper_background,

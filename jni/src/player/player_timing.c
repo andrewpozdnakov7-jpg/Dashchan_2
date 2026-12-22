@@ -138,6 +138,12 @@ void calculateSoftwareOutputSize(Player * player, int sourceWidth, int sourceHei
 	if (surfaceWidth > 0 && surfaceHeight > 0) {
 		double horizontalScale = (double) surfaceWidth / sourceWidth;
 		double verticalScale = (double) surfaceHeight / sourceHeight;
+		AVRational sar = player->av.videoSampleAspectRatio;
+		if (sar.num > 0 && sar.den > 0) {
+			// The requested surface has display proportions; software buffers retain coded proportions.
+			if (sar.num < sar.den) horizontalScale *= (double) sar.den / sar.num;
+			else if (sar.num > sar.den) verticalScale *= (double) sar.num / sar.den;
+		}
 		if (horizontalScale < scale) {
 			scale = horizontalScale;
 		}

@@ -2,7 +2,7 @@ package com.mishiranu.dashchan.media;
 
 import java.util.Arrays;
 
-/** Stream orientation only: coded buffers stay unrotated, presentation owns one clockwise turn. */
+/** Presentation geometry: coded buffers retain their pixel aspect and orientation. */
 final class VideoOrientation {
 	private VideoOrientation() {}
 
@@ -15,6 +15,17 @@ final class VideoOrientation {
 	static boolean swapsDimensions(int clockwise) {
 		int angle = normalize(clockwise);
 		return angle == 90 || angle == 270;
+	}
+
+	// Keep square-pixel presentation dimensions inside the original pixel budget.
+	static int displayWidth(int width, int sarNum, int sarDen) {
+		return width > 0 && sarNum > 0 && sarDen > sarNum
+				? Math.max(1, (int) Math.round((double) width * sarNum / sarDen)) : width;
+	}
+
+	static int displayHeight(int height, int sarNum, int sarDen) {
+		return height > 0 && sarDen > 0 && sarNum > sarDen
+				? Math.max(1, (int) Math.round((double) height * sarDen / sarNum)) : height;
 	}
 
 	/** TextureView first stretches its buffer to the View; map that rectangle to rotated unit UVs. */

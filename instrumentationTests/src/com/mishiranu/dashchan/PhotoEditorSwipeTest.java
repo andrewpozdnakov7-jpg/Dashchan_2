@@ -1,6 +1,8 @@
 package com.mishiranu.dashchan;
 
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -93,6 +95,41 @@ public class PhotoEditorSwipeTest {
             } finally {
                 view.release();
                 worker.shutdown();
+                source.recycle();
+            }
+        });
+    }
+
+    @Test public void adjacentPhotoEntersWhileTheCurrentPhotoFollowsTheFinger() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            Bitmap source = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+            source.eraseColor(Color.RED);
+            Bitmap next = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
+            next.eraseColor(Color.GREEN);
+            Bitmap output = Bitmap.createBitmap(1000, 1000, Bitmap.Config.ARGB_8888);
+            ExecutorService worker = Executors.newSingleThreadExecutor();
+            EditorCanvasView view = new EditorCanvasView(
+                    InstrumentationRegistry.getInstrumentation().getTargetContext(), source, new EditorDocument(),
+                    Collections.emptyMap(), worker, new EditorCanvasView.Listener() {
+                        public void onChange() {}
+                        public void onLimit() { fail(); }
+                        public void onRenderFailure() { fail(); }
+                        public boolean canPage(int step) { return step == 1; }
+                    });
+            try {
+                view.layout(0, 0, 1000, 1000);
+                view.setPagePreview(1, next);
+                long time = SystemClock.uptimeMillis();
+                send(view, time, MotionEvent.ACTION_DOWN, 840);
+                send(view, time, MotionEvent.ACTION_MOVE, 320);
+                view.draw(new Canvas(output));
+                assertEquals(Color.RED, output.getPixel(180, 500));
+                assertEquals(Color.GREEN, output.getPixel(850, 500));
+                send(view, time, MotionEvent.ACTION_CANCEL, 320);
+            } finally {
+                view.release();
+                worker.shutdown();
+                output.recycle();
                 source.recycle();
             }
         });

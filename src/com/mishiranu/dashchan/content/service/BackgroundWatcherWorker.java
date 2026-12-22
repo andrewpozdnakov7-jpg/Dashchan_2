@@ -67,6 +67,15 @@ public class BackgroundWatcherWorker extends Worker {
 
 	private static void log(Object... data) {
 		Logger.write(Logger.Type.DEBUG, LOG_TAG, data);
+		if (com.mishiranu.dashchan.util.NetworkActivityDiagnostics.isRecording() && data.length > 0) {
+			StringBuilder details = new StringBuilder("event=background_watcher stage=").append(data[0]);
+			for (int i = 1; i + 1 < data.length; i += 2) {
+				Object value = data[i + 1];
+				details.append(' ').append(data[i]).append('=').append(value instanceof Result
+						? value.getClass().getSimpleName() : value);
+			}
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event(details.toString(), true);
+		}
 	}
 
 	private static void logError(Object... data) {
@@ -214,12 +223,17 @@ public class BackgroundWatcherWorker extends Worker {
 		}
 	}
 
-	private static boolean isWatcherNetworkAllowed() {
-		return !Preferences.isWatcherWifiOnly() || NetworkObserver.getInstance().hasActiveWifiTransport();
+	private static boolean isWatcherTransportAllowed() {
+		return Preferences.isAdaptiveWatcherEnabled() ? WatcherSiteAvailability.networkTransportAllowed()
+				: !Preferences.isWatcherWifiOnly() || NetworkObserver.getInstance().hasActiveWifiTransport();
 	}
 
 	private boolean beginRun() {
-		if (!isAutomaticCheckEnabled() || !isWatcherNetworkAllowed()) {
+		if (NetworkObserver.getInstance().isNetworkAccessBlocked()) {
+			log("skip", "reason", "network_blocked");
+			return false;
+		}
+		if (!isAutomaticCheckEnabled() || !isWatcherTransportAllowed()) {
 			log("skip", "reason", "automatic_check_or_network_unavailable");
 			return false;
 		}
@@ -276,7 +290,8 @@ public class BackgroundWatcherWorker extends Worker {
 			LinkedHashMap<String, CheckTarget> result = new LinkedHashMap<>();
 			if (Preferences.isBackgroundReplyCheckEnabled()) {
 				for (FavoritesStorage.FavoriteItem favoriteItem : FavoritesStorage.getInstance().getThreads(null)) {
-					if (!favoriteItem.watcherEnabled) continue;
+					if (!favoriteItem.watcherEnabled || Preferences.isAdaptiveWatcherEnabled()
+							&& Preferences.getWatcherRefreshInterval() <= 0) continue;
 					FavoritesStorage.FavoriteItem copy = new FavoritesStorage.FavoriteItem(favoriteItem);
 					result.put(makeTargetKey(copy.chanName, copy.boardName, copy.threadNumber),
 							new CheckTarget(copy.chanName, copy.boardName, copy.threadNumber, copy, false));
@@ -293,6 +308,13 @@ public class BackgroundWatcherWorker extends Worker {
 			return new ArrayList<>(result.values());
 		});
 		int collectedTargets = targets.size();
+		List<CheckTarget> collected = targets;
+		ConcurrentUtils.mainGet(() -> {
+			collected.removeIf(target -> !WatcherService.isForumCheckAllowed(target.chanName, target.boardName,
+					target.threadNumber));
+			return null;
+		});
+		int excludedForums = collectedTargets - targets.size();
 		targets.removeIf(target -> {
 			Chan chan = Chan.get(target.chanName);
 			return chan.name == null || chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE);
@@ -309,6 +331,7 @@ public class BackgroundWatcherWorker extends Worker {
 			}
 		}
 		long now = System.currentTimeMillis();
+		if (Preferences.isAdaptiveWatcherEnabled()) WatcherSiteAvailability.ensureLoaded();
 		PagesDatabase database = PagesDatabase.getInstance();
 		ArrayList<CheckTarget> dueTargets = new ArrayList<>(targets.size());
 		int deferredTargets = 0;
@@ -316,31 +339,49 @@ public class BackgroundWatcherWorker extends Worker {
 		int dailyTargets = 0;
 		int weeklyTargets = 0;
 		int oldTargets = 0;
+		int[] adaptiveAges = new int[6];
 		for (CheckTarget target : targets) {
 			PagesDatabase.ThreadKey threadKey = new PagesDatabase.ThreadKey(target.chanName,
 					target.boardName, target.threadNumber);
-			Post lastPost = database.getLastExistingPost(threadKey);
-			long interval = getCheckIntervalMillis(now, lastPost);
+			boolean adaptive = Preferences.isAdaptiveWatcherEnabled();
+			WatcherSchedule.State schedule = adaptive ? WatcherScheduleStore.getInstance().load(threadKey) : null;
+			Post lastPost = adaptive ? null : database.getLastExistingPost(threadKey);
+			if (adaptive) {
+				long age = schedule.lastPost > 0L && schedule.lastPost <= now ? now - schedule.lastPost : 0L;
+				int group = age < 3 * WatcherSchedule.HOUR ? 0 : age < WatcherSchedule.DAY ? 1
+						: age < 7 * WatcherSchedule.DAY ? 2 : age < 30 * WatcherSchedule.DAY ? 3
+						: age < 90 * WatcherSchedule.DAY ? 4 : 5;
+				adaptiveAges[group]++;
+			}
+			long interval = adaptive ? WatcherSchedule.interval(now, schedule.lastPost, 0L, false,
+					target.favoriteItem != null, false, Preferences.getExplicitFavoriteWatcherInterval())
+					: getCheckIntervalMillis(now, lastPost);
 			if (interval <= TimeUnit.MINUTES.toMillis(INTERVAL_MINUTES)) {
 				recentTargets++;
-			} else if (interval <= TimeUnit.MINUTES.toMillis(30)) {
+			} else if (interval <= TimeUnit.MINUTES.toMillis(adaptive ? 60 : 30)) {
 				dailyTargets++;
-			} else if (interval <= TimeUnit.HOURS.toMillis(1)) {
+			} else if (interval <= TimeUnit.HOURS.toMillis(adaptive ? 6 : 1)) {
 				weeklyTargets++;
 			} else {
 				oldTargets++;
 			}
-			PagesDatabase.WatcherState watcherState = database.getWatcherState(threadKey);
-			if (watcherState.time <= 0L || now - watcherState.time >= interval) {
+			PagesDatabase.WatcherState watcherState = adaptive ? null : database.getWatcherState(threadKey);
+			boolean due = adaptive ? WatcherSiteAvailability.adjustDueAt(target.chanName, target.boardName, now,
+					schedule.dueAt(now, interval, false), schedule) <= now
+					: watcherState.time <= 0L || now - watcherState.time >= interval;
+			if (due) {
 				dueTargets.add(target);
 			} else {
 				deferredTargets++;
 			}
 		}
-		targets = dueTargets;
+		if (Preferences.isAdaptiveWatcherEnabled()) log("adaptive_ages", "under3Hours", adaptiveAges[0],
+				"threeTo24Hours", adaptiveAges[1], "oneToSevenDays", adaptiveAges[2],
+				"sevenToThirtyDays", adaptiveAges[3], "thirtyToNinetyDays", adaptiveAges[4], "overNinetyDays", adaptiveAges[5]);
+		targets = Preferences.isAdaptiveWatcherEnabled() ? interleaveSites(dueTargets) : dueTargets;
 		log("targets", "collected", collectedTargets, "eligible", eligibleTargets,
 				"due", targets.size(), "filtered", collectedTargets - eligibleTargets,
-				"deferred", deferredTargets, "favorites", favoriteTargets,
+				"disabledForumTargets", excludedForums, "deferred", deferredTargets, "favorites", favoriteTargets,
 				"tracked", trackedTargets, "recent", recentTargets, "oneToSevenDays", dailyTargets,
 				"sevenToThirtyDays", weeklyTargets, "olderThanThirtyDays", oldTargets);
 		if (targets.isEmpty()) {
@@ -357,11 +398,29 @@ public class BackgroundWatcherWorker extends Worker {
 		executor = ConcurrentUtils.newThreadPool(3, 3, 0, "BackgroundWatcher", null);
 
 		for (CheckTarget target : targets) {
-			if (!acceptResults.get() || isApplicationVisible() || !isWatcherNetworkAllowed()) {
+			if (!acceptResults.get() || isApplicationVisible()) {
 				log("stop", "reason", "check_interrupted", "importance",
 						getApplicationImportance(), "startedTargets", stats.started.get());
 				stopRun(true);
 				break;
+			}
+			boolean transportAllowed = isWatcherTransportAllowed();
+			if (NetworkObserver.getInstance().isNetworkAccessBlocked()) {
+				// Drain submitted reads normally: a successful read may already contain new replies.
+				log("target_skipped", "reason", "network_blocked");
+				latch.countDown();
+				continue;
+			}
+			if (!transportAllowed) {
+				log("stop", "reason", "check_interrupted", "importance",
+						getApplicationImportance(), "startedTargets", stats.started.get());
+				stopRun(true);
+				break;
+			}
+			if (!WatcherService.isForumCheckAllowed(target.chanName, target.boardName, target.threadNumber)) {
+				log("target_skipped", "reason", "forum_disabled");
+				latch.countDown();
+				continue;
 			}
 			Set<PendingUserPost> pendingUserPosts = ConcurrentUtils.mainGet(() -> {
 				Set<PendingUserPost> pending = PostingService.getPendingUserPosts(target.chanName,
@@ -372,7 +431,7 @@ public class BackgroundWatcherWorker extends Worker {
 					latch, acceptResults, stats);
 			ReadPostsTask task = new ReadPostsTask(callback, Chan.get(target.chanName),
 					target.boardName, target.threadNumber, false, pendingUserPosts, null,
-					NetworkDiagnostics.watcherOrigin(target.favoriteItem != null, target.tracked), null);
+					NetworkDiagnostics.watcherOrigin(target.favoriteItem != null, target.tracked), null, true, true);
 			tasks.add(task);
 			try {
 				task.execute(executor);
@@ -412,6 +471,22 @@ public class BackgroundWatcherWorker extends Worker {
 		}
 		logRunStats("success", stats);
 		return Result.success();
+	}
+
+	private static List<CheckTarget> interleaveSites(List<CheckTarget> targets) {
+		LinkedHashMap<String, java.util.ArrayDeque<CheckTarget>> groups = new LinkedHashMap<>();
+		for (CheckTarget target : targets) groups.computeIfAbsent(target.chanName,
+				ignored -> new java.util.ArrayDeque<>()).add(target);
+		ArrayList<CheckTarget> result = new ArrayList<>(targets.size());
+		while (!groups.isEmpty()) {
+			java.util.Iterator<java.util.ArrayDeque<CheckTarget>> iterator = groups.values().iterator();
+			while (iterator.hasNext()) {
+				java.util.ArrayDeque<CheckTarget> group = iterator.next();
+				result.add(group.removeFirst());
+				if (group.isEmpty()) iterator.remove();
+			}
+		}
+		return result;
 	}
 
 	private static void logRunStats(String result, RunStats stats) {
@@ -553,6 +628,12 @@ public class BackgroundWatcherWorker extends Worker {
 				FavoritesStorage.getInstance().setWatcherEnabled(target.chanName,
 						target.boardName, target.threadNumber, false);
 			}
+			finish();
+		}
+
+		@Override
+		public void onReadPostsSkipped(boolean networkBlocked) {
+			log("target_skipped", "reason", networkBlocked ? "network_blocked" : "adaptive_deferred");
 			finish();
 		}
 

@@ -107,14 +107,25 @@ public class PagesDatabase {
 		public final int uniquePosters;
 		public final boolean deleted;
 		public final boolean error;
+		public final long pikabuFullTime;
+		public final String pikabuContext;
+		public final int pikabuPostCount;
 
 		public Meta(HttpValidator validator, Uri archivedThreadUri, int uniquePosters,
 				boolean deleted, boolean error) {
+			this(validator, archivedThreadUri, uniquePosters, deleted, error, 0L, null, 0);
+		}
+
+		public Meta(HttpValidator validator, Uri archivedThreadUri, int uniquePosters, boolean deleted, boolean error,
+				long pikabuFullTime, String pikabuContext, int pikabuPostCount) {
 			this.validator = validator;
 			this.archivedThreadUri = archivedThreadUri;
 			this.uniquePosters = uniquePosters;
 			this.deleted = deleted;
 			this.error = error;
+			this.pikabuFullTime = pikabuFullTime;
+			this.pikabuContext = pikabuContext;
+			this.pikabuPostCount = pikabuPostCount;
 		}
 
 		public void serialize(JsonSerial.Writer writer) throws IOException {
@@ -131,6 +142,11 @@ public class PagesDatabase {
 				writer.name("uniquePosters");
 				writer.value(uniquePosters);
 			}
+			if (pikabuFullTime > 0L && pikabuContext != null && pikabuPostCount > 0) {
+				writer.name("pikabuFullTime"); writer.value(pikabuFullTime);
+				writer.name("pikabuContext"); writer.value(pikabuContext);
+				writer.name("pikabuPostCount"); writer.value(pikabuPostCount);
+			}
 			writer.endObject();
 		}
 
@@ -139,6 +155,9 @@ public class PagesDatabase {
 			HttpValidator validator = null;
 			Uri archivedThreadUri = null;
 			int uniquePosters = 0;
+			long pikabuFullTime = 0L;
+			String pikabuContext = null;
+			int pikabuPostCount = 0;
 			reader.startObject();
 			while (!reader.endStruct()) {
 				switch (reader.nextName()) {
@@ -154,13 +173,16 @@ public class PagesDatabase {
 						uniquePosters = reader.nextInt();
 						break;
 					}
+					case "pikabuFullTime": pikabuFullTime = reader.nextLong(); break;
+					case "pikabuContext": pikabuContext = reader.nextString(); break;
+					case "pikabuPostCount": pikabuPostCount = reader.nextInt(); break;
 					default: {
 						reader.skip();
 						break;
 					}
 				}
 			}
-			return new Meta(validator, archivedThreadUri, uniquePosters, deleted, error);
+			return new Meta(validator, archivedThreadUri, uniquePosters, deleted, error, pikabuFullTime, pikabuContext, pikabuPostCount);
 		}
 	}
 
@@ -365,11 +387,13 @@ public class PagesDatabase {
 		public final Cache.State cacheState;
 		public final List<Reply> replies;
 		public final int newCount;
+		public final int newPosts;
 
-		public InsertResult(Cache.State cacheState, List<Reply> replies, int newCount) {
+		public InsertResult(Cache.State cacheState, List<Reply> replies, int newCount, int newPosts) {
 			this.cacheState = cacheState;
 			this.replies = replies;
 			this.newCount = newCount;
+			this.newPosts = newPosts;
 		}
 	}
 
@@ -761,6 +785,79 @@ public class PagesDatabase {
 		return new ContextPage(Collections.unmodifiableList(posts), last, scanned, bytes, skipped);
 	}
 
+	/** Proven complete Pikabu baseline, with only live row identities and hashes. */
+	public static final class PikabuCacheSnapshot {
+		public final long fullTime;
+		public final String context;
+		private final Map<PostNumber, byte[]> rows;
+
+		private PikabuCacheSnapshot(long fullTime, String context, Map<PostNumber, byte[]> rows) {
+			this.fullTime = fullTime;
+			this.context = context;
+			this.rows = rows;
+		}
+
+		public Set<String> liveIds() {
+			HashSet<String> ids = new HashSet<>();
+			for (PostNumber number : rows.keySet()) ids.add(number.toString());
+			return ids;
+		}
+
+		private boolean same(PikabuCacheSnapshot other) {
+			if (other == null || fullTime != other.fullTime || !Objects.equals(context, other.context)
+					|| rows.size() != other.rows.size()) return false;
+			for (Map.Entry<PostNumber, byte[]> entry : rows.entrySet()) {
+				if (!Arrays.equals(entry.getValue(), other.rows.get(entry.getKey()))) return false;
+			}
+			return true;
+		}
+	}
+
+	public static final class PikabuCacheChangedException extends IOException {}
+
+	public PikabuCacheSnapshot getPikabuCacheSnapshot(ThreadKey key) {
+		database.beginTransactionNonExclusive();
+		try {
+			PikabuCacheSnapshot snapshot = getPikabuCacheSnapshotLocked(key);
+			database.setTransactionSuccessful();
+			return snapshot;
+		} finally { database.endTransaction(); }
+	}
+
+	private PikabuCacheSnapshot getPikabuCacheSnapshotLocked(ThreadKey key) {
+		Meta meta;
+		Expression.Filter metaFilter = key.filterMeta().build();
+		try (Cursor cursor = database.query(Schema.Meta.TABLE_NAME,
+				new String[] {Schema.Meta.Columns.FLAGS, Schema.Meta.Columns.DATA},
+				metaFilter.value, metaFilter.args, null, null, null)) {
+			if (!cursor.moveToFirst()) return null;
+			int flags = cursor.getInt(0);
+			try (JsonSerial.Reader reader = JsonSerial.reader(cursor.getBlob(1))) {
+				meta = Meta.deserialize(reader, FlagUtils.get(flags, Schema.Meta.Flags.DELETED),
+						FlagUtils.get(flags, Schema.Meta.Flags.ERROR));
+			} catch (IOException | ParseException e) { return null; }
+		}
+		if (meta.deleted || meta.pikabuFullTime <= 0L || meta.pikabuContext == null
+				|| meta.pikabuPostCount <= 0) return null;
+		Expression.Filter filter = key.filterPosts()
+				.raw("NOT (" + Schema.Posts.Columns.FLAGS + " & " + Schema.Posts.Flags.DELETED + ")").build();
+		HashMap<PostNumber, byte[]> rows = new HashMap<>();
+		try (Cursor cursor = database.query(Schema.Posts.TABLE_NAME, new String[] {
+				Schema.Posts.Columns.POST_NUMBER_MAJOR, Schema.Posts.Columns.POST_NUMBER_MINOR,
+				Schema.Posts.Columns.HASH, "length(" + Schema.Posts.Columns.DATA + ")"},
+				filter.value, filter.args, null, null, null)) {
+			if (cursor.getCount() != meta.pikabuPostCount) return null;
+			while (cursor.moveToNext()) {
+				byte[] hash = cursor.getBlob(2);
+				if (hash == null || hash.length != 32 || cursor.getInt(3) <= 0) return null;
+				rows.put(new PostNumber(cursor.getInt(0), cursor.getInt(1)), hash);
+			}
+		}
+		PostNumber op = PostNumber.parseNullable(key.threadNumber);
+		return op != null && rows.containsKey(op) && rows.size() == meta.pikabuPostCount
+				? new PikabuCacheSnapshot(meta.pikabuFullTime, meta.pikabuContext, rows) : null;
+	}
+
 	public List<PostNumber> getPostNumbers(@NonNull ThreadKey threadKey) {
 		Objects.requireNonNull(threadKey);
 		String[] projection = {Schema.Posts.Columns.POST_NUMBER_MAJOR, Schema.Posts.Columns.POST_NUMBER_MINOR};
@@ -949,6 +1046,19 @@ public class PagesDatabase {
 	public InsertResult insertNewPosts(@NonNull ThreadKey threadKey, @NonNull List<Post> posts, @NonNull Meta meta,
 			boolean temporary, boolean newThread, boolean partial, PostNumber lastKnownPostNumber,
 			boolean preserveExisting) throws IOException {
+		return insertNewPosts(threadKey, posts, meta, temporary, newThread, partial, lastKnownPostNumber, preserveExisting, false);
+	}
+
+	public InsertResult insertNewPosts(ThreadKey threadKey, List<Post> posts, Meta meta, boolean temporary,
+			boolean newThread, boolean partial, PostNumber lastKnownPostNumber, boolean preserveExisting,
+			boolean collectStatistics) throws IOException {
+		return insertNewPosts(threadKey, posts, meta, temporary, newThread, partial, lastKnownPostNumber,
+				preserveExisting, collectStatistics, null);
+	}
+
+	public InsertResult insertNewPosts(ThreadKey threadKey, List<Post> posts, Meta meta, boolean temporary,
+			boolean newThread, boolean partial, PostNumber lastKnownPostNumber, boolean preserveExisting,
+			boolean collectStatistics, PikabuCacheSnapshot pikabuSnapshot) throws IOException {
 		Objects.requireNonNull(threadKey);
 		Objects.requireNonNull(posts);
 		Objects.requireNonNull(meta);
@@ -974,8 +1084,11 @@ public class PagesDatabase {
 			InsertResult result;
 			database.beginTransaction();
 			try {
+				if (pikabuSnapshot != null && (!partial || !pikabuSnapshot.same(getPikabuCacheSnapshotLocked(threadKey)))) {
+					throw new PikabuCacheChangedException();
+				}
 				result = insertNewPostsLocked(threadKey, meta, temporary, newThread, partial,
-						serializedMap, userPosts, lastKnownPostNumber, preserveExisting);
+						serializedMap, userPosts, lastKnownPostNumber, preserveExisting, collectStatistics, pikabuSnapshot != null);
 				database.setTransactionSuccessful();
 			} finally {
 				database.endTransaction();
@@ -990,10 +1103,12 @@ public class PagesDatabase {
 	private InsertResult insertNewPostsLocked(ThreadKey threadKey,
 			Meta meta, boolean temporary, boolean newThread, boolean partial,
 			HashMap<PostNumber, Serialized> serializedMap, Set<PostNumber> userPosts,
-			PostNumber lastKnownPostNumber, boolean preserveExisting) throws IOException {
+			PostNumber lastKnownPostNumber, boolean preserveExisting, boolean collectStatistics,
+			boolean confirmedNewIds) throws IOException {
 		LongSparseArray<Void> deleted = null;
 		LongSparseArray<Void> restored = null;
 		int newCount = 0;
+		int newPosts = 0;
 		LongSparseArray<byte[]> recoveredMedia = preserveExisting && "soyjak".equals(threadKey.chanName)
 				? new LongSparseArray<>() : null;
 		String[] projection = {"rowid", Schema.Posts.Columns.POST_NUMBER_MAJOR,
@@ -1011,10 +1126,15 @@ public class PagesDatabase {
 				// Existing rows below still restore their original flags, including unread replies.
 				boolean missingBaseline = cursor.getCount() == 0 && lastKnownPostNumber == null;
 				for (Serialized serialized : serializedMap.values()) {
-					if (missingBaseline || lastKnownPostNumber != null
+					if (missingBaseline || !confirmedNewIds && lastKnownPostNumber != null
 							&& serialized.post.number.compareTo(lastKnownPostNumber) <= 0) {
 						serialized.flags = 0;
 					}
+				}
+			}
+			if (collectStatistics) {
+				for (Serialized candidate : serializedMap.values()) {
+					if (FlagUtils.get(candidate.flags, Schema.Posts.Flags.MARK_NEW)) newPosts++;
 				}
 			}
 			while (cursor.moveToNext()) {
@@ -1022,6 +1142,10 @@ public class PagesDatabase {
 				PostNumber postNumber = new PostNumber(cursor.getInt(1), cursor.getInt(2));
 				int flags = cursor.getInt(3);
 				byte[] hash = cursor.getBlob(4);
+				if (collectStatistics) {
+					Serialized candidate = serializedMap.get(postNumber);
+					if (candidate != null && FlagUtils.get(candidate.flags, Schema.Posts.Flags.MARK_NEW)) newPosts--;
+				}
 				Serialized serialized;
 				if (preserveExisting) {
 					Serialized incoming = serializedMap.remove(postNumber);
@@ -1151,7 +1275,7 @@ public class PagesDatabase {
 		}
 
 		Cache.State state = new Cache.State(UUID.randomUUID(), newThread);
-		return new InsertResult(state, replies, newCount);
+		return new InsertResult(state, replies, newCount, newPosts);
 	}
 
 	private static byte[] mergeRecoveredSoyjakMedia(byte[] oldData, Post incoming) throws IOException {

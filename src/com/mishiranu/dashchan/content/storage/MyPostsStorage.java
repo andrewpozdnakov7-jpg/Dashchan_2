@@ -572,6 +572,14 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 		return getThreadKeys(true);
 	}
 
+	public synchronized java.util.Map<ThreadKey, Long> getLastOwnPostTimes() {
+		java.util.HashMap<ThreadKey, Long> times = new java.util.HashMap<>();
+		for (TrackedPost post : posts) {
+			times.merge(post.getThreadKey(), post.time, Math::max);
+		}
+		return times;
+	}
+
 	public synchronized List<ThreadKey> getActiveThreadKeys() {
 		return getThreadKeys(false);
 	}
@@ -655,9 +663,10 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 				return AddReplyResult.ALREADY_EXISTS;
 			}
 		}
+		boolean unread = !getReplyNumbers(trackedPost.getThreadKey(), false).contains(replyPostNumber);
 		Reply newReply = new Reply(replyPostNumber, StringUtils.nullIfEmpty(comment),
-				time > 0L ? time : System.currentTimeMillis(), true);
-		newReply.pushPending = fromPush;
+				time > 0L ? time : System.currentTimeMillis(), unread);
+		newReply.pushPending = fromPush && unread;
 		trackedPost.replies.add(newReply);
 		Collections.sort(trackedPost.replies, Comparator.comparing(reply -> reply.postNumber));
 		StatisticsStorage statistics = StatisticsStorage.getInstance();
@@ -770,24 +779,44 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 		}
 	}
 
-	public synchronized void markThreadRead(String chanName, String boardName, String threadNumber) {
-		ThreadKey key = new ThreadKey(chanName, boardName, threadNumber);
-		boolean changed = false;
+	public synchronized Set<PostNumber> getUnreadReplyNumbers(String chanName, String boardName, String threadNumber) {
+		return getReplyNumbers(new ThreadKey(chanName, boardName, threadNumber), true);
+	}
+
+	private Set<PostNumber> getReplyNumbers(ThreadKey key, boolean unread) {
+		HashSet<PostNumber> numbers = new HashSet<>();
 		for (TrackedPost post : posts) {
 			if (post.getThreadKey().equals(key)) {
 				for (Reply reply : post.replies) {
-					if (reply.unread) {
+					if (reply.unread == unread) numbers.add(reply.postNumber);
+				}
+			}
+		}
+		return numbers;
+	}
+
+	/** Mark the exact replies presented to the user, including duplicate references to own posts. */
+	public synchronized Set<PostNumber> markRepliesRead(String chanName, String boardName, String threadNumber,
+			Set<PostNumber> postNumbers) {
+		if (postNumbers.isEmpty()) return Collections.emptySet();
+		ThreadKey key = new ThreadKey(chanName, boardName, threadNumber);
+		HashSet<PostNumber> changed = new HashSet<>();
+		for (TrackedPost post : posts) {
+			if (post.getThreadKey().equals(key)) {
+				for (Reply reply : post.replies) {
+					if (reply.unread && postNumbers.contains(reply.postNumber)) {
 						reply.unread = false;
-						changed = true;
+						changed.add(reply.postNumber);
 					}
 				}
 			}
 		}
-		if (changed) {
+		if (!changed.isEmpty()) {
 			pruneInactivePosts();
 			serialize();
 			notifyChanged();
 		}
+		return changed;
 	}
 
 	public synchronized void markAllRead() {
@@ -882,6 +911,10 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 	}
 
 	public synchronized void updateThread(ThreadKey key, List<Post> threadPosts) {
+		updateThread(key, threadPosts, false);
+	}
+
+	public synchronized int updateThread(ThreadKey key, List<Post> threadPosts, boolean collectDiagnostics) {
 		ArrayList<TrackedPost> tracked = new ArrayList<>();
 		HashMap<PostNumber, TrackedPost> trackedByNumber = new HashMap<>();
 		HashMap<TrackedPost, HashMap<PostNumber, Reply>> knownRepliesByTrackedPost = new HashMap<>();
@@ -897,8 +930,10 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 			}
 		}
 		if (tracked.isEmpty()) {
-			return;
+			return 0;
 		}
+		Set<PostNumber> readReplies = null;
+		HashSet<PostNumber> newTrackedReplies = collectDiagnostics ? new HashSet<>() : null;
 		long now = System.currentTimeMillis();
 		boolean changed = false;
 		LinkedHashSet<PostNumber> received = new LinkedHashSet<>();
@@ -938,10 +973,13 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 				HashMap<PostNumber, Reply> knownReplies = knownRepliesByTrackedPost.get(trackedPost);
 				Reply knownReply = knownReplies.get(post.number);
 				if (knownReply == null) {
+					if (readReplies == null) readReplies = getReplyNumbers(key, false);
+					boolean unread = !readReplies.contains(post.number);
+					if (newTrackedReplies != null && !own && unread) newTrackedReplies.add(post.number);
 					if (clearedComment == null) {
 						clearedComment = HtmlParser.clear(post.comment);
 					}
-					Reply reply = new Reply(post.number, clearedComment, post.timestamp, true);
+					Reply reply = new Reply(post.number, clearedComment, post.timestamp, unread);
 					reply.statisticsEligible = !own;
 					trackedPost.replies.add(reply);
 					knownReplies.put(post.number, reply);
@@ -969,5 +1007,6 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 			serialize();
 			notifyChanged();
 		}
+		return newTrackedReplies != null ? newTrackedReplies.size() : 0;
 	}
 }

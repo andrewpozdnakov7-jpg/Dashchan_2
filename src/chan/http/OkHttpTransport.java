@@ -62,6 +62,7 @@ final class OkHttpTransport implements HttpTransport {
 		client = new OkHttpClient.Builder()
 				.connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
 				.readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+				.eventListenerFactory(NetworkActivityHttpEvents::create)
 				.build();
 		noRedirectClient = client.newBuilder()
 				.followRedirects(false)
@@ -177,6 +178,7 @@ final class OkHttpTransport implements HttpTransport {
 		}
 		OkHttpClient httpClient = request.redirectHandler == HttpRequest.RedirectHandler.NONE
 				? noRedirectClient : client;
+		NetworkActivityHttpEvents.tag(builder, request);
 		Request okRequest = builder.build();
 		if (diagnostics != null && "fourchan".equalsIgnoreCase(chanName)) {
 			StringBuilder headerLog = new StringBuilder();
@@ -201,6 +203,7 @@ final class OkHttpTransport implements HttpTransport {
 			throw HttpClient.transformConnectionIOException(e, null, uri.getHost());
 		}
 		int code = response.code();
+		if (holder.isWatcherRead()) holder.recordWatcherResponse(code, response.header("CF-Mitigated"), response.header("Retry-After"));
 		String message = response.message();
 		String contentType = response.header("Content-Type");
 		if (diagnostics != null) {
@@ -212,6 +215,10 @@ final class OkHttpTransport implements HttpTransport {
 			if ("fourchan".equalsIgnoreCase(chanName)) {
 				diagnostics.event("native_response_headers", headersLog(response.headers(), true));
 			}
+		}
+		if (holder.isAdaptiveAutomaticRead() && "challenge".equalsIgnoreCase(response.header("CF-Mitigated"))) {
+			response.close();
+			throw new HttpException(ErrorItem.Type.FIREWALL_BLOCK, true, false);
 		}
 		if (code == 304) {
 			response.close();

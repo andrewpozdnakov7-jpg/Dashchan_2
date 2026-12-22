@@ -76,7 +76,7 @@ final class Utils {
     try {
       return s.input.read(dst, offset, length);
     } catch (IOException e) {
-      return makeError(s, BROTLI_ERROR_READ_FAILED);
+      return makeError(s, BROTLI_ERROR_READ_FAILED, e);
     }
   }
 
@@ -148,6 +148,10 @@ final class Utils {
   }
 
   static int makeError(State s, int code) {
+    return makeError(s, code, null);
+  }
+
+  static int makeError(State s, int code, Throwable cause) {
     if (code >= BROTLI_OK) {
       return code;
     }
@@ -158,6 +162,6 @@ final class Utils {
     if (code <= BROTLI_PANIC) {
       throw new IllegalStateException("Brotli error code: " + code);
     }
-    throw new BrotliRuntimeException("Error code: " + code);
+    throw new BrotliRuntimeException("Error code: " + code, cause);
   }
 }

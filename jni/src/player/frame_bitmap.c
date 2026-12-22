@@ -45,11 +45,19 @@ static jobject copy_bitmap(JNIEnv * env, const AVFrame * rgba) {
 	return AndroidBitmap_unlockPixels(env, bitmap) == ANDROID_BITMAP_RESULT_SUCCESS ? bitmap : NULL;
 }
 
-jobject makeScaledFrameBitmap(JNIEnv * env, const AVFrame * frame, int max_side) {
+jobject makeScaledFrameBitmap(JNIEnv * env, const AVFrame * frame, int max_side, AVRational sar) {
 	if (frame->width <= 0 || frame->height <= 0 || max_side <= 0) return NULL;
-	int longest = frame->width > frame->height ? frame->width : frame->height;
-	int width = longest > max_side ? (int) ((int64_t) frame->width * max_side / longest) : frame->width;
-	int height = longest > max_side ? (int) ((int64_t) frame->height * max_side / longest) : frame->height;
+	int width = frame->width;
+	int height = frame->height;
+	if (sar.num > 0 && sar.den > 0) {
+		if (sar.num < sar.den) width = (int) (((int64_t) width * sar.num + sar.den / 2) / sar.den);
+		else if (sar.num > sar.den) height = (int) (((int64_t) height * sar.den + sar.num / 2) / sar.num);
+	}
+	int longest = width > height ? width : height;
+	if (longest > max_side) {
+		width = (int) ((int64_t) width * max_side / longest);
+		height = (int) ((int64_t) height * max_side / longest);
+	}
 	if (width == 0) width = 1;
 	if (height == 0) height = 1;
 

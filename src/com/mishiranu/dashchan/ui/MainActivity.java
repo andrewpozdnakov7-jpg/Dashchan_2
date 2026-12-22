@@ -323,6 +323,14 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 				&& ChanManager.getInstance().getFirstUntrustedExtension() == null);
 		CrashReportPrompt.install(this, () -> storageRequestState == StorageRequestState.NONE
 				&& ChanManager.getInstance().getFirstUntrustedExtension() == null);
+		ReplyPushWarningPrompt.install(this, () -> storageRequestState == StorageRequestState.NONE
+				&& ChanManager.getInstance().getFirstUntrustedExtension() == null
+				&& getCurrentFragment("FragmentAccess/replyPushFallback") instanceof PageFragment
+				&& !contentNavigation.isPending() && !contentNavigation.hasRequests() && !backGestureStarted
+				&& !isContentObscured() && !isInPictureInPictureMode()
+				&& (screenMotion == null || !screenMotion.hasActiveSession())
+				&& (threadMotion == null || !threadMotion.hasActiveSession())
+				&& getSupportFragmentManager().findFragmentByTag(GalleryOverlay.class.getName()) == null);
 		PageCleanupNotice.install(this, () -> storageRequestState == StorageRequestState.NONE
 				&& ChanManager.getInstance().getFirstUntrustedExtension() == null
 				&& !contentNavigation.isPending() && !contentNavigation.hasRequests() && !backGestureStarted
@@ -1415,6 +1423,9 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		if (page.content == Page.Content.MY_POSTS) {
 			return true;
 		}
+		if (page.content == Page.Content.COMBINED_THREADS) {
+			return CombinedFeedStorage.getInstance().getFeed(page.boardName) != null;
+		}
 		return Chan.get(page.chanName).name != null && Preferences.isChanEnabled(page.chanName);
 	}
 
@@ -2094,7 +2105,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	private void setDrawerIndicatorMode(DrawerToggle.Mode mode) {
 		drawerToggle.setDrawerIndicatorMode(mode);
 		if (toolbarHolder != null && toolbarHolder.toolbar instanceof CompactToolbar toolbar) {
-			toolbar.setBackButtonGestureProtection(mode == DrawerToggle.Mode.UP && Preferences.isLenovoTb375fcBackFixEnabled());
+			toolbar.setButtonGestureProtection(Preferences.isLenovoTb375fcBackFixEnabled(), mode == DrawerToggle.Mode.UP);
 		}
 	}
 
@@ -2406,6 +2417,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 
 	private long backPressed = 0;
 	private boolean backGestureStarted, backGestureAborted, postingBackGesture;
+	private boolean skipThreadBackTouch;
 	private int backGestureLocalAction, backGestureEdge;
 	private long backGestureLocalRevision;
 	private Object backGestureLocalOwner;
@@ -2416,7 +2428,16 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	private com.mishiranu.dashchan.widget.PredictiveTextSelection predictiveTextSelection;
 	private void onPredictiveBackStateChanged() {
 		// Keep native editor windows hidden through recovery, not just until finger-up.
-		if (predictiveBack == null || !predictiveBack.isBusy()) finishPredictiveTextSelection();
+		if (predictiveBack == null || !predictiveBack.isBusy()) {
+			finishPredictiveTextSelection();
+			if (com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording()
+					&& backGestureSource instanceof PageFragment page && page.isThreadPage()
+						&& page == getCurrentFragment("FragmentAccess/backRecoveryLog")) {
+				page.onThreadPredictiveBack("settled", false);
+				com.mishiranu.dashchan.util.InputGestureDiagnostics.event(drawerLayout, "thread_back_owners",
+						"stage=settled " + describeBackInputOwners());
+			}
+		}
 		scheduleSystemBackCallbackUpdate();
 	}
 	private void finishPredictiveTextSelection() {
@@ -2527,14 +2548,47 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		onSystemBackPressed();
 	}
 
+	private String describeBackInputOwners() {
+		ThreadMotionLayout host = findViewById(R.id.thread_motion_host);
+		return "predictiveBusy=" + (predictiveBack != null && predictiveBack.isBusy())
+				+ " predictiveTracking=" + (predictiveBack != null && predictiveBack.isTracking())
+				+ " predictiveCommitting=" + (predictiveBack != null && predictiveBack.isCommitting())
+				+ " webBusy=" + isWebBackBusy() + " searchBusy=" + isSearchBackBusy()
+				+ " drawerBusy=" + (drawerMotion != null && drawerMotion.isBusy())
+				+ " threadMotion=" + (threadMotion != null && threadMotion.hasActiveSession())
+				+ " screenMotion=" + (screenMotion != null && screenMotion.hasActiveSession())
+				+ " hostBlocking=" + (host != null && host.isMotionBlocking());
+	}
+
 	@Override
 	public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+		int action = event.getActionMasked();
+		boolean busy = isWebBackBusy() || isSearchBackBusy() || predictiveBack != null && predictiveBack.isBusy()
+				|| drawerMotion != null && drawerMotion.isBusy();
 		// Back takes ownership of the gesture; children must still cancel their pending touch actions.
-		if (event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) {
+		if (action == android.view.MotionEvent.ACTION_CANCEL) {
+			if ((busy || skipThreadBackTouch) && com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording()) {
+				com.mishiranu.dashchan.util.InputGestureDiagnostics.event(drawerLayout, "back_input_cancel",
+						"gesture=" + event.getDownTime() + " " + describeBackInputOwners());
+			}
+			skipThreadBackTouch = false;
 			return super.dispatchTouchEvent(event);
 		}
-		return isWebBackBusy() || isSearchBackBusy() || predictiveBack != null && predictiveBack.isBusy() || drawerMotion != null && drawerMotion.isBusy()
-				|| super.dispatchTouchEvent(event);
+		if (action == android.view.MotionEvent.ACTION_DOWN) {
+			// If a DOWN is swallowed during recovery, do not deliver its later MOVE/UP to the thread.
+			skipThreadBackTouch = busy && Preferences.isOnePlusLe2101BackFixEnabled()
+					&& getCurrentFragment("FragmentAccess/backBlockedTouch") instanceof PageFragment page && page.isThreadPage();
+		}
+		if (busy || skipThreadBackTouch) {
+			if (action != android.view.MotionEvent.ACTION_MOVE && com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording()) {
+				com.mishiranu.dashchan.util.InputGestureDiagnostics.event(drawerLayout, "back_input_blocked",
+						"action=" + android.view.MotionEvent.actionToString(event.getAction()) + " gesture=" + event.getDownTime()
+								+ " busy=" + busy + " skipThreadTouch=" + skipThreadBackTouch + " " + describeBackInputOwners());
+			}
+			if (action == android.view.MotionEvent.ACTION_UP) skipThreadBackTouch = false;
+			return true;
+		}
+		return super.dispatchTouchEvent(event);
 	}
 
 	@Override
@@ -2593,8 +2647,15 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		if (replySwipeOverlap != null) replySwipeOverlap.finish();
 		if (VideoDiagnostics.isExtendedRecording()) VideoDiagnostics.recordUi("system_back start predictive=" + isSystemPredictiveBackEnabled());
 		boolean lenovoBackFix = Preferences.isLenovoTb375fcBackFixEnabled();
-		if (com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording()) {
-			ContentFragment screen = getCurrentFragment("FragmentAccess/toolbarBackDiagnostics");
+		boolean recordInput = com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording();
+		ContentFragment screen = recordInput || Preferences.isOnePlusLe2101BackFixEnabled()
+				? getCurrentFragment("FragmentAccess/toolbarBackDiagnostics") : null;
+		if (screen instanceof PageFragment page && (wideMode || !isDrawerVisibleForBack())) {
+			page.onThreadPredictiveBack("start", true);
+			if (recordInput && page.isThreadPage()) com.mishiranu.dashchan.util.InputGestureDiagnostics.event(drawerLayout,
+					"thread_back_owners", "stage=start " + describeBackInputOwners());
+		}
+		if (recordInput) {
 			String toolbarState = toolbarHolder != null && toolbarHolder.toolbar instanceof CompactToolbar toolbar
 					? toolbar.describeBackButtonGestureProtection() : "toolbar=none";
 			com.mishiranu.dashchan.util.InputGestureDiagnostics.event(drawerLayout, "toolbar_back_system_start",
@@ -2603,8 +2664,11 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 							+ " effectiveThreadAction=" + Preferences.getEffectiveThreadToolbarAction()
 							+ " edge=" + backEvent.getSwipeEdge() + " wide=" + wideMode + " " + toolbarState);
 		}
-		if (!wideMode && drawerLayout != null && lenovoBackFix) {
-			drawerLayout.cancelEdgePeekForSystemBack();
+		if (lenovoBackFix) {
+			if (toolbarHolder != null && toolbarHolder.toolbar instanceof CompactToolbar toolbar) {
+				toolbar.cancelEdgeButtonTouchForSystemBack();
+			}
+			if (!wideMode && drawerLayout != null) drawerLayout.cancelEdgePeekForSystemBack();
 		}
 		if (webBack != null && webBack.isHistoryBackCommitting()) return;
 		if (searchBack != null && searchBack.isCommitting()) return;
@@ -2725,6 +2789,14 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	@Override
 	protected void onSystemBackCancelled() {
 		if (VideoDiagnostics.isExtendedRecording()) VideoDiagnostics.recordUi("system_back cancel");
+		if ((Preferences.isOnePlusLe2101BackFixEnabled() || com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording())
+				&& backGestureSource instanceof PageFragment page && page == getCurrentFragment("FragmentAccess/backCancelScroll")) {
+			page.onThreadPredictiveBack("cancel", true);
+			if (page.isThreadPage() && com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording()) {
+				com.mishiranu.dashchan.util.InputGestureDiagnostics.event(drawerLayout, "thread_back_owners",
+						"stage=cancel " + describeBackInputOwners());
+			}
+		}
 		if (drawerMotion != null) drawerMotion.recover(true);
 		resetPredictiveBackView(true);
 		backGestureAborted = false;
@@ -3281,6 +3353,11 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 
 	@Override
 	public void onCombinedFeedsChanged() {
+		Iterator<SavedPageItem> iterator = new ConcatIterable<>(preservedPageItems, stackPageItems).iterator();
+		while (iterator.hasNext()) {
+			Page page = getSavedPage(iterator.next());
+			if (page.content == Page.Content.COMBINED_THREADS && !isPageEnabled(page)) iterator.remove();
+		}
 		if (drawerForm != null) {
 			drawerForm.updateItems(true, false);
 		}
@@ -3791,13 +3868,16 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			}
 			Iterator<SavedPageItem> iterator = new ConcatIterable<>(preservedPageItems, stackPageItems).iterator();
 			while (iterator.hasNext()) {
-				if (unavailableChanNames.contains(getSavedPage(iterator.next()).chanName)) {
+				Page savedPage = getSavedPage(iterator.next());
+				if (unavailableChanNames.contains(savedPage.chanName)
+						&& !(savedPage.content == Page.Content.COMBINED_THREADS && isPageEnabled(savedPage))) {
 					iterator.remove();
 				}
 			}
 			ContentFragment currentFragment = getCurrentFragment("FragmentAccess/handleChansChangedDelayed");
 			if (currentFragment instanceof PageFragment
 					&& ((PageFragment) currentFragment).getPage().content != Page.Content.MY_POSTS
+					&& ((PageFragment) currentFragment).getPage().content != Page.Content.COMBINED_THREADS
 					&& removedChanNames.contains(((PageFragment) currentFragment).getPage().chanName)) {
 				PageFragment pageFragment = (PageFragment) currentFragment;
 				if (!unavailableChanNames.contains(pageFragment.getPage().chanName) && currentPageItem != null) {
@@ -4120,6 +4200,11 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	@Override
 	public boolean isWatcherClientForeground() {
 		return getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED);
+	}
+
+	@Override
+	public void onWatcherSiteStateChanged() {
+		if (drawerForm != null) drawerForm.onWatcherSiteStateChanged();
 	}
 
 	@Override

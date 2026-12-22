@@ -113,7 +113,7 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 				this, fragmentManager, uiManager.dialog().createStackInstance(), null, callback,
 				false, false, false, false, false, null);
 		catalogSearch = new AsyncCatalogSearch<>(postItem -> new CatalogSearch.Document(postItem.getSubject(),
-				postItem.getComment(Chan.get(configurationSet.chanName)).toString()), result -> {
+				postItem.getComment(Chan.get(sourceChanName(postItem))).toString()), result -> {
 			List<AdapterListUpdate.Row> before = captureRows();
 			filteredPostItems = new ArrayList<>(result);
 			dispatchRows(before, false, "search_result");
@@ -161,13 +161,14 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 			return;
 		}
 		PostItem postItem = getItem(position);
+		UiManager.ConfigurationSet itemConfiguration = configurationSet.forChan(sourceChanName(postItem));
 		holder.itemView.setTag(R.id.thread_motion_key, new ThreadMotionKey(postItem.getChanName(),
 				postItem.getBoardName(), postItem.getThreadNumber()));
 		switch (viewType(holder.getItemViewType())) {
 			case THREAD:
 			case THREAD_CARD: {
 				if (payloads.isEmpty()) {
-					uiManager.view().bindThreadView(holder, postItem, configurationSet,
+					uiManager.view().bindThreadView(holder, postItem, itemConfiguration,
 							sourceLabelProvider != null ? sourceLabelProvider.getSourceLabel(postItem) : null);
 				} else {
 					for (Object object : payloads) {
@@ -181,12 +182,12 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 			}
 			case THREAD_HIDDEN:
 			case THREAD_CARD_HIDDEN: {
-				uiManager.view().bindThreadHiddenView(holder, postItem, configurationSet);
+				uiManager.view().bindThreadHiddenView(holder, postItem, itemConfiguration);
 				break;
 			}
 			case THREAD_CARD_CELL: {
 				if (payloads.isEmpty()) {
-					uiManager.view().bindThreadCellView(holder, postItem, configurationSet,
+					uiManager.view().bindThreadCellView(holder, postItem, itemConfiguration,
 							gridMode.small, gridMode.gridItemContentHeight,
 							sourceLabelProvider != null ? sourceLabelProvider.getSourceLabel(postItem) : null);
 				} else {
@@ -207,11 +208,15 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 		super.onViewRecycled(holder);
 	}
 
+	private String sourceChanName(PostItem postItem) {
+		return sourceLabelProvider != null ? postItem.getChanName() : configurationSet.chanName;
+	}
+
 	private void requestTranslation(PostItem postItem) {
 		if (configurationSet.showTranslatedComments &&
 				!postItem.hasTranslatedComment(configurationSet.translationKey)) {
 			TranslationController.getInstance().requestPostTranslation(postItem,
-					Chan.get(configurationSet.chanName), () -> {
+					Chan.get(sourceChanName(postItem)), () -> {
 				int position = getPostItems().indexOf(postItem);
 				if (position >= 0) {
 					notifyItemChanged(position + getSecretAbuOffset());

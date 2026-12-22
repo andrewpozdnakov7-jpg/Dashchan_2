@@ -27,7 +27,7 @@ public class CustomDrawerLayout extends DrawerLayout {
 	private boolean ignoreTouch;
 	private boolean editorGestureOwned;
 	private CompactToolbar toolbar;
-	private boolean toolbarBackGestureOwned;
+	private boolean toolbarButtonGestureOwned;
 	private boolean closedAtDown;
 	private long gestureDownTime;
 	private final InputGestureDiagnostics.Trace gestureTrace = new InputGestureDiagnostics.Trace();
@@ -57,7 +57,7 @@ public class CustomDrawerLayout extends DrawerLayout {
 	}
 
 	private String gestureState() {
-		return "editorOwned=" + editorGestureOwned + " toolbarBackOwned=" + toolbarBackGestureOwned
+		return "editorOwned=" + editorGestureOwned + " toolbarButtonOwned=" + toolbarButtonGestureOwned
 				+ " anywhere=" + expandableFromAnyPoint
 				+ " handle=" + handle + " ignore=" + ignoreTouch
 				+ " visible=" + isDrawerVisible(GravityCompat.START) + "," + isDrawerVisible(GravityCompat.END)
@@ -80,11 +80,11 @@ public class CustomDrawerLayout extends DrawerLayout {
 			releaseEditorGesture("next_down");
 			gestureDownTime = event.getDownTime();
 			closedAtDown = !isDrawerVisible(GravityCompat.START) && !isDrawerVisible(GravityCompat.END);
-			toolbarBackGestureOwned = closedAtDown && toolbar != null && toolbar.isProtectedBackButtonTouch(event);
-			if (toolbarBackGestureOwned) {
+			toolbarButtonGestureOwned = closedAtDown && toolbar != null && toolbar.isProtectedToolbarButtonTouch(event);
+			if (toolbarButtonGestureOwned) {
 				handle = false;
 				ignoreTouch = false;
-				if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(this, "toolbar_back_touch_protected",
+				if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(this, "toolbar_edge_touch_protected",
 						"gesture=" + gestureDownTime + " " + toolbar.describeBackButtonGestureProtection());
 			}
 		}
@@ -97,7 +97,7 @@ public class CustomDrawerLayout extends DrawerLayout {
 			if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
 				releaseEditorGesture(action == MotionEvent.ACTION_UP ? "up" : "cancel");
 				closedAtDown = false;
-				toolbarBackGestureOwned = false;
+				toolbarButtonGestureOwned = false;
 			}
 		}
 	}
@@ -113,12 +113,12 @@ public class CustomDrawerLayout extends DrawerLayout {
 		super.onWindowFocusChanged(focused);
 		if (!focused) {
 			releaseEditorGesture("window_focus_lost"); closedAtDown = false; handle = false;
-			toolbarBackGestureOwned = false;
+			toolbarButtonGestureOwned = false;
 		}
 	}
 	@Override protected void onDetachedFromWindow() {
 		releaseEditorGesture("detach"); closedAtDown = false; handle = false;
-		toolbarBackGestureOwned = false;
+		toolbarButtonGestureOwned = false;
 		super.onDetachedFromWindow();
 	}
 
@@ -168,7 +168,7 @@ public class CustomDrawerLayout extends DrawerLayout {
 	@Override
 	public boolean onInterceptTouchEvent(MotionEvent ev) {
 		// DrawerLayout can queue an edge peek on DOWN before the toolbar receives the event.
-		if (toolbarBackGestureOwned) return false;
+		if (toolbarButtonGestureOwned) return false;
 		int action = ev.getActionMasked();
 		if (action == MotionEvent.ACTION_DOWN) {
 			startX = ev.getX();
@@ -221,7 +221,7 @@ public class CustomDrawerLayout extends DrawerLayout {
 	@SuppressLint("ClickableViewAccessibility")
 	@Override
 	public boolean onTouchEvent(MotionEvent ev) {
-		if (toolbarBackGestureOwned) return true;
+		if (toolbarButtonGestureOwned) return true;
 		int action = ev.getActionMasked();
 		if (ignoreTouch && Math.abs(ev.getX() - startX) > touchSlop) {
 			ignoreTouch = false;

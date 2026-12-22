@@ -8,11 +8,11 @@ public class EditorPageSwipeTest {
 
     @Test public void aFreshSwipeWorksInBothDirectionsAtFit() {
         swipe.begin(300, 10, 0, 1f, true);
-        assertTrue(swipe.drag(200, 15));
-        assertEquals(1, swipe.release(200, 15, 320, 400));
-        swipe.begin(120, 10, 500, 1f, true);
-        assertTrue(swipe.drag(240, 15));
-        assertEquals(-1, swipe.release(240, 15, 900, 400));
+        assertTrue(swipe.drag(80, 15));
+        assertEquals(1, swipe.release(80, 15, 700, 400));
+        swipe.begin(120, 10, 800, 1f, true);
+        assertTrue(swipe.drag(340, 15));
+        assertEquals(-1, swipe.release(340, 15, 1500, 400));
     }
 
     @Test public void evenTheSmallestZoomAndToolGesturesBlockPaging() {

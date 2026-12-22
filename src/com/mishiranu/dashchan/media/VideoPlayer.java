@@ -435,6 +435,13 @@ public class VideoPlayer implements AutoCloseable {
 							throw new InitializationException(errorCode);
 						}
 						sessionData = initData;
+						int[] geometry = obtainSummary();
+						if (geometry != null) {
+							Point display = getDisplayDimensions(geometry);
+							VideoDiagnostics.recordUi("video_geometry coded=" + geometry[0] + "x" + geometry[1]
+									+ " sar=" + geometry[4] + ":" + geometry[5] + " rotation=" + geometry[3]
+									+ " display=" + display.x + "x" + display.y);
+						}
 						applyPlaybackSpeedLocked();
 						seekerThread.start();
 					}
@@ -457,11 +464,11 @@ public class VideoPlayer implements AutoCloseable {
 			player.init(file, null, false, hardware);
 			if (cancelled.getAsBoolean()) return null;
 			Point size = player.getDimensions();
+			Point codedSize = player.getCodedDimensions();
 			// A speculative decoder must not multiply the working set of a very large video.
-			if (!VideoPreparationPolicy.dimensionsAllowed(size.x, size.y)) return null;
+			if (!VideoPreparationPolicy.dimensionsAllowed(codedSize.x, codedSize.y)) return null;
 			long duration = player.getDuration();
 			long position = requestedPosition > 0 && requestedPosition < duration ? requestedPosition : 0L;
-			Point codedSize = player.getCodedDimensions();
 			output = new VideoFramePreparation(codedSize.x, codedSize.y);
 			long generation = player.setSurface(output.createSurface(), size.x, size.y);
 			if (generation == 0L || cancelled.getAsBoolean()) return null;
@@ -625,7 +632,7 @@ public class VideoPlayer implements AutoCloseable {
 		return !closing && !consumed && sessionData != null;
 	}
 
-	private final ThreadLocal<int[]> summaryOutput = ThreadLocal.withInitial(() -> new int[4]);
+	private final ThreadLocal<int[]> summaryOutput = ThreadLocal.withInitial(() -> new int[6]);
 
 	private int[] obtainSummary() {
 		if (!nativeReadAccess.readLock().tryLock()) return null;
@@ -643,9 +650,14 @@ public class VideoPlayer implements AutoCloseable {
 
 	public Point getDimensions() {
 		int[] output = obtainSummary();
-		if (output == null) return null;
+		return output != null ? getDisplayDimensions(output) : null;
+	}
+
+	private static Point getDisplayDimensions(int[] output) {
+		int width = VideoOrientation.displayWidth(output[0], output[4], output[5]);
+		int height = VideoOrientation.displayHeight(output[1], output[4], output[5]);
 		return VideoOrientation.swapsDimensions(output[3])
-				? new Point(output[1], output[0]) : new Point(output[0], output[1]);
+				? new Point(height, width) : new Point(width, height);
 	}
 
 	private Point getCodedDimensions() {
@@ -658,16 +670,26 @@ public class VideoPlayer implements AutoCloseable {
 		return output != null ? VideoOrientation.normalize(output[3]) : 0;
 	}
 
-	/** Consumes one raw texture/EGL/native readback and applies presentation orientation once. */
+	/** Consumes a coded EGL/native readback and applies presentation geometry once. */
 	private Bitmap orientDecodedFrame(Bitmap bitmap) {
-		return orientDecodedFrame(bitmap, getVideoRotation());
+		int[] output = obtainSummary();
+		return output != null ? orientDecodedFrame(bitmap, VideoOrientation.normalize(output[3]),
+				output[4], output[5]) : bitmap;
 	}
 
 	private static Bitmap orientDecodedFrame(Bitmap bitmap, int rotation) {
-		if (bitmap == null || rotation == 0) return bitmap;
+		return orientDecodedFrame(bitmap, rotation, 1, 1);
+	}
+
+	private static Bitmap orientDecodedFrame(Bitmap bitmap, int rotation, int sarNum, int sarDen) {
+		if (bitmap == null) return null;
+		int width = VideoOrientation.displayWidth(bitmap.getWidth(), sarNum, sarDen);
+		int height = VideoOrientation.displayHeight(bitmap.getHeight(), sarNum, sarDen);
+		if (rotation == 0 && width == bitmap.getWidth() && height == bitmap.getHeight()) return bitmap;
 		try {
 			Matrix matrix = new Matrix();
-			matrix.setRotate(rotation);
+			matrix.setScale((float) width / bitmap.getWidth(), (float) height / bitmap.getHeight());
+			matrix.postRotate(rotation);
 			Bitmap oriented = Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
 			if (oriented != bitmap) bitmap.recycle();
 			return oriented;
@@ -831,10 +853,10 @@ public class VideoPlayer implements AutoCloseable {
 			if (dimensions != null && dimensions.x > 0 && dimensions.y > 0) {
 				int width = getMeasuredWidth();
 				int height = getMeasuredHeight();
-				if (dimensions.x * height > dimensions.y * width) {
-					height = dimensions.y * width / dimensions.x;
+				if ((long) dimensions.x * height > (long) dimensions.y * width) {
+					height = (int) ((long) dimensions.y * width / dimensions.x);
 				} else {
-					width = dimensions.x * height / dimensions.y;
+					width = (int) ((long) dimensions.x * height / dimensions.y);
 				}
 				setMeasuredDimension(width, height);
 			}
@@ -1155,10 +1177,10 @@ public class VideoPlayer implements AutoCloseable {
 		private Bitmap captureOrientedFrame(int width, int height) {
 			VideoPlayer player = this.player.get();
 			boolean swap = player != null && VideoOrientation.swapsDimensions(player.getVideoRotation());
-			// TextureView readback omits the View's content transform. Request coded-aspect pixels
-			// before rotating, otherwise the portrait-sized raw readback would already be stretched.
+			// Read back at the unrotated display aspect. getBitmap already resamples the coded pixels
+			// into square-pixel presentation dimensions, so only rotation remains.
 			Bitmap raw = getBitmap(swap ? height : width, swap ? width : height);
-			return player != null ? player.orientDecodedFrame(raw) : raw;
+			return player != null ? orientDecodedFrame(raw, player.getVideoRotation()) : raw;
 		}
 	}
 

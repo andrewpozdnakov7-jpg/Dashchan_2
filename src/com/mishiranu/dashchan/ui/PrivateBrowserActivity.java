@@ -391,20 +391,28 @@ public class PrivateBrowserActivity extends StateActivity implements DownloadLis
 	}
 
 	private class PrivateWebViewClient extends WebViewClient {
+		@Override public android.webkit.WebResourceResponse shouldInterceptRequest(WebView view,
+				android.webkit.WebResourceRequest request) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.webResource("private_browser", request);
+			return super.shouldInterceptRequest(view, request);
+		}
 		@Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
 			super.doUpdateVisitedHistory(view, url, reload);
 			if (historyPreview != null) historyPreview.historyUpdated(reload);
 			historyRevision++; updateSystemBackCallback();
 		}
 		@Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_page_start source=private_browser", true);
 			if (historyPreview != null) historyPreview.pageStarted();
 			super.onPageStarted(view, url, icon); historyRevision++; updateSystemBackCallback();
 		}
 		@Override public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_error source=private_browser main_frame=" + request.isForMainFrame(), true);
 			if (request.isForMainFrame() && historyPreview != null) historyPreview.clear();
 			super.onReceivedError(view, request, error); updateSystemBackCallback();
 		}
 		@Override public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse response) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_http_error source=private_browser main_frame=" + request.isForMainFrame(), true);
 			if (request.isForMainFrame() && historyPreview != null) historyPreview.clear();
 			super.onReceivedHttpError(view, request, response);
 		}
@@ -442,6 +450,7 @@ public class PrivateBrowserActivity extends StateActivity implements DownloadLis
 
 		@Override
 		public void onPageFinished(WebView view, String url) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_page_finish source=private_browser", true);
 			if (historyPreview != null && url != null && url.equals(view.getUrl())) historyPreview.pageReady();
 			updateSystemBackCallback();
 			String title = view.getTitle();

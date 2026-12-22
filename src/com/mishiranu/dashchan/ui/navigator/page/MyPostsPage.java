@@ -21,6 +21,7 @@ import com.mishiranu.dashchan.widget.DividerItemDecoration;
 import com.mishiranu.dashchan.widget.PaddedRecyclerView;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -261,7 +262,10 @@ public class MyPostsPage extends ListPage implements MyPostsAdapter.Callback, Re
 	}
 
 	private void openReply(MyPostsStorage.ReplyItem reply) {
-		MyPostsStorage.getInstance().markThreadRead(reply.chanName, reply.boardName, reply.threadNumber);
+		MyPostsStorage.getInstance().markRepliesRead(reply.chanName, reply.boardName, reply.threadNumber,
+				Collections.singleton(reply.postNumber));
+		WatcherNotifications.cancelReplies(getContext(), reply.chanName, reply.boardName,
+				reply.threadNumber, Collections.singleton(reply.postNumber));
 		getUiManager().navigator().navigatePosts(reply.chanName, reply.boardName,
 				reply.threadNumber, reply.postNumber, null);
 	}

@@ -45,6 +45,27 @@ public class VideoThumbnailPreviewTest {
 			assertEquals(0, captures[0]); assertFalse(Preferences.isUpdateVideoThumbnails());
 		});
 	}
+
+	@Test public void openingLeaseKeepsThePublishedFrameAliveAcrossEviction() {
+		withPreference(true, context -> {
+			Bitmap video = frame(Color.RED);
+			assertTrue(VideoThumbnailPreview.publish(context, RESOURCE, 4352L, () -> video));
+			assertNull(VideoThumbnailPreview.acquireOpeningFrame("fixture:other-video"));
+			VideoThumbnailPreview.OpeningFrame opening = VideoThumbnailPreview.acquireOpeningFrame(RESOURCE);
+			assertNotNull(opening);
+			try {
+				assertSame(video, opening.bitmap);
+				assertEquals(4352L, opening.positionMs);
+				VideoThumbnailPreview.invalidate(RESOURCE);
+				assertNull(VideoThumbnailPreview.acquireOpeningFrame(RESOURCE));
+				assertFalse(video.isRecycled());
+			} finally {
+				opening.close();
+			}
+			assertTrue(video.isRecycled());
+			opening.close(); // Cleanup is safe when a parent detaches and a caller also closes.
+		});
+	}
 	@Test public void lateSiteThumbnailCannotOverwriteVideoFrameAndEvictionRestoresOriginal() {
 		withPreference(true, context -> {
 			AttachmentView view = thumbnail(context); Bitmap original = frame(Color.BLUE), video = frame(Color.RED);

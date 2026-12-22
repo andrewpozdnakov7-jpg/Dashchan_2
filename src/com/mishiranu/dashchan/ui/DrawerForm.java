@@ -156,9 +156,29 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 
 	private boolean disposed;
 	// Retain this exact callback until dispose(): the observable itself holds only weak references.
-	private final Runnable myPostsObserver = () -> {
-		if (!disposed) updateConfigurationInternal(chanName, true);
-	};
+	private final Runnable myPostsObserver = this::refreshReplyBadge;
+
+	private void refreshReplyBadge() {
+		if (disposed) return;
+		if (recyclerView.isComputingLayout()) {
+			recyclerView.post(myPostsObserver);
+			return;
+		}
+		for (int i = 0; i < content.menu.size(); i++) {
+			ListItem item = content.menu.get(i);
+			if (item.type == ListItem.Type.MENU && item.data == MENU_ITEM_MY_POSTS) {
+				int unread = MyPostsStorage.getInstance().getUnreadCount();
+				if (unread != item.badgeCount) {
+					ArrayList<AdapterItem> previousItems = createAdapterSnapshot();
+					content.menu.set(i, new ListItem(item.type, item.data, item.iconResId, item.title, unread));
+					dispatchAdapterDiff(previousItems);
+					com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("tracked_reply_badge before="
+							+ item.badgeCount + " after=" + unread);
+				}
+				return;
+			}
+		}
+	}
 
 	public static class Page implements Comparable<Page> {
 		public final String chanName;
@@ -470,6 +490,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 			this.chanName = chanName;
 			chanNameView.setText(CHAN_REDDIT.equals(chanName) ? context.getString(R.string.forum_reddit)
 					: Chan.get(chanName).configuration.getTitle());
+			setWatcherSiteIndicator(chanNameView, chanName);
 			content.updateMenu(chanName);
 			updateItems(true, true, previousItems);
 		}
@@ -866,6 +887,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 	public void onDrawerOpened(@NonNull View drawerView) {
 		drawerOpened = true;
 		drawerPrewarmed = true;
+		refreshReplyBadge();
 		applyDrawerWatcherState();
 	}
 
@@ -1913,6 +1935,8 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 		}
 		if (holder.text != null) {
 			holder.text.setContentDescription(null);
+			if (holder.text.getCompoundDrawablesRelative()[2] != null)
+				holder.text.setCompoundDrawablesRelative(null, null, null, null);
 			boolean multiline = drawerStyle != null && listItem.type == ListItem.Type.SECTION ||
 					Preferences.getDrawerTextScalePercent() > Preferences.DEFAULT_TEXT_SCALE ||
 					listItem.type == ListItem.Type.PAGES_TOGGLE ||
@@ -2004,6 +2028,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 			case MENU:
 			case CHAN: {
 				holder.text.setText(listItem.title);
+				if (listItem.type == ListItem.Type.CHAN) setWatcherSiteIndicator(holder.text, listItem.chanName);
 				break;
 			}
 		}
@@ -2330,6 +2355,34 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 				}
 			} finally {
 				Trace.endSection();
+			}
+		}
+	}
+
+	private void setWatcherSiteIndicator(TextView text, String chan) {
+		boolean paused = com.mishiranu.dashchan.content.service.WatcherSiteAvailability.isChallengePaused(chan);
+		if (paused) {
+			android.graphics.drawable.Drawable icon = context.getDrawable(R.drawable.ic_warning);
+			if (icon != null) {
+				icon = icon.mutate();
+				icon.setTint(text.getCurrentTextColor());
+				int size = Math.round(18 * context.getResources().getDisplayMetrics().density);
+				icon.setBounds(0, 0, size, size);
+				text.setCompoundDrawablePadding(Math.round(8 * context.getResources().getDisplayMetrics().density));
+				text.setCompoundDrawablesRelative(null, null, icon, null);
+			}
+			text.setContentDescription(text.getText() + ", " + context.getString(R.string.adaptive_watcher_challenge_paused));
+		} else {
+			text.setCompoundDrawablesRelative(null, null, null, null);
+			text.setContentDescription(null);
+		}
+	}
+
+	public void onWatcherSiteStateChanged() {
+		setWatcherSiteIndicator(chanNameView, chanName);
+		if (chanSelectMode) {
+			for (int position = 0; position < getItemCount(); position++) {
+				if (getItem(position).type == ListItem.Type.CHAN) notifyItemChanged(position);
 			}
 		}
 	}

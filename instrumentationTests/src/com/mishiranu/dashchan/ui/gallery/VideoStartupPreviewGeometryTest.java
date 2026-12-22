@@ -59,16 +59,25 @@ public class VideoStartupPreviewGeometryTest {
 				assertEquals(0, video.getWidth());
 				assertEquals(0, video.getHeight());
 				VideoStartupPreview.Geometry selected =
-						VideoStartupPreview.resolveGeometry(surfaceParent, video, captured, thumbnail);
+						VideoStartupPreview.resolveGeometry(surfaceParent, video, captured, 400, 200);
 				assertSame(captured, selected);
 				assertTrue(selected.draw(new Canvas(frame), thumbnail, null));
 				assertEquals(Color.GREEN, frame.getPixel(200, 300));
 				assertEquals(Color.TRANSPARENT, frame.getPixel(200, 100));
 				assertEquals(Color.TRANSPARENT, frame.getPixel(200, 500));
 
+				// The site's horizontal preview must not dictate the bounds of an anamorphic portrait video.
+				selected = VideoStartupPreview.resolveGeometry(surfaceParent, video, captured, 270, 480);
+				assertNotSame(captured, selected);
+				frame.eraseColor(Color.TRANSPARENT);
+				assertTrue(selected.draw(new Canvas(frame), thumbnail, null));
+				assertEquals(Color.GREEN, frame.getPixel(200, 100));
+				assertEquals(Color.GREEN, frame.getPixel(200, 500));
+				assertEquals(Color.TRANSPARENT, frame.getPixel(10, 300));
+
 				// Once laid out, the live video bounds supersede the captured photo rectangle.
 				video.layout(20, 40, 220, 140);
-				selected = VideoStartupPreview.resolveGeometry(surfaceParent, video, captured, thumbnail);
+				selected = VideoStartupPreview.resolveGeometry(surfaceParent, video, captured, 400, 200);
 				assertNotSame(captured, selected);
 				frame.eraseColor(Color.TRANSPARENT);
 				assertTrue(selected.draw(new Canvas(frame), thumbnail, null));
@@ -105,6 +114,24 @@ public class VideoStartupPreviewGeometryTest {
 		}
 	}
 
+	@Test public void fadingTheRememberedFrameRevealsTheUnderlyingVideo() {
+		Bitmap cached = greenBitmap();
+		Bitmap output = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888);
+		try {
+			output.eraseColor(Color.RED);
+			VideoStartupPreview.Geometry geometry = new VideoStartupPreview.Geometry(
+					new RectF(0, 0, 20, 20), new RectF(0, 0, 20, 20), new Matrix(), 1f);
+			assertTrue(geometry.draw(new Canvas(output), new SimpleBitmapDrawable(cached, 20, 20, false), null, .5f));
+			int pixel = output.getPixel(10, 10);
+			assertEquals(127, Color.red(pixel), 2);
+			assertEquals(128, Color.green(pixel), 2);
+			assertEquals(0, Color.blue(pixel));
+		} finally {
+			cached.recycle();
+			output.recycle();
+		}
+	}
+
 	@Test public void firstOpenCanFitACachedThumbnailWithoutEitherMeasuredImageView() {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -116,7 +143,7 @@ public class VideoStartupPreviewGeometryTest {
 			try {
 				SimpleBitmapDrawable thumbnail = new SimpleBitmapDrawable(cached, 200, 400, false);
 				VideoStartupPreview.Geometry geometry =
-						VideoStartupPreview.resolveGeometry(parent, video, null, thumbnail);
+						VideoStartupPreview.resolveGeometry(parent, video, null, 200, 400);
 				assertNotNull(geometry);
 				assertTrue(geometry.draw(new Canvas(frame), thumbnail, null));
 				assertEquals(Color.GREEN, frame.getPixel(200, 300));

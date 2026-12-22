@@ -25,6 +25,12 @@ public final class WorkerDiagnostics {
 	private WorkerDiagnostics() {}
 
 	public static void event(ListenableWorker worker, String event, long durationMs) {
+		if (com.mishiranu.dashchan.util.NetworkActivityDiagnostics.isRecording()) {
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=worker worker="
+					+ worker.getClass().getSimpleName() + " stage=" + event + " durationMs=" + durationMs
+					+ " attempt=" + worker.getRunAttemptCount() + " stopped=" + worker.isStopped()
+					+ " stopReason=" + (Build.VERSION.SDK_INT >= 31 ? worker.getStopReason() : -1), true);
+		}
 		if (!BuildConfig.DEBUG) return;
 		Log.d(TAG, worker.getClass().getSimpleName() + " event=" + event + " durationMs=" + durationMs
 				+ " attempt=" + worker.getRunAttemptCount() + " stopped=" + worker.isStopped()
@@ -33,6 +39,7 @@ public final class WorkerDiagnostics {
 
 	/** Pass only fixed internal unique names, never per-message delivery names. No UI-thread waits. */
 	public static void sampleQueue(Context context, String uniqueName) {
+		com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=worker_queue_requested queue=" + uniqueName, false);
 		if (!BuildConfig.DEBUG) return;
 		long now = SystemClock.elapsedRealtime();
 		synchronized (LAST_QUEUE_SAMPLE) {

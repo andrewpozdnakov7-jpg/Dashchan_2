@@ -23,6 +23,25 @@ public class VideoOrientationTest {
 		assertFalse(VideoOrientation.swapsDimensions(45));
 	}
 
+	@Test public void narrowPixelsRestorePortraitProportions() {
+		assertEquals(270, VideoOrientation.displayWidth(720, 539, 1440));
+		assertEquals(480, VideoOrientation.displayHeight(480, 539, 1440));
+	}
+
+	@Test public void widePixelsRestoreWidescreenWithoutInflatingThePixelBudget() {
+		assertEquals(720, VideoOrientation.displayWidth(720, 32, 27));
+		assertEquals(405, VideoOrientation.displayHeight(480, 32, 27));
+	}
+
+	@Test public void squareAndMissingPixelAspectKeepCodedDimensions() {
+		for (int[] sar : new int[][] {{1, 1}, {0, 1}, {1, 0}, {-1, 2}}) {
+			assertEquals(1920, VideoOrientation.displayWidth(1920, sar[0], sar[1]));
+			assertEquals(1080, VideoOrientation.displayHeight(1080, sar[0], sar[1]));
+		}
+		assertEquals(1, VideoOrientation.displayWidth(10, 1, Integer.MAX_VALUE));
+		assertEquals(1, VideoOrientation.displayHeight(10, Integer.MAX_VALUE, 1));
+	}
+
 	private static void assertCorners(int width, int height, int rotation, float[] expected) {
 		float[] matrix = new float[9];
 		VideoOrientation.textureTransform(matrix, width, height, rotation);

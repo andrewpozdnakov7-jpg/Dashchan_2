@@ -29,12 +29,20 @@ public final class ReplyPushBridge {
 
 	public static void setEnabled(Context context, boolean enabled, String installationId) {}
 
+	public static void resume(Context context, boolean enabled, String installationId) {}
+
 	public static void registerWatch(Context context, String installationId, String chanName,
 			String boardName, String threadNumber, String postNumber) {}
 
 	public static boolean resetIdentity(Context context, String installationId) {
 		return false;
 	}
+
+	public static void resumeIdentityReset(Context context, String installationId) {}
+
+	public static ReplyPushStatus getStatus(Context context) { return ReplyPushStatus.EMPTY; }
+
+	public static boolean claimWarning(Context context, long generation) { return false; }
 
 	public static boolean isIdentityResetPending(Context context) {
 		return false;

@@ -27,6 +27,78 @@ public final class HttpHolder {
 	private boolean requestBodyStarted;
 	NetworkDiagnostics.Origin requestOrigin = NetworkDiagnostics.Origin.UNSPECIFIED;
 	NetworkDiagnostics.PostTrace postTrace;
+	String activityComponent = "unspecified";
+	com.mishiranu.dashchan.util.NetworkActivityCheck activityCheck;
+	String activityOperation = "unspecified";
+
+	public void setNetworkActivityCheck(com.mishiranu.dashchan.util.NetworkActivityCheck check) {
+		checkThread();
+		activityCheck = check;
+	}
+
+	public com.mishiranu.dashchan.util.NetworkActivityCheck getNetworkActivityCheck() { return activityCheck; }
+
+	public void setNetworkActivityOperation(String operation) {
+		checkThread();
+		if (activityCheck != null) activityOperation = operation;
+	}
+	private boolean watcherRead, watcherAutomatic, watcherChallenge;
+	private boolean automaticThreadRead, automaticNetworkDeferred;
+	private int watcherStatus;
+	private long watcherRetryAfter;
+
+	public void setWatcherRead(boolean automatic) {
+		checkThread();
+		watcherRead = true;
+		watcherAutomatic = automatic;
+		if (automatic) setMayResolveFirewallBlock(false);
+	}
+
+	public boolean isWatcherRead() { return watcherRead; }
+	public void setAutomaticThreadRead(boolean automatic) {
+		checkThread();
+		automaticThreadRead = automatic;
+	}
+	public boolean deferAutomaticReadIfNetworkBlocked() {
+		if (!automaticThreadRead
+				|| !com.mishiranu.dashchan.content.NetworkObserver.getInstance().isNetworkAccessBlocked()) return false;
+		checkThread();
+		automaticNetworkDeferred = true;
+		return true;
+	}
+
+	public boolean wasAutomaticNetworkDeferred() { return automaticNetworkDeferred; }
+	public boolean isAdaptiveAutomaticRead() { return watcherAutomatic; }
+	public int getWatcherStatus() { return watcherStatus; }
+	public boolean isWatcherChallenge() { return watcherChallenge; }
+	public long getWatcherRetryAfter() { return watcherRetryAfter; }
+
+	void markWatcherChallenge() { if (watcherRead) watcherChallenge = true; }
+
+	void recordWatcherResponse(int status, String mitigation, String retryAfter) {
+		if (!watcherRead) return;
+		watcherStatus = status;
+		watcherChallenge = "challenge".equalsIgnoreCase(mitigation);
+		watcherRetryAfter = 0L;
+		if (status != 429 || retryAfter == null) return;
+		try {
+			long seconds = Long.parseLong(retryAfter.trim());
+			if (seconds >= 0L) {
+				long now = System.currentTimeMillis();
+				watcherRetryAfter = now + Math.min(seconds, (Long.MAX_VALUE - now) / 1000L) * 1000L;
+			}
+		} catch (NumberFormatException e) {
+			try {
+				watcherRetryAfter = java.time.ZonedDateTime.parse(retryAfter.trim(),
+						java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli();
+			} catch (java.time.DateTimeException ignored) {}
+		}
+	}
+
+	public void setNetworkActivityComponent(String component) {
+		checkThread();
+		activityComponent = component;
+	}
 
 	final Chan chan;
 
@@ -61,6 +133,7 @@ public final class HttpHolder {
 				sessions.add(session);
 				if (session != null) {
 					session.disconnectAndClear();
+					if (session.diagnostics != null) session.diagnostics.finishActivity("nested_request");
 				}
 				session = null;
 				return () -> {
@@ -100,6 +173,7 @@ public final class HttpHolder {
 		checkThread();
 		if (session != null) {
 			session.disconnectAndClear();
+			if (session.diagnostics != null) session.diagnostics.finishActivity("session_replaced");
 		}
 		boolean mayCheckFirewallBlock = sessions == null || sessions.isEmpty();
 		session = new HttpSession(this, client, uri, proxy,
@@ -111,6 +185,7 @@ public final class HttpHolder {
 		checkThread();
 		if (session != null) {
 			session.disconnectAndClear();
+			if (session.diagnostics != null) session.diagnostics.finishActivity("holder_released");
 		}
 	}
 

@@ -74,4 +74,48 @@ public class DefaultNetworkStateTest {
 		state.capabilities("wifi", "wifi");
 		assertEquals("wifi", state.get());
 	}
+	@Test public void networkGenerationIgnoresDuplicateCapabilitiesButTracksReplacement() {
+		DefaultNetworkState<String, String> state = new DefaultNetworkState<>("offline");
+		state.available("wifi");
+		long generation = state.networkGeneration();
+		state.capabilities("wifi", "wifi");
+		state.available("wifi");
+		state.capabilities("wifi", "wifi+vpn");
+		assertEquals(generation, state.networkGeneration());
+		state.available("other-wifi");
+		assertTrue(state.networkGeneration() > generation);
+		long next = state.networkGeneration();
+		assertFalse(state.lost("wifi"));
+		assertEquals(next, state.networkGeneration());
+		assertTrue(state.lost("other-wifi"));
+		assertTrue(state.networkGeneration() > next);
+	}
+
+	@Test public void explicitBlockSurvivesCapabilityChangesAndClearsOnUnblock() {
+		DefaultNetworkState<String, String> state = new DefaultNetworkState<>("offline");
+		state.available("wifi");
+		assertFalse(state.isBlocked());
+		assertTrue(state.blocked("wifi", true));
+		state.capabilities("wifi", "wifi+vpn");
+		assertTrue(state.isBlocked());
+		assertFalse(state.blocked("wifi", true));
+		assertTrue(state.blocked("wifi", false));
+		assertFalse(state.isBlocked());
+	}
+
+	@Test public void staleBlockCannotDeferReadsOnTheNewDefaultNetwork() {
+		DefaultNetworkState<String, String> state = new DefaultNetworkState<>("offline");
+		state.available("wifi");
+		state.blocked("wifi", true);
+		state.available("mobile");
+		assertFalse(state.isBlocked());
+		assertFalse(state.blocked("wifi", true));
+		assertTrue(state.blocked("mobile", true));
+		assertFalse(state.blocked("wifi", false));
+		assertTrue(state.isBlocked());
+		assertTrue(state.lost("mobile"));
+		assertFalse(state.isBlocked());
+		assertFalse(state.blocked("mobile", true));
+	}
+
 }

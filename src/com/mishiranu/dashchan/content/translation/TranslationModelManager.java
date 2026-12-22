@@ -183,8 +183,10 @@ public final class TranslationModelManager {
 			if (trace != null) trace.event("body_verified bytes=" + file.compressedSize);
 		} catch (IOException e) {
 			if (trace != null) trace.failure("request_failed", e);
+			if (trace != null) trace.finishActivity("failed");
 			throw e;
 		} finally {
+			if (trace != null) trace.finishActivity("connection_closed");
 			connection.disconnect();
 		}
 	}

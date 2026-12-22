@@ -3,6 +3,7 @@ package com.mishiranu.dashchan.widget;
 import android.content.Context;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.View;
 import android.view.MotionEvent;
@@ -16,6 +17,8 @@ import android.widget.Toolbar;
 import android.view.Menu;
 import android.view.MenuItem;
 import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.util.InputGestureDiagnostics;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Keeps navigation compact without shrinking its touch target below 48 dp. */
@@ -24,9 +27,12 @@ public class CompactToolbar extends Toolbar {
 	private ActionMenuView actionMenu;
 	private int originalMenuMinimum;
 	private final float[] iconCenter = new float[2];
-	private final Rect backButtonBounds = new Rect();
-	private final int[] backButtonLocation = new int[2];
-	private boolean protectBackButtonGestures;
+	private final Rect backButtonBounds = new Rect(), endActionBounds = new Rect();
+	private final int[] toolbarLocation = new int[2];
+	private boolean protectBackButtonGestures, protectEndActionGestures;
+	private View pressedEdgeButton;
+	private long edgeTouchDownTime;
+	private float edgeTouchX, edgeTouchY;
 
 	public CompactToolbar(Context context, AttributeSet attrs) {
 		super(toolbarContext(context), attrs);
@@ -42,37 +48,74 @@ public class CompactToolbar extends Toolbar {
 
 	public void refreshMotionPolicy() { ToolbarSearchMotion.finish(this); }
 
-	public void setBackButtonGestureProtection(boolean enabled) {
-		if (protectBackButtonGestures != enabled) {
-			protectBackButtonGestures = enabled;
-			updateBackButtonGestureExclusion();
+	public void setButtonGestureProtection(boolean enabled, boolean backVisible) {
+		boolean protectBack = enabled && backVisible;
+		if (protectBackButtonGestures != protectBack || protectEndActionGestures != enabled) {
+			protectBackButtonGestures = protectBack;
+			protectEndActionGestures = enabled;
+			updateButtonGestureExclusion();
 		}
 	}
 
-	private void updateBackButtonGestureExclusion() {
-		backButtonBounds.setEmpty();
-		View button = protectBackButtonGestures ? findNavigationButton() : null;
+	private void buttonBounds(View button, Rect bounds) {
+		bounds.setEmpty();
 		if (button != null && button.getVisibility() == VISIBLE && button.isEnabled()) {
-			button.getHitRect(backButtonBounds);
-			if (!backButtonBounds.intersect(0, 0, getWidth(), getHeight())) backButtonBounds.setEmpty();
+			button.getDrawingRect(bounds);
+			// ActionMenuView's buttons are grandchildren, so use toolbar coordinates.
+			offsetDescendantRectToMyCoords(button, bounds);
+			if (!bounds.intersect(0, 0, getWidth(), getHeight())) bounds.setEmpty();
 		}
-		setSystemGestureExclusionRects(backButtonBounds.isEmpty() ? List.of() : List.of(new Rect(backButtonBounds)));
 	}
 
-	boolean isProtectedBackButtonTouch(MotionEvent event) {
-		if (!protectBackButtonGestures || backButtonBounds.isEmpty() || !isShown() || isMotionBlockingTouch()) return false;
-		View button = findNavigationButton();
-		if (button == null || !button.isShown() || !button.isEnabled()) return false;
-		getLocationOnScreen(backButtonLocation);
-		float x = event.getRawX() - backButtonLocation[0];
-		float y = event.getRawY() - backButtonLocation[1];
-		return x >= backButtonBounds.left && x < backButtonBounds.right
-				&& y >= backButtonBounds.top && y < backButtonBounds.bottom;
+	private void updateButtonGestureExclusion() {
+		buttonBounds(protectBackButtonGestures ? findNavigationButton() : null, backButtonBounds);
+		buttonBounds(protectEndActionGestures ? findEndActionButton() : null, endActionBounds);
+		List<Rect> bounds = new ArrayList<>(2);
+		if (!backButtonBounds.isEmpty()) bounds.add(new Rect(backButtonBounds));
+		if (!endActionBounds.isEmpty()) bounds.add(new Rect(endActionBounds));
+		setSystemGestureExclusionRects(bounds);
+	}
+
+	private static boolean contains(Rect bounds, float x, float y) {
+		return x >= bounds.left && x < bounds.right && y >= bounds.top && y < bounds.bottom;
+	}
+
+	private View protectedButtonAt(float x, float y) {
+		if ((!protectBackButtonGestures && !protectEndActionGestures) || !isShown() || isMotionBlockingTouch()) return null;
+		View button = protectBackButtonGestures && contains(backButtonBounds, x, y) ? findNavigationButton()
+				: protectEndActionGestures && contains(endActionBounds, x, y) ? findEndActionButton() : null;
+		return button != null && button.isShown() && button.isEnabled() ? button : null;
+	}
+
+	boolean isProtectedToolbarButtonTouch(MotionEvent event) {
+		if (!protectBackButtonGestures && !protectEndActionGestures) return false;
+		getLocationOnScreen(toolbarLocation);
+		return protectedButtonAt(event.getRawX() - toolbarLocation[0], event.getRawY() - toolbarLocation[1]) != null;
 	}
 
 	public String describeBackButtonGestureProtection() {
 		return "toolbarProtected=" + protectBackButtonGestures + " toolbarShown=" + isShown()
-				+ " exclusion=" + backButtonBounds.toShortString();
+				+ " exclusion=" + backButtonBounds.toShortString() + " endActionProtected=" + protectEndActionGestures
+				+ " endActionExclusion=" + endActionBounds.toShortString() + " edgeTouchActive=" + (pressedEdgeButton != null);
+	}
+
+	public void cancelEdgeButtonTouchForSystemBack() {
+		View button = pressedEdgeButton;
+		if (button == null) return;
+		pressedEdgeButton = null;
+		// Some firmware starts system Back but leaves the toolbar's DOWN without a timely CANCEL.
+		// Cancel the existing child touch target and its pending long press before the preview starts.
+		MotionEvent cancel = MotionEvent.obtain(edgeTouchDownTime, SystemClock.uptimeMillis(),
+				MotionEvent.ACTION_CANCEL, edgeTouchX, edgeTouchY, 0);
+		try {
+			super.dispatchTouchEvent(cancel);
+		} finally {
+			cancel.recycle();
+			button.cancelPendingInputEvents();
+			button.setPressed(false);
+		}
+		if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(this, "toolbar_edge_touch_cancelled",
+				"gesture=" + edgeTouchDownTime + " button=" + (button == findNavigationButton() ? "navigation" : "action"));
 	}
 
 	private boolean isMotionBlockingTouch() {
@@ -80,10 +123,28 @@ public class CompactToolbar extends Toolbar {
 	}
 
 	@Override public boolean dispatchTouchEvent(MotionEvent event) {
-		return isMotionBlockingTouch() || super.dispatchTouchEvent(event);
+		if (isMotionBlockingTouch()) {
+			cancelEdgeButtonTouchForSystemBack();
+			return true;
+		}
+		int action = event.getActionMasked();
+		if (action == MotionEvent.ACTION_DOWN) {
+			pressedEdgeButton = protectedButtonAt(event.getX(), event.getY());
+			if (pressedEdgeButton != null) {
+				edgeTouchDownTime = event.getDownTime();
+				edgeTouchX = event.getX();
+				edgeTouchY = event.getY();
+			}
+		}
+		try {
+			return super.dispatchTouchEvent(event);
+		} finally {
+			if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) pressedEdgeButton = null;
+		}
 	}
 
 	@Override protected void onDetachedFromWindow() {
+		cancelEdgeButtonTouchForSystemBack();
 		ToolbarSearchMotion.finish(this);
 		super.onDetachedFromWindow();
 	}
@@ -139,6 +200,19 @@ public class CompactToolbar extends Toolbar {
 					&& icon != null && ((ImageButton) child).getDrawable() == icon) return child;
 		}
 		return null;
+	}
+
+	private View findEndActionButton() {
+		ActionMenuView menu = findActionMenu();
+		if (menu == null || menu.getVisibility() != VISIBLE) return null;
+		boolean rtl = menu.getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+		View end = null;
+		for (int i = 0; i < menu.getChildCount(); i++) {
+			View child = menu.getChildAt(i);
+			if (child.getVisibility() != VISIBLE || child.getWidth() == 0 || child.getHeight() == 0) continue;
+			if (end == null || (rtl ? child.getLeft() < end.getLeft() : child.getRight() > end.getRight())) end = child;
+		}
+		return end != null && end.isClickable() && end.isEnabled() ? end : null;
 	}
 
 	private int iconActionCount(ActionMenuView menu, View overflow) {
@@ -202,7 +276,7 @@ public class CompactToolbar extends Toolbar {
 
 	@Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
 		super.onLayout(changed, left, top, right, bottom);
-		if (protectBackButtonGestures) updateBackButtonGestureExclusion();
+		if (protectBackButtonGestures || protectEndActionGestures) updateButtonGestureExclusion();
 		if (!fixedActionSpacing) return;
 		ActionMenuView menu = findActionMenu();
 		if (menu == null) return;

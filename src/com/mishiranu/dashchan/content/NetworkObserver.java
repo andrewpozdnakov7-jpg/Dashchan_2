@@ -1,13 +1,18 @@
 package com.mishiranu.dashchan.content;
 
+import android.app.ActivityManager;
 import android.content.Context;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.telephony.TelephonyManager;
 import androidx.annotation.NonNull;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
+import com.mishiranu.dashchan.util.NetworkActivityDiagnostics;
+import java.net.InetAddress;
 import java.util.Locale;
+import java.util.StringJoiner;
 import java.util.concurrent.CopyOnWriteArraySet;
 
 public class NetworkObserver {
@@ -77,6 +82,22 @@ public class NetworkObserver {
 				public void onLost(@NonNull Network network) {
 					if (state.lost(network)) notifyListeners();
 				}
+
+				@Override
+				public void onBlockedStatusChanged(@NonNull Network network, boolean blocked) {
+					boolean changed = state.blocked(network, blocked);
+					NetworkActivityDiagnostics.event("event=network_blocked_changed network_handle="
+							+ network.getNetworkHandle() + " blocked=" + blocked + " changed=" + changed, true);
+					if (changed) notifyListeners();
+				}
+
+				@Override
+				public void onLinkPropertiesChanged(@NonNull Network network, @NonNull LinkProperties properties) {
+					if (NetworkActivityDiagnostics.isRecording()) {
+						NetworkActivityDiagnostics.event("event=network_link_changed network_handle="
+								+ network.getNetworkHandle() + linkDiagnostics(properties), false);
+					}
+				}
 			});
 			registered = true;
 		} catch (RuntimeException ignored) {
@@ -84,6 +105,54 @@ public class NetworkObserver {
 		}
 		observing = registered;
 		getSnapshot();
+	}
+
+	public long getNetworkGeneration() { return state.networkGeneration(); }
+
+	/** Only an explicit callback for the current default network can defer automatic reads. */
+	public boolean isNetworkAccessBlocked() { return state.isBlocked(); }
+
+	private static String linkDiagnostics(LinkProperties properties) {
+		if (properties == null) return " link_properties=unavailable";
+		StringJoiner servers = new StringJoiner(",");
+		for (InetAddress server : properties.getDnsServers()) servers.add(server.getHostAddress());
+		String privateDns = properties.getPrivateDnsServerName();
+		return " dns_servers=" + (servers.length() > 0 ? servers.toString() : "none")
+				+ " private_dns_active=" + properties.isPrivateDnsActive()
+				+ " private_dns_name=" + (privateDns != null ? privateDns.replaceAll("\\s", "_") : "none")
+				+ " interface=" + properties.getInterfaceName() + " mtu=" + properties.getMtu();
+	}
+
+	/** Diagnostic snapshot only. Query the framework without resolving a host or initiating traffic. */
+	public String describeDiagnosticState() {
+		try {
+			Network active = connectivityManager.getActiveNetwork();
+			NetworkCapabilities capabilities = active != null ? connectivityManager.getNetworkCapabilities(active) : null;
+			Snapshot cached = getSnapshot();
+			DefaultNetworkState.Access<Network> access = state.access();
+			ActivityManager manager = MainApplication.getInstance().getSystemService(ActivityManager.class);
+			String result = " network_generation=" + getNetworkGeneration()
+					+ " active_network=" + (active != null ? active.getNetworkHandle() : "none")
+					+ " blocked=" + (active != null && active.equals(access.network()) && access.blocked() != null
+							? access.blocked() : "unknown")
+					+ " callback_network=" + (access.blocked() != null ? access.network().getNetworkHandle() : "none")
+					+ " callback_blocked=" + (access.blocked() != null ? access.blocked() : "unknown")
+					+ " cached_available=" + cached.available + " cached_validated=" + cached.validated
+					+ " restrict_background=" + connectivityManager.getRestrictBackgroundStatus()
+					+ " app_background_restricted=" + (manager != null && manager.isBackgroundRestricted());
+			if (capabilities != null) {
+				result += " live_validated=" + capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+						+ " live_internet=" + capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+						+ " live_suspended=" + !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED)
+						+ " live_restricted=" + !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+						+ " live_cellular=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+						+ " live_wifi=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+						+ " live_vpn=" + capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
+			}
+			return result + linkDiagnostics(active != null ? connectivityManager.getLinkProperties(active) : null);
+		} catch (RuntimeException e) {
+			return " network_snapshot_error=" + e.getClass().getSimpleName();
+		}
 	}
 
 	public Snapshot getSnapshot() {

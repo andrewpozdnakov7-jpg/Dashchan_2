@@ -2,10 +2,14 @@ package org.brotli.dec;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.fail;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import org.junit.Test;
 
@@ -62,5 +66,36 @@ public class BrotliDecoderTest {
 				.getBytes(StandardCharsets.UTF_8);
 		assertArrayEquals(expected, decode(COMPRESSED_FOX, false));
 		assertArrayEquals(expected, decode(COMPRESSED_FOX, true));
+	}
+
+	@Test
+	public void preservesTimeoutWhileOpeningCompressedResponse() throws IOException {
+		SocketTimeoutException timeout = new SocketTimeoutException("Read timed out");
+		InputStream stalled = new InputStream() {
+			private boolean started;
+
+			@Override public int read() throws IOException {
+				if (!started) {
+					started = true;
+					return COMPRESSED_FOX.charAt(0);
+				}
+				throw timeout;
+			}
+		};
+		try (BrotliInputStream ignored = new BrotliInputStream(stalled)) {
+			fail("Expected original read timeout");
+		} catch (SocketTimeoutException e) {
+			assertSame(timeout, e);
+		}
+	}
+
+	@Test
+	public void distinguishesCorruptStreamFromTransportTimeout() throws IOException {
+		try {
+			decode(COMPRESSED_FOX.substring(0, 3), false);
+			fail("Expected malformed Brotli response");
+		} catch (IOException e) {
+			assertEquals(BrotliRuntimeException.class, e.getCause().getClass());
+		}
 	}
 }

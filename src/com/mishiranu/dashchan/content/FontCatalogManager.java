@@ -132,6 +132,7 @@ public final class FontCatalogManager {
 			boolean restored = false;
 			HttpHolder holder = new HttpHolder(Chan.getFallback());
 			try (HttpHolder.Use ignored = holder.use()) {
+				holder.setNetworkActivityComponent("FontCatalogManager");
 				for (CatalogFont font : readCatalog(holder)) {
 					if (selectedId.equals(font.id)) {
 						String requiredSelection = FontManager.getCatalogPreferenceId(selectedId);

@@ -3,10 +3,14 @@ package com.mishiranu.dashchan.ui.navigator.page;
 import android.content.Context;
 import android.net.Uri;
 import android.util.Pair;
+import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.SubMenu;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.LifecycleOwner;
@@ -22,7 +26,6 @@ import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.HidePerformer;
 import com.mishiranu.dashchan.content.Preferences;
-import com.mishiranu.dashchan.content.async.ProgressiveLoadState;
 import com.mishiranu.dashchan.content.async.ReadThreadsTask;
 import com.mishiranu.dashchan.content.database.CommonDatabase;
 import com.mishiranu.dashchan.content.model.AttachmentItem;
@@ -39,42 +42,48 @@ import com.mishiranu.dashchan.ui.navigator.manager.UiManager;
 import com.mishiranu.dashchan.ui.preference.CombinedFeedsFragment;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.NavigationUtils;
+import com.mishiranu.dashchan.util.NetworkActivityCheck;
+import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.widget.DividerItemDecoration;
 import com.mishiranu.dashchan.widget.ListPosition;
+import com.mishiranu.dashchan.widget.InterfaceAppearance;
+import com.mishiranu.dashchan.widget.ThemeEngine;
 import com.mishiranu.dashchan.widget.PaddedRecyclerView;
 import com.mishiranu.dashchan.widget.PullableWrapper;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
+import java.util.Objects;
 
 public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Callback, UiManager.Observer,
 		CombinedFeedStorage.Observer {
 	private static class RetainableExtra implements Retainable {
 		public static final ExtraFactory<RetainableExtra> FACTORY = RetainableExtra::new;
 
-		public final ArrayList<PostItem> cachedPostItems = new ArrayList<>();
-		public final PostItem.HideState.Map<String> hiddenThreads = new PostItem.HideState.Map<>();
-		public int failedSources;
-		public int pendingSources;
-		public int totalSources;
-		public final HashMap<String, SourceResult> appliedResults = new HashMap<>();
-		public LoadResult notifiedResult;
-		public String sourceSignature;
-		public Boolean translationEnabled;
-		public int lastAutoAppendCount = -1;
-		public final HashMap<String, SourcePageCursor> pageCursors = new HashMap<>();
-		public DialogUnit.StackInstance.State dialogsState;
+		final ArrayList<PostItem> cachedPostItems = new ArrayList<>();
+		final PostItem.HideState.Map<String> hiddenThreads = new PostItem.HideState.Map<>();
+		final LinkedHashMap<String, SourceState> sources = new LinkedHashMap<>();
+		int failedSources;
+		int pendingSources;
+		int totalSources;
+		LoadResult notifiedResult;
+		Boolean translationEnabled;
+		boolean sortDirty;
+		String savedAnchorKey;
+		ListPosition savedAnchorPosition;
+		DialogUnit.StackInstance.State dialogsState;
 
 		@Override
 		public void clear() {
-			pageCursors.clear();
-			appliedResults.clear();
+			sources.clear();
+			cachedPostItems.clear();
+			hiddenThreads.clear();
 			notifiedResult = null;
+			savedAnchorKey = null;
+			savedAnchorPosition = null;
 			if (dialogsState != null) {
 				dialogsState.dropState();
 				dialogsState = null;
@@ -82,192 +91,274 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		}
 	}
 
-	private static class SourceResult {
-		public final CombinedFeedStorage.Source source;
-		public final List<PostItem> postItems;
-		public final PostItem.HideState.Map<String> hiddenThreads;
-		public final ErrorItem errorItem;
-		public final int pageNumber;
-		public final boolean append;
+	private record PageSnapshot(List<PostItem> postItems, HttpValidator validator, String access) {}
 
-		private SourceResult(CombinedFeedStorage.Source source, List<PostItem> postItems,
-				PostItem.HideState.Map<String> hiddenThreads, ErrorItem errorItem, int pageNumber, boolean append) {
+	private static final class SourceState {
+		final CombinedFeedStorage.Source source;
+		final FeedSourcePages<PageSnapshot> pages = new FeedSourcePages<>();
+		ErrorItem error;
+		int failedPage;
+
+		SourceState(CombinedFeedStorage.Source source) {
+			this.source = new CombinedFeedStorage.Source(source);
+		}
+
+		boolean canAppend() {
+			Chan chan = Chan.get(source.chanName);
+			return error == null && chan.name != null
+					&& pages.canAppend(chan.configuration.getPagesCount(source.boardName));
+		}
+	}
+
+	private static final class PendingRead {
+		final String key;
+		final SourceState source;
+		final int page;
+		final PageSnapshot snapshot;
+		boolean unconditionalRetry;
+		ReadThreadsTask task;
+
+		PendingRead(String key, SourceState source, int page) {
+			this.key = key;
 			this.source = source;
-			this.postItems = postItems;
-			this.hiddenThreads = hiddenThreads;
-			this.errorItem = errorItem;
-			this.pageNumber = pageNumber;
-			this.append = append;
+			this.page = page;
+			snapshot = source.pages.get(page);
 		}
 	}
 
-	private static class LoadResult {
-		public final ArrayList<SourceResult> results;
-		public final String signature;
-		public final int pending;
-		public final int total;
-		public final boolean append;
-
-		private LoadResult(ArrayList<SourceResult> results, String signature, int pending, int total, boolean append) {
-			this.results = results;
-			this.signature = signature;
-			this.pending = pending;
-			this.total = total;
-			this.append = append;
-		}
-	}
+	private record LoadResult(int pending, int total, boolean append, boolean notifyFailure) {}
 
 	public static class ReadViewModel extends ViewModel {
-		private final HashMap<String, ReadThreadsTask> tasks = new HashMap<>();
-		private final ProgressiveLoadState<SourceResult> state = new ProgressiveLoadState<>();
+		private final LinkedHashMap<String, PendingRead> pending = new LinkedHashMap<>();
+		private final HashSet<String> operationSources = new HashSet<>();
 		private final MutableLiveData<LoadResult> result = new MutableLiveData<>();
-		private String signature;
-		private HashMap<String, SourcePageCursor> cursors = new HashMap<>();
+		private RetainableExtra data;
+		private String feedId;
+		private int total;
 		private boolean append;
+		private NetworkActivityCheck.FeedOperation operation;
 
-		public void restorePagination(String signature, HashMap<String, SourcePageCursor> cursors) {
-			if (!isLoading()) {
-				this.signature = signature;
-				this.cursors = cursors;
+		private boolean isLoading() { return !pending.isEmpty(); }
+		private boolean isAppending() { return isLoading() && append; }
+
+		private static boolean active(CombinedFeedStorage.Source source) {
+			return Preferences.isChanEnabled(source.chanName) && Chan.get(source.chanName).name != null;
+		}
+
+		private boolean bind(RetainableExtra extra, CombinedFeedStorage.Feed feed) {
+			boolean changed = data != extra;
+			if (changed) {
+				cancel("new_retained_state");
+				data = extra;
 			}
-		}
-
-		public boolean isAppending() { return append; }
-
-		public void cancelAppend() {
-			if (append && isLoading()) {
-				state.cancel();
-				cancelTasks();
-				result.setValue(null);
-			}
-		}
-
-		public boolean isLoading() {
-			return state.pendingCount() > 0;
-		}
-
-		public void cancel() {
-			state.cancel();
-			cancelTasks();
-			result.setValue(null);
-			cursors.clear();
-			append = false;
-		}
-
-		public void load(CombinedFeedStorage.Feed feed, boolean failedOnly) {
-			load(feed, failedOnly, false);
-		}
-
-		public boolean loadNext(CombinedFeedStorage.Feed feed, boolean failedOnly) {
-			if (isLoading() || !makeSourceSignature(feed).equals(signature)) return false;
-			return load(feed, failedOnly, true);
-		}
-
-		private boolean load(CombinedFeedStorage.Feed feed, boolean failedOnly, boolean append) {
-			String signature = makeSourceSignature(feed);
-			failedOnly &= signature.equals(this.signature) && !isLoading();
-			if (!append && !failedOnly) cursors.clear();
-			this.signature = signature;
-			Set<String> sources = new HashSet<>();
-			for (CombinedFeedStorage.Source source : feed.sources) {
-				String key = makeSourceKey(source.chanName, source.boardName);
-				Chan chan = Chan.get(source.chanName);
-				SourcePageCursor cursor = cursors.computeIfAbsent(key, unused -> new SourcePageCursor());
-				if (!append || chan.name != null && Preferences.isChanEnabled(source.chanName)
-						&& cursor.canLoad(chan.configuration.getPagesCount(source.boardName))) sources.add(key);
-			}
-			if (append && sources.isEmpty()) return false;
-			this.append = append;
-			boolean retainSuccessful = failedOnly;
-			int generation = state.begin(sources, value -> retainSuccessful && value.errorItem == null);
-			cancelTasks();
-			sources.clear();
-			for (CombinedFeedStorage.Source sourceValue : feed.sources) {
-				CombinedFeedStorage.Source source = new CombinedFeedStorage.Source(sourceValue);
-				String key = makeSourceKey(source.chanName, source.boardName);
-				if (!sources.add(key)) continue;
-				if (!state.isPending(key)) continue;
-				int requestedPage = append ? cursors.get(key).nextPage() : 0;
-				Chan chan = Chan.get(source.chanName);
-				if (chan.name == null || !Preferences.isChanEnabled(source.chanName)) {
-					state.complete(generation, key, new SourceResult(source, null, null,
-							new ErrorItem(ErrorItem.Type.UNSUPPORTED_SERVICE), requestedPage, append));
-					continue;
+			feedId = feed != null ? feed.id : null;
+			LinkedHashMap<String, SourceState> retained = new LinkedHashMap<>();
+			if (feed != null) {
+				for (CombinedFeedStorage.Source source : feed.sources) {
+					if (!active(source)) continue;
+					String key = makeSourceKey(source.chanName, source.boardName);
+					SourceState existing = data.sources.get(key);
+					retained.putIfAbsent(key, existing != null ? existing : new SourceState(source));
 				}
-				ReadThreadsTask.Callback callback = new ReadThreadsTask.Callback() {
-					private void finish(List<PostItem> postItems,
-							PostItem.HideState.Map<String> hiddenThreads, ErrorItem errorItem) {
-						finishSource(generation, key,
-								new SourceResult(source, postItems, hiddenThreads, errorItem, requestedPage, append));
-					}
-
-					@Override
-					public void onReadThreadsSuccess(List<PostItem> postItems, int pageNumber, int boardSpeed,
-							boolean append, boolean checkModified, HttpValidator validator,
-							PostItem.HideState.Map<String> hiddenThreads) {
-						finish(postItems, hiddenThreads, null);
-					}
-
-					@Override
-					public void onReadThreadsRedirect(RedirectException.Target target) {
-						finish(null, null, new ErrorItem(ErrorItem.Type.INVALID_RESPONSE));
-					}
-
-					@Override
-					public void onReadThreadsFail(ErrorItem errorItem, int pageNumber) {
-						if (append && requestedPage > 0 && errorItem.type == ErrorItem.Type.BOARD_NOT_EXISTS) {
-							finish(Collections.emptyList(), null, null);
-						} else finish(null, null, errorItem);
-					}
-				};
-				ReadThreadsTask task = new ReadThreadsTask(callback, chan, source.boardName, requestedPage, null, append);
-				tasks.put(key, task);
-				task.execute(ConcurrentUtils.PARALLEL_EXECUTOR);
 			}
-			publish();
+			boolean sourcesChanged = !new ArrayList<>(retained.keySet()).equals(new ArrayList<>(data.sources.keySet()));
+			changed |= sourcesChanged;
+			if (sourcesChanged && data.dialogsState != null) {
+				data.dialogsState.dropState();
+				data.dialogsState = null;
+			}
+			for (PendingRead request : new ArrayList<>(pending.values())) {
+				if (retained.get(request.key) != request.source) {
+					cancelSource(request, "source_removed_or_disabled");
+				}
+			}
+			data.sources.clear();
+			data.sources.putAll(retained);
+			if (!operationSources.isEmpty()) {
+				operationSources.retainAll(retained.keySet());
+				total = operationSources.size();
+			}
+			if (changed) {
+				PostItem.HideState.Map<String> retainedHidden = new PostItem.HideState.Map<>();
+				for (SourceState source : retained.values()) for (PageSnapshot snapshot : source.pages.snapshots()) {
+					for (PostItem item : snapshot.postItems()) {
+						String key = makeThreadKey(item);
+						PostItem.HideState state = data.hiddenThreads.get(key);
+						if (state != PostItem.HideState.UNDEFINED) retainedHidden.set(key, state);
+					}
+				}
+				data.hiddenThreads.clear();
+				data.hiddenThreads.addAll(retainedHidden);
+			}
+			if (pending.isEmpty()) endOperation("reconciled");
+			if (changed) publish(false);
+			return changed;
+		}
+
+		private boolean load(boolean failedOnly, boolean next, String reason) {
+			if (data == null || feedId == null || isLoading()) return false;
+			ArrayList<PendingRead> requests = new ArrayList<>();
+			for (java.util.Map.Entry<String, SourceState> entry : data.sources.entrySet()) {
+				SourceState source = entry.getValue();
+				if (!active(source.source)) continue;
+				int page;
+				if (failedOnly) {
+					if (source.error == null) continue;
+					page = source.failedPage;
+				} else if (next) {
+					if (!source.canAppend()) continue;
+					page = source.pages.nextPage();
+				} else page = 0;
+				requests.add(new PendingRead(entry.getKey(), source, page));
+			}
+			if (requests.isEmpty()) return false;
+			append = true;
+			for (PendingRead request : requests) if (request.page == 0) append = false;
+			total = requests.size();
+			operationSources.clear();
+			operation = NetworkActivityCheck.beginFeed(feedId, reason, total);
+			for (PendingRead request : requests) {
+				pending.put(request.key, request);
+				operationSources.add(request.key);
+			}
+			publish(false);
+			for (PendingRead request : requests) {
+				if (operation != null) operation.sourceEvent(request.key, "feed_source_queued page=" + request.page);
+				startTask(request);
+			}
 			return true;
 		}
 
-		private void publish() {
-			result.setValue(new LoadResult(new ArrayList<>(state.snapshot().values()), signature,
-					state.pendingCount(), state.totalCount(), append));
-		}
-
-		public boolean hasResult(String signature) {
-			return result.getValue() != null && signature.equals(this.signature);
-		}
-
-		private void finishSource(int generation, String key, SourceResult sourceResult) {
-			if (!state.complete(generation, key, sourceResult)) {
-				return;
-			}
-			tasks.remove(key);
-			if (sourceResult.errorItem == null) {
-				cursors.get(key).success(sourceResult.pageNumber,
-						sourceResult.postItems == null || sourceResult.postItems.isEmpty());
-			}
-			publish();
-		}
-
-		public void observe(LifecycleOwner owner, Observer<LoadResult> observer) {
-			result.observe(owner, value -> {
-				if (value != null) {
-					observer.onChanged(value);
+		private void startTask(PendingRead request) {
+			Chan chan = Chan.get(request.source.source.chanName);
+			PageSnapshot snapshot = request.unconditionalRetry ? null : request.snapshot;
+			ReadThreadsTask.Callback callback = new ReadThreadsTask.Callback() {
+				@Override public void onReadThreadsSuccess(List<PostItem> items, int pageNumber, int boardSpeed,
+						boolean append, boolean checkModified, HttpValidator validator,
+						PostItem.HideState.Map<String> hiddenThreads) {
+					if (!isCurrent(request)) return;
+					if (items == null) {
+						PageSnapshot saved = request.source.pages.get(request.page);
+						String access = request.task.getFeedAccess();
+						if (request.source.pages.reuse(request.page, snapshot) && request.task.usedFeedValidator()
+								&& access != null && access.equals(saved.access())) {
+							// A 304 preserves the complete source snapshot and its existing pagination cursor.
+							request.task.recordFeedApplication(true, true);
+							request.source.error = null;
+							finish(request);
+						} else if (!request.unconditionalRetry) {
+							request.task.recordFeedApplication(false, false);
+							request.unconditionalRetry = true;
+							if (operation != null) operation.sourceEvent(request.key, "feed_snapshot_missing page=" + request.page);
+							startTask(request);
+						} else fail(request, new ErrorItem(ErrorItem.Type.INVALID_RESPONSE));
+					} else accept(request, items, validator, hiddenThreads);
 				}
-			});
-		}
 
-		private void cancelTasks() {
-			for (ReadThreadsTask task : tasks.values()) {
-				task.cancel();
+				@Override public void onReadThreadsRedirect(RedirectException.Target target) {
+					fail(request, new ErrorItem(ErrorItem.Type.INVALID_RESPONSE));
+				}
+
+				@Override public void onReadThreadsFail(ErrorItem error, int pageNumber) {
+					if (request.page > 0 && error != null && error.type == ErrorItem.Type.BOARD_NOT_EXISTS) {
+						accept(request, Collections.emptyList(), null, null);
+					} else fail(request, error != null ? error : new ErrorItem(ErrorItem.Type.UNKNOWN));
+				}
+			};
+			request.task = new ReadThreadsTask(callback, chan, request.source.source.boardName, request.page,
+					snapshot != null ? snapshot.validator() : null, request.page > 0)
+					.forCombinedFeed(snapshot != null ? snapshot.access() : null, operation);
+			try {
+				request.task.execute(ConcurrentUtils.PARALLEL_EXECUTOR);
+			} catch (java.util.concurrent.RejectedExecutionException e) {
+				fail(request, new ErrorItem(ErrorItem.Type.UNKNOWN));
 			}
-			tasks.clear();
 		}
 
-		@Override
-		protected void onCleared() {
-			state.cancel();
-			cancelTasks();
+		private boolean isCurrent(PendingRead request) {
+			if (pending.get(request.key) != request) return false;
+			if (data.sources.get(request.key) == request.source && active(request.source.source)) return true;
+			cancelSource(request, "source_removed_or_disabled");
+			data.sources.remove(request.key, request.source);
+			operationSources.remove(request.key);
+			total = operationSources.size();
+			if (pending.isEmpty()) endOperation("cancelled");
+			publish(false);
+			return false;
+		}
+
+		private void accept(PendingRead request, List<PostItem> items, HttpValidator validator,
+				PostItem.HideState.Map<String> hidden) {
+			if (!isCurrent(request)) return;
+			SourceState source = request.source;
+			if (request.page == 0) data.sortDirty = true;
+			String access = request.task.getFeedAccess();
+			source.pages.accept(request.page, new PageSnapshot(new ArrayList<>(items),
+					access != null ? validator : null, access), items.isEmpty());
+			source.error = null;
+			if (hidden != null) for (PostItem item : items) {
+				PostItem.HideState state = hidden.get(item.getThreadNumber());
+				if (state != PostItem.HideState.UNDEFINED) data.hiddenThreads.set(makeThreadKey(item), state);
+			}
+			request.task.recordFeedApplication(true, false);
+			finish(request);
+		}
+
+		private void fail(PendingRead request, ErrorItem error) {
+			if (!isCurrent(request)) return;
+			request.source.error = error;
+			request.source.failedPage = request.page;
+			request.task.recordFeedApplication(false, false);
+			finish(request);
+		}
+
+		private void finish(PendingRead request) {
+			pending.remove(request.key);
+			boolean finished = pending.isEmpty();
+			if (finished) endOperation("completed");
+			publish(finished);
+		}
+
+		private void publish(boolean notifyFailure) {
+			if (data == null) return;
+			data.pendingSources = pending.size();
+			data.totalSources = total;
+			data.failedSources = 0;
+			for (SourceState source : data.sources.values()) if (source.error != null) data.failedSources++;
+			result.setValue(new LoadResult(pending.size(), total, append, notifyFailure));
+		}
+
+		private void endOperation(String outcome) {
+			if (operation != null) {
+				operation.event("feed_operation_end outcome=" + outcome);
+				operation = null;
+			}
+		}
+
+		private void cancelSource(PendingRead request, String reason) {
+			pending.remove(request.key);
+			if (request.task != null) {
+				request.task.recordFeedApplication(false, false);
+				request.task.cancel();
+			}
+			if (operation != null) operation.sourceEvent(request.key, "feed_source_cancel page=" + request.page + " cause=" + reason);
+		}
+
+		private void cancel(String reason) {
+			for (PendingRead request : new ArrayList<>(pending.values())) cancelSource(request, reason);
+			endOperation("cancelled");
+			total = 0;
+			operationSources.clear();
+			publish(false);
+		}
+
+		private void cancelAppend() {
+			if (isAppending()) cancel("append_interrupted");
+		}
+
+		@Override protected void onCleared() {
+			cancel("view_model_cleared");
+			data = null;
 		}
 	}
 
@@ -279,83 +370,72 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 	private ListPosition pendingAnchorPosition;
 	private boolean keepStartPosition = true;
 	private boolean pageActive;
+	private boolean rebindCachedPreviews;
 	private String currentFilter;
-	private int appendRounds;
-	private int appendStartCount;
-	private boolean appendWhenIdle;
+	private TextView emptyHint;
+	private boolean userScrolling, userAppendConsumed, pendingUserAppend;
+	private LoadResult pendingRender;
+	private final Runnable renderFrame = () -> {
+		LoadResult result = pendingRender;
+		pendingRender = null;
+		if (result != null && getRecyclerView().getAdapter() != null) render(result, false);
+	};
+
 	private final Runnable autoAppend = () -> {
-		if (!pageActive || feed == null || getRecyclerView().getAdapter() == null
+		boolean requested = pendingUserAppend;
+		pendingUserAppend = false;
+		if (!requested || !pageActive || feed == null || !getRecyclerView().hasWindowFocus()
+				|| getRecyclerView().getAdapter() == null
 				|| !Preferences.isThreadPagePreloadEnabled() || !StringUtils.isEmpty(currentFilter)
 				|| getAdapter().isRealEmpty() || getRecyclerView().canScrollVertically(1)) return;
-		ReadViewModel model = getViewModel(ReadViewModel.class);
-		if (model.isLoading()) {
-			appendWhenIdle = true;
-			return;
-		}
-		appendWhenIdle = false;
-		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
-		int count = getAdapter().getItemCount();
-		if (count == extra.lastAutoAppendCount) return;
-		extra.lastAutoAppendCount = count;
-		appendNext(false, false);
+		appendNext("scroll_bottom");
 	};
 
-	private void scheduleAutoAppend() {
-		if (!pageActive || !Preferences.isThreadPagePreloadEnabled()) return;
+	private void resetScrollIntent() {
+		userScrolling = false;
+		userAppendConsumed = false;
+		pendingUserAppend = false;
 		getRecyclerView().removeCallbacks(autoAppend);
-		getRecyclerView().post(autoAppend);
 	}
-
-	private void cancelAppendLoading() {
-		getRecyclerView().removeCallbacks(autoAppend);
-		appendWhenIdle = false;
-		appendRounds = 0;
-		ReadViewModel model = getViewModel(ReadViewModel.class);
-		if (model.isAppending() && model.isLoading()) {
-			model.cancelAppend();
-			RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
-			extra.pendingSources = 0;
-			extra.lastAutoAppendCount = -1;
-			getRecyclerView().getPullable().cancelBusyState();
-		}
-	}
-
-	private boolean appendNext(boolean failedOnly, boolean continuation) {
-		if (!pageActive || feed == null || getRecyclerView().getAdapter() == null) return false;
-		ReadViewModel model = getViewModel(ReadViewModel.class);
-		if (model.isLoading()) return false;
-		if (!continuation) {
-			appendRounds = 1;
-			appendStartCount = getAdapter().getItemCount();
-		}
-		getRecyclerView().getPullable().startBusyState(PullableWrapper.Side.BOTTOM);
-		boolean started = model.loadNext(feed, failedOnly);
-		if (!started) getRecyclerView().getPullable().cancelBusyState();
-		return started;
-	}
-
-	private final Runnable continueEmptyAppend = () -> {
-		if (pageActive && Preferences.isThreadPagePreloadEnabled() && StringUtils.isEmpty(currentFilter)) {
-			appendNext(false, true);
-		}
-	};
 
 	private final RecyclerView.OnScrollListener readingScrollListener = new RecyclerView.OnScrollListener() {
-		@Override
-		public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-			if (dy > 0) scheduleAutoAppend();
+		@Override public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+			if (dy > 0 && userScrolling && !userAppendConsumed
+					&& recyclerView.getScrollState() != RecyclerView.SCROLL_STATE_IDLE
+					&& !recyclerView.canScrollVertically(1) && Preferences.isThreadPagePreloadEnabled()
+					&& !getViewModel(ReadViewModel.class).isLoading()) {
+				userAppendConsumed = true;
+				pendingUserAppend = true;
+				getRecyclerView().post(autoAppend);
+			}
 		}
 
-		@Override
-		public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
+		@Override public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
 			if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
 				keepStartPosition = false;
 				pendingAnchorKey = null;
 				pendingAnchorPosition = null;
-				scheduleAutoAppend();
-			}
+				userScrolling = true;
+				userAppendConsumed = false;
+			} else if (newState == RecyclerView.SCROLL_STATE_IDLE) userScrolling = false;
 		}
 	};
+
+	private final SharedPreferences.Listener forumListener = key -> {
+		if (Preferences.getChanNameByEnabledKey(key) != null && getRecyclerView().getAdapter() != null) syncFeedSettings();
+	};
+
+	private boolean appendNext(String reason) {
+		if (!pageActive || feed == null || getRecyclerView().getAdapter() == null
+				|| !Preferences.isThreadPagePreloadEnabled()) return false;
+		ReadViewModel model = getViewModel(ReadViewModel.class);
+		if (model.isLoading()) return false;
+		getRecyclerView().getPullable().startBusyState(PullableWrapper.Side.BOTTOM);
+		boolean started = model.load(false, true, reason);
+		if (started) getAdapter().getConfigurationSet().contextCacheOnly = false;
+		else getRecyclerView().getPullable().cancelBusyState();
+		return started;
+	}
 
 	private final UiManager.PostStateProvider postStateProvider = new UiManager.PostStateProvider() {
 		@Override
@@ -397,18 +477,9 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		ThreadsAdapter adapter = new ThreadsAdapter(context, this, getPage().chanName, uiManager,
 				postStateProvider, getFragmentManager(), this::formatSourceLabel);
 		RetainableExtra retainableExtra = getRetainableExtra(RetainableExtra.FACTORY);
-		String sourceSignature = makeSourceSignature(feed);
-		if (!sourceSignature.equals(retainableExtra.sourceSignature)) {
-			retainableExtra.sourceSignature = sourceSignature;
-			retainableExtra.cachedPostItems.clear();
-			retainableExtra.pageCursors.clear();
-			retainableExtra.lastAutoAppendCount = -1;
-			retainableExtra.hiddenThreads.clear();
-			retainableExtra.failedSources = 0;
-			retainableExtra.appliedResults.clear();
-			retainableExtra.pendingSources = 0;
-			getViewModel(ReadViewModel.class).cancel();
-		}
+		adapter.getConfigurationSet().contextCacheOnly = true;
+		ReadViewModel readViewModel = getViewModel(ReadViewModel.class);
+		readViewModel.bind(retainableExtra, feed);
 		if (retainableExtra.translationEnabled == null) {
 			retainableExtra.translationEnabled = TranslationController.isEnabledForChan(getPage().chanName)
 					&& Preferences.isTranslationAutoEnabled();
@@ -417,6 +488,15 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		com.mishiranu.dashchan.content.translation.TranslationDiagnostics.log("display", "page_init",
 				"kind", "combined", "enabled", adapter.isTranslationEnabled(), "auto", Preferences.isTranslationAutoEnabled());
 		recyclerView.setAdapter(adapter);
+		emptyHint = new TextView(context);
+		ThemeEngine.applyStyle(emptyHint);
+		InterfaceAppearance.serviceState(emptyHint, emptyHint);
+		emptyHint.setGravity(Gravity.CENTER);
+		emptyHint.setClickable(false);
+		emptyHint.setFocusable(false);
+		emptyHint.setVisibility(View.GONE);
+		((ViewGroup) recyclerView.getParent()).addView(emptyHint,
+				new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 		recyclerView.addItemDecoration(new RecyclerView.ItemDecoration() {
 			@Override
 			public void getItemOffsets(@NonNull android.graphics.Rect outRect, @NonNull android.view.View view,
@@ -433,10 +513,17 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		adapter.applyFilter(currentFilter);
 		uiManager.observable().register(this);
 		CombinedFeedStorage.getInstance().getObservable().register(this);
+		Preferences.PREFERENCES.register(forumListener);
 
-		// A fresh feed starts at the top; returning from a thread restores its reading position.
+		// Only retained, complete source pages may be displayed on entry.
 		ListPosition listPosition = takeListPosition();
-		if (!retainableExtra.cachedPostItems.isEmpty()) {
+		String savedAnchor = retainableExtra.savedAnchorKey;
+		if (retainableExtra.savedAnchorPosition != null) listPosition = retainableExtra.savedAnchorPosition;
+		ArrayList<PostItem> restored = collectCards(retainableExtra, !retainableExtra.sortDirty);
+		retainableExtra.sortDirty = false;
+		retainableExtra.cachedPostItems.clear();
+		retainableExtra.cachedPostItems.addAll(restored);
+		if (!restored.isEmpty()) {
 			adapter.setItems(Collections.singleton(retainableExtra.cachedPostItems), false);
 			// Restored content must enable the same overlays as a completed load.
 			switchList();
@@ -445,8 +532,8 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 				pendingAnchorPosition = new ListPosition(
 						Math.min(listPosition.position, adapter.getItemCount() - 1), listPosition.offset);
 				PostItem anchor = adapter.getThread(pendingAnchorPosition.position);
-				pendingAnchorKey = anchor != null ? makeThreadKey(anchor) : null;
-				pendingAnchorPosition.apply(recyclerView);
+				pendingAnchorKey = savedAnchor != null ? savedAnchor : anchor != null ? makeThreadKey(anchor) : null;
+				restoreScrollAnchor();
 			} else {
 				new ListPosition(0, 0).apply(recyclerView);
 			}
@@ -456,56 +543,66 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 				retainableExtra.dialogsState = null;
 			}
 		}
-		ReadViewModel readViewModel = getViewModel(ReadViewModel.class);
-		readViewModel.restorePagination(sourceSignature, retainableExtra.pageCursors);
-		if (readViewModel.isLoading()) {
-			if (adapter.isRealEmpty()) {
-				recyclerView.getPullable().startBusyState(PullableWrapper.Side.TOP);
-				switchProgress();
-			}
-		} else if (adapter.isRealEmpty() && !readViewModel.hasResult(sourceSignature)) {
-			refresh(false);
-		}
-		readViewModel.observe(this, this::onLoadResult);
+		// Reattach to the current manual operation if the view was recreated.
+		LoadResult current = readViewModel.result.getValue();
+		if (current != null) render(current, false);
+		else render(new LoadResult(0, 0, false, false), false);
+		readViewModel.result.observe(this, this::onLoadResult);
 	}
 
 	@Override
 	protected void onResume() {
 		pageActive = true;
+		resetScrollIntent();
 		getRecyclerView().getPullable().setPullSides(Preferences.isThreadPagePreloadEnabled()
 				? PullableWrapper.Side.BOTH : PullableWrapper.Side.TOP);
-		if (getRecyclerView().getAdapter() != null) {
-			ThreadsAdapter adapter = getAdapter();
-			RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
-			if (adapter.hasHideFilterChanged() && !extra.cachedPostItems.isEmpty()) {
-				adapter.setItems(Collections.singleton(extra.cachedPostItems), false);
-			}
-			adapter.setSearchActive(true);
+		if (getRecyclerView().getAdapter() == null) return;
+		ThreadsAdapter adapter = getAdapter();
+		adapter.getConfigurationSet().contextCacheOnly = true;
+		if (rebindCachedPreviews) {
+			rebindCachedPreviews = false;
+			captureScrollAnchor();
+			adapter.notifyDataSetChanged();
+			restoreScrollAnchor();
 		}
-		if (feed != null && getRecyclerView().getAdapter() != null &&
-				!makeSourceSignature(feed).equals(getRetainableExtra(RetainableExtra.FACTORY).sourceSignature)) {
-			refresh(!getAdapter().isRealEmpty());
+		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
+		if (adapter.hasHideFilterChanged() && !extra.cachedPostItems.isEmpty()) {
+			adapter.setItems(Collections.singleton(extra.cachedPostItems), false);
 		}
+		adapter.setSearchActive(true);
+		syncFeedSettings();
+		LoadResult current = getViewModel(ReadViewModel.class).result.getValue();
+		if (feed != null && current != null) render(current, false);
 	}
 
 	@Override
 	protected void onPause() {
 		pageActive = false;
-		cancelAppendLoading();
-		getRecyclerView().removeCallbacks(continueEmptyAppend);
-		if (getRecyclerView().getAdapter() != null) getAdapter().setSearchActive(false);
+		resetScrollIntent();
+		getRecyclerView().removeCallbacks(renderFrame);
+		pendingRender = null;
+		if (getRecyclerView().getAdapter() != null) {
+			rebindCachedPreviews |= !getAdapter().getConfigurationSet().contextCacheOnly;
+			getAdapter().getConfigurationSet().contextCacheOnly = true;
+			getAdapter().setSearchActive(false);
+			getViewModel(ReadViewModel.class).cancelAppend();
+		}
 		super.onPause();
 	}
 
 	@Override
 	protected void onDestroy() {
 		pageActive = false;
-		cancelAppendLoading();
-		getRecyclerView().removeCallbacks(continueEmptyAppend);
+		resetScrollIntent();
+		getRecyclerView().removeCallbacks(renderFrame);
+		pendingRender = null;
 		getRecyclerView().removeOnScrollListener(readingScrollListener);
+		if (emptyHint != null && emptyHint.getParent() instanceof ViewGroup parent) parent.removeView(emptyHint);
 		if (getRecyclerView().getAdapter() != null) {
+			getViewModel(ReadViewModel.class).cancelAppend();
 			getAdapter().disposeSearch();
 			getUiManager().dialog().closeDialogs(getAdapter().getConfigurationSet().stackInstance);
+			Preferences.PREFERENCES.unregister(forumListener);
 		}
 		getUiManager().observable().unregister(this);
 		CombinedFeedStorage.getInstance().getObservable().unregister(this);
@@ -524,6 +621,9 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 			return;
 		}
 		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
+		captureScrollAnchor();
+		extra.savedAnchorKey = pendingAnchorKey;
+		extra.savedAnchorPosition = pendingAnchorPosition;
 		if (extra.dialogsState != null) {
 			extra.dialogsState.dropState();
 		}
@@ -578,154 +678,149 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		return chanName + '\n' + boardName;
 	}
 
-	private static String makeSourceSignature(CombinedFeedStorage.Feed feed) {
-		StringBuilder builder = new StringBuilder().append(feed.showSticky).append('\n');
-		for (CombinedFeedStorage.Source source : feed.sources) {
-			builder.append(source.chanName).append('\n').append(source.boardName).append('\n')
-					.append(Preferences.isChanEnabled(source.chanName)).append('\n');
+	private static boolean sameActiveSources(RetainableExtra extra, CombinedFeedStorage.Feed feed) {
+		if (feed == null) return extra.sources.isEmpty();
+		java.util.LinkedHashSet<String> keys = new java.util.LinkedHashSet<>();
+		for (CombinedFeedStorage.Source source : feed.sources) if (ReadViewModel.active(source)) {
+			keys.add(makeSourceKey(source.chanName, source.boardName));
 		}
-		return builder.toString();
+		return new ArrayList<>(keys).equals(new ArrayList<>(extra.sources.keySet()));
 	}
 
-	private void refresh(boolean showPull) {
-		refresh(showPull, false);
-	}
-
-	private void refresh(boolean showPull, boolean failedOnly) {
-		if (feed == null) {
-			return;
-		}
-		ReadViewModel viewModel = getViewModel(ReadViewModel.class);
-		getRecyclerView().removeCallbacks(autoAppend);
-		getRecyclerView().removeCallbacks(continueEmptyAppend);
-		appendRounds = 0;
-		appendWhenIdle = false;
-		getRetainableExtra(RetainableExtra.FACTORY).lastAutoAppendCount = -1;
-		getRetainableExtra(RetainableExtra.FACTORY).sourceSignature = makeSourceSignature(feed);
-		PaddedRecyclerView recyclerView = getRecyclerView();
-		recyclerView.getPullable().startBusyState(showPull ? PullableWrapper.Side.TOP : PullableWrapper.Side.BOTH);
-		if (!getAdapter().isRealEmpty() || showPull) {
-			switchList();
-		} else {
-			switchProgress();
-		}
-		viewModel.load(feed, failedOnly);
-	}
-
-	private void onLoadResult(LoadResult loadResult) {
-		if (feed == null || !makeSourceSignature(feed).equals(loadResult.signature)) {
-			return;
-		}
-		PaddedRecyclerView recyclerView = getRecyclerView();
-		if (loadResult.pending == 0) recyclerView.getPullable().cancelBusyState();
+	private void syncFeedSettings() {
+		CombinedFeedStorage.Feed previous = feed;
+		feed = CombinedFeedStorage.getInstance().getFeed(getPage().boardName);
+		ReadViewModel model = getViewModel(ReadViewModel.class);
 		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
-		Set<String> activeSources = new HashSet<>();
-		for (CombinedFeedStorage.Source source : feed.sources) {
-			if (Preferences.isChanEnabled(source.chanName) && Chan.get(source.chanName).name != null) {
-				activeSources.add(makeSourceKey(source.chanName, source.boardName));
+		boolean presentationChanged = feed == null || previous == null || !Objects.equals(previous.title, feed.title)
+				|| previous.showSticky != feed.showSticky || previous.showBoard != feed.showBoard;
+		// If the enabled-source set changes, existing local data is rendered without loading media.
+		boolean sourceSettingsChanged = !sameActiveSources(extra, feed);
+		boolean cacheOnlyRebind = (presentationChanged || sourceSettingsChanged)
+				&& !getAdapter().getConfigurationSet().contextCacheOnly;
+		if (presentationChanged || sourceSettingsChanged) getAdapter().getConfigurationSet().contextCacheOnly = true;
+		boolean changed = model.bind(extra, feed);
+		if (feed == null) {
+			getAdapter().getConfigurationSet().contextCacheOnly = true;
+			extra.cachedPostItems.clear();
+			getAdapter().setItems(Collections.emptyList(), false);
+			getRecyclerView().getPullable().cancelBusyState();
+			if (emptyHint != null) emptyHint.setVisibility(View.GONE);
+			switchError(R.string.combined_feed_not_found);
+			notifyTitleChanged();
+			updateOptionsMenu();
+			return;
+		}
+		if (changed || presentationChanged) {
+			getAdapter().getConfigurationSet().contextCacheOnly = true;
+			resetScrollIntent();
+			LoadResult current = model.result.getValue();
+			if (current == null) current = new LoadResult(0, 0, false, false);
+			render(current, true);
+			if (cacheOnlyRebind || previous == null || previous.showBoard != feed.showBoard) {
+				captureScrollAnchor();
+				getAdapter().notifyDataSetChanged();
+				restoreScrollAnchor();
 			}
 		}
-		// Retain old content for pending/failed sources, but never retain removed or disabled ones.
-		LinkedHashMap<String, PostItem> merged = new LinkedHashMap<>();
-		for (PostItem postItem : extra.cachedPostItems) {
-			if (activeSources.contains(makeSourceKey(postItem.getChanName(), postItem.getBoardName())) &&
-					(feed.showSticky || !postItem.isSticky())) {
-				merged.put(makeThreadKey(postItem), postItem);
+	}
+
+	private void refresh(String reason, boolean failedOnly) {
+		if (feed == null || getRecyclerView().getAdapter() == null) return;
+		ReadViewModel model = getViewModel(ReadViewModel.class);
+		if (model.isLoading()) {
+			if (!failedOnly && model.isAppending()) model.cancelAppend();
+			else return;
+		}
+		resetScrollIntent();
+		syncFeedSettings();
+		if (feed == null) return;
+		boolean wasCacheOnly = getAdapter().getConfigurationSet().contextCacheOnly;
+		getAdapter().getConfigurationSet().contextCacheOnly = false;
+		getRecyclerView().getPullable().startBusyState(PullableWrapper.Side.TOP);
+		boolean started = model.load(failedOnly, false, reason);
+		if (!started) {
+			getRecyclerView().getPullable().cancelBusyState();
+			render(new LoadResult(0, 0, false, false), false);
+		} else if (wasCacheOnly && !getAdapter().isRealEmpty()) {
+			// A manual refresh may also load thumbnails that were absent from the local cache.
+			captureScrollAnchor();
+			getAdapter().notifyDataSetChanged();
+			restoreScrollAnchor();
+		}
+	}
+
+	private ArrayList<PostItem> collectCards(RetainableExtra extra, boolean preserveOrder) {
+		LinkedHashMap<String, PostItem> current = new LinkedHashMap<>();
+		if (feed != null) for (SourceState source : extra.sources.values()) {
+			if (!ReadViewModel.active(source.source)) continue;
+			for (PageSnapshot snapshot : source.pages.snapshots()) for (PostItem item : snapshot.postItems()) {
+				if (feed.showSticky || !item.isSticky()) current.putIfAbsent(makeThreadKey(item), item);
 			}
 		}
-		extra.appliedResults.keySet().retainAll(activeSources);
-		int failed = 0;
-		boolean hasLoadedSource = false;
-		ErrorItem firstError = null;
-		for (SourceResult result : loadResult.results) {
-			String sourceKey = makeSourceKey(result.source.chanName, result.source.boardName);
-			if (result.errorItem == null && result.postItems != null && activeSources.contains(sourceKey)) {
-				hasLoadedSource = true;
-			}
-			if (result.errorItem != null) {
-				failed++;
-				if (firstError == null) {
-					firstError = result.errorItem;
-				}
-			} else if (result.postItems != null && activeSources.contains(sourceKey) &&
-					extra.appliedResults.get(sourceKey) != result) {
-				// Refresh replaces a source; pagination retains its already displayed pages.
-				if (!result.append) merged.values().removeIf(postItem -> sourceKey.equals(
-						makeSourceKey(postItem.getChanName(), postItem.getBoardName())));
-				extra.appliedResults.put(sourceKey, result);
-				for (PostItem postItem : result.postItems) {
-					if (!feed.showSticky && postItem.isSticky()) {
-						continue;
-					}
-					if (result.append) merged.putIfAbsent(makeThreadKey(postItem), postItem);
-					else merged.put(makeThreadKey(postItem), postItem);
-					if (result.hiddenThreads != null) {
-						PostItem.HideState state = result.hiddenThreads.get(postItem.getThreadNumber());
-						if (state != PostItem.HideState.UNDEFINED) {
-							extra.hiddenThreads.set(makeThreadKey(postItem), state);
-						}
-					}
-				}
+		ArrayList<PostItem> items = new ArrayList<>(current.size());
+		if (preserveOrder) {
+			for (PostItem item : extra.cachedPostItems) {
+				PostItem retained = current.remove(makeThreadKey(item));
+				if (retained != null) items.add(retained);
 			}
 		}
-		ArrayList<PostItem> postItems = new ArrayList<>(merged.values());
-		if (!loadResult.append && (hasLoadedSource || !postItems.isEmpty())) {
-			// Remaining boards update silently; their progress is available in the subtitle.
-			recyclerView.getPullable().cancelBusyState();
-		}
-		PostItem.HideState.Map<String> retainedHidden = new PostItem.HideState.Map<>();
-		for (PostItem postItem : postItems) {
-			String key = makeThreadKey(postItem);
-			PostItem.HideState state = extra.hiddenThreads.get(key);
-			if (state != PostItem.HideState.UNDEFINED) retainedHidden.set(key, state);
-		}
-		extra.hiddenThreads.clear();
-		extra.hiddenThreads.addAll(retainedHidden);
-		// New pages are appended, not globally re-sorted through the text currently being read.
-		if (!loadResult.append) postItems.sort((first, second) -> {
+		items.addAll(current.values());
+		if (!preserveOrder) items.sort((first, second) -> {
 			int compare = Long.compare(second.getThreadLatestTimestamp(), first.getThreadLatestTimestamp());
 			return compare != 0 ? compare : makeThreadKey(first).compareTo(makeThreadKey(second));
 		});
-		extra.failedSources = failed;
-		extra.pendingSources = loadResult.pending;
-		extra.totalSources = loadResult.total;
-		boolean changed = !extra.cachedPostItems.equals(postItems);
-		if (changed) {
-			if (!loadResult.append) captureScrollAnchor();
+		return items;
+	}
+
+	private void onLoadResult(LoadResult loadResult) {
+		if (loadResult == null || feed == null || getRecyclerView().getAdapter() == null) return;
+		pendingRender = loadResult;
+		getRecyclerView().removeCallbacks(renderFrame);
+		// Never defer the first visible result. Subsequent completions in the same frame are merged.
+		if (getAdapter().isRealEmpty() || !pageActive || loadResult.pending() == 0) renderFrame.run();
+		else getRecyclerView().postOnAnimation(renderFrame);
+	}
+
+	private void render(LoadResult loadResult, boolean localChange) {
+		if (feed == null || getRecyclerView().getAdapter() == null) return;
+		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
+		boolean preserveOrder = !localChange && !extra.sortDirty;
+		ArrayList<PostItem> items = collectCards(extra, preserveOrder);
+		extra.sortDirty = false;
+		if (!extra.cachedPostItems.equals(items)) {
+			captureScrollAnchor();
 			extra.cachedPostItems.clear();
-			extra.cachedPostItems.addAll(postItems);
-			getAdapter().setItems(Collections.singleton(postItems), false, !loadResult.append);
-			if (!loadResult.append) restoreScrollAnchor();
+			extra.cachedPostItems.addAll(items);
+			getAdapter().setItems(Collections.singleton(items), false, !preserveOrder);
+			restoreScrollAnchor();
 		}
-		if (!postItems.isEmpty()) {
-			switchList();
-			if (loadResult.pending == 0 && failed > 0 && extra.notifiedResult != loadResult) {
-				extra.notifiedResult = loadResult;
-				ClickableToast.show(getString(R.string.combined_feed_partial_failure__format,
-						failed, loadResult.total));
+		PaddedRecyclerView recyclerView = getRecyclerView();
+		if (loadResult.pending() > 0) {
+			recyclerView.getPullable().startBusyState(loadResult.append() ? PullableWrapper.Side.BOTTOM : PullableWrapper.Side.TOP);
+		} else recyclerView.getPullable().cancelBusyState();
+		switchList();
+		if (emptyHint != null) {
+			boolean empty = items.isEmpty() && loadResult.pending() == 0;
+			emptyHint.setVisibility(empty ? View.VISIBLE : View.GONE);
+			if (empty) {
+				ErrorItem firstError = null;
+				for (SourceState source : extra.sources.values()) if (source.error != null) {
+					firstError = source.error;
+					break;
+				}
+				if (firstError != null) emptyHint.setText(firstError.toString());
+				else emptyHint.setText(R.string.combined_feed_pull_to_load);
 			}
-		} else if (loadResult.pending > 0) {
-			if (hasLoadedSource) switchList();
-			else switchProgress();
-		} else if (firstError != null) {
-			switchError(firstError);
-		} else {
-			switchError(R.string.empty_response);
+		}
+		if (loadResult.notifyFailure() && extra.failedSources > 0 && !items.isEmpty()
+				&& extra.notifiedResult != loadResult && pageActive) {
+			extra.notifiedResult = loadResult;
+			ClickableToast.show(getString(R.string.combined_feed_partial_failure__format,
+					extra.failedSources, extra.sources.size()));
 		}
 		notifyTitleChanged();
 		updateOptionsMenu();
-		if (loadResult.append && loadResult.pending == 0) {
-			extra.lastAutoAppendCount = failed > 0 || getAdapter().getItemCount() <= appendStartCount
-					? getAdapter().getItemCount() : appendStartCount;
-			// Skip a small bounded number of all-hidden/duplicate pages, never an entire board.
-			if (pageActive && failed == 0 && appendRounds > 0 && appendRounds < 3
-					&& getAdapter().getItemCount() <= appendStartCount) {
-				appendRounds++;
-				getRecyclerView().removeCallbacks(continueEmptyAppend);
-				getRecyclerView().post(continueEmptyAppend);
-			} else appendRounds = 0;
-		}
-		if (loadResult.pending == 0 && appendWhenIdle) scheduleAutoAppend();
 	}
 
 	private void captureScrollAnchor() {
@@ -735,7 +830,7 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		if (!keepStartPosition && pendingAnchorPosition != null &&
 				(recyclerView.hasPendingAdapterUpdates() || recyclerView.isLayoutRequested() ||
 						recyclerView.getChildCount() == 0)) return;
-		if (keepStartPosition || !recyclerView.canScrollVertically(-1)) {
+		if (!recyclerView.canScrollVertically(-1)) {
 			pendingAnchorKey = null;
 			pendingAnchorPosition = new ListPosition(0, 0);
 			return;
@@ -780,6 +875,7 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 	}
 
 	private void onThreadClick(PostItem postItem, View source) {
+		resetScrollIntent();
 		if (postItem == null) {
 			return;
 		}
@@ -794,6 +890,7 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 
 	@Override
 	public boolean onItemLongClick(PostItem postItem) {
+		resetScrollIntent();
 		if (postItem != null) {
 			showItemPopupMenu(getFragmentManager(), postItem);
 			return true;
@@ -882,12 +979,11 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 			return false;
 		}
 		if (item.getItemId() == R.id.menu_refresh) {
-			refresh(true);
+			refresh("menu_refresh", false);
 			return true;
 		}
 		if (item.getItemId() == MENU_RETRY_FAILED) {
-			if (getViewModel(ReadViewModel.class).isAppending()) appendNext(true, false);
-			else refresh(true, true);
+			refresh("retry_failed", true);
 			return true;
 		}
 		if (item.getItemId() == MENU_SOURCE_ERRORS) {
@@ -895,14 +991,10 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 				CombinedThreadsPage page = extract(provider);
 				DialogMenu menu = new DialogMenu(provider.getContext()).setTitle(
 						provider.getContext().getString(R.string.combined_feed_errors));
-				LoadResult snapshot = page.getViewModel(ReadViewModel.class).result.getValue();
-				if (snapshot != null) {
-					for (SourceResult source : snapshot.results) {
-						if (source.errorItem != null) {
-							String label = source.source.chanName + " /" + source.source.boardName + "/: "
-									+ source.errorItem;
-							menu.add(label, () -> ClickableToast.show(source.errorItem));
-						}
+				for (SourceState source : page.getRetainableExtra(RetainableExtra.FACTORY).sources.values()) {
+					if (source.error != null) {
+						String label = source.source.chanName + " /" + source.source.boardName + "/: " + source.error;
+						menu.add(label, () -> ClickableToast.show(source.error));
 					}
 				}
 				return menu.create();
@@ -929,6 +1021,7 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		}
 		for (Preferences.ThreadsView threadsView : Preferences.ThreadsView.values()) {
 			if (item.getItemId() == threadsView.menuItemId) {
+				getAdapter().getConfigurationSet().contextCacheOnly = true;
 				Preferences.setThreadsView(threadsView);
 				GridLayoutManager manager = (GridLayoutManager) getRecyclerView().getLayoutManager();
 				manager.setSpanCount(getAdapter().setThreadsView(threadsView));
@@ -941,25 +1034,27 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 
 	@Override
 	public void onSearchQueryChange(String query) {
-		cancelAppendLoading();
-		getRecyclerView().removeCallbacks(continueEmptyAppend);
+		resetScrollIntent();
+		getViewModel(ReadViewModel.class).cancelAppend();
 		currentFilter = query;
 		if (getRecyclerView().getAdapter() != null) {
+			getAdapter().getConfigurationSet().contextCacheOnly = true;
 			getAdapter().applyFilter(query);
 		}
 	}
 
 	@Override
 	public void onListPulled(PullableWrapper wrapper, PullableWrapper.Side side) {
-		if (side == PullableWrapper.Side.BOTTOM && Preferences.isThreadPagePreloadEnabled()) {
-			if (!getViewModel(ReadViewModel.class).isLoading()) appendNext(false, false);
-		} else refresh(true);
+		if (side == PullableWrapper.Side.BOTTOM) {
+			if (!appendNext("pull_bottom") && !getViewModel(ReadViewModel.class).isLoading()) wrapper.cancelBusyState();
+		} else refresh("pull_top", false);
 	}
 
 	@Override
 	public void onAppearanceOptionChanged(int what) {
 		if (getRecyclerView().getAdapter() != null &&
 				(what == R.id.menu_spoilers || what == R.id.menu_sfw_mode)) {
+			getAdapter().getConfigurationSet().contextCacheOnly = true;
 			notifyAllAdaptersChanged();
 		}
 	}
@@ -971,18 +1066,6 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 
 	@Override
 	public void onCombinedFeedsChanged() {
-		CombinedFeedStorage.Feed newFeed = CombinedFeedStorage.getInstance().getFeed(getPage().boardName);
-		if (newFeed == null) {
-			feed = null;
-			getViewModel(ReadViewModel.class).cancel();
-			getRecyclerView().getPullable().cancelBusyState();
-			switchError(R.string.combined_feed_not_found);
-			notifyTitleChanged();
-		} else {
-			feed = newFeed;
-			getRetainableExtra(RetainableExtra.FACTORY).sourceSignature = makeSourceSignature(newFeed);
-			refresh(!getAdapter().isRealEmpty());
-			notifyTitleChanged();
-		}
+		if (getRecyclerView().getAdapter() != null) syncFeedSettings();
 	}
 }

@@ -21,7 +21,9 @@ import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.media.VideoDiagnostics;
+import com.mishiranu.dashchan.util.InputGestureDiagnostics;
 import com.mishiranu.dashchan.util.ListViewUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
@@ -35,10 +37,93 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 	public void clearReplySwipeTouchObserver(Consumer<MotionEvent> observer) {
 		if (replySwipeTouchObserver == observer) replySwipeTouchObserver = null;
 	}
+	private boolean threadList, threadTouchActive;
+	private long threadTouchDownTime, lastThreadTouchSample, lastThreadScrollSample, threadScrollDelta;
+	private float threadTouchX, threadTouchY;
+
+	public void setThreadList(boolean threadList) { this.threadList = threadList; }
+
+	private String threadScrollState() {
+		LinearLayoutManager layout = getLayoutManager() instanceof LinearLayoutManager manager ? manager : null;
+		int first = layout != null ? layout.findFirstVisibleItemPosition() : NO_POSITION;
+		int last = layout != null ? layout.findLastVisibleItemPosition() : NO_POSITION;
+		View firstView = layout != null ? layout.findViewByPosition(first) : null;
+		return "fixEnabled=" + Preferences.isOnePlusLe2101BackFixEnabled() + " gesture=" + threadTouchDownTime
+				+ " active=" + threadTouchActive + " scrollState=" + getScrollState() + " dySinceDown=" + threadScrollDelta
+				+ " first=" + first + " last=" + last + " firstTop=" + (firstView != null ? firstView.getTop() : 0)
+				+ " count=" + (getAdapter() != null ? getAdapter().getItemCount() : 0) + " children=" + getChildCount()
+				+ " canScroll=" + canScrollVertically(-1) + "," + canScrollVertically(1)
+				+ " computingLayout=" + isComputingLayout() + " layoutSuppressed=" + isLayoutSuppressed()
+				+ " fastAvailable=" + isFastScrollerAvailable() + " fastDown=" + fastScrollingDown
+				+ " fastScrolling=" + fastScrolling + " pendingFastPosition=" + pendingFastScrollPosition;
+	}
+
+	private void recordThreadScroll(String phase, String event) {
+		if (threadList && InputGestureDiagnostics.isRecording()) {
+			InputGestureDiagnostics.event(this, phase, event + " " + threadScrollState());
+		}
+	}
+
+	/** Called only for a thread on the actual system Back lifecycle. */
+	public void onThreadPredictiveBack(String stage, boolean repair) {
+		if (!threadList) return;
+		recordThreadScroll("thread_back_scroll", "stage=" + stage + " before=true");
+		if (repair && Preferences.isOnePlusLe2101BackFixEnabled()) cancelThreadTouchForBack(stage);
+		recordThreadScroll("thread_back_scroll", "stage=" + stage + " before=false");
+	}
+
+	private void cancelThreadTouchForBack(String reason) {
+		boolean active = threadTouchActive;
+		boolean fast = fastScrollingDown || fastScrolling;
+		if (active) {
+			// Finish the same native RecyclerView gesture, including whichever item touch listener owns it.
+			MotionEvent cancel = MotionEvent.obtain(threadTouchDownTime, SystemClock.uptimeMillis(),
+					MotionEvent.ACTION_CANCEL, threadTouchX, threadTouchY, 0);
+			try { dispatchTouchEvent(cancel); } finally { cancel.recycle(); }
+		}
+		if (fast || fastScrollingDown || fastScrolling) {
+			pendingFastScrollPosition = NO_POSITION;
+			fastScrollingDown = false;
+			fastScrollingStartOffset = null;
+			updateFastScroller(true, fastScrollerEnabled, fastScrollerAllowed, regularScrolling, false);
+		}
+		if (active || fast) {
+			if (getScrollState() != SCROLL_STATE_IDLE) stopScroll();
+			if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+			recordThreadScroll("thread_touch_recovered", "reason=" + reason + " cancelledTouch=" + active + " resetFast=" + fast);
+		}
+	}
+
 	@Override public boolean dispatchTouchEvent(MotionEvent event) {
+		int action = event.getActionMasked();
+		if (threadList && action == MotionEvent.ACTION_DOWN) {
+			if (Preferences.isOnePlusLe2101BackFixEnabled() && (threadTouchActive || fastScrollingDown || fastScrolling)) {
+				cancelThreadTouchForBack("next_down");
+			}
+			threadTouchActive = true;
+			threadTouchDownTime = event.getDownTime();
+			threadTouchX = event.getX(); threadTouchY = event.getY();
+			threadScrollDelta = 0;
+			lastThreadTouchSample = 0;
+		}
 		Consumer<MotionEvent> observer = replySwipeTouchObserver;
 		if (observer != null) observer.accept(event);
-		return super.dispatchTouchEvent(event);
+		boolean handled = super.dispatchTouchEvent(event);
+		if (threadList) {
+			if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+					|| action == MotionEvent.ACTION_DOWN && !handled) threadTouchActive = false;
+			if (InputGestureDiagnostics.isRecording()) {
+				long now = SystemClock.uptimeMillis();
+				if (action != MotionEvent.ACTION_MOVE || now - lastThreadTouchSample >= 100) {
+					lastThreadTouchSample = now;
+					recordThreadScroll("thread_list_touch", "action=" + MotionEvent.actionToString(event.getAction())
+							+ " eventMs=" + event.getEventTime() + " downMs=" + event.getDownTime()
+							+ " x=" + Math.round(event.getX()) + " y=" + Math.round(event.getY())
+							+ " delayMs=" + Math.max(0, now - event.getEventTime()) + " handled=" + handled);
+				}
+			}
+		}
+		return handled;
 	}
 	/** Opt in only when a one-column grid needs continuous coordinates for unequal rows. */
 	public interface ItemFastScrollProvider {
@@ -171,12 +256,23 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 			public void onScrollStateChanged(@NonNull RecyclerView recyclerView, int newState) {
 				boolean regularScrolling = newState != RecyclerView.SCROLL_STATE_IDLE;
 				updateFastScroller(false, fastScrollerEnabled, fastScrollerAllowed, regularScrolling, fastScrolling);
+				if (threadList) recordThreadScroll("thread_scroll_state", "newState=" + newState);
 			}
 
 			@Override
 			public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
 				if (dy != 0) {
 					invalidateFastScroller();
+					if (threadList) {
+						threadScrollDelta += dy;
+						if (InputGestureDiagnostics.isRecording()) {
+							long now = SystemClock.uptimeMillis();
+							if (now - lastThreadScrollSample >= 100) {
+								lastThreadScrollSample = now;
+								recordThreadScroll("thread_list_scrolled", "dx=" + dx + " dy=" + dy);
+							}
+						}
+					}
 				}
 			}
 		});
@@ -219,6 +315,7 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 
 	@Override
 	protected void onDetachedFromWindow() {
+		threadTouchActive = false;
 		appendProjectionPending = false;
 		appendAdapter = null; appendLayoutManager = null;
 		projectionAdapter = null; projectionLayoutManager = null;
@@ -388,6 +485,7 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 		updatePullIndicatorActivity();
 
 		if (!hasWindowFocus) {
+			threadTouchActive = false;
 			pendingFastScrollPosition = NO_POSITION;
 			fastScrollingDown = false;
 			if (fastScrolling) {
@@ -402,6 +500,7 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 	private void updateFastScroller(boolean immediately, boolean fastScrollerEnabled, boolean fastScrollerAllowed,
 			boolean regularScrolling, boolean fastScrolling) {
 		boolean wasAvailable = isFastScrollerAvailable();
+		boolean oldFastScrolling = this.fastScrolling;
 		boolean oldShow = this.fastScrollerAllowed && this.fastScrollerEnabled &&
 				(this.regularScrolling || this.fastScrolling);
 		boolean newShow = fastScrollerAllowed && fastScrollerEnabled &&
@@ -411,6 +510,7 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 		this.regularScrolling = regularScrolling;
 		this.fastScrolling = fastScrolling;
 		fastScrollProjection.setFrozen(fastScrolling || fastScrollingDown, SystemClock.elapsedRealtime());
+		if (threadList && oldFastScrolling != fastScrolling) recordThreadScroll("thread_fast_scroll_state", "active=" + fastScrolling);
 		if (!isFastScrollerAvailable()) {
 			fastScrollProjection.reset(); appendProjectionPending = false;
 			appendAdapter = null; appendLayoutManager = null;

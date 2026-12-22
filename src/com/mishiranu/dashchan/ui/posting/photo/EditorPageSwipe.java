@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.ui.posting.photo;
 
+import com.mishiranu.dashchan.widget.HorizontalPageScroll;
+
 /** A page drag must own a fresh one-finger stream from DOWN. Distances are in pixels. */
 public final class EditorPageSwipe {
     private final float slop, density;
@@ -41,13 +43,17 @@ public final class EditorPageSwipe {
     public float displacement(float x) { return x - this.x; }
 
     public int release(float x, float y, long time, int width) {
+        long elapsed = Math.max(1L, time - start);
+        return releaseWithVelocity(x, y, width, (int) (displacement(x) * 1000f / elapsed));
+    }
+
+    public int releaseWithVelocity(float x, float y, int width, int velocity) {
         boolean claimed = locked;
         cancel();
         float dx = displacement(x), distance = Math.abs(dx);
         if (!claimed || width <= 0 || distance <= 1.4f * Math.abs(y - this.y)) return 0;
-        float threshold = Math.max(48 * density, Math.min(112 * density, width * .20f));
-        long elapsed = Math.max(1L, time - start);
-        boolean flick = distance >= 24 * density && distance * 1000f >= 900 * density * elapsed;
-        return distance >= threshold || flick ? (dx < 0 ? 1 : -1) : 0;
+        return HorizontalPageScroll.targetIndex(1, 3, width, (int) -dx, velocity,
+                (int) (HorizontalPageScroll.FLING_DISTANCE_DP * density),
+                (int) (HorizontalPageScroll.MIN_FLING_VELOCITY_DP * density)) - 1;
     }
 }
