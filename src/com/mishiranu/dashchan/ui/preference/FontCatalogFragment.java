@@ -77,7 +77,7 @@ public class FontCatalogFragment extends BaseListFragment {
 			requireActivity().recreate();
 			return;
 		}
-		MotionDialogBuilder.standard(requireContext())
+		MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
 				.setTitle(font.title)
 				.setMessage(getString(R.string.font_download_confirmation__format,
 						font.license, formatSize(font.fileSize)))

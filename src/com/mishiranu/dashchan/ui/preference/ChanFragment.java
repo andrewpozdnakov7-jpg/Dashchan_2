@@ -86,7 +86,7 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 	private final ActivityResultLauncher<String> localNetworkPermission = registerForActivityResult(
 			new ActivityResultContracts.RequestPermission(), granted -> {
 				if (!granted && isAdded() && getView() != null) {
-					MotionDialogBuilder.standard(requireContext())
+					MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
 							.setMessage(R.string.local_network_access_denied)
 							.setNegativeButton(android.R.string.cancel, null)
 							.setPositiveButton(R.string.local_network_app_settings, (dialog, which) ->
@@ -640,7 +640,7 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 		@NonNull
 		@Override
 		public Dialog onCreateDialog(Bundle savedInstanceState) {
-			return MotionDialogBuilder.standard(requireContext())
+			return MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
 					.setTitle(R.string.pikabu_sign_in)
 					.setMessage(R.string.pikabu_authorization_warning)
 					.setNegativeButton(android.R.string.cancel, null)

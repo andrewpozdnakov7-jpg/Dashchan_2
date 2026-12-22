@@ -32,6 +32,8 @@ public class CategoriesFragment extends PreferenceFragment {
 	private CustomSearchView searchView;
 	private MenuItem searchMenuItem;
 	private String searchQuery;
+	private long searchBackRevision;
+	private boolean predictiveSearchCommit;
 	// Input is a one-shot user action, never part of restored navigation state.
 	private boolean requestSearchInput;
 	private boolean restoringSearch;
@@ -83,6 +85,7 @@ public class CategoriesFragment extends PreferenceFragment {
 		searchView.setOnChangeListener(query -> {
 			if (searchQuery != null && !restoringSearch) {
 				if (searchNavigation != null) searchNavigation.close();
+				if (!java.util.Objects.equals(searchQuery, query)) searchBackRevision++;
 				searchQuery = query;
 				populatePreferences();
 			}
@@ -241,7 +244,7 @@ public class CategoriesFragment extends PreferenceFragment {
 			item.setOnLongClickListener(preference -> {
 				SettingsSearchHistory history = searchHistory;
 				if (history == null) return;
-				MotionDialogBuilder.standard(requireContext(), true).setTitle(query)
+				MotionDialogBuilder.standard(requireContext(), true).withPredictiveDismissal().setTitle(query)
 						.setMessage(R.string.settings_search_history_delete_confirm)
 						.setNegativeButton(android.R.string.cancel, null)
 						.setPositiveButton(android.R.string.ok, (dialog, which) -> {
@@ -253,7 +256,7 @@ public class CategoriesFragment extends PreferenceFragment {
 		addButton(R.string.settings_search_clear_history, 0).setOnClickListener(preference -> {
 			SettingsSearchHistory history = searchHistory;
 			if (history == null) return;
-			MotionDialogBuilder.standard(requireContext(), true).setTitle(R.string.settings_search_clear_history)
+			MotionDialogBuilder.standard(requireContext(), true).withPredictiveDismissal().setTitle(R.string.settings_search_clear_history)
 					.setMessage(R.string.settings_search_history_clear_confirm)
 					.setNegativeButton(android.R.string.cancel, null)
 					.setPositiveButton(android.R.string.ok, (dialog, which) -> {
@@ -350,6 +353,14 @@ public class CategoriesFragment extends PreferenceFragment {
 		return searchMenuItem != null && searchMenuItem.isActionViewExpanded();
 	}
 
+	@Override public View getPredictiveSearchView() { return canHandleBack() ? searchView : null; }
+	@Override public long getBackActionRevision() { return searchBackRevision; }
+	@Override public boolean commitPredictiveSearchBack(View expected, long revision) {
+		if (getPredictiveSearchView() != expected || expected == null || searchBackRevision != revision) return false;
+		predictiveSearchCommit = true;
+		try { return onBackPressed(); } finally { predictiveSearchCommit = false; }
+	}
+
 	@Override
 	public boolean isSearchMode() {
 		return searchQuery != null;
@@ -380,6 +391,7 @@ public class CategoriesFragment extends PreferenceFragment {
 			this.searchMenuItem = searchMenuItem;
 			searchMenuItem.setActionView(searchView);
 			searchMenuItem.setOnActionExpandListener(new MenuExpandListener((menuItem, expand) -> {
+				searchBackRevision++;
 				if (expand) {
 					searchView.setFocusOnExpand(requestSearchInput);
 					requestSearchInput = false;
@@ -389,15 +401,17 @@ public class CategoriesFragment extends PreferenceFragment {
 					searchView.setQuery(searchQuery);
 					if (!restoringSearch) populatePreferences();
 				} else {
-					((FragmentHandler) requireActivity()).animateContentBack(this, () -> {
+					Runnable clearSearch = () -> {
 						searchQuery = null;
 						requestSearchInput = false;
 						populatePreferences();
-					});
+					};
+					if (predictiveSearchCommit) clearSearch.run();
+					else ((FragmentHandler) requireActivity()).animateContentBack(this, clearSearch);
 				}
 				requireView().post(this::notifyBackNavigationChanged);
 				return true;
-			}, () -> !restoringSearch && searchQuery == null));
+			}, () -> !predictiveSearchCommit && !restoringSearch && searchQuery == null));
 			if (searchQuery != null) {
 				// Restore an already-open search as part of the page transition, without replaying
 				// a separate toolbar reveal or rebuilding the results on a synthetic query change.

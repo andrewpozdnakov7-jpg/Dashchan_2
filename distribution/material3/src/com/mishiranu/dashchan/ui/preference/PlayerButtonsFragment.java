@@ -71,7 +71,7 @@ public class PlayerButtonsFragment extends PreferenceFragment {
 		if (editor == null || editor.isDragging()) return;
 		dismissHelp();
 		// Existing themed dialog component; this only explains the already implemented gestures.
-		helpDialog = com.mishiranu.dashchan.widget.MotionDialogBuilder.standard(requireContext())
+		helpDialog = com.mishiranu.dashchan.widget.MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
 				.setTitle(R.string.player_buttons_help_title).setMessage(R.string.player_buttons_help_body)
 				.setPositiveButton(R.string.player_buttons_help_close, null).create();
 		helpDialog.show();
@@ -108,6 +108,7 @@ public class PlayerButtonsFragment extends PreferenceFragment {
 				}).setNegativeButton(android.R.string.cancel, null).create();
 		// Material's AppCompat dialog is not passed to the native AlertDialog appearance helper.
 		SurfaceMotion.configureDialog(columnsDialog);
+		com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(columnsDialog);
 		columnsDialog.setOnShowListener(dialog -> columnsDialog.getButton(AlertDialog.BUTTON_NEGATIVE)
 				.setTextColor(PlayerButtonsColors.contrast(colors.primary, colors.card, 4.5)));
 		columnsDialog.show();

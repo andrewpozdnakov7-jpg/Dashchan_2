@@ -1,6 +1,7 @@
 package com.mishiranu.dashchan.ui.preference;
 
 import android.Manifest;
+import android.app.AlertDialog;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
@@ -10,6 +11,9 @@ import android.widget.ArrayAdapter;
 import androidx.annotation.NonNull;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.fragment.app.DialogFragment;
+import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
@@ -30,16 +34,75 @@ import java.util.concurrent.Future;
 
 public final class VideoCompressionFragment extends PreferenceFragment {
 	private ProbeModel probe;
+	private AlertDialog standaloneDialog;
+	private boolean refreshPending;
+	private final FragmentManager.FragmentLifecycleCallbacks dialogLifecycle = new FragmentManager.FragmentLifecycleCallbacks() {
+		@Override public void onFragmentDestroyed(@NonNull FragmentManager manager, @NonNull Fragment fragment) {
+			if (fragment instanceof DialogFragment) resumePendingRefresh();
+		}
+	};
 	private final ActivityResultLauncher<String> notificationPermission = registerForActivityResult(
 			new ActivityResultContracts.RequestPermission(), granted -> {});
 	@Override protected SharedPreferences getPreferences() { return Preferences.PREFERENCES; }
 	@Override public void onViewCreated(@NonNull View view, Bundle state) {
 		super.onViewCreated(view, state);
 		probe = new ViewModelProvider(this).get(ProbeModel.class);
-		probe.state.observe(getViewLifecycleOwner(), ignored -> refresh()); refresh();
+		// Populate before a restored PreferenceDialog looks up its preference.
+		rebuildPreferences();
+		getChildFragmentManager().registerFragmentLifecycleCallbacks(dialogLifecycle, false);
+		probe.state.observe(getViewLifecycleOwner(), ignored -> refresh());
 	}
+
+	private boolean hasOpenDialog() {
+		if (standaloneDialog != null) return true;
+		for (Fragment fragment : getChildFragmentManager().getFragments()) {
+			if (fragment instanceof DialogFragment) return true;
+		}
+		return false;
+	}
+
+	private void resumePendingRefresh() {
+		View view = getView();
+		if (view != null && (refreshPending || probe.showResult)) view.post(this::refresh);
+	}
+
+	private void showStandalone(AlertDialog dialog) {
+		standaloneDialog = dialog;
+		dialog.setOnDismissListener(ignored -> {
+			if (standaloneDialog == dialog) {
+				standaloneDialog = null;
+				resumePendingRefresh();
+			}
+		});
+		dialog.show();
+	}
+
+	@Override public void onResume() {
+		super.onResume();
+		resumePendingRefresh();
+	}
+
+	@Override public void onDestroyView() {
+		getChildFragmentManager().unregisterFragmentLifecycleCallbacks(dialogLifecycle);
+		if (standaloneDialog != null) {
+			standaloneDialog.setOnDismissListener(null);
+			standaloneDialog.dismiss();
+			standaloneDialog = null;
+		}
+		super.onDestroyView();
+	}
+
 	private void refresh() {
 		if (getView() == null) return;
+		if (hasOpenDialog()) {
+			refreshPending = true;
+			return;
+		}
+		refreshPending = false;
+		rebuildPreferences();
+	}
+
+	private void rebuildPreferences() {
 		removeAllPreferences();
 		addCheck(true, CompressionSettings.ENABLED, false, R.string.compression_enabled, R.string.compression_enabled_summary)
 				.setOnAfterChangeListener(p -> {
@@ -54,9 +117,10 @@ public final class VideoCompressionFragment extends PreferenceFragment {
 					View row = super.getView(position, convertView, parent); row.setEnabled(isEnabled(position)); return row;
 				}
 			};
-			MotionDialogBuilder.standard(requireContext()).setTitle(R.string.compression_engine)
+			showStandalone(MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
+					.setTitle(R.string.compression_engine)
 					.setSingleChoiceItems(choices, 0, (dialog, which) -> { if (which == 0) dialog.dismiss(); })
-					.setNegativeButton(android.R.string.cancel, null).show();
+					.setNegativeButton(android.R.string.cancel, null).create());
 		});
 		addList(CompressionSettings.FORMAT, Arrays.asList("mp4", "webm"), "mp4", R.string.compression_format,
 				Arrays.asList("MP4", "WebM")).setOnAfterChangeListener(p -> refresh());
@@ -86,6 +150,7 @@ public final class VideoCompressionFragment extends PreferenceFragment {
 		else if (probe.reports != null) {
 			com.mishiranu.dashchan.ui.preference.core.Preference<Void> result = addButton(R.string.compression_test_result, R.string.compression_test_scope);
 			result.setOnClickListener(p -> {
+				probe.showResult = false;
 				StringBuilder text = new StringBuilder();
 				for (HardwareCodecProbe.Report r : probe.reports) {
 					text.append(r.mime.equals(HardwareVideoCodecs.HEVC) ? "H.265 / HEVC" : "H.264 / AVC").append('\n')
@@ -93,11 +158,13 @@ public final class VideoCompressionFragment extends PreferenceFragment {
 							.append(getString(R.string.compression_decoding)).append(": ").append(describe(r.decoderDeclared, r.decodingTested, r.decoded)).append("\n\n");
 				}
 				text.append(getString(R.string.compression_test_scope));
-				MotionDialogBuilder.standard(requireContext()).setTitle(R.string.compression_test_result).setMessage(text)
-						.setPositiveButton(android.R.string.ok, null).show();
+				showStandalone(MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
+						.setTitle(R.string.compression_test_result).setMessage(text)
+						.setPositiveButton(android.R.string.ok, null).create());
 			});
 			if (probe.showResult) getView().post(() -> {
-				if (getView() != null && isResumed() && probe.showResult) { probe.showResult = false; result.performClick(); }
+				if (getView() != null && isResumed() && probe.showResult && !hasOpenDialog()
+						&& !getChildFragmentManager().isStateSaved()) result.performClick();
 			});
 		}
 	}

@@ -56,7 +56,7 @@ public class OfflineTranslationFragment extends PreferenceFragment implements Tr
 			});
 		}
 		addButton(R.string.clear_translation_cache, R.string.clear_translation_cache_summary).setOnClickListener(p ->
-				MotionDialogBuilder.standard(requireContext()).setTitle(R.string.clear_translation_cache)
+				MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal().setTitle(R.string.clear_translation_cache)
 						.setMessage(R.string.clear_translation_cache_summary)
 						.setNegativeButton(android.R.string.cancel, null)
 						.setPositiveButton(android.R.string.ok, (dialog, which) ->
@@ -113,7 +113,7 @@ public class OfflineTranslationFragment extends PreferenceFragment implements Tr
 						: getString(R.string.translation_addon_not_installed__format,
 								formatSize(GoogleTranslationBridge.APPROXIMATE_ADDON_SIZE));
 				addButton(getString(R.string.translation_google_addon), addonSummary).setOnClickListener(p ->
-						new MessageDialog.Builder(requireContext())
+						new MessageDialog.Builder(requireContext()).withPredictiveDismissal()
 								.setTitle(R.string.translation_google_addon)
 								.setMessage(R.string.translation_google_addon_install__message)
 								.setPositiveButton(R.string.translation_google_addon_download,
@@ -202,7 +202,7 @@ public class OfflineTranslationFragment extends PreferenceFragment implements Tr
 				return;
 			}
 			if (state == TranslationModelManager.State.INSTALLED) {
-				new MessageDialog.Builder(requireContext())
+				new MessageDialog.Builder(requireContext()).withPredictiveDismissal()
 						.setTitle(R.string.translation_package_delete)
 						.setMessage(R.string.translation_package_delete__message)
 						.setPositiveButton(R.string.delete, (dialog, which) -> {
@@ -219,7 +219,7 @@ public class OfflineTranslationFragment extends PreferenceFragment implements Tr
 						.setNegativeButton(android.R.string.cancel, null)
 						.show();
 			} else {
-				new MessageDialog.Builder(requireContext())
+				new MessageDialog.Builder(requireContext()).withPredictiveDismissal()
 						.setTitle(R.string.translation_package_download)
 						.setMessage(engine == TranslationEngine.GOOGLE
 								? R.string.translation_package_download_google__message

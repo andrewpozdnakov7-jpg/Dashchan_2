@@ -11,6 +11,7 @@ import android.view.Window;
 import androidx.annotation.RequiresApi;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.util.InterfaceMotion;
 import com.mishiranu.dashchan.util.ResourceUtils;
 
@@ -49,11 +50,15 @@ public final class PredictiveBackMotion {
 	private static final class Api34 {
 		static void install(Dialog dialog, Window window) {
 			View decor = window.getDecorView();
+			if (Boolean.TRUE.equals(decor.getTag(R.id.predictive_dialog_dismissal))) return;
+			decor.setTag(R.id.predictive_dialog_dismissal, Boolean.TRUE);
 			PredictiveBackMotion motion = new PredictiveBackMotion();
 			android.window.OnBackInvokedDispatcher dispatcher = dialog.getOnBackInvokedDispatcher();
 			android.window.OnBackAnimationCallback callback = new android.window.OnBackAnimationCallback() {
+				private boolean imeOwnedGesture;
 				@Override public void onBackStarted(android.window.BackEvent event) {
-					if (!isImeVisible(decor)) {
+					imeOwnedGesture = isImeVisible(decor);
+					if (!imeOwnedGesture) {
 						float direction = event.getSwipeEdge() == android.window.BackEvent.EDGE_LEFT ? 1f : -1f;
 						float distance = Math.min(decor.getWidth() * BackMotionSpec.DIALOG_TRAVEL,
 								ResourceUtils.obtainDensity(decor) * BackMotionSpec.DIALOG_MAX_TRAVEL_DP);
@@ -62,12 +67,17 @@ public final class PredictiveBackMotion {
 					}
 				}
 				@Override public void onBackProgressed(android.window.BackEvent event) { motion.progress(event.getProgress()); }
-				@Override public void onBackCancelled() { motion.cancel(); }
+				@Override public void onBackCancelled() {
+					imeOwnedGesture = false;
+					motion.cancel();
+				}
 				@Override public void onBackInvoked() {
 					if (!dialog.isShowing() || motion.isCommitting()) return;
-					if (isImeVisible(decor)) {
+					boolean imeOwned = imeOwnedGesture || isImeVisible(decor);
+					imeOwnedGesture = false;
+					if (imeOwned) {
 						motion.finish();
-						hideIme(decor);
+						if (isImeVisible(decor)) hideIme(decor);
 					} else if (!motion.commit(() -> {
 						window.setWindowAnimations(0);
 						dialog.cancel();
@@ -76,10 +86,10 @@ public final class PredictiveBackMotion {
 					}
 				}
 			};
-			decor.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+			View.OnAttachStateChangeListener attachmentListener = new View.OnAttachStateChangeListener() {
 				private boolean registered;
 				@Override public void onViewAttachedToWindow(View view) {
-					if (InterfaceMotion.isPredictiveBackEnabled()) {
+					if (!registered && InterfaceMotion.isPredictiveBackEnabled()) {
 						dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
 						registered = true;
 					}
@@ -91,7 +101,9 @@ public final class PredictiveBackMotion {
 					}
 					motion.finish();
 				}
-			});
+			};
+			decor.addOnAttachStateChangeListener(attachmentListener);
+			if (decor.isAttachedToWindow()) attachmentListener.onViewAttachedToWindow(decor);
 		}
 	}
 

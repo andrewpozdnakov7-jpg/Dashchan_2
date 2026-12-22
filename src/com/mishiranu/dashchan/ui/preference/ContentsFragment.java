@@ -106,7 +106,7 @@ public class ContentsFragment extends PreferenceFragment {
 		public AlertDialog onCreateDialog(Bundle savedInstanceState) {
 			checkedIndex = savedInstanceState != null ? savedInstanceState.getInt(EXTRA_CHECKED_INDEX) : 0;
 			String[] items = {getString(R.string.old_threads), getString(R.string.all_threads)};
-			return MotionDialogBuilder.standard(requireContext())
+			return MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
 					.setTitle(getString(R.string.clear_cache))
 					.setSingleChoiceItems(items, checkedIndex, (d, which) -> checkedIndex = which)
 					.setPositiveButton(android.R.string.ok, (d, w) -> {
@@ -141,6 +141,7 @@ public class ContentsFragment extends PreferenceFragment {
 		@Override
 		public ProgressDialog onCreateDialog(Bundle savedInstanceState) {
 			ProgressDialog dialog = ProgressDialog.standard(requireContext(), null);
+			if (isCancelable()) com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(dialog);
 			dialog.setMessage(getString(R.string.clearing__ellipsis));
 			return dialog;
 		}

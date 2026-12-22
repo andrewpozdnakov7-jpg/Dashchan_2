@@ -28,6 +28,7 @@ import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.DividerItemDecoration;
 import com.mishiranu.dashchan.widget.ExpandedLayout;
 import com.mishiranu.dashchan.widget.PaddedRecyclerView;
+import com.mishiranu.dashchan.widget.PredictiveBackMotion;
 import com.mishiranu.dashchan.widget.SimpleViewHolder;
 import com.mishiranu.dashchan.widget.SettingsTextAppearance;
 import com.mishiranu.dashchan.content.Preferences;
@@ -686,7 +687,9 @@ public abstract class PreferenceFragment extends ContentFragment {
 		@NonNull
 		@Override
 		public AlertDialog onCreateDialog(Bundle savedInstanceState) {
-			return getPreference().createDialog(savedInstanceState);
+			AlertDialog dialog = getPreference().createDialog(savedInstanceState);
+			if (isCancelable()) PredictiveBackMotion.installDialogDismissal(dialog);
+			return dialog;
 		}
 
 		@Override

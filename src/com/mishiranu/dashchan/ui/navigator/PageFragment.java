@@ -247,8 +247,8 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 	private boolean searchMode = false;
 	private long searchBackRevision;
 	private boolean predictiveSearchCommit;
-	public View getPredictiveSearchView() { return searchMode ? searchView : null; }
-	public long getSearchBackRevision() { return searchBackRevision; }
+	@Override public View getPredictiveSearchView() { return searchMode ? searchView : null; }
+	@Override public long getSearchBackRevision() { return searchBackRevision; }
 	@Override public long getBackActionRevision() { return searchBackRevision; }
 
 	public boolean isThreadPage() { return getPage().content == Page.Content.POSTS; }
@@ -264,7 +264,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		}
 		recyclerView.onThreadPredictiveBack(stage, repair);
 	}
-	public boolean commitPredictiveSearchBack(View expected, long revision) {
+	@Override public boolean commitPredictiveSearchBack(View expected, long revision) {
 		if (!searchMode || searchView != expected || searchBackRevision != revision) return false;
 		predictiveSearchCommit = true;
 		try { return setSearchMode(false); } finally { predictiveSearchCommit = false; }

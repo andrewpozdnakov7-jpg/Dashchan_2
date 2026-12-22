@@ -28,7 +28,7 @@ public class WhatsNewDialog extends DialogFragment {
 		String versionName = release != null ? release.name : BuildConfig.VERSION_NAME;
 		CharSequence message = release != null ? formatChanges(release.text)
 				: getText(R.string.whats_new_unavailable);
-		return MotionDialogBuilder.standard(requireContext())
+		return MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
 				.setTitle(getString(R.string.whats_new_title__format, versionName))
 				.setMessage(message)
 				.setNeutralButton(R.string.changelog, (dialog, which) ->

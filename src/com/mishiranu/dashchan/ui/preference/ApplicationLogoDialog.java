@@ -76,7 +76,7 @@ public class ApplicationLogoDialog extends DialogFragment {
 
 		com.mishiranu.dashchan.widget.InterfaceAppearance.standardCustomContent(invitation);
 		com.mishiranu.dashchan.widget.InterfaceAppearance.standardCustomCaption(requirements);
-		return MotionDialogBuilder.standard(context)
+		return MotionDialogBuilder.standard(context).withPredictiveDismissal()
 				.setTitle(R.string.application_logo)
 				.setView(scrollView)
 				.setNegativeButton(android.R.string.cancel, null)

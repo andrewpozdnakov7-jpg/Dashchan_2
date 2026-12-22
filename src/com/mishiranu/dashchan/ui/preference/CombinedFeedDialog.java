@@ -55,7 +55,7 @@ final class CombinedFeedDialog {
 		}
 	}
 	static AlertDialog create(InstanceDialog.Provider provider, State state) {
-		MotionDialogBuilder builder = MotionDialogBuilder.standard(provider.getContext());
+		MotionDialogBuilder builder = MotionDialogBuilder.standard(provider.getContext()).withPredictiveDismissal();
 		Context context = builder.getContext();
 		CombinedFeedStorage.Feed existing = state.existing;
 		ArrayList<Board> boards = state.boards;
@@ -270,7 +270,7 @@ final class CombinedFeedDialog {
 
 	private static void showDeleteConfirmation(InstanceDialog.Provider editor, String feedId) {
 		new InstanceDialog(editor.getFragmentManager(), CombinedFeedDialog.class.getName() + ".delete", current ->
-				MotionDialogBuilder.standard(current.getContext())
+				MotionDialogBuilder.standard(current.getContext()).withPredictiveDismissal()
 						.setMessage(R.string.delete_combined_feed_confirmation)
 						.setNegativeButton(android.R.string.cancel, null)
 						.setPositiveButton(R.string.delete, (confirmation, which) -> {

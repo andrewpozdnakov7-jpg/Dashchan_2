@@ -2710,9 +2710,9 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 							&& !getSupportFragmentManager().isStateSaved() && !contentNavigation.isPending()
 							&& !contentNavigation.hasRequests() && hasWindowFocus());
 		}
-		if (backGestureLocalAction == 3 && backGestureSource instanceof PageFragment) {
+		if (backGestureLocalAction == 3 && backGestureSource.getPredictiveSearchView() != null) {
 			com.mishiranu.dashchan.widget.ToolbarSearchMotion.finish(toolbarHolder.toolbar);
-			PageFragment page = (PageFragment) backGestureSource;
+			ContentFragment page = backGestureSource;
 			View search = page.getPredictiveSearchView();
 			long revision = page.getSearchBackRevision();
 			backGestureSearch = search; backGestureSearchRevision = revision;
@@ -2766,8 +2766,9 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			resumed = predictiveBack.resumeCancelledGesture(backGestureDestination.backPreviewKey, fromLeft, event.getTouchY());
 		} else if (backGestureLocalAction == 3 && current == webBack) {
 			resumed = webBack.resumeHistoryBackPreview(fromLeft);
-		} else if (backGestureLocalAction == 3 && current instanceof PageFragment page && searchBack != null
-				&& page.getPredictiveSearchView() == backGestureSearch && page.getSearchBackRevision() == backGestureSearchRevision) {
+		} else if (backGestureLocalAction == 3 && searchBack != null
+				&& current.getPredictiveSearchView() == backGestureSearch
+				&& current.getSearchBackRevision() == backGestureSearchRevision) {
 			resumed = searchBack.resumeCancelledGesture();
 		}
 		if (resumed) {
@@ -2847,9 +2848,8 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 					(!wideMode && isDrawerVisibleForBack()) || contentNavigation.isPending() ||
 					contentNavigation.hasRequests() || getSupportFragmentManager().isStateSaved() ||
 					(backGestureLocalAction == 0 && peekBackDestination(current) != backGestureDestination) ||
-					(backGestureSearch != null && (!(current instanceof PageFragment) ||
-							((PageFragment) current).getPredictiveSearchView() != backGestureSearch ||
-							((PageFragment) current).getSearchBackRevision() != backGestureSearchRevision))) {
+					(backGestureSearch != null && (current.getPredictiveSearchView() != backGestureSearch ||
+							current.getSearchBackRevision() != backGestureSearchRevision))) {
 				resetPredictiveBackView(false);
 				backGestureAborted = false;
 				scheduleSystemBackCallbackUpdate();
@@ -2857,7 +2857,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			}
 		}
 		if (backGestureStarted && backGestureSearch != null && searchBack != null && searchBack.isTracking()) {
-			PageFragment page = (PageFragment) backGestureSource;
+			ContentFragment page = backGestureSource;
 			View search = backGestureSearch; long revision = backGestureSearchRevision;
 			backGestureStarted = false; backGestureSource = null; backGestureSearch = null;
 			searchBack.commit(() -> {

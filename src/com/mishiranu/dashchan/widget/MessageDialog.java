@@ -25,6 +25,7 @@ public final class MessageDialog extends com.mishiranu.dashchan.content.security
 		private CharSequence negative;
 		private CharSequence neutral;
 		private boolean compactActions;
+		private boolean predictiveDismissal;
 		private DialogInterface.OnClickListener positiveListener;
 		private DialogInterface.OnClickListener negativeListener;
 		private DialogInterface.OnClickListener neutralListener;
@@ -51,7 +52,12 @@ public final class MessageDialog extends com.mishiranu.dashchan.content.security
 			neutralListener = listener;
 			return this;
 		}
-		public MessageDialog create() { return new MessageDialog(this); }
+		public Builder withPredictiveDismissal() { predictiveDismissal = true; return this; }
+		public MessageDialog create() {
+			MessageDialog dialog = new MessageDialog(this);
+			if (predictiveDismissal) PredictiveBackMotion.installDialogDismissal(dialog);
+			return dialog;
+		}
 		public MessageDialog show() {
 			MessageDialog dialog = create();
 			dialog.show();

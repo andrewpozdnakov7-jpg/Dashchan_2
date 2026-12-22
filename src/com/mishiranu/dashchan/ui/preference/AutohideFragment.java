@@ -67,6 +67,8 @@ public class AutohideFragment extends BaseListFragment {
 	private MenuItem searchMenuItem;
 
 	private String searchQuery;
+	private long searchBackRevision;
+	private boolean predictiveSearchCommit;
 	private boolean searchFocused;
 
 	@Override
@@ -86,6 +88,7 @@ public class AutohideFragment extends BaseListFragment {
 		searchView.setOnChangeListener(query -> {
 			((Adapter) getRecyclerView().getAdapter()).setSearchQuery(query);
 			if (searchQuery != null) {
+				if (!java.util.Objects.equals(searchQuery, query)) searchBackRevision++;
 				searchQuery = query;
 			}
 		});
@@ -130,6 +133,14 @@ public class AutohideFragment extends BaseListFragment {
 		return searchMenuItem != null && searchMenuItem.isActionViewExpanded();
 	}
 
+	@Override public View getPredictiveSearchView() { return canHandleBack() ? searchView : null; }
+	@Override public long getBackActionRevision() { return searchBackRevision; }
+	@Override public boolean commitPredictiveSearchBack(View expected, long revision) {
+		if (getPredictiveSearchView() != expected || expected == null || searchBackRevision != revision) return false;
+		predictiveSearchCommit = true;
+		try { return onBackPressed(); } finally { predictiveSearchCommit = false; }
+	}
+
 	@Override
 	public void onCreateOptionsMenu(Menu menu, boolean primary) {
 		menu.add(0, R.id.menu_new_rule, 0, R.string.new_rule)
@@ -144,6 +155,7 @@ public class AutohideFragment extends BaseListFragment {
 			this.searchMenuItem = searchMenuItem;
 			searchMenuItem.setActionView(searchView);
 			searchMenuItem.setOnActionExpandListener(new MenuExpandListener((menuItem, expand) -> {
+				searchBackRevision++;
 				if (expand) {
 					searchView.setFocusOnExpand(searchFocused);
 					if (searchQuery != null) {
@@ -158,7 +170,7 @@ public class AutohideFragment extends BaseListFragment {
 				invalidateOptionsMenu();
 				requireView().post(this::notifyBackNavigationChanged);
 				return true;
-			}));
+			}, () -> !predictiveSearchCommit));
 			if (searchQuery != null) {
 				searchMenuItem.expandActionView();
 			}
@@ -556,7 +568,7 @@ public class AutohideFragment extends BaseListFragment {
 				titles[i] = context.getText(hideModeTitle(mode));
 				if (mode == owner.hideMode) selected = i;
 			}
-			AlertDialog picker = MotionDialogBuilder.standard(context)
+			AlertDialog picker = MotionDialogBuilder.standard(context).withPredictiveDismissal()
 					.setTitle(R.string.autohide_mode)
 					.setSingleChoiceItems(titles, selected, (dialog, which) -> {
 						owner.setHideMode(HIDE_MODE_CHOICES[which]);
@@ -618,7 +630,7 @@ public class AutohideFragment extends BaseListFragment {
 		@Override
 		public AlertDialog onCreateDialog(Bundle savedInstanceState) {
 			int index = requireArguments().getInt(EXTRA_INDEX);
-			AlertDialog.Builder builder = MotionDialogBuilder.standard(requireContext())
+			AlertDialog.Builder builder = MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
 					.setTitle(R.string.quick_filter)
 					.setView(dialogView)
 					.setNegativeButton(android.R.string.cancel, null)
@@ -798,7 +810,7 @@ public class AutohideFragment extends BaseListFragment {
 		public android.app.Dialog onCreateDialog(Bundle savedInstanceState) {
 			if (page != null) return page.dialog();
 			int index = requireArguments().getInt(EXTRA_INDEX);
-			AlertDialog.Builder builder = MotionDialogBuilder.standard(requireContext())
+			AlertDialog.Builder builder = MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
 					.setView(scrollView)
 					.setNegativeButton(android.R.string.cancel, null)
 					.setPositiveButton(R.string.save, (d, which) -> ((AutohideFragment) getParentFragment())
@@ -839,7 +851,7 @@ public class AutohideFragment extends BaseListFragment {
 		public static class RuleConfirmation extends DialogFragment {
 			@NonNull @Override public AlertDialog onCreateDialog(Bundle state) {
 				boolean delete = requireArguments().getBoolean("delete");
-				AlertDialog dialog = MotionDialogBuilder.standard(requireContext(), delete)
+				AlertDialog dialog = MotionDialogBuilder.standard(requireContext(), delete).withPredictiveDismissal()
 						.setMessage(delete ? R.string.rule_delete_prompt : R.string.rule_empty_prompt)
 						.setNegativeButton(android.R.string.cancel, null)
 						.setPositiveButton(delete ? R.string.delete : R.string.save, (d, which) -> {

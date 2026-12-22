@@ -37,6 +37,7 @@ public class CachedMediaDialog extends DialogFragment {
 	}
 	@NonNull @Override public ProgressDialog onCreateDialog(Bundle state) {
 		ProgressDialog dialog = ProgressDialog.standard(requireContext(), null);
+		if (isCancelable()) com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(dialog);
 		dialog.setMessage(getString(R.string.cache_browser_loading));
 		return dialog;
 	}
