@@ -72,7 +72,7 @@ public class PostsListSettingsFragment extends PreferenceFragment {
 		new InstanceDialog(fragmentManager, null, provider -> {
 			Context context = provider.getContext();
 			String html = IOUtils.readRawResourceString(context.getResources(), R.raw.markup_advanced_search);
-			return MotionDialogBuilder.standard(context)
+			return MotionDialogBuilder.standard(context).withPredictiveDismissal()
 					.setTitle(R.string.advanced_search)
 					.setMessage(BUILDER_ADVANCED_SEARCH.fromHtmlReduced(html))
 					.setPositiveButton(android.R.string.ok, null)

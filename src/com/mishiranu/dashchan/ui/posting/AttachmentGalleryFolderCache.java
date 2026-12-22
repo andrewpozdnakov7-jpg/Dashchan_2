@@ -6,6 +6,7 @@ import android.os.CancellationSignal;
 import android.os.Handler;
 import android.os.SystemClock;
 import com.mishiranu.dashchan.content.CacheManager;
+import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnailDiagnostics.Priority;
 import com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnailDiagnostics.PriorityStats;
 import com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnailDiagnostics.VideoFile;
@@ -64,13 +65,15 @@ final class AttachmentGalleryFolderCache {
 	}
 
 	private void schedule() {
-		if (allowed && inFlight == null && position < items.size() && !main.hasCallbacks(next)) {
+		if (allowed && DataRetention.get(DataRetention.Category.ATTACHMENT_THUMBNAILS).usesDisk()
+				&& inFlight == null && position < items.size() && !main.hasCallbacks(next)) {
 			main.postDelayed(next, 12);
 		}
 	}
 
 	private void startNext() {
-		if (!allowed || inFlight != null || position >= items.size()) return;
+		if (!allowed || !DataRetention.get(DataRetention.Category.ATTACHMENT_THUMBNAILS).usesDisk()
+				|| inFlight != null || position >= items.size()) return;
 		long currentCapture = PostingFormDiagnostics.isRecording() ? PostingFormDiagnostics.captureId() : 0;
 		if (!albumStarted || capture != currentCapture) {
 			albumStarted = true;
@@ -90,20 +93,23 @@ final class AttachmentGalleryFolderCache {
 			Outcome outcome = Outcome.UNAVAILABLE;
 			long decode = 0, write = 0;
 			Bitmap bitmap = null;
+			long[] savedAt = {System.currentTimeMillis()};
 			try {
 				signal.throwIfCanceled();
 				String key = source.diskKey();
 				CacheManager cache = CacheManager.getInstance();
-				if (key != null && cache.hasAttachmentThumbnail(key)) {
+				if (key != null && !cache.canStoreThumbnailExternal(key)) {
+					return;
+				} else if (key != null && cache.hasAttachmentThumbnail(key)) {
 					outcome = Outcome.CACHED;
 				} else if (key != null) {
 					long decodeStart = SystemClock.elapsedRealtime();
-					bitmap = AttachmentGalleryThumbnails.readSourceThumbnail(context, source, signal, null);
+					bitmap = AttachmentGalleryThumbnails.readSourceThumbnail(context, source, signal, null, time -> savedAt[0] = time);
 					decode = SystemClock.elapsedRealtime() - decodeStart;
 					signal.throwIfCanceled();
 					if (bitmap != null) {
 						long writeStart = SystemClock.elapsedRealtime();
-						outcome = cache.storeThumbnailExternal(key, bitmap, cacheGeneration)
+						outcome = cache.storeThumbnailExternal(key, bitmap, cacheGeneration, savedAt[0])
 								? Outcome.SAVED : Outcome.WRITE_FAILED;
 						write = SystemClock.elapsedRealtime() - writeStart;
 					}

@@ -6,6 +6,7 @@ import chan.text.ParseException;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.util.WeakObservable;
 import java.io.IOException;
 import java.io.InputStream;
@@ -321,6 +322,7 @@ public class FavoritesStorage extends StorageManager.Storage<FavoritesStorage.Sn
 
 	public void add(FavoriteItem favoriteItem) {
 		if (!hasFavorite(favoriteItem.chanName, favoriteItem.boardName, favoriteItem.threadNumber)) {
+			if (!DataRetention.allowManualSave(DataRetention.ManualSave.FAVORITES)) return;
 			folders.repair(favoriteItem);
 			favoriteItemsMap.put(makeKey(favoriteItem), favoriteItem);
 			Preferences.FavoritesOrder order = Preferences.getFavoritesOrder();

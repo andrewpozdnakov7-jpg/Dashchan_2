@@ -3,6 +3,7 @@ package com.mishiranu.dashchan.util;
 import android.content.Context;
 import android.util.Log;
 import com.mishiranu.dashchan.BuildConfig;
+import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.media.VideoDiagnostics;
 import com.mishiranu.dashchan.ui.posting.PostingFormDiagnostics;
 import java.io.File;
@@ -83,6 +84,7 @@ public final class AppDiagnostics {
 						saving = false;
 						if (result != null) { pending = false; screenPart = playerPart = null; }
 					}
+					DataRetention.diagnosticsChanged();
 					if (callback != null) callback.accept(result);
 				});
 			});
@@ -120,16 +122,36 @@ public final class AppDiagnostics {
 			output.write('\n');
 		}
 	}
+	public static synchronized long expireCompletedReports(Context context) {
+		// The separate screen and player exports may still be needed to assemble a capture.
+		if (isRecording() || isSaving() || hasPendingExport()) return Long.MAX_VALUE;
+		File directory = context.getCacheDir();
+		long deadline = DataRetention.expireDiagnosticFile(new File(directory, FILE_NAME));
+		deadline = Math.min(deadline, DataRetention.expireDiagnosticFile(new File(directory, "screen-diagnostics.txt")));
+		deadline = Math.min(deadline, DataRetention.expireDiagnosticFile(new File(directory, "posting-form-diagnostics.txt")));
+		deadline = Math.min(deadline, VideoDiagnostics.expireCompletedReports());
+		File[] forumReports = directory.listFiles((dir, name) ->
+				name.matches("(soyjak|onechan|fourchan)-diagnostics-.*\\.txt"));
+		if (forumReports != null) for (File file : forumReports) {
+			deadline = Math.min(deadline, DataRetention.expireDiagnosticFile(file));
+		}
+		return deadline;
+	}
+
 	public static File getLastFile(Context context) {
 		File combined = new File(context.getCacheDir(), FILE_NAME);
-		if (combined.isFile()) return combined;
+		if (DataRetention.isDiagnosticReadable(combined)) return combined;
 		// Reports saved before the combined UI remain shareable after an upgrade.
 		File screen = PostingFormDiagnostics.getLastFile(context), player = VideoDiagnostics.getLastFile();
+		if (!DataRetention.isDiagnosticReadable(screen)) screen = null;
+		if (!DataRetention.isDiagnosticReadable(player)) player = null;
 		return screen == null ? player : player == null || screen.lastModified() >= player.lastModified() ? screen : player;
 	}
 	public static boolean deleteLastFile(Context context) {
 		if (isRecording() || isSaving() || hasPendingExport()) return false;
 		File file = getLastFile(context);
-		return file == null || file.delete();
+		boolean deleted = file == null || file.delete();
+		DataRetention.diagnosticsChanged();
+		return deleted;
 	}
 }

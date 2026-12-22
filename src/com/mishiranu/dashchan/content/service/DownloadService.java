@@ -31,6 +31,7 @@ import chan.util.StringUtils;
 import com.mishiranu.dashchan.ui.MainNavigationIntent;
 import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.content.CacheManager;
 import com.mishiranu.dashchan.content.DownloadDirectoryPolicy;
 import com.mishiranu.dashchan.content.LocaleManager;
@@ -871,6 +872,7 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 
 		public void downloadStorage(List<RequestItem> requestItems, boolean multiple,
 				String chanName, String boardName, String threadNumber, String threadTitle) {
+			if (!DataRetention.allowManualSave(DataRetention.ManualSave.DOWNLOADS)) return;
 			boolean modifyingAllowed = false;
 			boolean hasOriginalNames = false;
 			for (RequestItem requestItem : requestItems) {
@@ -895,6 +897,10 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 
 		public void downloadStorage(InputStream input, String chanName, String boardName, String threadNumber,
 				String threadTitle, String fileName, boolean allowDialog, boolean allowWrite) {
+			if (!DataRetention.allowManualSave(DataRetention.ManualSave.DOWNLOADS)) {
+				IOUtils.close(input);
+				return;
+			}
 			primaryRequest = new StreamRequest(Preferences.getDownloadSubdirMode().isEnabled(false) && allowDialog,
 					allowWrite, input, fileName, chanName, boardName, threadNumber, threadTitle, false);
 			handleRequestsOrAccumulate();

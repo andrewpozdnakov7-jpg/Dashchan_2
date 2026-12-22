@@ -1,0 +1,10 @@
+- Performance and battery usage. Reduced unnecessary background requests, especially with many open and favorite threads.
+- Adaptive thread updates are disabled by default. To test them, enable Adaptive thread updates under Settings → Experimental features.
+- Optimized Pikabu comment loading and added separate network activity diagnostics.
+- Security. New data retention settings are experimental: retention periods for cache, history and diagnostics, and controls for saving favorites, archives and files.
+- Arhivach. Added an option to view images from deleted posts.
+- Fixed aspect ratios and opening animations for some videos, and improved photo paging.
+- Extended Predictive Back support in settings and fixed the unread reply counter.
+- Lenovo and Pixel compatibility fixes are enabled by default. Added an experimental fix for OnePlus LE2101.
+
+Enjoy the boards! 🐱

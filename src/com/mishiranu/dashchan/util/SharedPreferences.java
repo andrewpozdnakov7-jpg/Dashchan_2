@@ -131,7 +131,7 @@ public class SharedPreferences {
 	}
 
 	private final android.content.SharedPreferences shared;
-	private Map<String, ?> map = Collections.emptyMap();
+	private volatile Map<String, ?> map = Collections.emptyMap();
 	private boolean shouldUpdateMap = true;
 
 	public SharedPreferences(Context context, String name) {

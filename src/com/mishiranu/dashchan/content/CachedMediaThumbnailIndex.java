@@ -52,7 +52,9 @@ public final class CachedMediaThumbnailIndex {
 	}
 
 	public static void remember(Chan chan, Uri media, Uri thumbnail, String thumbnailKey) {
-		if (!Preferences.isCachedMediaGalleryEnabled() || !isWeb(media) || !isWeb(thumbnail)) return;
+		if (!Preferences.isCachedMediaGalleryEnabled()
+				|| DataRetention.get(DataRetention.Category.MEDIA_THUMBNAILS) != DataRetention.Mode.DEFAULT
+				|| !isWeb(media) || !isWeb(thumbnail)) return;
 		Link link = Link.parse(chan.name, thumbnailKey);
 		if (link == null) return;
 		String mediaKey = CacheManager.getInstance().getCachedFileKey(media);
@@ -104,6 +106,9 @@ public final class CachedMediaThumbnailIndex {
 	}
 
 	static Map<String, Link> snapshot() {
+		if (DataRetention.get(DataRetention.Category.MEDIA_THUMBNAILS) != DataRetention.Mode.DEFAULT) {
+			return java.util.Collections.emptyMap();
+		}
 		ensureLoaded();
 		HashMap<String, Link> result;
 		synchronized (LOCK) {
@@ -120,12 +125,17 @@ public final class CachedMediaThumbnailIndex {
 
 	private static void save() {
 		synchronized (IO_LOCK) {
+			if (DataRetention.get(DataRetention.Category.MEDIA_THUMBNAILS) != DataRetention.Mode.DEFAULT) {
+				synchronized (LOCK) { saveScheduled = false; }
+				return;
+			}
 			ensureLoaded();
 			Map<String, Link> copy;
 			synchronized (LOCK) {
 				copy = new LinkedHashMap<>(links);
 				saveScheduled = false;
 			}
+			if (DataRetention.get(DataRetention.Category.MEDIA_THUMBNAILS) != DataRetention.Mode.DEFAULT) return;
 			AtomicFile file = indexFile();
 			FileOutputStream stream = null;
 			try {
@@ -137,21 +147,27 @@ public final class CachedMediaThumbnailIndex {
 					writer.newLine();
 				}
 				writer.flush();
-				file.finishWrite(stream);
+				if (DataRetention.get(DataRetention.Category.MEDIA_THUMBNAILS) == DataRetention.Mode.DEFAULT) {
+					file.finishWrite(stream);
+				} else file.failWrite(stream);
 			} catch (IOException e) {
 				if (stream != null) file.failWrite(stream);
 			}
 		}
 	}
 
-	static void clear() {
+	static boolean clear() {
 		synchronized (IO_LOCK) {
 			synchronized (LOCK) {
 				links.clear();
 				loaded = true;
 				generation++;
 			}
-			indexFile().delete();
+			AtomicFile file = indexFile();
+			file.delete();
+			File base = file.getBaseFile();
+			return !base.exists() && !new File(base.getPath() + ".bak").exists()
+					&& !new File(base.getPath() + ".new").exists();
 		}
 	}
 }

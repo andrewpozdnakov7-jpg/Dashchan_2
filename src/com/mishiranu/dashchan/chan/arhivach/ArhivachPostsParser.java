@@ -32,6 +32,9 @@ public class ArhivachPostsParser {
 	private final ArrayList<Post> posts = new ArrayList<>();
 	private final ArrayList<FileAttachment> attachments = new ArrayList<>();
 	private boolean nextThumbnail;
+	private boolean deleted;
+	private boolean imageBlock;
+	private boolean includeDeletedMedia;
 
 	private static final Pattern PATTERN_NAME_SAGE = Pattern.compile("ID:( |\u00a0|&nbsp;?)Heaven");
 	private static final Pattern PATTERN_CAPCODE = Pattern.compile("## (.*) ##");
@@ -56,6 +59,11 @@ public class ArhivachPostsParser {
 	public ArhivachPostsParser(Object linked, String threadNumber) {
 		this.locator = ChanLocator.get(linked);
 		this.threadNumber = threadNumber;
+	}
+
+	Posts convertAllImages(InputStream input) throws IOException, ParseException {
+		includeDeletedMedia = true;
+		return convert(input);
 	}
 
 	public Posts convert(InputStream input) throws IOException, ParseException {
@@ -241,6 +249,9 @@ public class ArhivachPostsParser {
 			.equals("div", "class", "post")
 			.equals("div", "class", "post post_deleted")
 			.open((instance, holder, tagName, attributes) -> {
+				holder.deleted = "post post_deleted".equals(attributes.get("class"));
+				holder.imageBlock = false;
+				holder.nextThumbnail = false;
 				String number = attributes.get("postid");
 				if (StringUtils.isEmpty(number)) {
 					// Sometimes numbers can be empty if moder delete the post
@@ -264,6 +275,13 @@ public class ArhivachPostsParser {
 					holder.post.setParentPostNumber(holder.parent);
 				}
 				holder.attachments.clear();
+				return false;
+			})
+			.equals("div", "class", "post_image_block")
+			.open((instance, holder, tagName, attributes) -> {
+				if (holder.post != null) {
+					holder.imageBlock = true;
+				}
 				return false;
 			})
 			.equals("a", "class", "expand_image")
@@ -390,7 +408,10 @@ public class ArhivachPostsParser {
 				}
 				text = text.replace(" (OP)</a>", "</a>");
 				holder.post.setComment(text);
-				if (holder.attachments.size() > 0) {
+				if (holder.deleted) {
+					holder.post.setArhivachDeleted(holder.imageBlock || !holder.attachments.isEmpty());
+				}
+				if (!holder.attachments.isEmpty() && (!holder.deleted || holder.includeDeletedMedia)) {
 					holder.post.setAttachments(holder.attachments);
 				}
 				holder.posts.add(holder.post);

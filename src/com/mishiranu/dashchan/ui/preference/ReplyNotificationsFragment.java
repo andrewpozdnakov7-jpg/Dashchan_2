@@ -404,7 +404,8 @@ public class ReplyNotificationsFragment extends PreferenceFragment {
 		@NonNull @Override public AlertDialog onCreateDialog(Bundle state) {
 			ReplyNotificationsFragment owner = (ReplyNotificationsFragment) requireParentFragment();
 			String kind = requireArguments().getString("kind");
-			MotionDialogBuilder b = MotionDialogBuilder.standard(requireContext(), ERASE.equals(kind) || RESET.equals(kind));
+			MotionDialogBuilder b = MotionDialogBuilder.standard(requireContext(), ERASE.equals(kind) || RESET.equals(kind))
+					.withPredictiveDismissal();
 			b.setNegativeButton(android.R.string.cancel, null);
 			switch (kind) {
 				case METHOD: {
@@ -465,6 +466,7 @@ public class ReplyNotificationsFragment extends PreferenceFragment {
 						owner.refreshPreferences();
 					}, minutes / 60, minutes % 60, DateFormat.is24HourFormat(requireContext()));
 					com.mishiranu.dashchan.content.security.AppSecurity.protectDialog(picker);
+					if (isCancelable()) com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(picker);
 					return picker;
 				}
 				default: throw new IllegalArgumentException(kind);

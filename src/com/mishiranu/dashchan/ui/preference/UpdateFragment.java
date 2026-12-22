@@ -504,7 +504,7 @@ public class UpdateFragment extends BaseListFragment {
 
 	private static void displayExtensionInstallConsentDialog(FragmentManager fragmentManager,
 			ArrayList<UpdaterActivity.Request> requests) {
-		new InstanceDialog(fragmentManager, null, provider -> MotionDialogBuilder.standard(provider.getContext())
+		new InstanceDialog(fragmentManager, null, provider -> MotionDialogBuilder.standard(provider.getContext()).withPredictiveDismissal()
 				.setTitle(R.string.extension_install_consent_title)
 				.setMessage(R.string.extension_install_consent__sentence)
 				.setNegativeButton(android.R.string.cancel, null)
@@ -516,12 +516,14 @@ public class UpdateFragment extends BaseListFragment {
 	}
 
 	private static void displayUpdateReminderDialog(FragmentManager fragmentManager) {
-		new InstanceDialog(fragmentManager, null, provider -> MotionDialogBuilder.standard(provider.getContext())
-				.setMessage(R.string.update_reminder__sentence)
-				.setPositiveButton(android.R.string.ok, (d, w) -> ((FragmentHandler) provider
-						.getActivity()).removeFragment())
-				.setOnCancelListener(d -> ((FragmentHandler) provider.getActivity()).removeFragment())
-				.create());
+		new InstanceDialog(fragmentManager, null, provider -> {
+			Runnable close = () -> ((FragmentHandler) provider.getActivity()).removeFragment();
+			provider.setOnCancelAction(close);
+			return MotionDialogBuilder.standard(provider.getContext()).withPredictiveDismissal()
+					.setMessage(R.string.update_reminder__sentence)
+					.setPositiveButton(android.R.string.ok, (d, w) -> close.run())
+					.create();
+		});
 	}
 
 	private static void handleListItemValidity(ReadUpdateTask.UpdateDataMap updateDataMap,
@@ -726,7 +728,7 @@ public class UpdateFragment extends BaseListFragment {
 					titles[i] = builder;
 				}
 			}
-			return MotionDialogBuilder.standard(requireContext())
+			return MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
 					.setTitle(requireArguments().getString(EXTRA_TITLE))
 					.setSingleChoiceItems(titles, index, this)
 					.setNegativeButton(android.R.string.cancel, null).create();

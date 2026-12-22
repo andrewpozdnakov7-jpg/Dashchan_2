@@ -406,6 +406,11 @@ public final class Post implements Comparable<Post> {
 		public Vote vote;
 	}
 
+	public Post setArhivachDeleted(boolean hasMedia) {
+		builder.builder.setArhivachDeleted(hasMedia);
+		return this;
+	}
+
 	/** Built-in Soyjak status slots, indexed among visible files and pending placeholders. */
 	public Post setSoyjakPendingMediaPositions(List<Integer> positions) {
 		builder.builder.soyjakPendingMediaPositions = positions;

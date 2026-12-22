@@ -265,7 +265,7 @@ public class PostMarksColorsFragment extends PreferenceFragment {
 			if (com.mishiranu.dashchan.widget.InterfaceAppearance.isEnabled(context)) scroll.addView(layout);
 			com.mishiranu.dashchan.widget.CompactDialogUi.markForm(scroll, layout);
 			com.mishiranu.dashchan.widget.CompactDialogUi.markForm(layout, layout);
-			return MotionDialogBuilder.standard(context)
+			return MotionDialogBuilder.standard(context).withPredictiveDismissal()
 					.setTitle(requireArguments().getInt(EXTRA_TITLE))
 					.setView(com.mishiranu.dashchan.widget.InterfaceAppearance.isEnabled(context) ? scroll : layout)
 					.setNegativeButton(android.R.string.cancel, null)

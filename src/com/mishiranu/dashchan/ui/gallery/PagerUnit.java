@@ -853,6 +853,7 @@ public class PagerUnit implements PagerInstance.Callback {
 		hideSeekGesture.run();
 		imageUnit.interrupt(force);
 		videoUnit.interrupt(force, transition);
+		CacheManager.getInstance().retainMedia(this, null);
 	}
 
 	public void onFinish() {
@@ -960,8 +961,10 @@ public class PagerUnit implements PagerInstance.Callback {
 			String path = uri.getPath();
 			cachedFile = path != null ? new File(path) : null;
 		} else {
-			cachedFile = reload ? cacheManager.getMediaFileForWrite(uri) : cacheManager.getMediaFile(uri, true);
+			cachedFile = reload ? null : cacheManager.getMediaFile(uri, true);
+			if (cachedFile == null) cachedFile = cacheManager.getMediaFileForWrite(uri);
 		}
+		cacheManager.retainMedia(this, cachedFile);
 		if (cachedFile == null) {
 			showError(holder, galleryInstance.context.getString(R.string.cache_is_unavailable));
 		} else if (isImage) {

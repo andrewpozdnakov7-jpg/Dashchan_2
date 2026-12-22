@@ -135,6 +135,8 @@ public class AudioPlayerService extends BaseService implements MediaPlayer.OnCom
 					chanName = intent.getStringExtra(EXTRA_CHAN_NAME);
 					fileName = intent.getStringExtra(EXTRA_FILE_NAME);
 					File cachedFile = cacheManager.getMediaFile(uri, true);
+					if (cachedFile == null) cachedFile = cacheManager.getMediaFileForWrite(uri);
+					cacheManager.retainMedia(this, cachedFile);
 					if (cachedFile == null) {
 						ClickableToast.show(R.string.cache_is_unavailable);
 						cleanup(true, true);
@@ -197,6 +199,7 @@ public class AudioPlayerService extends BaseService implements MediaPlayer.OnCom
 			mediaPlayer.release();
 			mediaPlayer = null;
 		}
+		CacheManager.getInstance().retainMedia(this, null);
 		if (wakeLock.isHeld()) wakeLock.release();
 		if (stopSelf) {
 			// Ensure service was started foreground at least once
@@ -321,6 +324,7 @@ public class AudioPlayerService extends BaseService implements MediaPlayer.OnCom
 
 	private void initAndPlayAudio(File file) {
 		audioFile = file;
+		CacheManager.getInstance().retainMedia(this, file);
 		pausedByTransientLossOfFocus = false;
 		mediaPlayer = new MediaPlayer();
 		mediaPlayer.setLooping(false);

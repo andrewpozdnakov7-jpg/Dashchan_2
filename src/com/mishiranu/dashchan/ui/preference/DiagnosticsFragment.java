@@ -18,9 +18,11 @@ import java.io.File;
 
 /** One explicit capture control, before the unchanged crash-report settings. */
 public class DiagnosticsFragment extends PreferenceFragment {
+	private final Runnable diagnosticRefresh = this::refreshPreferences;
 	@Override protected SharedPreferences getPreferences() { return Preferences.PREFERENCES; }
 	@Override public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState); refreshPreferences();
+		com.mishiranu.dashchan.content.DataRetention.registerDiagnosticListener(diagnosticRefresh);
 	}
 	private void refreshPreferences() {
 		if (getView() == null) return;
@@ -47,7 +49,7 @@ public class DiagnosticsFragment extends PreferenceFragment {
 					if (!isAdded() || getView() == null) return;
 					refreshPreferences();
 					if (file != null) {
-						new MessageDialog.Builder(requireContext()).setTitle(R.string.video_diagnostics_saved)
+						new MessageDialog.Builder(requireContext()).withPredictiveDismissal().setTitle(R.string.video_diagnostics_saved)
 								.setMessage(R.string.video_diagnostics_saved__message)
 								.setPositiveButton(R.string.share, (dialog, which) -> DiagnosticReportSharing.share(requireActivity(), file))
 								.setNegativeButton(android.R.string.ok, null).show();
@@ -55,7 +57,7 @@ public class DiagnosticsFragment extends PreferenceFragment {
 				});
 				refreshPreferences();
 			} else {
-				new MessageDialog.Builder(requireContext()).setTitle(R.string.video_diagnostics_start)
+				new MessageDialog.Builder(requireContext()).withPredictiveDismissal().setTitle(R.string.video_diagnostics_start)
 						.setMessage(getString(R.string.app_diagnostics_notice) + "\n\n" + getString(R.string.video_diagnostics_memory_notice))
 						.setPositiveButton(R.string.video_diagnostics_begin, (dialog, which) -> {
 							if (!AppDiagnostics.start(requireContext())) ClickableToast.show(R.string.video_diagnostics_save_failed);
@@ -88,7 +90,7 @@ public class DiagnosticsFragment extends PreferenceFragment {
 					if (!isAdded() || getView() == null) return;
 					refreshPreferences();
 					if (file != null) {
-						new MessageDialog.Builder(requireContext()).setTitle(R.string.video_diagnostics_saved)
+						new MessageDialog.Builder(requireContext()).withPredictiveDismissal().setTitle(R.string.video_diagnostics_saved)
 								.setMessage(R.string.video_diagnostics_saved__message)
 								.setPositiveButton(R.string.share, (dialog, which) -> DiagnosticReportSharing.share(requireActivity(), file))
 								.setNegativeButton(android.R.string.ok, null).show();
@@ -96,7 +98,7 @@ public class DiagnosticsFragment extends PreferenceFragment {
 				});
 				refreshPreferences();
 			} else {
-				new MessageDialog.Builder(requireContext()).setTitle(R.string.network_activity_title)
+				new MessageDialog.Builder(requireContext()).withPredictiveDismissal().setTitle(R.string.network_activity_title)
 						.setMessage(R.string.network_activity_notice)
 						.setPositiveButton(R.string.video_diagnostics_begin, (dialog, which) -> {
 							NetworkActivityDiagnostics.start(success -> {
@@ -123,4 +125,8 @@ public class DiagnosticsFragment extends PreferenceFragment {
 		((FragmentHandler) requireActivity()).setTitleSubtitle(getString(R.string.settings_diagnostics), null);
 	}
 	@Override public void onResume() { super.onResume(); refreshPreferences(); }
+	@Override public void onDestroyView() {
+		com.mishiranu.dashchan.content.DataRetention.unregisterDiagnosticListener(diagnosticRefresh);
+		super.onDestroyView();
+	}
 }

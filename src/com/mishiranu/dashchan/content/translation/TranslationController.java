@@ -11,6 +11,7 @@ import android.os.RemoteException;
 import android.os.SystemClock;
 import chan.content.Chan;
 import com.mishiranu.dashchan.BuildConfig;
+import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.content.MainApplication;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.model.PostItem;
@@ -118,7 +119,7 @@ public final class TranslationController {
 	private final Map<Long, PendingCall> calls = new HashMap<>();
 	private final Map<PostItem, String> pendingPosts = new IdentityHashMap<>();
 	private final ExecutorService cacheExecutor = ConcurrentUtils.newSingleThreadPool(3000, "TranslationCache", null);
-	private final TranslationCache persistentCache = new TranslationCache();
+	private final TranslationCache persistentCache = new TranslationCache(cacheExecutor);
 	private final AtomicLong cacheGeneration = new AtomicLong();
 	private final Map<String, ArrayList<ResultCallback>> sharedTranslations = new HashMap<>();
 	private ITranslationService service;
@@ -217,10 +218,20 @@ public final class TranslationController {
 		});
 	}
 
+	public void refreshCacheRetention() {
+		cacheExecutor.execute(persistentCache::refreshRetention);
+	}
+
+	private static boolean isTranslationCacheEnabled() {
+		DataRetention.Mode retention = DataRetention.get(DataRetention.Category.TRANSLATIONS);
+		return BuildConfig.ENABLE_LOCAL_TRANSLATION && (retention != DataRetention.Mode.DEFAULT
+				|| Preferences.isPersistentTranslationCacheEnabled());
+	}
+
 	private void translateCached(String scope, TranslationEngine engine, TranslationModel.Direction direction,
 			String subject, String html, ResultCallback callback) {
 		long generation = cacheGeneration.get();
-		if (!Preferences.isPersistentTranslationCacheEnabled()) {
+		if (!isTranslationCacheEnabled()) {
 			translateWhenReady(engine, direction, subject, html, callback,
 					generation, SystemClock.elapsedRealtime() + 15000L, false);
 			return;
@@ -275,10 +286,10 @@ public final class TranslationController {
 									current ? error : "Translator unloaded");
 						}
 					};
-					if (generation == cacheGeneration.get() && Preferences.isPersistentTranslationCacheEnabled()
+					if (generation == cacheGeneration.get() && isTranslationCacheEnabled()
 							&& error == null && translatedHtml != null) {
 						cacheExecutor.execute(() -> {
-							if (generation == cacheGeneration.get() && Preferences.isPersistentTranslationCacheEnabled()) {
+							if (generation == cacheGeneration.get() && isTranslationCacheEnabled()) {
 								persistentCache.put(key, translatedSubject, translatedHtml);
 							}
 							handler.post(deliver);

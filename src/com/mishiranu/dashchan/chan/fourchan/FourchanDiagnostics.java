@@ -180,7 +180,7 @@ public final class FourchanDiagnostics {
 	public static void showReport(Context context) {
 		if (!isUsable(context)) return;
 		String report = snapshot();
-		new MessageDialog.Builder(context)
+		new MessageDialog.Builder(context).withPredictiveDismissal()
 				.setTitle(R.string.fourchan_diagnostics_title)
 				.setMessage(report)
 				.setPositiveButton(R.string.share_file, (dialog, which) -> shareReport(context))

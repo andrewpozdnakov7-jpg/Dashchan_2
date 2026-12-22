@@ -75,15 +75,20 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 	}
 	static Bitmap readSourceThumbnail(Context context, Source source, CancellationSignal signal,
 			VideoRequest videoRequest) throws IOException {
+		return readSourceThumbnail(context, source, signal, videoRequest, null);
+	}
+
+	static Bitmap readSourceThumbnail(Context context, Source source, CancellationSignal signal,
+			VideoRequest videoRequest, java.util.function.LongConsumer savedAt) throws IOException {
 		signal.throwIfCanceled();
 		if (source.cachedThumbnail != null) {
 			if (CachedMedia.attachmentFile(source.uri) == null) return null;
 			CacheManager cache = CacheManager.getInstance();
 			String shared = CachedMedia.sharedThumbnailKey(source.cachedThumbnail);
-			Bitmap bitmap = shared != null ? cache.loadThumbnailExternal(shared, source.size) : null;
+			Bitmap bitmap = shared != null ? cache.loadThumbnailExternal(shared, source.size, null, savedAt) : null;
 			if (bitmap == null) {
 				String key = cache.getCachedFileKey(source.cachedThumbnail);
-				if (key != null) bitmap = cache.loadThumbnailExternal(key, source.size);
+				if (key != null) bitmap = cache.loadThumbnailExternal(key, source.size, null, savedAt);
 			}
 			if (bitmap != null) return bitmap;
 		} else if (ContentResolver.SCHEME_FILE.equals(source.uri.getScheme())) {
@@ -108,6 +113,7 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 		final String diskKey;
 		Stage stage;
 		Bitmap bitmap;
+		long savedAt;
 		CancellationSignal signal;
 		boolean foreground;
 		boolean prepared;
@@ -116,11 +122,13 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 		VideoQueueWait videoWait;
 		long visibleDecodeSince = -1;
 
-		Job(Source source, Bitmap bitmap, boolean failedVideo) {
+		Job(Source source, Bitmap bitmap, long savedAt, boolean failedVideo) {
 			this.source = source;
 			this.bitmap = bitmap;
+			this.savedAt = savedAt;
 			prepared = bitmap != null;
-			diskKey = bitmap == null && !failedVideo ? source.diskKey() : null;
+			String key = bitmap == null && !failedVideo ? source.diskKey() : null;
+			diskKey = key != null && CacheManager.getInstance().canStoreThumbnailExternal(key) ? key : null;
 			stage = bitmap != null || failedVideo ? Stage.DONE : diskKey != null ? Stage.DISK : Stage.DECODE;
 			if (stage == Stage.DECODE) markVideoReady();
 		}
@@ -187,7 +195,8 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 		image.setTag(source);
 		if (source != null) {
 			Job job = jobs.get(source);
-			Bitmap bitmap = job != null && job.bitmap != null ? job.bitmap : memory.get(source, memorySession);
+			Bitmap bitmap = job != null && job.bitmap != null && !AttachmentGalleryThumbnailCache.isExpired(job.savedAt)
+					? job.bitmap : memory.get(source, memorySession);
 			if (bitmap != null) show(image, bitmap);
 		}
 	}
@@ -327,6 +336,10 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 	private void include(LinkedHashMap<Source, Job> next, Source source, boolean foreground) {
 		if (next.containsKey(source)) return;
 		Job current = jobs.get(source);
+		if (current != null && current.bitmap != null && AttachmentGalleryThumbnailCache.isExpired(current.savedAt)) {
+			cancel(current);
+			current = null;
+		}
 		boolean entering = current == null || foreground && !current.foreground;
 		Bitmap ready = entering ? memory.get(source, memorySession) : null;
 		long capture = entering && PostingFormDiagnostics.isRecording() ? PostingFormDiagnostics.captureId() : 0;
@@ -343,9 +356,12 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 		}
 		if (current == null || foreground && current.prepared && current.bitmap == null && ready == null) {
 			boolean failedVideo = source.video && failedVideoThumbnails.get(source) != null;
-			current = new Job(source, ready, failedVideo);
+			current = new Job(source, ready, memory.savedAt(source, memorySession), failedVideo);
 		}
-		if (foreground && ready != null) current.bitmap = ready;
+		if (foreground && ready != null) {
+			current.bitmap = ready;
+			current.savedAt = memory.savedAt(source, memorySession);
+		}
 		if (!foreground) current.bitmap = null;
 		current.foreground = foreground;
 		next.put(source, current);
@@ -561,13 +577,14 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 			long started = SystemClock.elapsedRealtime();
 			var timing = stage == Stage.DISK && PostingFormDiagnostics.isRecording() ? new ThumbnailDecoder.ReadTiming() : null;
 			Bitmap bitmap = null;
+			long[] savedAt = {System.currentTimeMillis()};
 			try {
 				if (videoRequest != null) videoRequest.stage(VideoStage.CHECK_CANCELLATION);
 				signal.throwIfCanceled();
 				Source source = job.source;
 				if (stage == Stage.DISK) {
-					bitmap = CacheManager.getInstance().loadThumbnailExternal(job.diskKey, source.size, timing);
-				} else bitmap = readSourceThumbnail(context, source, signal, videoRequest);
+					bitmap = CacheManager.getInstance().loadThumbnailExternal(job.diskKey, source.size, timing, time -> savedAt[0] = time);
+				} else bitmap = readSourceThumbnail(context, source, signal, videoRequest, time -> savedAt[0] = time);
 			} catch (IOException | RuntimeException | OutOfMemoryError e) {
 				// An unavailable file keeps its placeholder. Other tiles continue.
 				if (videoRequest != null) videoRequest.recordFailure(e);
@@ -581,17 +598,21 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 				MainThreadWait mainThreadWait = capture != 0 && PostingFormDiagnostics.isRecording(capture)
 						? new MainThreadWait(capture, resultHandler, stage, job.source.video, videoRequest, file, workMs,
 								asyncDelivery, priority) : null;
-				boolean posted = resultHandler.post(() -> complete(job, stage, signal, result, videoLane, workMs,
+				boolean posted = resultHandler.post(() -> complete(job, stage, signal, result, savedAt[0], videoLane, workMs,
 						timing, videoRequest, mainThreadWait, priority, capture, file, ahead));
 				if (posted && mainThreadWait != null) mainThreadWait.watch();
 			}
 		});
 	}
 
-	private void complete(Job job, Stage stage, CancellationSignal signal, Bitmap bitmap, boolean videoLane, long workMs,
+	private void complete(Job job, Stage stage, CancellationSignal signal, Bitmap bitmap, long savedAt, boolean videoLane, long workMs,
 			ThumbnailDecoder.ReadTiming timing, VideoRequest videoRequest, MainThreadWait mainThreadWait,
 			Priority priority, long capture, VideoFile file, boolean ahead) {
 		long now = mainThreadWait != null || videoRequest != null ? SystemClock.elapsedRealtime() : 0;
+		if (bitmap != null && AttachmentGalleryThumbnailCache.isExpired(savedAt)) {
+			bitmap.recycle();
+			bitmap = null;
+		}
 		boolean apply = !closed && !signal.isCanceled() && jobs.get(job.source) == job;
 		if (mainThreadWait != null) mainThreadWait.dispatch(now, bitmap != null, bitmap != null && apply);
 		if (videoRequest != null) videoRequest.delivered(now, bitmap != null, bitmap != null && apply);
@@ -619,6 +640,7 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 		if (apply) {
 			var trace = diagnostics != null && diagnostics.isPending(job.source) ? diagnostics : null;
 			job.bitmap = bitmap;
+			job.savedAt = savedAt;
 			job.stage = bitmap == null && stage == Stage.DISK ? Stage.DECODE : Stage.DONE;
 			if (job.stage == Stage.DECODE) job.markVideoReady();
 			boolean cacheCurrent = cacheGeneration == CacheManager.getInstance().getAttachmentThumbnailCacheGeneration();
@@ -626,7 +648,7 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 				job.prepared = true;
 				job.prefetched = !job.foreground;
 				job.prefetchedAhead = ahead && !job.foreground;
-				if (cacheCurrent) memory.put(job.source, memorySession, bitmap);
+				if (cacheCurrent) memory.put(job.source, memorySession, bitmap, savedAt);
 				for (Target target : covers.values()) if (job.source.equals(target.source)) show(target);
 				for (Target target : visible) {
 					if (job.source.equals(target.source) && !boundTiles.containsKey(target.image)) show(target);
@@ -650,7 +672,7 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 				}
 			}
 			if (cacheCurrent && stage == Stage.DECODE && bitmap != null && job.diskKey != null) {
-				queueCacheWrite(job.diskKey, bitmap, cacheGeneration, main, trace, capture, priority);
+				queueCacheWrite(job.diskKey, bitmap, cacheGeneration, savedAt, main, trace, capture, priority);
 			}
 			if (!job.foreground) job.bitmap = null;
 			if (trace != null) trace.finishIfReady();
@@ -659,9 +681,10 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 		pump();
 	}
 
-	private static void queueCacheWrite(String key, Bitmap bitmap, long generation, Handler main,
+	private static void queueCacheWrite(String key, Bitmap bitmap, long generation, long savedAt, Handler main,
 			AttachmentGalleryThumbnailDiagnostics trace, long capture, Priority priority) {
 		CacheManager cache = CacheManager.getInstance();
+		if (!cache.canStoreThumbnailExternal(key)) return;
 		long queuedAt = trace != null ? SystemClock.elapsedRealtime() : 0;
 		if (trace != null) trace.writeQueued();
 		try {
@@ -669,7 +692,7 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 				long started = capture != 0 || trace != null ? SystemClock.elapsedRealtime() : 0;
 				boolean saved;
 				try {
-					saved = cache.storeThumbnailExternal(key, bitmap, generation);
+					saved = cache.storeThumbnailExternal(key, bitmap, generation, savedAt);
 				} catch (RuntimeException | OutOfMemoryError ignored) {
 					saved = false;
 				}
@@ -693,7 +716,8 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 
 	private void show(Target target) {
 		Job job = jobs.get(target.source);
-		if (job != null && job.bitmap != null && target.source.equals(target.image.getTag())) {
+		if (job != null && job.bitmap != null && !AttachmentGalleryThumbnailCache.isExpired(job.savedAt)
+				&& target.source.equals(target.image.getTag())) {
 			show(target.image, job.bitmap);
 		}
 	}

@@ -63,6 +63,11 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 			errorItem = new ErrorItem(R.string.cache_is_unavailable);
 			return false;
 		}
+		CacheManager cacheManager = CacheManager.getInstance();
+		if ((start <= 0 || localArchiveResource) && !cacheManager.beginMediaWrite(file)) {
+			errorItem = new ErrorItem(R.string.cache_is_unavailable);
+			return false;
+		}
 		boolean success = false;
 		try {
 			if (localArchiveResource) {
@@ -152,7 +157,7 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 					partialFile.delete();
 				}
 				CacheManager.getInstance().handleDownloadedFile(partialFile, false);
-				CacheManager.getInstance().handleDownloadedFile(file, success);
+				cacheManager.finishMediaWrite(file, success);
 				if (chan.name != null) {
 					chan.configuration.commit();
 				}

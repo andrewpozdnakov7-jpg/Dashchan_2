@@ -260,7 +260,7 @@ public class GestureSettingsFragment extends PreferenceFragment {
 			com.mishiranu.dashchan.widget.InterfaceAppearance.standardCustomInsets(layout);
 			com.mishiranu.dashchan.widget.InterfaceAppearance.standardCustomCaption(hint);
 			com.mishiranu.dashchan.widget.CompactDialogUi.markForm(scrollView, layout);
-			return MotionDialogBuilder.standard(context)
+			return MotionDialogBuilder.standard(context).withPredictiveDismissal()
 					.setTitle(R.string.video_volume_gesture_area)
 					.setView(scrollView)
 					.setNegativeButton(android.R.string.cancel, null)

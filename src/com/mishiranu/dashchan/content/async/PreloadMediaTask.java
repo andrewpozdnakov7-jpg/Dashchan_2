@@ -50,6 +50,7 @@ public final class PreloadMediaTask extends HttpHolderTask<Void, File> {
 			if (!allowed()) return null;
 			CacheManager cache = CacheManager.getInstance();
 			File destination = cache.getMediaFile(uri, false);
+			if (destination == null) destination = cache.getMediaFileForWrite(uri);
 			if (!cache.isCacheAvailable() || destination == null || destination.exists()) return null;
 			ChanPerformer.ReadContentResult result = chan.performer.safe().onReadContent(
 					new ChanPerformer.ReadContentData(uri, 10000, 10000, holder, -1L, -1L));
@@ -92,6 +93,7 @@ public final class PreloadMediaTask extends HttpHolderTask<Void, File> {
 		if (temporary != null) {
 			CacheManager cache = CacheManager.getInstance();
 			File destination = cache.getMediaFile(uri, false);
+			if (destination == null) destination = cache.getMediaFileForWrite(uri);
 			if (allowed() && cache.isCacheAvailable() && destination != null && !destination.exists()
 					&& temporary.renameTo(destination)) {
 				cache.handleDownloadedFile(destination, true);

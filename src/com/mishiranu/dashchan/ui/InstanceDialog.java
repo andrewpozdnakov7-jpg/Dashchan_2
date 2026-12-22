@@ -2,6 +2,7 @@ package com.mishiranu.dashchan.ui;
 
 import android.app.Dialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.os.Bundle;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.DialogFragment;
@@ -23,6 +24,7 @@ public class InstanceDialog extends DialogFragment {
 		<T extends ViewModel> T getViewModel(Class<T> modelClass);
 		Dialog createDismissDialog();
 		void dismiss();
+		void setOnCancelAction(Runnable action);
 	}
 
 	public interface Factory {
@@ -39,6 +41,7 @@ public class InstanceDialog extends DialogFragment {
 	}
 
 	private Factory initFactory;
+	private Runnable onCancelAction;
 
 	public InstanceDialog() {}
 
@@ -63,8 +66,16 @@ public class InstanceDialog extends DialogFragment {
 			viewModel.factory = initFactory;
 			initFactory = null;
 		}
+		onCancelAction = null;
 		return viewModel.factory != null ? viewModel.factory.createDialog(provider)
 				: new DismissDialog(requireContext());
+	}
+
+	@Override public void onCancel(@NonNull DialogInterface dialog) {
+		Runnable action = onCancelAction;
+		onCancelAction = null;
+		super.onCancel(dialog);
+		if (action != null) action.run();
 	}
 
 	@Override
@@ -126,5 +137,7 @@ public class InstanceDialog extends DialogFragment {
 		public void dismiss() {
 			InstanceDialog.this.dismiss();
 		}
+
+		@Override public void setOnCancelAction(Runnable action) { onCancelAction = action; }
 	};
 }

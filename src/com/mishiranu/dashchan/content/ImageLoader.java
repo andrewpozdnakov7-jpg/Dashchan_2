@@ -82,6 +82,7 @@ public class ImageLoader {
 		public final int targetSize, standardSize;
 		private final String sizedMemoryKey;
 		private Bitmap standardBitmap;
+		private long bitmapSavedAt;
 		public final boolean fromCacheOnly;
 		private final long resourcesGeneration;
 
@@ -127,12 +128,13 @@ public class ImageLoader {
 					&& CachedMedia.isCachedThumbnail(uri);
 			boolean storeExternal = !chanScheme && !dataScheme && (!fileScheme || enhancedCachedMedia);
 			Bitmap bitmap = null;
+			bitmapSavedAt = System.currentTimeMillis();
 			try {
 				if (storeExternal && sharedThumbnailKey != null) {
-					bitmap = CacheManager.getInstance().loadThumbnailExternal(sharedThumbnailKey, targetSize);
+					bitmap = CacheManager.getInstance().loadThumbnailExternal(sharedThumbnailKey, targetSize, null, time -> bitmapSavedAt = time);
 					reusedSharedThumbnail = bitmap != null;
 				}
-				if (bitmap == null && storeExternal) bitmap = CacheManager.getInstance().loadThumbnailExternal(key, targetSize);
+				if (bitmap == null && storeExternal) bitmap = CacheManager.getInstance().loadThumbnailExternal(key, targetSize, null, time -> bitmapSavedAt = time);
 				if (bitmap != null) diagnosticSource = reusedSharedThumbnail ? "shared_disk" : "disk";
 				VideoDiagnostics.recordImageCacheBitmap("thumbnail_loader", bitmap != null ? "disk_hit" : storeExternal ? "disk_miss" : "disk_bypassed",
 						uri.toString(), null, "cache_only=" + fromCacheOnly + " target_px=" + targetSize, bitmap);
@@ -299,14 +301,23 @@ public class ImageLoader {
 				}
 				return;
 			}
+			if (bitmap != null && DataRetention.get(DataRetention.Category.MEDIA_THUMBNAILS)
+					.isExpired(bitmapSavedAt, System.currentTimeMillis())) {
+				if (standardBitmap != null && standardBitmap != bitmap) standardBitmap.recycle();
+				bitmap.recycle();
+				standardBitmap = null;
+				bitmap = null;
+			}
 			if (notFound && !LocalArchiveManager.RESOURCE_SCHEME.equals(uri.getScheme())) {
 				notFoundMap.put(memoryKey);
 			}
 			if (bitmap != null) {
 				notFoundMap.remove(memoryKey);
 				bitmapCache.put(reusedSharedThumbnail && sharedMemoryKey != null ? sharedMemoryKey : memoryKey,
-						standardBitmap != null ? standardBitmap : bitmap);
-				if (standardBitmap != bitmap && targetSize != standardSize) bitmapCache.put(sizedMemoryKey, bitmap);
+						new MemoryThumbnail(standardBitmap != null ? standardBitmap : bitmap, bitmapSavedAt));
+				if (standardBitmap != bitmap && targetSize != standardSize) {
+					bitmapCache.put(sizedMemoryKey, new MemoryThumbnail(bitmap, bitmapSavedAt));
+				}
 			}
 			VideoDiagnostics.recordImageCacheBitmap("thumbnail_loader", "result", uri.toString(), null,
 					"source=" + diagnosticSource + " success=" + (bitmap != null) + " not_found=" + notFound
@@ -335,8 +346,19 @@ public class ImageLoader {
 
 	// Upper bound only: entries are allocated on demand and trimmed under memory pressure.
 	private final long bitmapCacheBytes = 200L * 1024 * 1024;
-	private final WeightedLruCache<String, Bitmap> bitmapCache = new WeightedLruCache<>(bitmapCacheBytes, 512,
-			bitmap -> Math.max(1L, bitmap.getAllocationByteCount()));
+	private record MemoryThumbnail(Bitmap bitmap, long savedAt) {}
+	private final WeightedLruCache<String, MemoryThumbnail> bitmapCache = new WeightedLruCache<>(bitmapCacheBytes, 512,
+			entry -> Math.max(1L, entry.bitmap.getAllocationByteCount()));
+
+	private Bitmap freshMemoryThumbnail(String key) {
+		MemoryThumbnail entry = bitmapCache.get(key);
+		if (entry == null) return null;
+		if (DataRetention.get(DataRetention.Category.MEDIA_THUMBNAILS).isExpired(entry.savedAt, System.currentTimeMillis())) {
+			bitmapCache.remove(key);
+			return null;
+		}
+		return entry.bitmap;
+	}
 
 	// Legacy pressure levels remain useful on Android 11-13; newer Android reports UI_HIDDEN.
 	@SuppressWarnings("deprecation")
@@ -619,12 +641,12 @@ public class ImageLoader {
 
 	private Bitmap getThumbnailFromMemory(String memoryKey, String sizedMemoryKey, String sharedMemoryKey, Uri uri) {
 		if (!memoryKey.equals(sizedMemoryKey)) {
-			Bitmap sized = bitmapCache.get(sizedMemoryKey);
+			Bitmap sized = freshMemoryThumbnail(sizedMemoryKey);
 			if (sized != null) return sized;
 		}
-		Bitmap bitmap = sharedMemoryKey != null ? bitmapCache.get(sharedMemoryKey) : null;
+		Bitmap bitmap = sharedMemoryKey != null ? freshMemoryThumbnail(sharedMemoryKey) : null;
 		if (bitmap != null) VideoDiagnostics.recordImageCacheBitmap("thumbnail_loader", "shared_memory_hit",
 				uri.toString(), null, "source=thread_thumbnail", bitmap);
-		return bitmap != null ? bitmap : bitmapCache.get(memoryKey);
+		return bitmap != null ? bitmap : freshMemoryThumbnail(memoryKey);
 	}
 }

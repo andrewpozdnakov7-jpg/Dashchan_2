@@ -31,6 +31,7 @@ import java.lang.ref.WeakReference;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.List;
 import java.util.function.Supplier;
 
 public class UiManager {
@@ -120,6 +121,10 @@ public class UiManager {
 	}
 
 	public interface PostsProvider extends Iterable<PostItem> {
+		default List<AttachmentItem> attachmentsFor(PostItem item) {
+			return item.getAttachmentItems();
+		}
+
 		PostItem findPostItem(PostNumber postNumber);
 		default ContextSource.Seed getContextSeed(ContextGraph.Key target) { return null; }
 		default ContextSource.Snapshot getContextSnapshot() { return null; }
@@ -193,6 +198,10 @@ public class UiManager {
 	}
 
 	public static class ConfigurationSet {
+		public List<AttachmentItem> attachmentsFor(PostItem item) {
+			return postsProvider != null ? postsProvider.attachmentsFor(item) : item.getAttachmentItems();
+		}
+
 		public final String chanName;
 		public final Replyable replyable;
 		public final PostsProvider postsProvider;

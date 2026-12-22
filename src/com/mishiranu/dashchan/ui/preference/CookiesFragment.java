@@ -211,7 +211,9 @@ public class CookiesFragment extends BaseListFragment implements FragmentHandler
 				dialogMenu.add(R.string.delete, () -> ((CookiesFragment) getParentFragment())
 						.removeCookie(args.getString(EXTRA_COOKIE)));
 			}
-			return dialogMenu.create();
+			AlertDialog dialog = dialogMenu.create();
+			if (isCancelable()) com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(dialog);
+			return dialog;
 		}
 	}
 }

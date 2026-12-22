@@ -137,6 +137,8 @@ public final class Post implements Comparable<Post> {
 		int BUMP_LIMIT_REACHED = 0x00000200;
 		int AI_GENERATED = 0x00000400;
 		int DELETABLE = 0x00000800;
+		int ARHIVACH_DELETED = 0x00001000;
+		int ARHIVACH_HIDDEN_MEDIA = 0x00002000;
 	}
 
 	public final PostNumber number;
@@ -258,6 +260,15 @@ public final class Post implements Comparable<Post> {
 
 	public boolean isAiGenerated() {
 		return isAIGenerated();
+	}
+
+	// This is an archive marker, independent of local deletion / cleanup.
+	public boolean isArhivachDeleted() {
+		return FlagUtils.get(flags, Flags.ARHIVACH_DELETED);
+	}
+
+	public boolean hasArhivachHiddenMedia() {
+		return FlagUtils.get(flags, Flags.ARHIVACH_HIDDEN_MEDIA);
 	}
 
 	public boolean isDeletable() {
@@ -791,6 +802,11 @@ public final class Post implements Comparable<Post> {
 
 		public boolean isDeletable() {
 			return FlagUtils.get(flags, Flags.DELETABLE);
+		}
+
+		public void setArhivachDeleted(boolean hasMedia) {
+			flags = FlagUtils.set(flags, Flags.ARHIVACH_DELETED, true);
+			flags = FlagUtils.set(flags, Flags.ARHIVACH_HIDDEN_MEDIA, hasMedia);
 		}
 
 		public void setDeletable(boolean deletable) {

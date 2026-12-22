@@ -3,19 +3,29 @@ package com.mishiranu.dashchan.ui.preference.core;
 import com.mishiranu.dashchan.widget.InterfaceAppearance;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.Switch;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.widget.ThemeEngine;
 
 public class CheckPreference extends Preference<Boolean> {
 	private boolean switchStyle;
+	private int icon;
 
 	public CheckPreference asSwitch() {
 		switchStyle = true;
+		return this;
+	}
+
+	public CheckPreference withIcon(int icon) {
+		this.icon = icon;
 		return this;
 	}
 
@@ -36,15 +46,23 @@ public class CheckPreference extends Preference<Boolean> {
 
 	@Override
 	public ViewType getViewType() {
-		return switchStyle && InterfaceAppearance.isEnabled(context) ? ViewType.SWITCH : ViewType.CHECK;
+		boolean useSwitch = switchStyle && InterfaceAppearance.isEnabled(context);
+		if (icon != 0) return useSwitch ? ViewType.ICON_SWITCH : ViewType.ICON_CHECK;
+		return useSwitch ? ViewType.SWITCH : ViewType.CHECK;
 	}
 
 	public static class CheckViewHolder extends ViewHolder {
 		public final CompoundButton check;
+		public final ImageView icon;
 
 		public CheckViewHolder(ViewHolder viewHolder, CompoundButton check) {
+			this(viewHolder, check, viewHolder instanceof CheckViewHolder holder ? holder.icon : null);
+		}
+
+		public CheckViewHolder(ViewHolder viewHolder, CompoundButton check, ImageView icon) {
 			super(viewHolder);
 			this.check = check;
+			this.icon = icon;
 		}
 	}
 
@@ -52,14 +70,24 @@ public class CheckPreference extends Preference<Boolean> {
 	public CheckViewHolder createViewHolder(ViewGroup parent) {
 		ViewHolder viewHolder = super.createViewHolder(parent);
 		viewHolder.widgetFrame.setVisibility(View.VISIBLE);
-		CompoundButton check = getViewType() == ViewType.SWITCH ? new Switch(context) : new CheckBox(context);
+		ViewType type = getViewType();
+		CompoundButton check = type == ViewType.SWITCH || type == ViewType.ICON_SWITCH
+				? new Switch(context) : new CheckBox(context);
 		ThemeEngine.applyStyle(check);
 		InterfaceAppearance.check(check);
 		check.setClickable(false);
 		check.setFocusable(false);
 		viewHolder.widgetFrame.addView(check, ViewGroup.LayoutParams.WRAP_CONTENT,
 				ViewGroup.LayoutParams.WRAP_CONTENT);
-		return new CheckViewHolder(viewHolder, check);
+		ImageView iconView = null;
+		if (icon != 0) {
+			iconView = new ImageView(context);
+			int size = Math.round(24 * ResourceUtils.obtainDensity(parent));
+			LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(size, size);
+			params.setMarginEnd(Math.round(16 * ResourceUtils.obtainDensity(parent)));
+			((LinearLayout) viewHolder.view).addView(iconView, 0, params);
+		}
+		return new CheckViewHolder(viewHolder, check, iconView);
 	}
 
 	@Override
@@ -71,6 +99,12 @@ public class CheckPreference extends Preference<Boolean> {
 			if (checkViewHolder.check != null) {
 				checkViewHolder.check.setChecked(getValue());
 				checkViewHolder.check.setEnabled(isEnabled());
+			}
+			if (checkViewHolder.icon != null) {
+				checkViewHolder.icon.setImageResource(icon);
+				checkViewHolder.icon.setImageTintList(ColorStateList.valueOf(ResourceUtils
+						.getColor(context, android.R.attr.textColorSecondary)));
+				checkViewHolder.icon.setAlpha(isEnabled() ? 1f : .45f);
 			}
 		}
 	}

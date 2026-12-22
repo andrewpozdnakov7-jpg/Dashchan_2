@@ -725,6 +725,11 @@ public class PostItem implements AttachmentItem.Master, ChanMarkup.MarkupExtra, 
 	}
 
 	public String getAttachmentsDescription(Resources resources, AttachmentItem.FormatMode formatMode) {
+		return getAttachmentsDescription(attachmentItems, resources, formatMode);
+	}
+
+	public static String getAttachmentsDescription(List<AttachmentItem> attachmentItems, Resources resources,
+			AttachmentItem.FormatMode formatMode) {
 		int count = attachmentItems.size();
 		if (count == 1) {
 			AttachmentItem attachmentItem = attachmentItems.get(0);

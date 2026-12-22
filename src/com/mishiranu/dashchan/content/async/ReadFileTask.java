@@ -124,6 +124,15 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 
 	@Override
 	protected Boolean run(HttpHolder holder) {
+		CacheManager cacheManager = CacheManager.getInstance();
+		File outputFile = toFile.getTarget() == DataFile.Target.CACHE ? toFile.getFileOrUri().first : null;
+		File cacheDestination = cacheManager.isOwnedMedia(outputFile) ? outputFile : null;
+		if (cacheDestination != null && !cacheManager.beginMediaWrite(cacheDestination)) {
+			errorItem = new ErrorItem(R.string.cache_is_unavailable);
+			return false;
+		}
+		File cachedMediaFile = this.cachedMediaFile;
+		if (cachedMediaFile != null && !cacheManager.isMediaReadable(cachedMediaFile)) cachedMediaFile = null;
 		boolean success = false;
 		try {
 			loadingStarted = true;
@@ -308,9 +317,8 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 				toFile.delete();
 			}
 			File file = toFile.getFileOrUri().first;
-			if (file != null) {
-				CacheManager.getInstance().handleDownloadedFile(file, success);
-			}
+			if (cacheDestination != null) cacheManager.finishMediaWrite(cacheDestination, success);
+			else if (file != null) cacheManager.handleDownloadedFile(file, success);
 			if (chan.name != null) {
 				chan.configuration.commit();
 			}

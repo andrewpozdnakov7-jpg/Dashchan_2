@@ -126,7 +126,7 @@ public class MediaFragment extends PreferenceFragment {
 				checkedItems = new boolean[] {true, true};
 			}
 			String[] items = {getString(R.string.thumbnails), getString(R.string.cached_files)};
-			return MotionDialogBuilder.standard(requireContext())
+			return MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
 					.setTitle(getString(R.string.clear_cache))
 					.setMultiChoiceItems(items, checkedItems, (d, which, isChecked) -> checkedItems[which] = isChecked)
 					.setPositiveButton(android.R.string.ok, (d, w) -> {
@@ -163,6 +163,7 @@ public class MediaFragment extends PreferenceFragment {
 		@Override
 		public ProgressDialog onCreateDialog(Bundle savedInstanceState) {
 			ProgressDialog dialog = ProgressDialog.standard(requireContext(), null);
+			if (isCancelable()) com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(dialog);
 			dialog.setMessage(getString(R.string.clearing__ellipsis));
 			return dialog;
 		}

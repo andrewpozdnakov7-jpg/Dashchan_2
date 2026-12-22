@@ -4,17 +4,34 @@ import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
+import android.util.LruCache;
 import com.mishiranu.dashchan.BuildConfig;
+import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.content.MainApplication;
+import com.mishiranu.dashchan.content.RetentionExpiry;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executor;
 
 /** Worker-confined, disposable cache. Not part of backups or the browser's private mode. */
 final class TranslationCache {
 	private static final long MAX_BYTES = 64L * 1024 * 1024;
 	private static final long MAX_AGE = 90L * 24 * 60 * 60 * 1000;
 	private static final int MAX_ENTRY_BYTES = 512 * 1024;
+	private static final int MAX_MEMORY_BYTES = 8 * 1024 * 1024;
 	private SQLiteDatabase database;
+	private DataRetention.Mode previousMode;
+	private final RetentionExpiry expiry;
+
+	TranslationCache(Executor executor) {
+		expiry = new RetentionExpiry(() -> executor.execute(this::refreshRetention));
+	}
+
+	private record MemoryEntry(Result result, int bytes) {}
+	private final LruCache<String, MemoryEntry> memory = new LruCache<>(MAX_MEMORY_BYTES) {
+		@Override
+		protected int sizeOf(String key, MemoryEntry entry) { return entry.bytes(); }
+	};
 
 	static final class Result {
 		final String subject;
@@ -41,6 +58,41 @@ final class TranslationCache {
 		return database;
 	}
 
+	private DataRetention.Mode mode() {
+		DataRetention.Mode mode = DataRetention.get(DataRetention.Category.TRANSLATIONS);
+		if (mode != previousMode) {
+			expiry.cancel();
+			memory.evictAll();
+			if (!mode.usesDisk() && database != null) {
+				database.close();
+				database = null;
+			}
+			previousMode = mode;
+		}
+		return mode;
+	}
+
+	private void removeExpired(SQLiteDatabase db, DataRetention.Mode mode, long now) {
+		if (mode.hasExpiration()) {
+			db.delete("translations", "created<=? OR created>?",
+					new String[] {Long.toString(mode.cutoff(now)), Long.toString(now)});
+			long oldest = DatabaseUtils.longForQuery(db, "SELECT COALESCE(MIN(created),0) FROM translations", null);
+			if (oldest > 0L) expiry.schedule(oldest + mode.lifetimeMillis);
+		}
+	}
+
+	void refreshRetention() {
+		try {
+			DataRetention.Mode mode = mode();
+			if (mode.hasExpiration() && (database != null || new File(MainApplication.getInstance().getNoBackupFilesDir(),
+					"translation-cache-v1.db").isFile())) {
+				removeExpired(database(), mode, System.currentTimeMillis());
+			}
+		} catch (RuntimeException e) {
+			TranslationDiagnostics.error("cache", "expiry_failed", "type", e.getClass().getSimpleName());
+		}
+	}
+
 	String key(String scope, TranslationEngine engine, TranslationModel.Direction direction, String subject, String html) {
 		String packageName = engine == TranslationEngine.GOOGLE ? "io.dashchan2.addon.googletranslate"
 				: engine == TranslationEngine.GEMINI_NANO ? "com.google.android.aicore" : null;
@@ -57,8 +109,14 @@ final class TranslationCache {
 
 	Result get(String key) {
 		try {
+			DataRetention.Mode mode = mode();
+			if (!mode.usesDisk()) {
+				MemoryEntry entry = memory.get(key);
+				return entry != null ? entry.result() : null;
+			}
 			long now = System.currentTimeMillis();
 			SQLiteDatabase db = database();
+			removeExpired(db, mode, now);
 			try (Cursor cursor = db.query("translations", new String[] {"subject", "html", "created"},
 					"key=?", new String[] {key}, null, null, null)) {
 				if (!cursor.moveToFirst()) return null;
@@ -88,6 +146,13 @@ final class TranslationCache {
 			return;
 		}
 		try {
+			DataRetention.Mode mode = mode();
+			if (!mode.usesDisk()) {
+				// Account for both the key and UTF-16 strings retained on the Java heap.
+				int memoryBytes = 2 * (key.length() + subject.length() + html.length()) + 160;
+				memory.put(key, new MemoryEntry(new Result(subject, html), memoryBytes));
+				return;
+			}
 			SQLiteDatabase db = database();
 			long now = System.currentTimeMillis();
 			db.beginTransaction();
@@ -103,6 +168,7 @@ final class TranslationCache {
 					throw new IllegalStateException("Translation cache insert failed");
 				}
 				db.delete("translations", "created<?", new String[] {Long.toString(now - MAX_AGE)});
+				removeExpired(db, mode, now);
 				db.execSQL("DELETE FROM translations WHERE key IN (SELECT key FROM translations ORDER BY used DESC LIMIT -1 OFFSET 10000)");
 				long total = DatabaseUtils.longForQuery(db, "SELECT COALESCE(SUM(bytes),0) FROM translations", null);
 				if (total > MAX_BYTES) {
@@ -124,6 +190,8 @@ final class TranslationCache {
 	}
 
 	boolean clear() {
+		expiry.cancel();
+		memory.evictAll();
 		if (database == null && !new File(MainApplication.getInstance().getNoBackupFilesDir(),
 				"translation-cache-v1.db").isFile()) return true;
 		try {

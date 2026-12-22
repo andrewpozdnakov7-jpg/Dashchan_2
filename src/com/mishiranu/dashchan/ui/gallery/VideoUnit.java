@@ -1016,6 +1016,7 @@ public class VideoUnit {
 			}
 		}
 		this.player = player;
+		if (CacheManager.getInstance().isOwnedMedia(file)) CacheManager.getInstance().retainMedia(player, file);
 		if (loadedFromFile) {
 			initializePlayer(preparedFrame);
 			startVideoPreload();

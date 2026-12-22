@@ -10,6 +10,7 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import com.mishiranu.dashchan.content.CacheManager;
+import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnails.Source;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
@@ -41,6 +42,7 @@ public final class AttachmentGalleryThumbnailCache {
 
 	private static AttachmentGalleryThumbnailCache instance;
 	private final LinkedHashMap<Key, Bitmap> bitmaps = new LinkedHashMap<>(64, 0.75f, true);
+	private final Map<Key, Long> savedTimes = new java.util.HashMap<>();
 	private final Set<Source> hot = new HashSet<>();
 	private final int budgetBytes;
 	private int usedBytes, evicted;
@@ -84,6 +86,11 @@ public final class AttachmentGalleryThumbnailCache {
 		}
 	}
 
+	public static boolean clearSavedWarmup() {
+		onDiskCacheCleared();
+		return Preferences.PREFERENCES.edit().remove(STARTUP_SNAPSHOT).commitChecked();
+	}
+
 	private void evictStale(long generation) {
 		if (diskCacheGeneration != generation) {
 			trim(0);
@@ -98,13 +105,33 @@ public final class AttachmentGalleryThumbnailCache {
 	}
 
 	Bitmap get(Source source, Object session) {
-		return bitmaps.get(key(source, session));
+		Key key = key(source, session);
+		Bitmap bitmap = bitmaps.get(key);
+		if (bitmap != null && isExpired(savedTimes.getOrDefault(key, 0L))) {
+			bitmaps.remove(key);
+			savedTimes.remove(key);
+			usedBytes -= bitmap.getAllocationByteCount();
+			evicted++;
+			return null;
+		}
+		return bitmap;
 	}
 
-	void put(Source source, Object session, Bitmap bitmap) {
+	static boolean isExpired(long savedAt) {
+		return DataRetention.get(DataRetention.Category.ATTACHMENT_THUMBNAILS)
+				.isExpired(savedAt, System.currentTimeMillis());
+	}
+
+	long savedAt(Source source, Object session) {
+		return savedTimes.getOrDefault(key(source, session), 0L);
+	}
+
+	void put(Source source, Object session, Bitmap bitmap, long savedAt) {
 		int bytes = bitmap.getAllocationByteCount();
-		if (bytes > budgetBytes) return;
-		Bitmap previous = bitmaps.put(key(source, session), bitmap);
+		if (bytes > budgetBytes || isExpired(savedAt)) return;
+		Key key = key(source, session);
+		Bitmap previous = bitmaps.put(key, bitmap);
+		savedTimes.put(key, savedAt);
 		usedBytes += bytes - (previous != null ? previous.getAllocationByteCount() : 0);
 		trim(budgetBytes);
 	}
@@ -123,6 +150,7 @@ public final class AttachmentGalleryThumbnailCache {
 			var entry = iterator.next();
 			if (condition.test(entry.getKey())) {
 				usedBytes -= entry.getValue().getAllocationByteCount();
+				savedTimes.remove(entry.getKey());
 				iterator.remove();
 				evicted++;
 			}
@@ -163,25 +191,30 @@ public final class AttachmentGalleryThumbnailCache {
 
 	void rememberHotSet(String album, String folder, List<Source> sources) {
 		if (!isStartupAlbum(album, folder)) return;
-		JSONArray entries = new JSONArray();
+		boolean persistent = DataRetention.get(DataRetention.Category.ATTACHMENT_THUMBNAILS) == DataRetention.Mode.DEFAULT;
+		JSONArray entries = persistent ? new JSONArray() : null;
 		hot.clear();
 		for (Source source : sources) {
 			if (!source.hasPersistentIdentity()) continue;
 			hot.add(source);
-			entries.put(new JSONArray().put(source.uri().toString()).put(source.size()).put(source.modified())
-					.put(source.revision()).put(source.length()).put(source.video())
-					.put(source.cachedThumbnail() != null ? source.cachedThumbnail().toString() : org.json.JSONObject.NULL));
+			if (persistent) {
+				entries.put(new JSONArray().put(source.uri().toString()).put(source.size()).put(source.modified())
+						.put(source.revision()).put(source.length()).put(source.video())
+						.put(source.cachedThumbnail() != null ? source.cachedThumbnail().toString() : org.json.JSONObject.NULL));
+			}
 		}
+		warmedSnapshot = null;
+		if (!persistent) return;
 		JSONArray state = new JSONArray().put(album).put(folder).put(entries);
 		String snapshot = state.toString();
 		if (!snapshot.equals(Preferences.PREFERENCES.getString(STARTUP_SNAPSHOT, null))) {
 			Preferences.PREFERENCES.editAsync().put(STARTUP_SNAPSHOT, snapshot).close();
 		}
-		warmedSnapshot = null;
 	}
 
 	static void warmPosting(Context context, PostingFragment owner) {
-		if (!Preferences.isAttachmentGalleryEnabled()) return;
+		if (!Preferences.isAttachmentGalleryEnabled()
+				|| DataRetention.get(DataRetention.Category.ATTACHMENT_THUMBNAILS) != DataRetention.Mode.DEFAULT) return;
 		String snapshot = Preferences.PREFERENCES.getString(STARTUP_SNAPSHOT, null);
 		if (snapshot == null) return;
 		AttachmentGalleryThumbnailCache cache = get(context);
@@ -227,8 +260,9 @@ public final class AttachmentGalleryThumbnailCache {
 			if (generation != warmGeneration) return;
 			long start = SystemClock.elapsedRealtime();
 			Bitmap bitmap;
+			long[] savedAt = {System.currentTimeMillis()};
 			try {
-				bitmap = CacheManager.getInstance().loadThumbnailExternal(source.diskKey(), source.size());
+				bitmap = CacheManager.getInstance().loadThumbnailExternal(source.diskKey(), source.size(), null, time -> savedAt[0] = time);
 			} catch (RuntimeException | OutOfMemoryError ignored) {
 				bitmap = null;
 			}
@@ -239,7 +273,7 @@ public final class AttachmentGalleryThumbnailCache {
 					if (result != null) result.recycle();
 					return;
 				}
-				if (result != null) put(source, null, result);
+				if (result != null) put(source, null, result, savedAt[0]);
 				PostingFormDiagnostics.recordGalleryPriority(capture, AttachmentGalleryThumbnailDiagnostics.Priority.LOW,
 						result != null ? AttachmentGalleryThumbnailDiagnostics.PriorityStats.Source.DISK
 								: AttachmentGalleryThumbnailDiagnostics.PriorityStats.Source.DISK_MISS, elapsed);

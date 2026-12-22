@@ -48,15 +48,22 @@ public class OfflineTranslationFragment extends PreferenceFragment implements Tr
 		});
 		if (translationPreference.getValue()) {
 			addEnabledTranslationPreferences();
-			addCheck(true, Preferences.KEY_PERSISTENT_TRANSLATION_CACHE,
-					Preferences.DEFAULT_PERSISTENT_TRANSLATION_CACHE, R.string.persistent_translation_cache,
-					R.string.persistent_translation_cache_summary).setOnAfterChangeListener(p -> {
-				TranslationController.getInstance().unload();
-				refreshPreferences();
-			});
+			com.mishiranu.dashchan.content.DataRetention.Mode retention =
+					com.mishiranu.dashchan.content.DataRetention.get(com.mishiranu.dashchan.content.DataRetention.Category.TRANSLATIONS);
+			if (retention == com.mishiranu.dashchan.content.DataRetention.Mode.DEFAULT) {
+				addCheck(true, Preferences.KEY_PERSISTENT_TRANSLATION_CACHE,
+						Preferences.DEFAULT_PERSISTENT_TRANSLATION_CACHE, R.string.persistent_translation_cache,
+						R.string.persistent_translation_cache_summary).setOnAfterChangeListener(p -> {
+					TranslationController.getInstance().unload();
+					refreshPreferences();
+				});
+			} else {
+				addCheck(false, null, retention.usesDisk(), R.string.persistent_translation_cache,
+						R.string.security_storage_translation_controlled).setEnabled(false);
+			}
 		}
 		addButton(R.string.clear_translation_cache, R.string.clear_translation_cache_summary).setOnClickListener(p ->
-				MotionDialogBuilder.standard(requireContext()).setTitle(R.string.clear_translation_cache)
+				MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal().setTitle(R.string.clear_translation_cache)
 						.setMessage(R.string.clear_translation_cache_summary)
 						.setNegativeButton(android.R.string.cancel, null)
 						.setPositiveButton(android.R.string.ok, (dialog, which) ->
@@ -113,7 +120,7 @@ public class OfflineTranslationFragment extends PreferenceFragment implements Tr
 						: getString(R.string.translation_addon_not_installed__format,
 								formatSize(GoogleTranslationBridge.APPROXIMATE_ADDON_SIZE));
 				addButton(getString(R.string.translation_google_addon), addonSummary).setOnClickListener(p ->
-						new MessageDialog.Builder(requireContext())
+						new MessageDialog.Builder(requireContext()).withPredictiveDismissal()
 								.setTitle(R.string.translation_google_addon)
 								.setMessage(R.string.translation_google_addon_install__message)
 								.setPositiveButton(R.string.translation_google_addon_download,
@@ -202,7 +209,7 @@ public class OfflineTranslationFragment extends PreferenceFragment implements Tr
 				return;
 			}
 			if (state == TranslationModelManager.State.INSTALLED) {
-				new MessageDialog.Builder(requireContext())
+				new MessageDialog.Builder(requireContext()).withPredictiveDismissal()
 						.setTitle(R.string.translation_package_delete)
 						.setMessage(R.string.translation_package_delete__message)
 						.setPositiveButton(R.string.delete, (dialog, which) -> {
@@ -219,7 +226,7 @@ public class OfflineTranslationFragment extends PreferenceFragment implements Tr
 						.setNegativeButton(android.R.string.cancel, null)
 						.show();
 			} else {
-				new MessageDialog.Builder(requireContext())
+				new MessageDialog.Builder(requireContext()).withPredictiveDismissal()
 						.setTitle(R.string.translation_package_download)
 						.setMessage(engine == TranslationEngine.GOOGLE
 								? R.string.translation_package_download_google__message

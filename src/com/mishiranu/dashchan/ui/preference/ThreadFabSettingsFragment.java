@@ -128,7 +128,7 @@ public class ThreadFabSettingsFragment extends PreferenceFragment {
 		String[] entries = new String[order.size()];
 		for (int i = 0; i < entries.length; i++) entries[i] = (i + 1) + ". " + getString(order.get(i).titleResId);
 		if (orderDialog != null) orderDialog.dismiss();
-		orderDialog = MotionDialogBuilder.standard(requireContext()).setTitle(action.titleResId)
+		orderDialog = MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal().setTitle(action.titleResId)
 				.setSingleChoiceItems(entries, order.indexOf(action), (dialog, position) -> {
 					int from = order.indexOf(action);
 					if (getView() != null && Preferences.isThreadFabCustomOrderEnabled() &&

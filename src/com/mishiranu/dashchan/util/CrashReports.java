@@ -294,6 +294,7 @@ public final class CrashReports {
 			long now = System.currentTimeMillis();
 			store.prune(now);
 			store.pruneCrashEventJournals(session, now);
+			com.mishiranu.dashchan.content.DataRetention.diagnosticsChanged();
 		} finally { lock.unlock(); }
 	}
 	private void appendCrashEventJournal(StringBuilder report, String session) {
@@ -361,39 +362,94 @@ public final class CrashReports {
 		if (current == null || current.store == null) throw new IOException("Report storage unavailable");
 		return current;
 	}
+	public static long expireCompletedReports() {
+		var mode = com.mishiranu.dashchan.content.DataRetention.get(
+				com.mishiranu.dashchan.content.DataRetention.Category.DIAGNOSTICS);
+		if (!mode.hasExpiration()) return Long.MAX_VALUE;
+		long deadline = Long.MAX_VALUE;
+		boolean removed = false;
+		try {
+			CrashReports current = available();
+			current.lock.lock();
+			try {
+				long now = System.currentTimeMillis();
+				for (File file : current.store.list()) {
+					if (com.mishiranu.dashchan.content.DataRetention.get(
+							com.mishiranu.dashchan.content.DataRetention.Category.DIAGNOSTICS) != mode) break;
+					if (mode.isExpired(file.lastModified(), now)) {
+						current.store.delete(file.getName());
+						removed = true;
+					} else deadline = Math.min(deadline, file.lastModified() + mode.lifetimeMillis);
+				}
+				File[] shares = shareDirectory(current.application).listFiles();
+				if (shares != null) for (File file : shares) {
+					if (CrashReportPolicy.shareName(file.getName())) {
+						if (file.exists() && !file.delete()) deadline = Math.min(deadline, now + 60_000L);
+					}
+				}
+			} finally { current.lock.unlock(); }
+		} catch (IOException | RuntimeException e) {
+			deadline = Math.min(deadline, System.currentTimeMillis() + 60_000L);
+		}
+		if (removed) changed();
+		return deadline;
+	}
+
 	public static ArrayList<File> list() throws IOException {
 		CrashReports current = available(); current.lock.lock();
-		try { current.store.prune(System.currentTimeMillis()); return current.store.list(); } finally { current.lock.unlock(); }
+		try {
+			current.store.prune(System.currentTimeMillis());
+			ArrayList<File> files = current.store.list();
+			files.removeIf(file -> !com.mishiranu.dashchan.content.DataRetention.isDiagnosticReadable(file));
+			return files;
+		} finally { current.lock.unlock(); }
 	}
 	public static String nextUnseen() throws IOException {
 		CrashReports current = available(); current.lock.lock();
-		try { for (File file : current.store.list()) if (!current.store.offered(file.getName())) return file.getName(); return null; }
+		try {
+			for (File file : current.store.list()) {
+				if (com.mishiranu.dashchan.content.DataRetention.isDiagnosticReadable(file)
+						&& !current.store.offered(file.getName())) return file.getName();
+			}
+			return null;
+		}
 		finally { current.lock.unlock(); }
 	}
 	public static boolean markOffered(String id) throws IOException {
 		CrashReports current = available(); current.lock.lock();
-		try { return current.store.markOffered(id); } finally { current.lock.unlock(); }
+		try { return com.mishiranu.dashchan.content.DataRetention.isDiagnosticReadable(current.store.resolve(id))
+				&& current.store.markOffered(id); } finally { current.lock.unlock(); }
 	}
 	public static String read(String id) throws IOException {
 		CrashReports current = available(); current.lock.lock();
-		try { return current.store.read(id); } finally { current.lock.unlock(); }
+		try {
+			if (!com.mishiranu.dashchan.content.DataRetention.isDiagnosticReadable(current.store.resolve(id))) {
+				throw new IOException("Report expired or unavailable");
+			}
+			return current.store.read(id);
+		} finally { current.lock.unlock(); }
 	}
 	public static void delete(String id) throws IOException {
 		CrashReports current = available(); current.lock.lock();
-		try { current.store.delete(id); clearShares(current.application); } finally { current.lock.unlock(); changed(); }
+		try { current.store.delete(id); clearShares(current.application); } finally {
+			current.lock.unlock(); changed(); com.mishiranu.dashchan.content.DataRetention.diagnosticsChanged();
+		}
 	}
 	private static File shareDirectory(Context context) { return new File(context.getCacheDir(), "crash-report-shares"); }
 	public static File export(Context context, String id) throws IOException {
-		String report = read(id);
-		File directory = shareDirectory(context);
-		if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Share storage unavailable");
-		pruneShares(context);
-		File file = new File(directory, "share-" + UUID.randomUUID().toString().replace("-", "") + ".txt");
-		try (FileOutputStream stream = new FileOutputStream(file)) { stream.write(report.getBytes(StandardCharsets.UTF_8)); }
-		return file;
+		CrashReports current = available();
+		current.lock.lock();
+		try {
+			return com.mishiranu.dashchan.content.DiagnosticShareStore.create(current.store.resolve(id));
+		} finally { current.lock.unlock(); }
 	}
 	public static File resolveShare(Context context, String name) throws IOException {
 		if (!CrashReportPolicy.shareName(name)) return null;
+		File linked = com.mishiranu.dashchan.content.DiagnosticShareStore.resolve(name, true);
+		if (linked != null) return linked;
+		// Old exports lack a source identity. The bounded legacy window is available only in default mode.
+		if (com.mishiranu.dashchan.content.DataRetention.get(
+				com.mishiranu.dashchan.content.DataRetention.Category.DIAGNOSTICS).hasExpiration()) return null;
 		File directory = shareDirectory(context).getCanonicalFile(), file = new File(directory, name);
 		return file.getCanonicalFile().equals(file.getAbsoluteFile()) && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
 				&& CrashReportPolicy.freshShare(file.lastModified(), System.currentTimeMillis()) ? file : null;

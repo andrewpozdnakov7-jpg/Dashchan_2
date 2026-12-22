@@ -109,7 +109,7 @@ public class WallpaperCatalogFragment extends BaseListFragment {
 	}
 
 	private void confirmDownload(Wallpaper wallpaper) {
-		MotionDialogBuilder.standard(requireContext())
+		MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
 				.setTitle(wallpaper.title)
 				.setMessage(getString(R.string.wallpaper_download_confirmation__format,
 						wallpaper.author, wallpaper.license, formatSize(wallpaper.fileSize)))

@@ -200,7 +200,8 @@ public class GalleryItem {
 		}
 
 		public int findIndex(PostItem postItem) {
-			return postItem.hasAttachments() ? findIndex(postItem.getPostNumber()) : -1;
+			PostNumber number = postItem.getPostNumber();
+			return number != null && galleryItems.containsKey(number) ? findIndex(number) : -1;
 		}
 
 		public int findIndex(PostNumber postNumber) {

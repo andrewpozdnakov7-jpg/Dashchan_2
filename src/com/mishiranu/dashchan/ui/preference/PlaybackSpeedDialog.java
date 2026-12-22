@@ -189,7 +189,7 @@ public final class PlaybackSpeedDialog {
 			InterfaceAppearance.standardCustomContent(layout, rows);
 			InterfaceAppearance.standardCustomStack(layout);
 			InterfaceAppearance.standardFieldLabel(label);
-			AlertDialog dialog = MotionDialogBuilder.standard(context)
+			AlertDialog dialog = MotionDialogBuilder.standard(context).withPredictiveDismissal()
 					.setTitle(R.string.playback_speed_presets)
 					.setView(scrollView)
 					.setNegativeButton(android.R.string.cancel, null)
@@ -318,7 +318,7 @@ public final class PlaybackSpeedDialog {
 			InterfaceAppearance.standardCustomContent(layout);
 			InterfaceAppearance.standardCustomStack(layout);
 			InterfaceAppearance.standardFieldLabel(label);
-			AlertDialog dialog = MotionDialogBuilder.standard(context)
+			AlertDialog dialog = MotionDialogBuilder.standard(context).withPredictiveDismissal()
 					.setTitle(titleResId)
 					.setView(layout)
 					.setNegativeButton(android.R.string.cancel, null)

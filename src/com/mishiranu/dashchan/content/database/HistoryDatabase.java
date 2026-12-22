@@ -11,6 +11,8 @@ import android.os.Trace;
 import androidx.annotation.NonNull;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.content.DataRetention;
+import com.mishiranu.dashchan.content.RetentionExpiry;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.WeakObservable;
 import java.util.ArrayList;
@@ -111,6 +113,7 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 	}
 
 	private final CommonDatabase database;
+	private final RetentionExpiry expiry = new RetentionExpiry(this::expireAsync);
 
 	HistoryDatabase(CommonDatabase database) {
 		this.database = database;
@@ -172,12 +175,40 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 		}
 	};
 
+	private void removeExpired(SQLiteDatabase database) {
+		DataRetention.Mode mode = DataRetention.get(DataRetention.Category.HISTORY);
+		if (!mode.hasExpiration()) return;
+		long now = System.currentTimeMillis();
+		String time = Schema.History.Columns.TIME;
+		int deleted = database.delete(Schema.History.TABLE_NAME, time + "<=? OR " + time + ">?",
+				new String[] {Long.toString(mode.cutoff(now)), Long.toString(now)});
+		if (deleted > 0) ConcurrentUtils.HANDLER.post(onChanged);
+		long oldest = DatabaseUtils.longForQuery(database, "SELECT COALESCE(MIN(" + time + "),0) FROM "
+				+ Schema.History.TABLE_NAME, null);
+		if (oldest > 0L) expiry.schedule(oldest + mode.lifetimeMillis);
+	}
+
+	public void expireAsync() {
+		if (DataRetention.get(DataRetention.Category.HISTORY).hasExpiration()) {
+			database.enqueue(database -> {
+				removeExpired(database);
+				return null;
+			});
+		} else expiry.cancel();
+	}
+
+	public void retentionChanged() {
+		expiry.cancel();
+		expireAsync();
+	}
+
 	public void addHistoryAsync(@NonNull String chanName, String boardName,
 			@NonNull String threadNumber, String title) {
 		Objects.requireNonNull(chanName);
 		Objects.requireNonNull(threadNumber);
 		if (Preferences.isRememberHistory()) {
 			database.enqueue(database -> {
+				if (!Preferences.isRememberHistory()) return null;
 				ContentValues values = new ContentValues();
 				values.put(Schema.History.Columns.CHAN_NAME, chanName);
 				values.put(Schema.History.Columns.BOARD_NAME, StringUtils.emptyIfNull(boardName));
@@ -185,6 +216,7 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 				values.put(Schema.History.Columns.TIME, System.currentTimeMillis());
 				values.put(Schema.History.Columns.TITLE, title);
 				database.replace(Schema.History.TABLE_NAME, null, values);
+				removeExpired(database);
 				ConcurrentUtils.HANDLER.post(onChanged);
 				return null;
 			});
@@ -195,8 +227,10 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 			@NonNull String threadNumber, String title) {
 		Objects.requireNonNull(chanName);
 		Objects.requireNonNull(threadNumber);
-		if (!StringUtils.isEmpty(title)) {
+		if (!StringUtils.isEmpty(title) && Preferences.isRememberHistory()) {
 			database.enqueue(database -> {
+				if (!Preferences.isRememberHistory()) return null;
+				removeExpired(database);
 				Expression.Filter filter = Expression.filter()
 						.equals(Schema.History.Columns.CHAN_NAME, chanName)
 						.equals(Schema.History.Columns.BOARD_NAME, StringUtils.emptyIfNull(boardName))
@@ -215,6 +249,7 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 		Objects.requireNonNull(chanName);
 		Objects.requireNonNull(threadNumber);
 		return database.execute(database -> {
+			removeExpired(database);
 			String[] projection = {Schema.History.Columns.TITLE};
 			Expression.Filter filter = Expression.filter()
 					.equals(Schema.History.Columns.CHAN_NAME, chanName)
@@ -237,6 +272,7 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 			CancellationSignal signal) throws OperationCanceledException {
 		// Options come from the entire site scope, independently of text/section filters.
 		List<Board> boards = database.execute(database -> {
+			removeExpired(database);
 			String[] projection = {Schema.History.Columns.CHAN_NAME, Schema.History.Columns.BOARD_NAME};
 			Expression.Filter.Builder filterBuilder = Expression.filter();
 			if (chanName != null) {

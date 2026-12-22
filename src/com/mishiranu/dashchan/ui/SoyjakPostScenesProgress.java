@@ -42,7 +42,7 @@ public final class SoyjakPostScenesProgress extends DialogFragment {
 	@Override
 	@NonNull
 	public Dialog onCreateDialog(Bundle savedInstanceState) {
-		MotionDialogBuilder builder = MotionDialogBuilder.standard(requireContext());
+		MotionDialogBuilder builder = MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal();
 		Context context = builder.getContext();
 		int inset = getResources().getDimensionPixelSize(R.dimen.dialog_padding_text);
 		int gap = getResources().getDimensionPixelSize(R.dimen.dialog_padding_text_half);
