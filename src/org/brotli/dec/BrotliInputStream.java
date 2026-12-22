@@ -89,6 +89,9 @@ public class BrotliInputStream extends InputStream {
       state.input = source;
       Decode.initState(state);
     } catch (BrotliRuntimeException ex) {
+      if (ex.getCause() instanceof IOException) {
+        throw (IOException) ex.getCause();
+      }
       throw new IOException("Brotli decoder initialization failed", ex);
     }
   }
@@ -166,6 +169,9 @@ public class BrotliInputStream extends InputStream {
       copyLen = (copyLen > 0) ? copyLen : END_OF_STREAM_MARKER;
       return copyLen;
     } catch (BrotliRuntimeException ex) {
+      if (ex.getCause() instanceof IOException) {
+        throw (IOException) ex.getCause();
+      }
       throw new IOException("Brotli stream decoding failed", ex);
     }
 

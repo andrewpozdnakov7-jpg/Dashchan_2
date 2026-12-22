@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** Opt-in network events. Never record URLs, headers, session data, or response contents. */
+/** Opt-in network events, with detailed transport metadata in the separate activity capture. */
 public final class NetworkDiagnostics {
 	public enum Origin {
 		UNSPECIFIED, THREAD_SCREEN, WATCH_FAVORITE, WATCH_OWN_POST, WATCH_BOTH, SEND_POST, AFTER_POST
@@ -22,6 +22,7 @@ public final class NetworkDiagnostics {
 	private final NetworkActivityCheck check;
 	private final String operation;
 	private final java.util.concurrent.atomic.AtomicBoolean activityFinished = new java.util.concurrent.atomic.AtomicBoolean();
+	private final java.util.concurrent.atomic.AtomicBoolean failureContextRecorded = new java.util.concurrent.atomic.AtomicBoolean();
 	private final long requestId = NEXT_REQUEST.incrementAndGet();
 	private final long started = SystemClock.elapsedRealtime();
 
@@ -49,7 +50,7 @@ public final class NetworkDiagnostics {
 		if (capture == 0L && activity == 0L) return null;
 		String source = chan.name == null ? "app"
 				: ChanManager.getInstance().isBuiltInChan(chan.name) ? chan.name : "extension";
-		return start(source, route(uri, source), origin, post, component, capture, activity, check, operation);
+		return start(source, route(uri, source), origin, post, component, capture, activity, check, operation, uri.getHost());
 	}
 
 	/** The source label is a fixed name for an app component, never an address. */
@@ -57,11 +58,11 @@ public final class NetworkDiagnostics {
 		long capture = PostingFormDiagnostics.isRecording() ? PostingFormDiagnostics.captureId() : 0L;
 		long activity = NetworkActivityDiagnostics.captureId();
 		return capture != 0L || activity != 0L
-				? start(component, "app", Origin.UNSPECIFIED, null, component, capture, activity, null, "unspecified") : null;
+				? start(component, "app", Origin.UNSPECIFIED, null, component, capture, activity, null, "unspecified", null) : null;
 	}
 
 	private static NetworkDiagnostics start(String source, String route, Origin origin, PostTrace post,
-			String component, long capture, long activity, NetworkActivityCheck check, String operation) {
+			String component, long capture, long activity, NetworkActivityCheck check, String operation, String host) {
 		NetworkDiagnostics trace = new NetworkDiagnostics(capture, activity, check, operation);
 		NetworkObserver.Snapshot network = NetworkObserver.getInstance().getSnapshot();
 		String details = "request_start source=" + source + " route=" + route + " origin=" + origin;
@@ -70,7 +71,9 @@ public final class NetworkDiagnostics {
 		if (capture != 0L) trace.normalEvent(details
 				+ (post != null && post.capture == capture ? " postOperation=" + post.id : "") + state);
 		trace.activityEvent(details + " component=" + component
-				+ (post != null && post.activityCapture == activity ? " postOperation=" + post.id : "") + state, true);
+				+ (post != null && post.activityCapture == activity ? " postOperation=" + post.id : "") + state
+				+ " destination_host=" + (host != null ? host.replaceAll("\\s", "_") : "unknown")
+				+ " network_generation=" + NetworkObserver.getInstance().getNetworkGeneration(), true);
 		return trace;
 	}
 
@@ -187,10 +190,53 @@ public final class NetworkDiagnostics {
 	}
 
 	public void failure(String stage, Throwable error) {
+		normalEvent(errorDetails(stage, error));
+		activityFailure(stage, error);
+	}
+
+	private static String errorDetails(String stage, Throwable error) {
 		StringBuilder details = new StringBuilder(stage);
 		for (int depth = 0; depth < 5 && error != null; depth++, error = error.getCause()) {
 			details.append(depth == 0 ? " error=" : "/").append(error.getClass().getSimpleName());
 		}
-		event(details.toString());
+		return details.toString();
+	}
+
+	public void activityFailure(String stage, Throwable error) {
+		if (!recordsActivity()) return;
+		String details = errorDetails(stage, error);
+		boolean networkFailure = false;
+		int depth = 0;
+		for (Throwable cause = error; cause != null && depth++ < 8; cause = cause.getCause()) {
+			if (cause instanceof java.net.UnknownHostException) {
+				details += " dns_failure=true";
+				networkFailure = true;
+			} else if (cause instanceof java.net.SocketTimeoutException) {
+				details += " socket_timeout=true";
+				networkFailure = true;
+			} else if (cause instanceof java.net.SocketException || cause instanceof javax.net.ssl.SSLException
+					|| cause instanceof java.io.EOFException) {
+				networkFailure = true;
+			} else if (stage.startsWith("body_") || stage.startsWith("transport_body_")) {
+				String message = cause.getMessage();
+				if (message != null && message.matches("Error code: -[0-9]+")) {
+					details += " brotli_error_code=" + message.substring("Error code: ".length());
+				}
+			}
+			if (cause instanceof java.net.UnknownHostException || cause instanceof java.net.SocketTimeoutException
+					|| "libcore.io.GaiException".equals(cause.getClass().getName())) {
+				String message = cause.getMessage();
+				if (message != null) {
+					details += " cause_" + depth + "_message="
+							+ message.substring(0, Math.min(message.length(), 240)).replaceAll("[\\s\\p{Cntrl}]+", "_");
+				}
+			}
+			if (cause.getCause() == cause) break;
+		}
+		activityEvent(details, true);
+		if (networkFailure && failureContextRecorded.compareAndSet(false, true)) {
+			activityEvent("network_failure_context stage=" + stage.split(" ", 2)[0]
+					+ NetworkObserver.getInstance().describeDiagnosticState(), true);
+		}
 	}
 }

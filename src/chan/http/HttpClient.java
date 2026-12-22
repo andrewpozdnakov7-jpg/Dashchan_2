@@ -548,6 +548,13 @@ public class HttpClient {
 			RequestEntity entity = forceGet ? null : request.requestEntity;
 			connection.setRequestMethod(requestMethod.name());
 			NetworkDiagnostics trace = session.diagnostics;
+			if (trace != null && trace.recordsActivity()) {
+				String acceptEncoding = connection.getRequestProperty("Accept-Encoding");
+				trace.activityEvent("transport_config transport=urlconnection host=" + requestedUri.getHost()
+						+ " connect_timeout_ms=" + request.connectTimeout + " read_timeout_ms=" + request.readTimeout
+						+ " accept_encoding=" + (acceptEncoding != null ? acceptEncoding.replaceAll("\\s", "") : "default")
+						+ " proxy=" + (session.proxy != null), false);
+			}
 			if (trace != null) trace.event("request_attempt method=" + requestMethod.name()
 					+ " body=" + (entity != null));
 			if (entity != null) {
@@ -598,6 +605,11 @@ public class HttpClient {
 				session.diagnostics.event("http_response status=" + responseCode + " encoding=" + Encoding.get(connection)
 						+ " cfChallenge=" + challenge
 						+ " contentType=" + NetworkDiagnostics.contentType(contentType));
+				if (session.diagnostics.recordsActivity()) {
+					session.diagnostics.activityEvent("response_body_headers encoded_content_length="
+							+ connection.getContentLengthLong() + " chunked="
+							+ "chunked".equalsIgnoreCase(connection.getHeaderField("Transfer-Encoding")), false);
+				}
 			}
 			if (soyjakDiagnostics) {
 				SoyjakDiagnostics.event("native_response", "route=" + SoyjakDiagnostics.route(requestedUri)
@@ -750,6 +762,7 @@ public class HttpClient {
 		} catch (IOException e) {
 			// Do not retransmit a request here. Read operations are retried as a whole by ChanPerformer.Safe,
 			// including body download and parsing; mutating operations must remain single-shot.
+			if (session.diagnostics != null) session.diagnostics.activityFailure("connection_io_failed", e);
 			session.disconnectAndClear();
 			throw transformConnectionIOException(e, session.proxy, requestedUri.getHost());
 		} finally {
@@ -788,18 +801,29 @@ public class HttpClient {
 			if (connection == null) {
 				throw new InterruptedHttpException();
 			}
+			NetworkDiagnostics trace = response.session.diagnostics;
+			long inputOpenedAt = trace != null && trace.recordsActivity() ? SystemClock.elapsedRealtime() : -1L;
+			if (inputOpenedAt >= 0L) trace.activityEvent("response_input_open_start", false);
 			InputStream input = getInput(connection);
+			if (inputOpenedAt >= 0L) trace.activityEvent("response_input_open_end duration_ms="
+					+ (SystemClock.elapsedRealtime() - inputOpenedAt), false);
 			boolean success = false;
+			ResponseBodyDiagnostics raw = null;
 			try {
 				if (input == null) {
 					throw new HttpException(ErrorItem.Type.EMPTY_RESPONSE, false, false);
 				}
 				response.session.holder.checkInterrupted();
+				if (response.session.diagnostics != null && response.session.diagnostics.recordsActivity()) {
+					raw = new ResponseBodyDiagnostics(input, response.session.diagnostics, connection.getContentLengthLong());
+					input = raw;
+				}
 				input = new BufferedInputStream(input, 8192);
 				Encoding encoding = Encoding.get(connection);
 				if (response.session.diagnostics != null) {
 					response.session.diagnostics.event("body_open encoding=" + encoding);
 				}
+				long decoderStarted = raw != null ? SystemClock.elapsedRealtime() : -1L;
 				switch (encoding) {
 					case IDENTITY: {
 						break;
@@ -820,13 +844,22 @@ public class HttpClient {
 						throw new HttpException(ErrorItem.Type.DOWNLOAD, false, false);
 					}
 				}
+				if (raw != null) {
+					trace.activityEvent("body_decoder_ready encoding=" + encoding + " duration_ms="
+							+ (SystemClock.elapsedRealtime() - decoderStarted) + " encoded_bytes=" + raw.bytes(), false);
+				}
 				success = true;
 				// Fixed-length responses must not turn a premature EOF into apparently valid partial data.
-				return new ClientInputStream(input, response.session, response.session.getLength());
+				return new ClientInputStream(input, response.session, response.session.getLength(), raw);
 			} finally {
 				response.session.closeInput = false;
 				if (!success) {
 					IOUtils.close(input);
+					if (raw != null) {
+						response.session.diagnostics.activityBodyComplete(0L, raw.bytes(),
+								"body_complete payload_rx_bytes=0 transport_rx_bytes=" + raw.bytes()
+										+ " eof=false outcome=decoder_open_failed");
+					}
 				}
 			}
 		} catch (InterruptedHttpException e) {
@@ -1099,21 +1132,32 @@ public class HttpClient {
 		private final InputStream input;
 		private final HttpSession session;
 		private final long expectedLength;
+		private final ResponseBodyDiagnostics raw;
 		private long position;
 		private boolean bodyReported;
 
 		private void reportBody(boolean eof) {
 			if (!bodyReported && session != null && session.diagnostics != null) {
 				bodyReported = true;
-				session.diagnostics.activityBodyComplete(position, -1L, "body_complete payload_rx_bytes=" + position
-						+ " eof=" + eof + " expected_bytes=" + expectedLength);
+				long transportBytes = raw != null ? raw.bytes() : -1L;
+				session.diagnostics.activityBodyComplete(position, transportBytes, "body_complete payload_rx_bytes="
+						+ position + " transport_rx_bytes=" + transportBytes + " eof=" + eof
+						+ " expected_bytes=" + expectedLength);
 			}
 		}
 
-		public ClientInputStream(InputStream input, HttpSession session, long expectedLength) {
+		public ClientInputStream(InputStream input, HttpSession session, long expectedLength, ResponseBodyDiagnostics raw) {
 			this.input = input;
 			this.session = session;
 			this.expectedLength = expectedLength;
+			this.raw = raw;
+		}
+
+		private void logReadFailure(IOException error) {
+			if (raw != null && session.diagnostics != null) {
+				session.diagnostics.activityFailure("body_consumer_failed payload_rx_bytes=" + position
+						+ " transport_rx_bytes=" + raw.bytes(), error);
+			}
 		}
 
 		private int checkResult(int result) throws EOFException {
@@ -1133,8 +1177,13 @@ public class HttpClient {
 		@Override
 		public int read() throws IOException {
 			checkInterruptedAndClose(session, this);
-			int result = input.read();
-			return checkResult(result < 0 ? -1 : 1) < 0 ? -1 : result;
+			try {
+				int result = input.read();
+				return checkResult(result < 0 ? -1 : 1) < 0 ? -1 : result;
+			} catch (IOException e) {
+				logReadFailure(e);
+				throw e;
+			}
 		}
 
 		@Override
@@ -1145,15 +1194,25 @@ public class HttpClient {
 		@Override
 		public int read(@NonNull byte[] b, int off, int len) throws IOException {
 			checkInterruptedAndClose(session, this);
-			return checkResult(input.read(b, off, len));
+			try {
+				return checkResult(input.read(b, off, len));
+			} catch (IOException e) {
+				logReadFailure(e);
+				throw e;
+			}
 		}
 
 		@Override
 		public long skip(long n) throws IOException {
 			checkInterruptedAndClose(session, this);
-			long skipped = input.skip(n);
-			position += skipped;
-			return skipped;
+			try {
+				long skipped = input.skip(n);
+				position += skipped;
+				return skipped;
+			} catch (IOException e) {
+				logReadFailure(e);
+				throw e;
+			}
 		}
 
 		@Override

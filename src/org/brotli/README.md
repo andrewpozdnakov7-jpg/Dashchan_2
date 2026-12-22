@@ -3,7 +3,9 @@
 The Java sources in `dec/` are a copy of the pure-Java decoder
 from Google's Brotli release `v1.2.0` (commit
 `028fb5a23661f123017c060daa546b55cf4bde29`).
-The only source edit removes one trailing space from `Transform.java`.
+Local edits remove one trailing space from `Transform.java` and preserve
+the original input IOException in `Utils.java` and `BrotliInputStream.java`.
+This allows the HTTP layer to identify timeouts and interrupted transfers.
 
 Upstream: https://github.com/google/brotli/tree/v1.2.0/java/org/brotli/dec
 License: MIT; see `LICENSE` in this directory. A copy is also packaged in

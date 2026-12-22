@@ -30,7 +30,7 @@ import java.util.function.Consumer;
 
 /** Separate event-driven report. No wake lock, periodic work, or modification of app diagnostics. */
 public final class NetworkActivityDiagnostics {
-    private static final long MAX_BYTES = 16L * 1024 * 1024;
+    private static final long MAX_BYTES = 64L * 1024 * 1024;
     private static final long LOG_LIMIT = MAX_BYTES - 2048L;
     private static final int MAX_PENDING = 4096;
     private static final ExecutorService WRITER = Executors.newSingleThreadExecutor(r -> new Thread(r, "NetworkActivityLog"));
@@ -202,14 +202,22 @@ public final class NetworkActivityDiagnostics {
 
     private static final Runnable connectionChanged = () -> {
         if (!active()) return;
-        NetworkObserver.Snapshot s = NetworkObserver.getInstance().getSnapshot();
+        NetworkObserver observer = NetworkObserver.getInstance();
+        NetworkObserver.Snapshot s = observer.getSnapshot();
         event("event=connection_changed available=" + s.available + " wifi=" + s.wifi
                 + " cellular=" + s.cellular + " vpn=" + s.vpn + " validated=" + s.validated
-                + " metered=" + s.metered, true);
+                + " metered=" + s.metered + observer.describeDiagnosticState(), true);
     };
     private static final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
-            contextEvent("power_state_changed");
+            if (active()) {
+                String exempt = "unknown";
+                try {
+                    if (power != null) exempt = Boolean.toString(power.isIgnoringBatteryOptimizations(app.getPackageName()));
+                } catch (RuntimeException ignored) {}
+                event("event=power_state_changed action=" + intent.getAction()
+                        + " battery_optimization_exempt=" + exempt, true);
+            }
         }
     };
 
@@ -295,6 +303,7 @@ public final class NetworkActivityDiagnostics {
                             + " code=" + BuildConfig.VERSION_CODE + "\n"
                             + "traffic_scope=application_uid_all_interfaces counters_since_boot=true source=TrafficStats.getUid\n"
                             + "payload_bytes_separate_from_uid_counters=true\n"
+                            + "transport_rx_bytes=observed_HTTP_body_bytes_before_content_decoding_not_wire_packets\n"
                             + "capture_source=event_driven no_periodic_sampling=true\n"
                             + "foreground_scope=process webview_resources_are_observed_requests_not_wire_bytes\n"
                             + "may_omit_isolated_process_and_google_services_traffic=true\n"

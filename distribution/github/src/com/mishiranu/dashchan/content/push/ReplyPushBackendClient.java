@@ -205,6 +205,9 @@ final class ReplyPushBackendClient {
 			connection.setRequestProperty("Authorization", "Bearer " + secret);
 		}
 		try {
+			if (trace != null) trace.activityEvent("transport_config transport=urlconnection host="
+					+ connection.getURL().getHost() + " connect_timeout_ms=" + connection.getConnectTimeout()
+					+ " read_timeout_ms=" + connection.getReadTimeout(), false);
 			if (trace != null) trace.activityEvent("request_attempt method=" + method + " push_operation=" + operation, true);
 			if (request != null) {
 				connection.setDoOutput(true);
@@ -215,6 +218,7 @@ final class ReplyPushBackendClient {
 					if (trace != null) trace.activityEvent("body_sent payload_tx_bytes=" + request.length, true);
 				}
 			}
+			if (trace != null) trace.activityEvent("response_headers_wait_start", false);
 			int status = connection.getResponseCode();
 			if (trace != null) trace.event("http_response status=" + status + " push_operation=" + operation);
 			InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
