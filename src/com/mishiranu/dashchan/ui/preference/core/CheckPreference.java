@@ -55,6 +55,10 @@ public class CheckPreference extends Preference<Boolean> {
 		public final CompoundButton check;
 		public final ImageView icon;
 
+		public CheckViewHolder(ViewHolder viewHolder, CompoundButton check) {
+			this(viewHolder, check, viewHolder instanceof CheckViewHolder holder ? holder.icon : null);
+		}
+
 		public CheckViewHolder(ViewHolder viewHolder, CompoundButton check, ImageView icon) {
 			super(viewHolder);
 			this.check = check;
