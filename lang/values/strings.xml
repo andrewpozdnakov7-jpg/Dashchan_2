@@ -1060,6 +1060,13 @@
 	<string name="soyjak_catalog_download">The WebView received the catalog as a download</string>
 	<string name="soyjak_browser_challenge">This site requires verification in a browser</string>
 	<string name="soyjak_open_page">Open page</string>
+	<string name="arhivach_images_show">Show images in deleted posts</string>
+	<string name="arhivach_images_hide">Hide images in deleted posts</string>
+	<string name="arhivach_images_cancel">Cancel loading images from deleted posts</string>
+	<string name="arhivach_images_error">Could not load images from deleted posts</string>
+	<string name="arhivach_images_empty">No images available in deleted posts</string>
+	<string name="arhivach_deleted_post">Deleted post</string>
+	<string name="arhivach_hidden_image">Image hidden</string>
 	<string name="arhivach_open_browser">Open in browser</string>
 	<string name="arhivach_reset_access">Reset site access</string>
 	<string name="arhivach_access_reset">Site access reset</string>

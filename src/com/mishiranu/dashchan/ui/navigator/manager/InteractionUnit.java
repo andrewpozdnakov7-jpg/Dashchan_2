@@ -201,8 +201,8 @@ public class InteractionUnit {
 			InputGestureDiagnostics.event(v, "attachment_thumbnail_click", "action=open");
 			UiManager.Holder holder = ListViewUtils.getViewHolder(v, UiManager.Holder.class);
 			PostItem postItem = holder.getPostItem();
-			List<AttachmentItem> attachmentItems = postItem.getAttachmentItems();
-			if (attachmentItems != null && !attachmentItems.isEmpty()) {
+			List<AttachmentItem> attachmentItems = holder.getConfigurationSet().attachmentsFor(postItem);
+			if (attachmentItems != null && index >= 0 && index < attachmentItems.size()) {
 				UiManager.ConfigurationSet configurationSet = holder.getConfigurationSet();
 				if ((!mayShowDialog || attachmentItems.size() == 1) && v instanceof AttachmentView thumbnail
 						&& configurationSet.stackInstance.consumeImageTap(attachmentItems.get(index), thumbnail,

@@ -103,7 +103,7 @@ public class AttachmentView extends View {
 
 	public boolean isPostVideoStyle() { return postVideoStyle; }
 
-	public enum Overlay {NONE, MULTIPLE, AUDIO, VIDEO, FILE, WARNING, PENDING_APPROVAL}
+	public enum Overlay {NONE, MULTIPLE, AUDIO, VIDEO, FILE, WARNING, PENDING_APPROVAL, ARHIVACH_HIDDEN}
 
 	private String key;
 	private String mediaResource;
@@ -297,6 +297,11 @@ public class AttachmentView extends View {
 			finishVideoThumbnailTransition();
 			recreateCorners();
 			overlayDrawable = overlayAttrId != 0 ? ResourceUtils.getDrawable(getContext(), overlayAttrId, 0) : null;
+			if (overlay == Overlay.ARHIVACH_HIDDEN) {
+				overlayDrawable = ResourceUtils.getDrawable(getContext(), R.drawable.ic_arhivach_hidden).mutate();
+				overlayDrawable.setTint(ResourceUtils.getColor(getContext(), android.R.attr.textColorSecondary));
+				keepOverlayOnError = true;
+			}
 			if (overlay == Overlay.PENDING_APPROVAL) {
 				overlayDrawable = ResourceUtils.getDrawable(getContext(), R.drawable.ic_soyjak_media_pending);
 				setContentDescription(getResources().getText(R.string.soyjak_media_pending_approval));

@@ -30,6 +30,10 @@ public class ArhivachChanLocator extends ChanLocator {
 		return pageNumber > 0 ? buildPath("index", Integer.toString(ArhivachChanPerformer.PAGE_SIZE * pageNumber))
 				: buildPath();
 	}
+	Uri createAllImagesUri(String threadNumber) {
+		return buildPath("thread", threadNumber, "allimages/");
+	}
+
 	@Override public Uri createThreadUri(String boardName, String threadNumber) {
 		return buildPath("thread", threadNumber);
 	}

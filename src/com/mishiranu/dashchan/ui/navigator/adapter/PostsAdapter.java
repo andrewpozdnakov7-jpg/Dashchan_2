@@ -20,6 +20,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import chan.content.Chan;
 import chan.util.CommonUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.chan.arhivach.ArhivachChanPerformer;
 import com.mishiranu.dashchan.content.HidePerformer;
 import com.mishiranu.dashchan.content.PostsWindowCache;
 import com.mishiranu.dashchan.content.context.ContextGraph;
@@ -46,6 +47,7 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.Iterator;
@@ -87,6 +89,9 @@ public class PostsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
 
 	private final ArrayList<PostNumber> postNumbers = new ArrayList<>();
 	private final Map<PostNumber, PostItem> postItemsMap;
+	// Page-local overlay. A cached PostItem may be shared by other views of this thread.
+	private Map<PostNumber, Post> arhivachMedia = Collections.emptyMap();
+	private final Map<PostNumber, List<AttachmentItem>> arhivachFiles = new HashMap<>();
 	private final HashSet<PostNumber> selected = new HashSet<>();
 	private final WindowCallback windowCallback;
 	private boolean windowedLoading;
@@ -173,6 +178,7 @@ public class PostsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
 		cancelPreloading();
 		postItemsMap.clear();
 		postItemsMap.putAll(window.postItems);
+		prepareArhivachFiles();
 		postNumbers.clear();
 		postNumbers.addAll(window.postNumbers);
 		windowStartPosition = window.startPosition;
@@ -184,7 +190,7 @@ public class PostsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
 				if (postItem.isOriginalPost()) {
 					gallerySet.setThreadTitle(postItem.getSubjectOrComment());
 				}
-				gallerySet.put(postNumber, postItem.getAttachmentItems());
+				gallerySet.put(postNumber, attachmentsFor(postItem));
 			}
 		}
 		selected.retainAll(postNumbers);
@@ -380,7 +386,47 @@ public class PostsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
 		return configurationSet;
 	}
 
+	@Override
+	public List<AttachmentItem> attachmentsFor(PostItem item) {
+		PostNumber number = item.getPostNumber();
+		if (!arhivachFiles.isEmpty() && postItemsMap.get(number) == item) {
+			return arhivachFiles.getOrDefault(number, item.getAttachmentItems());
+		}
+		return item.getAttachmentItems();
+	}
+
+	private void prepareArhivachFiles() {
+		arhivachFiles.clear();
+		if (arhivachMedia.isEmpty()) return;
+		Chan chan = Chan.get(configurationSet.chanName);
+		for (Post extra : arhivachMedia.values()) {
+			PostItem item = postItemsMap.get(extra.number);
+			if (item == null || !ArhivachChanPerformer.matchesDeletedImagePost(item.getPost(), extra)) continue;
+			List<AttachmentItem> files = AttachmentItem.obtain(item, extra, chan.locator);
+			if (files != null) arhivachFiles.put(extra.number, files);
+		}
+	}
+
+	public void setArhivachMedia(Map<PostNumber, Post> media) {
+		HashSet<PostNumber> changed = new HashSet<>(arhivachFiles.keySet());
+		arhivachMedia = media;
+		prepareArhivachFiles();
+		changed.addAll(arhivachFiles.keySet());
+		for (PostNumber number : changed) {
+			gallerySet.remove(number);
+			int position = positionOfPostNumber(number);
+			if (position < 0) continue;
+			PostItem item = postItemsMap.get(number);
+			if (item != null && (isWindowed() || !mayRemoveHiddenPosts()
+					|| !configurationSet.postStateProvider.isRemovedResolve(item, removeHiddenPosts))) {
+				gallerySet.put(number, attachmentsFor(item));
+			}
+			notifyItemChanged(position, SimpleViewHolder.EMPTY_PAYLOAD);
+		}
+	}
+
 	private void rebuildPosts(boolean filterHidden) {
+		prepareArhivachFiles();
 		postNumbers.clear();
 		gallerySet.clear();
 		boolean remove = filterHidden && mayRemoveHiddenPosts();
@@ -393,7 +439,7 @@ public class PostsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
 				postNumbers.add(postItem.getPostNumber());
 			}
 			if (!hidden) {
-				gallerySet.put(postItem.getPostNumber(), postItem.getAttachmentItems());
+				gallerySet.put(postItem.getPostNumber(), attachmentsFor(postItem));
 			}
 		}
 		Collections.sort(postNumbers);

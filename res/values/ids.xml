@@ -24,6 +24,7 @@
 	<item type="id" name="menu_soyjak_open_page" />
 	<item type="id" name="menu_soyjak_retry" />
 	<item type="id" name="menu_soyjak_diagnostics" />
+	<item type="id" name="menu_arhivach_images" />
 	<item type="id" name="menu_arhivach_open_browser" />
 	<item type="id" name="menu_arhivach_reset_access" />
 	<item type="id" name="menu_onechan_open_browser" />

@@ -4,13 +4,18 @@ import android.net.Uri;
 import chan.content.ChanPerformer;
 import chan.content.InvalidResponseException;
 import chan.http.HttpException;
+import chan.http.HttpHolder;
 import chan.http.HttpRequest;
 import chan.http.HttpResponse;
 import chan.http.HttpValidator;
 import chan.text.ParseException;
 import com.mishiranu.dashchan.content.model.ErrorItem;
+import com.mishiranu.dashchan.content.model.Post;
+import com.mishiranu.dashchan.content.model.PostNumber;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -45,6 +50,45 @@ public class ArhivachChanPerformer extends ChanPerformer {
 		} catch (IOException e) {
 			throw response.fail(e);
 		}
+	}
+
+	// A supplementary read only. Never feed /allimages/ to the watcher or PagesDatabase.
+	public Map<PostNumber, Post> readDeletedImages(String threadNumber, HttpHolder holder)
+			throws HttpException, IOException, ParseException {
+		ArhivachChanLocator locator = ArhivachChanLocator.get(this);
+		Uri uri = locator.createAllImagesUri(threadNumber);
+		HttpResponse response = perform(uri, () -> holder, null);
+		try (InputStream input = response.open()) {
+			chan.content.model.Post[] posts = new ArhivachPostsParser(this, threadNumber)
+					.convertAllImages(input).getPosts();
+			return selectDeletedImages(posts);
+		}
+	}
+
+	static Map<PostNumber, Post> selectDeletedImages(chan.content.model.Post[] posts) throws ParseException {
+		if (posts == null || posts.length == 0) throw new ParseException();
+		Map<PostNumber, Post> media = new HashMap<>();
+		HashSet<PostNumber> seen = new HashSet<>();
+		for (chan.content.model.Post raw : posts) {
+			PostNumber number = PostNumber.parseOrThrow(raw.getPostNumber());
+			if (!seen.add(number)) {
+				media.remove(number);
+			} else if (raw.getAttachmentsCount() > 0) {
+				Post post = raw.build();
+				if (post.isArhivachDeleted() && !post.attachments.isEmpty()) media.put(number, post);
+			}
+		}
+		return media;
+	}
+
+	public static boolean matchesDeletedImagePost(Post base, Post extra) {
+		if (base.deleted || !extra.isArhivachDeleted() || !base.number.equals(extra.number)) return false;
+		if (base.isArhivachDeleted() && base.number.minor == 0) return true;
+		// Old cached posts have no archive flag. Generated numbers can also shift after a refresh.
+		// In either case require independent evidence and never replace an existing file.
+		return base.attachments.isEmpty() && (base.timestamp != 0 || !base.comment.isEmpty())
+				&& base.timestamp == extra.timestamp && base.comment.equals(extra.comment)
+				&& base.subject.equals(extra.subject) && base.name.equals(extra.name);
 	}
 
 	/**

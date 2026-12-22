@@ -35,10 +35,13 @@ import chan.content.ChanPerformer;
 import chan.content.ChanConfiguration;
 import chan.content.ChanManager;
 import chan.content.RedirectException;
+import chan.http.HttpException;
+import chan.http.HttpHolder;
 import chan.text.ParseException;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.chan.arhivach.ArhivachChanPerformer;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakReaderPage;
 import com.mishiranu.dashchan.content.HidePerformer;
@@ -50,6 +53,7 @@ import com.mishiranu.dashchan.content.PostsWindowCache;
 import com.mishiranu.dashchan.content.WatcherNotifications;
 import com.mishiranu.dashchan.content.async.CallbackProxy;
 import com.mishiranu.dashchan.content.async.ExtractPostsTask;
+import com.mishiranu.dashchan.content.async.HttpHolderTask;
 import com.mishiranu.dashchan.content.async.ReadPostsWindowTask;
 import com.mishiranu.dashchan.content.async.TaskViewModel;
 import com.mishiranu.dashchan.content.database.CommonDatabase;
@@ -101,6 +105,7 @@ import com.mishiranu.dashchan.widget.ThreadFabMenu;
 import com.mishiranu.dashchan.widget.PostsLayoutManager;
 import com.mishiranu.dashchan.widget.PullableWrapper;
 import com.mishiranu.dashchan.widget.SummaryLayout;
+import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -183,6 +188,86 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 				return new ParcelableExtra[size];
 			}
 		};
+	}
+
+	// One visit only. Do not persist the opt-in or the supplementary response in the page cache.
+	public static class ArhivachModeViewModel extends ViewModel {
+		private boolean enabled;
+		private Map<PostNumber, Post> media;
+	}
+
+	private ArhivachModeViewModel arhivachMode;
+	private ArhivachImagesTask arhivachTask;
+
+	private final class ArhivachImagesTask extends HttpHolderTask<Void, Map<PostNumber, Post>> {
+		private final ArhivachChanPerformer performer;
+		private final String threadNumber;
+
+		ArhivachImagesTask(Chan chan, ArhivachChanPerformer performer, String threadNumber) {
+			super(chan);
+			this.performer = performer;
+			this.threadNumber = threadNumber;
+		}
+
+		@Override
+		protected Map<PostNumber, Post> run(HttpHolder holder) {
+			try {
+				return performer.readDeletedImages(threadNumber, holder);
+			} catch (HttpException | IOException | ParseException | RuntimeException e) {
+				return null;
+			}
+		}
+
+		@Override
+		protected void onComplete(Map<PostNumber, Post> media) {
+			if (arhivachTask != this) return;
+			arhivachTask = null;
+			if (!arhivachMode.enabled) return;
+			boolean first = arhivachMode.media == null;
+			if (media == null) {
+				disableArhivachImages();
+				if (isRunning()) ClickableToast.show(R.string.arhivach_images_error);
+				return;
+			}
+			arhivachMode.media = media;
+			applyArhivachImages(media);
+			if (first && media.isEmpty() && isRunning()) {
+				ClickableToast.show(R.string.arhivach_images_empty);
+			}
+		}
+	}
+
+	private void cancelArhivachTask() {
+		if (arhivachTask != null) {
+			arhivachTask.cancel();
+			arhivachTask = null;
+		}
+	}
+
+	private void requestArhivachImages() {
+		Chan chan = getChan();
+		if (arhivachMode == null || !(chan.performer instanceof ArhivachChanPerformer performer)) return;
+		cancelArhivachTask();
+		arhivachMode.enabled = true;
+		arhivachTask = new ArhivachImagesTask(chan, performer, getPage().threadNumber);
+		arhivachTask.execute(ConcurrentUtils.PARALLEL_EXECUTOR);
+		updateOptionsMenu();
+	}
+
+	private void disableArhivachImages() {
+		cancelArhivachTask();
+		arhivachMode.enabled = false;
+		arhivachMode.media = null;
+		applyArhivachImages(Collections.emptyMap());
+	}
+
+	private void applyArhivachImages(Map<PostNumber, Post> media) {
+		PaddedRecyclerView list = getRecyclerView();
+		ListPosition anchor = ListPosition.obtain(list, null);
+		getAdapter().setArhivachMedia(media);
+		if (anchor != null && list.getScrollState() == RecyclerView.SCROLL_STATE_IDLE
+				&& anchor.position < getAdapter().getItemCount()) anchor.apply(list);
+		updateOptionsMenu();
 	}
 
 	public static class ExtractViewModel extends TaskViewModel.Proxy<ExtractPostsTask, ExtractPostsTask.Callback> {}
@@ -606,6 +691,12 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		PostsAdapter adapter = new PostsAdapter(this, page.chanName, uiManager,
 				replyable, postStateProvider, getFragmentManager(), recyclerView, retainableExtra.postItems,
 				windowedMode ? this : null);
+		if (getChan().performer instanceof ArhivachChanPerformer) {
+			arhivachMode = getViewModel(ArhivachModeViewModel.class);
+			if (arhivachMode.enabled && arhivachMode.media != null) {
+				adapter.setArhivachMedia(arhivachMode.media);
+			}
+		}
 		adapter.getConfigurationSet().openedThreadTitle = this::obtainTitle;
 		if (!windowedMode && retainableExtra.cache != null) {
 			adapter.setContextRevision(retainableExtra.cache.state, retainableExtra.contextEpoch);
@@ -793,6 +884,9 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	protected void onResume() {
+		if (arhivachMode != null && arhivachMode.enabled && arhivachMode.media == null && arhivachTask == null) {
+			requestArhivachImages();
+		}
 		MyPostsStorage.getInstance().getObservable().register(trackedRepliesChanged);
 		refreshTrackedReplyVisibility();
 		// Experimental toolbar preferences can change while this thread remains on the back stack.
@@ -998,6 +1092,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	protected void onDestroy() {
+		cancelArhivachTask();
 		stopTrackedReplyVisibility();
 		clearSoyjakRefresh();
 		CommonDatabase.getInstance().getPosts().getOwnPostObservable().unregister(ownPostObserver);
@@ -1451,6 +1546,10 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		menu.add(0, R.id.menu_search, 0, R.string.search)
 				.setShowAsAction(MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW);
 		menu.add(0, R.id.menu_gallery, 0, R.string.gallery);
+		if (arhivachMode != null) {
+			menu.add(0, R.id.menu_arhivach_images, 999, R.string.arhivach_images_show)
+					.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+		}
 		android.graphics.drawable.Drawable galleryIcon = getToolbarContext()
 				.getDrawable(R.drawable.ic_photo_library).mutate();
 		galleryIcon.setTint(ResourceUtils.getColor(getToolbarContext(), android.R.attr.textColorPrimary));
@@ -1495,6 +1594,17 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		menu.findItem(R.id.menu_soyjak_reply_with_file).setVisible(canOpenSoyjakReply());
 		menu.findItem(R.id.menu_search).setVisible(!windowedMode);
 		menu.findItem(R.id.menu_thread_title).setChecked(Preferences.isShowOriginalPostTitle());
+		MenuItem eye = menu.findItem(R.id.menu_arhivach_images);
+		if (eye != null && arhivachMode != null) {
+			boolean enabled = arhivachMode.enabled;
+			boolean pending = enabled && arhivachMode.media == null;
+			android.graphics.drawable.Drawable icon = getToolbarContext().getDrawable(pending
+					? R.drawable.ic_arhivach_wait : enabled ? R.drawable.ic_arhivach_eye : R.drawable.ic_pe_hide).mutate();
+			icon.setTint(enabled ? ThemeEngine.getColorScheme(getToolbarContext()).linkColor
+					: ResourceUtils.getColor(getToolbarContext(), android.R.attr.textColorPrimary));
+			eye.setIcon(icon).setTitle(pending ? R.string.arhivach_images_cancel
+					: enabled ? R.string.arhivach_images_hide : R.string.arhivach_images_show);
+		}
 		boolean floatingGallery = hasReachableThreadFabAction(ThreadFabAction.GALLERY);
 		boolean galleryButton = Preferences.isThreadGalleryButtonEnabled() && !floatingGallery;
 		menu.findItem(R.id.menu_gallery).setVisible(!windowedMode && !galleryButton && !floatingGallery);
@@ -1570,6 +1680,11 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 	public boolean onOptionsItemSelected(MenuItem item) {
 		Page page = getPage();
 		PostsAdapter adapter = getAdapter();
+		if (item.getItemId() == R.id.menu_arhivach_images && arhivachMode != null) {
+			if (arhivachMode.enabled) disableArhivachImages();
+			else requestArhivachImages();
+			return true;
+		}
 		if (performThreadAction(item.getItemId(), false)) return true;
 		if (item.getItemId() == R.id.menu_thread_title) {
 			boolean show = !Preferences.isShowOriginalPostTitle();
@@ -1665,7 +1780,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 			int postsWithFiles = 0;
 			int links = 0;
 			for (PostItem postItem : postsPage.getAdapter()) {
-				List<AttachmentItem> attachmentItems = postItem.getAttachmentItems();
+				List<AttachmentItem> attachmentItems = postsPage.getAdapter().attachmentsFor(postItem);
 				if (attachmentItems != null) {
 					int itFiles = 0;
 					for (AttachmentItem attachmentItem : attachmentItems) {
@@ -1866,7 +1981,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		if (searchWorker != null) {
 			searchWorker.cancel();
 		}
-		searchWorker = new SearchWorker(postStateProvider, getChan(), postItems, query,
+		searchWorker = new SearchWorker(postStateProvider, getChan(), adapter, postItems, query,
 				lastEditedPostNumbers, lastNewPostNumbers, this::onSearchResult);
 		setCustomSearchView(searchProcessView);
 		return false;
@@ -2660,6 +2775,10 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		if (!readViewModel.visibleRecoveryResult) setThreadDeleted(false);
 		refreshController.markReadComplete();
 		RetainableExtra retainableExtra = getRetainableExtra(RetainableExtra.FACTORY);
+		if (arhivachMode != null && arhivachMode.enabled && (readViewModel.visibleReadResult
+				|| !CommonUtils.equals(cacheState, retainableExtra.cacheState))) {
+			requestArhivachImages();
+		}
 		retainableExtra.cacheState = cacheState;
 		if (windowedMode) {
 			consumeReplies.consume();
@@ -2851,6 +2970,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 		private final UiManager.PostStateProvider postStateProvider;
 		private final Chan chan;
+		private final UiManager.PostsProvider postsProvider;
 		private final List<PostItem> postItems;
 		private final Set<PostNumber> editedPostNumbers;
 		private final Set<PostNumber> newPostNumbers;
@@ -2863,10 +2983,12 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 		private int start = 0;
 
-		public SearchWorker(UiManager.PostStateProvider postStateProvider, Chan chan, List<PostItem> postItems,
+		public SearchWorker(UiManager.PostStateProvider postStateProvider, Chan chan,
+				UiManager.PostsProvider postsProvider, List<PostItem> postItems,
 				String query, Set<PostNumber> editedPostNumbers, Set<PostNumber> newPostNumbers, Callback callback) {
 			this.postStateProvider = postStateProvider;
 			this.chan = chan;
+			this.postsProvider = postsProvider;
 			this.postItems = postItems;
 			this.newPostNumbers = newPostNumbers;
 			this.editedPostNumbers = editedPostNumbers;
@@ -2905,8 +3027,10 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 							break;
 						}
 					}
-					boolean hasAttachments = postItem.hasAttachments();
-					boolean deleted = postItem.isDeleted();
+					List<AttachmentItem> attachmentItems = postsProvider.attachmentsFor(postItem);
+					boolean hasAttachments = attachmentItems != null;
+					boolean deleted = postItem.isDeleted() || postItem.getPost().isArhivachDeleted()
+							|| hasAttachments && !postItem.hasAttachments();
 					boolean edited = editedPostNumbers.contains(postNumber);
 					boolean newPost = newPostNumbers.contains(postNumber);
 					boolean originalPoster = postItem.isOriginalPoster();
@@ -2922,7 +3046,6 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 					String subject = postItem.getSubject().toLowerCase(locale);
 					String name = postItem.getFullName(chan).toString().toLowerCase(locale);
 					fileNames.clear();
-					List<AttachmentItem> attachmentItems = postItem.getAttachmentItems();
 					if (attachmentItems != null) {
 						for (AttachmentItem attachmentItem : attachmentItems) {
 							String fileName = attachmentItem.getFileName(chan);

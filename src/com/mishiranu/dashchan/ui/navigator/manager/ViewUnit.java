@@ -583,6 +583,18 @@ public class ViewUnit {
 
 		CharSequence name = postItem.getFullName(chan);
 		colorScheme.apply(postItem.getFullNameSpans());
+		List<AttachmentItem> visibleAttachments = configurationSet.attachmentsFor(postItem);
+		boolean archiveDeleted = postItem.getPost().isArhivachDeleted()
+				|| !postItem.hasAttachments() && visibleAttachments != null;
+		if (archiveDeleted) {
+			Context context = holder.name.getContext();
+			android.text.SpannableString label = new android.text.SpannableString(
+					context.getText(R.string.arhivach_deleted_post));
+			label.setSpan(new android.text.style.ForegroundColorSpan(
+					ResourceUtils.getColor(context, R.attr.colorTextError)), 0, label.length(),
+					android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+			name = android.text.TextUtils.concat(name, "  ", label);
+		}
 		holder.name.setText(makeHighlightedText(demandSet.highlightText, name));
 		holder.date.setText(postItem.getDateTime(postDateFormatter));
 
@@ -671,9 +683,10 @@ public class ViewUnit {
 		}
 
 		handlePostViewIcons(holder);
-		handlePostViewAttachments(holder);
+		handlePostViewAttachments(holder, visibleAttachments);
 		holder.index.setText(postItem.getOrdinalIndexString());
-		boolean showName = holder.thumbnail.getVisibility() == View.VISIBLE ||
+		boolean showName = archiveDeleted ||
+				holder.thumbnail.getVisibility() == View.VISIBLE ||
 				!postItem.isUseDefaultName() && !StringUtils.isEmpty(name);
 		holder.name.setVisibility(showName ? View.VISIBLE : View.GONE);
 		boolean showIndex = postItem.getOrdinalIndex() != PostItem.ORDINAL_INDEX_NONE;
@@ -742,7 +755,7 @@ public class ViewUnit {
 
 	public void bindPostViewReloadAttachment(RecyclerView.ViewHolder viewHolder, AttachmentItem attachmentItem) {
 		PostViewHolder holder = (PostViewHolder) viewHolder;
-		List<AttachmentItem> attachmentItems = holder.getPostItem().getAttachmentItems();
+		List<AttachmentItem> attachmentItems = holder.getConfigurationSet().attachmentsFor(holder.getPostItem());
 		AttachmentView attachmentView = null;
 		if (attachmentItems != null) {
 			int index = attachmentItems.indexOf(attachmentItem);
@@ -833,15 +846,16 @@ public class ViewUnit {
 	}
 
 	@SuppressLint("InflateParams")
-	private void handlePostViewAttachments(PostViewHolder holder) {
+	private void handlePostViewAttachments(PostViewHolder holder, List<AttachmentItem> attachmentItems) {
 		PostItem postItem = holder.getPostItem();
 		UiManager.ConfigurationSet configurationSet = holder.getConfigurationSet();
 		Context context = uiManager.getContext();
 		Chan chan = Chan.get(configurationSet.chanName);
-		List<AttachmentItem> attachmentItems = postItem.getAttachmentItems();
+		boolean archivePlaceholder = attachmentItems == null && postItem.getPost().hasArhivachHiddenMedia();
 		List<Integer> pendingPositions = postItem.getSoyjakPendingMediaPositions();
 		ViewGroup.LayoutParams thumbnailLayout = holder.thumbnail.getLayoutParams();
-		int thumbnailHeight = !pendingPositions.isEmpty() || Preferences.getThumbnailsScale() != 1f
+		int thumbnailHeight = archivePlaceholder || !pendingPositions.isEmpty()
+				|| Preferences.getThumbnailsScale() != 1f
 				? thumbnailLayout.width : ViewGroup.LayoutParams.MATCH_PARENT;
 		if (thumbnailLayout.height != thumbnailHeight) {
 			thumbnailLayout.height = thumbnailHeight;
@@ -856,7 +870,23 @@ public class ViewUnit {
 				attachmentHolder.thumbnail.resetImage(null);
 			}
 		}
-		if (size > 0) {
+		if (archivePlaceholder) {
+			ImageLoader.getInstance().cancel(holder.thumbnail);
+			holder.thumbnail.resetImage(null, AttachmentView.Overlay.ARHIVACH_HIDDEN);
+			holder.thumbnail.setMediaResource(null);
+			holder.thumbnail.setSfwMode(false);
+			holder.thumbnail.setOnClickListener(null);
+			holder.thumbnail.setOnLongClickListener(null);
+			holder.thumbnail.setClickable(false);
+			holder.thumbnail.setLongClickable(false);
+			holder.thumbnail.setVisibility(View.VISIBLE);
+			holder.attachmentInfo.setSingleLine(false);
+			holder.attachmentInfo.setMaxLines(2);
+			holder.attachmentInfo.setText(R.string.arhivach_hidden_image);
+			holder.attachmentInfo.setVisibility(View.VISIBLE);
+			holder.attachments.setVisibility(View.GONE);
+			holder.attachmentViewCount = 1;
+		} else if (size > 0) {
 			if (size >= 2) {
 				ImageLoader.getInstance().cancel(holder.thumbnail);
 				holder.thumbnail.resetImage(null);
@@ -926,7 +956,8 @@ public class ViewUnit {
 						attachmentHolder.thumbnail.setOnLongClickListener(attachmentHolder.thumbnailLongClickListener);
 						attachmentHolder.thumbnail.setSfwMode(sfwMode);
 						attachmentHolder.attachmentInfo.setText(group
-								? postItem.getAttachmentsDescription(context.getResources(), AttachmentItem.FormatMode.THREE_LINES)
+								? PostItem.getAttachmentsDescription(attachmentItems,
+										context.getResources(), AttachmentItem.FormatMode.THREE_LINES)
 								: attachmentItem.getDescription(AttachmentItem.FormatMode.THREE_LINES));
 					}
 					attachmentHolder.container.setVisibility(View.VISIBLE);
@@ -957,8 +988,8 @@ public class ViewUnit {
 					holder.thumbnail.setOnClickListener(holder.thumbnailClickListener);
 					holder.thumbnail.setOnLongClickListener(holder.thumbnailLongClickListener);
 					holder.thumbnail.setSfwMode(Preferences.isSfwMode());
-					holder.attachmentInfo.setText(postItem.getAttachmentsDescription(context.getResources(),
-							AttachmentItem.FormatMode.LONG));
+					holder.attachmentInfo.setText(PostItem.getAttachmentsDescription(attachmentItems,
+							context.getResources(), AttachmentItem.FormatMode.LONG));
 				}
 				holder.thumbnail.setVisibility(View.VISIBLE);
 				holder.attachmentInfo.setVisibility(View.VISIBLE);
