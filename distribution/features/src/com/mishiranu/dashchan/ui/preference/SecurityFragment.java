@@ -104,20 +104,20 @@ public final class SecurityFragment extends PreferenceFragment {
 		items.add(interval); protectedItems.add(interval);
 		addHeader(R.string.security_privacy_section);
 		screenshotsToggle = addCheck(false, null, false, R.string.security_allow_screenshots, 0)
-				.asSwitch().withIcon(R.drawable.ic_fullscreen);
+				.withIcon(R.drawable.ic_fullscreen);
 		screenshotsToggle.setOnClickListener(p -> open(AppLockActivity.SCREENSHOTS)); protectedItems.add(screenshotsToggle);
 		pipToggle = addCheck(false, null, false, R.string.security_hide_pip_video, 0)
-				.asSwitch().withIcon(R.drawable.ic_settings_home_media);
+				.withIcon(R.drawable.ic_settings_home_media);
 		pipToggle.setOnClickListener(p -> open(AppLockActivity.PIP_VIDEO)); protectedItems.add(pipToggle);
 		replyNotificationsToggle = addCheck(false, null, true, R.string.security_hide_reply_text, 0)
-				.asSwitch().withIcon(R.drawable.ic_email);
+				.withIcon(R.drawable.ic_email);
 		replyNotificationsToggle.setOnClickListener(p -> open(AppLockActivity.REPLY_NOTIFICATIONS)); protectedItems.add(replyNotificationsToggle);
 		addStorage();
 		addHeader(R.string.security_additional_section);
 		button(R.drawable.ic_lock, R.string.security_additional_action, AppLockActivity.ADDITIONAL, "additional");
 		if (details.additional()) {
 			downloadsToggle = addCheck(false, null, false, R.string.security_delete_downloads, 0)
-					.asSwitch().withIcon(R.drawable.ic_file_download);
+					.withIcon(R.drawable.ic_file_download);
 			downloadsToggle.setOnClickListener(p -> open(AppLockActivity.DOWNLOADS)); protectedItems.add(downloadsToggle);
 			Preference<?> downloads = addButton(getString(R.string.security_approved_directory), p -> {
 				try { return SecurityStore.update(requireContext(), s -> s.optString("delete_downloads_label", getString(R.string.security_disabled))); }

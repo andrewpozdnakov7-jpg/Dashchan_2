@@ -74,7 +74,7 @@ public final class DataRetentionFragment extends PreferenceFragment {
 
 	private void addManualRow(ManualSave category, int icon, int title) {
 		CheckPreference preference = addCheck(false, null, DataRetention.isManualSaveEnabled(category), title, 0)
-				.asSwitch().withIcon(icon);
+				.withIcon(icon);
 		manualRows.put(category, preference);
 		preference.setOnClickListener(p -> {
 			boolean enabled = !DataRetention.isManualSaveEnabled(category);
