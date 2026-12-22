@@ -101,6 +101,8 @@ public abstract class PreferenceFragment extends ContentFragment {
 
 	protected boolean groupSettingsRows() { return false; }
 
+	protected boolean isStandalonePreference(Preference<?> preference) { return false; }
+
 	@Override
 	public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
 		recyclerView = new PaddedRecyclerView(container.getContext());
@@ -554,12 +556,18 @@ public abstract class PreferenceFragment extends ContentFragment {
 			Preference.ViewType type = preference.getViewType();
 			if (type == Preference.ViewType.NORMAL || type == Preference.ViewType.CATEGORY
 					|| type == Preference.ViewType.CHECK || type == Preference.ViewType.SWITCH
+					|| type == Preference.ViewType.ICON_BUTTON || type == Preference.ViewType.ICON_CHECK
+					|| type == Preference.ViewType.ICON_SWITCH
 					|| type == Preference.ViewType.THREAD_FAB_ACTION || type == Preference.ViewType.HEADER) {
 				InterfaceAppearance.settingsRow(holder.viewHolder.view, holder.viewHolder.title, holder.viewHolder.summary,
 						holder.viewHolder.widgetFrame, type == Preference.ViewType.HEADER);
 				if (groupSettingsRows() && type != Preference.ViewType.HEADER) {
-					boolean first = position == 0 || preferences.get(position - 1) instanceof HeaderPreference;
-					boolean last = position + 1 == preferences.size() || preferences.get(position + 1) instanceof HeaderPreference;
+					boolean standalone = isStandalonePreference(preference);
+					boolean first = standalone || position == 0 || preferences.get(position - 1) instanceof HeaderPreference
+							|| isStandalonePreference(preferences.get(position - 1));
+					boolean last = standalone || position + 1 == preferences.size()
+							|| preferences.get(position + 1) instanceof HeaderPreference
+							|| isStandalonePreference(preferences.get(position + 1));
 					InterfaceAppearance.groupSettingsRow(holder.itemView, first, last);
 				}
 			}

@@ -100,6 +100,9 @@ public final class DataRetention {
 	public static boolean set(Category category, Mode mode) {
 		if (!category.supports(mode)) throw new IllegalArgumentException("Retention mode unavailable for " + category);
 		var editor = Preferences.PREFERENCES.edit();
+		if (mode == Mode.MEMORY_ONLY) {
+			if (get(category) != Mode.MEMORY_ONLY) editor.put(existingCacheKey(category), true);
+		} else editor.remove(existingCacheKey(category));
 		if (category == Category.HISTORY) {
 			editor.put(Preferences.KEY_REMEMBER_HISTORY, mode != Mode.DISABLED);
 			// Re-enabling history through the existing setting restores the last selected lifetime.
@@ -113,11 +116,25 @@ public final class DataRetention {
 		return editor.commitChecked();
 	}
 
+	private static String existingCacheKey(Category category) { return category.preferenceKey + "_old_cache"; }
+
+	public static boolean mayHaveOldCache(Category category) {
+		return get(category) == Mode.MEMORY_ONLY
+				&& Preferences.PREFERENCES.getBoolean(existingCacheKey(category), false);
+	}
+
+	private static void deliverClearResult(Category category, boolean success, Consumer<Boolean> callback) {
+		if (success && mayHaveOldCache(category)) {
+			success = Preferences.PREFERENCES.edit().remove(existingCacheKey(category)).commitChecked();
+		}
+		if (callback != null) callback.accept(success);
+	}
+
 	/** Entry point for the future settings screen's explicit category-specific clear action. */
 	public static void clearExisting(Category category, Consumer<Boolean> callback) {
 		if (!ConcurrentUtils.isMain()) throw new IllegalStateException("Start cache clearing on the main thread");
 		if (category == Category.TRANSLATIONS) {
-			TranslationController.getInstance().clearPersistentCache(callback);
+			TranslationController.getInstance().clearPersistentCache(success -> deliverClearResult(category, success, callback));
 			return;
 		}
 		ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> {
@@ -141,7 +158,7 @@ public final class DataRetention {
 			ConcurrentUtils.HANDLER.post(() -> {
 				boolean metadataCleared = category != Category.ATTACHMENT_THUMBNAILS
 						|| AttachmentGalleryThumbnailCache.clearSavedWarmup();
-				if (callback != null) callback.accept(cleared && metadataCleared);
+				deliverClearResult(category, cleared && metadataCleared, callback);
 			});
 		});
 	}
