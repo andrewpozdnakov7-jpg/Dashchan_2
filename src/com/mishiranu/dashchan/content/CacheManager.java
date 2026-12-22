@@ -53,6 +53,7 @@ public class CacheManager implements Runnable {
 		if (MainApplication.getInstance().isMainProcess()) {
 			removeExpiredShareFiles(getExternalTempDirectory());
 			removeExpiredShareFiles(FileProvider.getSharedAttachmentDirectory());
+			Preferences.PREFERENCES.register(retentionListener);
 			syncCache();
 			IntentFilter intentFilter = new IntentFilter(Intent.ACTION_MEDIA_MOUNTED);
 			intentFilter.addDataScheme("file");
@@ -248,7 +249,10 @@ public class CacheManager implements Runnable {
 					latch.countDown();
 				}
 			}
-			if (success) cleanupAsync(true, true);
+			if (success) {
+				expireThumbnails();
+				cleanupAsync(true, true);
+			}
 		}, "CacheIndexScan").start();
 	}
 
@@ -260,6 +264,61 @@ public class CacheManager implements Runnable {
 
 	private static boolean isAttachmentThumbnail(CacheItem item) {
 		return item.file.getName().startsWith(ATTACHMENT_THUMBNAIL_PREFIX);
+	}
+
+	private static DataRetention.Mode thumbnailRetention(String key) {
+		return DataRetention.get(key != null && key.startsWith(ATTACHMENT_THUMBNAIL_PREFIX)
+				? DataRetention.Category.ATTACHMENT_THUMBNAILS : DataRetention.Category.MEDIA_THUMBNAILS);
+	}
+
+	public boolean canStoreThumbnailExternal(String key) {
+		return thumbnailRetention(key).usesDisk();
+	}
+
+	private final RetentionExpiry thumbnailExpiry = new RetentionExpiry(this::refreshThumbnailRetention);
+
+	void refreshThumbnailRetention() {
+		com.mishiranu.dashchan.util.ConcurrentUtils.PARALLEL_EXECUTOR.execute(this::expireThumbnails);
+	}
+
+	private final com.mishiranu.dashchan.util.SharedPreferences.Listener retentionListener = key -> {
+		boolean thumbnails = DataRetention.isPolicyKey(DataRetention.Category.MEDIA_THUMBNAILS, key);
+		boolean attachments = DataRetention.isPolicyKey(DataRetention.Category.ATTACHMENT_THUMBNAILS, key);
+		if (thumbnails || attachments) {
+			synchronized (thumbnailsCache) {
+				if (thumbnails) thumbnailCacheGeneration++;
+				if (attachments) attachmentThumbnailCacheGeneration++;
+			}
+			thumbnailExpiry.cancel();
+			refreshThumbnailRetention();
+		}
+	};
+
+	/** Reuse the completed-file index and the normal eviction worker. No periodic polling. */
+	private void expireThumbnails() {
+		long now = System.currentTimeMillis();
+		long deadline = Long.MAX_VALUE;
+		ArrayList<CacheItem> expired = new ArrayList<>();
+		synchronized (thumbnailsCache) {
+			DataRetention.Mode media = DataRetention.get(DataRetention.Category.MEDIA_THUMBNAILS);
+			DataRetention.Mode attachments = DataRetention.get(DataRetention.Category.ATTACHMENT_THUMBNAILS);
+			if (!media.hasExpiration() && !attachments.hasExpiration()) return;
+			if (thumbnailsScan.isBuilding() || cacheScanFailed) return;
+			Iterator<CacheItem> iterator = thumbnailsCache.values().iterator();
+			while (iterator.hasNext()) {
+				CacheItem item = iterator.next();
+				DataRetention.Mode mode = isAttachmentThumbnail(item) ? attachments : media;
+				if (mode.isExpired(item.lastModified, now)) {
+					iterator.remove();
+					modifyCacheSize(item.type, item.file, -item.length);
+					expired.add(item);
+				} else if (mode.hasExpiration()) {
+					deadline = Math.min(deadline, item.lastModified + mode.lifetimeMillis);
+				}
+			}
+		}
+		cacheItemsToDelete.addAll(expired);
+		thumbnailExpiry.schedule(deadline);
 	}
 
 	private void updateThumbnailsCacheSizes() {
@@ -399,6 +458,8 @@ public class CacheManager implements Runnable {
 	private void updateCachedFileLastModified(File file, CacheItem.Type type) {
 		LinkedHashMap<String, CacheItem> cacheItems = getCacheItems(type);
 		synchronized (cacheItems) {
+			if (type == CacheItem.Type.THUMBNAILS
+					&& thumbnailRetention(file.getName()) != DataRetention.Mode.DEFAULT) return;
 			String key = cacheKey(file);
 			CacheItem cacheItem = cacheItems.remove(key);
 			if (cacheItem == null && (getCacheScan(type).isBuilding() || cacheScanFailed) && file.isFile()) {
@@ -639,6 +700,20 @@ public class CacheManager implements Runnable {
 		CachedMediaThumbnailIndex.clear();
 	}
 
+	public boolean eraseMediaThumbnailsCache() throws InterruptedException {
+		awaitCacheScanForErase();
+		boolean success;
+		synchronized (thumbnailsCache) {
+			thumbnailCacheGeneration++;
+			try {
+				success = eraseCache(thumbnailsCache, CacheItem.Type.THUMBNAILS, item -> !isAttachmentThumbnail(item));
+			} finally {
+				updateThumbnailsCacheSizes();
+			}
+		}
+		return CachedMediaThumbnailIndex.clear() && success;
+	}
+
 	public boolean eraseAttachmentThumbnailsCache() throws InterruptedException {
 		awaitCacheScanForErase();
 		synchronized (thumbnailsCache) {
@@ -747,7 +822,17 @@ public class CacheManager implements Runnable {
 	}
 
 	public File getThumbnailFile(String thumbnailKey) {
-		return getCachedOrWritableFile(thumbnailKey, CacheItem.Type.THUMBNAILS);
+		DataRetention.Mode mode = thumbnailRetention(thumbnailKey);
+		if (!mode.usesDisk()) return null;
+		File file = getCachedOrWritableFile(thumbnailKey, CacheItem.Type.THUMBNAILS);
+		if (mode.hasExpiration() && file != null && file.isFile()) {
+			long now = System.currentTimeMillis();
+			if (mode.isExpired(file.lastModified(), now)) {
+				thumbnailExpiry.schedule(now);
+				return null;
+			}
+		}
+		return file;
 	}
 
 	public Bitmap loadThumbnailExternal(String thumbnailKey) {
@@ -776,6 +861,7 @@ public class CacheManager implements Runnable {
 				return null;
 			}
 			started = timing != null ? SystemClock.elapsedRealtimeNanos() : 0;
+			// A fixed lifetime is measured from the stored PNG's write time, independently of reads.
 			updateCachedFileLastModified(file, CacheItem.Type.THUMBNAILS);
 			if (timing != null) timing.touchNanos = SystemClock.elapsedRealtimeNanos() - started;
 			return bitmap;
@@ -798,16 +884,18 @@ public class CacheManager implements Runnable {
 	}
 
 	public boolean storeThumbnailExternal(String thumbnailKey, Bitmap data, long generation) {
+		if (!canStoreThumbnailExternal(thumbnailKey)) return false;
 		boolean saved = writeThumbnailExternal(thumbnailKey, data, generation);
 		if (thumbnailKey.startsWith(ATTACHMENT_THUMBNAIL_PREFIX)) {
 			if (saved) attachmentPngWritten.incrementAndGet();
-			else if (generation == getThumbnailWriteGeneration(thumbnailKey)) attachmentPngWriteFailed.incrementAndGet();
+			else if (generation == getThumbnailWriteGeneration(thumbnailKey)
+					&& canStoreThumbnailExternal(thumbnailKey)) attachmentPngWriteFailed.incrementAndGet();
 		}
 		return saved;
 	}
 
 	private boolean writeThumbnailExternal(String thumbnailKey, Bitmap data, long generation) {
-		if (generation != getThumbnailWriteGeneration(thumbnailKey)) return false;
+		if (generation != getThumbnailWriteGeneration(thumbnailKey) || !canStoreThumbnailExternal(thumbnailKey)) return false;
 		File directory = getWritableCacheDirectory(CacheItem.Type.THUMBNAILS);
 		if (directory == null) return false;
 		File file = new File(directory, thumbnailKey);
@@ -819,10 +907,12 @@ public class CacheManager implements Runnable {
 				if (!data.compress(Bitmap.CompressFormat.PNG, 100, output)) return false;
 			}
 			synchronized (thumbnailsCache) {
-				if (generation != getThumbnailWriteGeneration(thumbnailKey)) return false;
+				DataRetention.Mode mode = thumbnailRetention(thumbnailKey);
+				if (generation != getThumbnailWriteGeneration(thumbnailKey) || !mode.usesDisk()) return false;
 				Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE,
 						StandardCopyOption.REPLACE_EXISTING);
 				validateNewCachedFile(file, CacheItem.Type.THUMBNAILS, true);
+				if (mode.hasExpiration()) thumbnailExpiry.schedule(file.lastModified() + mode.lifetimeMillis);
 			}
 			return true;
 		} catch (IOException e) {

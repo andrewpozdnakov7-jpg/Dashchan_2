@@ -10,6 +10,7 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import com.mishiranu.dashchan.content.CacheManager;
+import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnails.Source;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
@@ -82,6 +83,11 @@ public final class AttachmentGalleryThumbnailCache {
 		if (instance != null) {
 			instance.evictStale(CacheManager.getInstance().getAttachmentThumbnailCacheGeneration());
 		}
+	}
+
+	public static boolean clearSavedWarmup() {
+		onDiskCacheCleared();
+		return Preferences.PREFERENCES.edit().remove(STARTUP_SNAPSHOT).commitChecked();
 	}
 
 	private void evictStale(long generation) {
@@ -163,25 +169,30 @@ public final class AttachmentGalleryThumbnailCache {
 
 	void rememberHotSet(String album, String folder, List<Source> sources) {
 		if (!isStartupAlbum(album, folder)) return;
-		JSONArray entries = new JSONArray();
+		boolean persistent = DataRetention.get(DataRetention.Category.ATTACHMENT_THUMBNAILS) == DataRetention.Mode.DEFAULT;
+		JSONArray entries = persistent ? new JSONArray() : null;
 		hot.clear();
 		for (Source source : sources) {
 			if (!source.hasPersistentIdentity()) continue;
 			hot.add(source);
-			entries.put(new JSONArray().put(source.uri().toString()).put(source.size()).put(source.modified())
-					.put(source.revision()).put(source.length()).put(source.video())
-					.put(source.cachedThumbnail() != null ? source.cachedThumbnail().toString() : org.json.JSONObject.NULL));
+			if (persistent) {
+				entries.put(new JSONArray().put(source.uri().toString()).put(source.size()).put(source.modified())
+						.put(source.revision()).put(source.length()).put(source.video())
+						.put(source.cachedThumbnail() != null ? source.cachedThumbnail().toString() : org.json.JSONObject.NULL));
+			}
 		}
+		warmedSnapshot = null;
+		if (!persistent) return;
 		JSONArray state = new JSONArray().put(album).put(folder).put(entries);
 		String snapshot = state.toString();
 		if (!snapshot.equals(Preferences.PREFERENCES.getString(STARTUP_SNAPSHOT, null))) {
 			Preferences.PREFERENCES.editAsync().put(STARTUP_SNAPSHOT, snapshot).close();
 		}
-		warmedSnapshot = null;
 	}
 
 	static void warmPosting(Context context, PostingFragment owner) {
-		if (!Preferences.isAttachmentGalleryEnabled()) return;
+		if (!Preferences.isAttachmentGalleryEnabled()
+				|| DataRetention.get(DataRetention.Category.ATTACHMENT_THUMBNAILS) != DataRetention.Mode.DEFAULT) return;
 		String snapshot = Preferences.PREFERENCES.getString(STARTUP_SNAPSHOT, null);
 		if (snapshot == null) return;
 		AttachmentGalleryThumbnailCache cache = get(context);

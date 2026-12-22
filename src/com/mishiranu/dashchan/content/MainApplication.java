@@ -110,6 +110,7 @@ public class MainApplication extends Application {
 			PerformanceDiagnostics.run("startup.ChanManager", () -> ChanManager.getInstance());
 			PerformanceDiagnostics.run("startup.HttpClient", () -> HttpClient.getInstance());
 			PerformanceDiagnostics.run("startup.CommonDatabase", () -> CommonDatabase.getInstance());
+			DataRetention.install();
 			PerformanceDiagnostics.run("startup.PagesDatabase", () -> PagesDatabase.getInstance());
 			PerformanceDiagnostics.run("startup.ChanDatabase", () -> ChanDatabase.getInstance());
 			PerformanceDiagnostics.run("startup.CacheManager", () -> CacheManager.getInstance());

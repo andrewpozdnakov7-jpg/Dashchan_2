@@ -120,7 +120,8 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 			this.source = source;
 			this.bitmap = bitmap;
 			prepared = bitmap != null;
-			diskKey = bitmap == null && !failedVideo ? source.diskKey() : null;
+			String key = bitmap == null && !failedVideo ? source.diskKey() : null;
+			diskKey = key != null && CacheManager.getInstance().canStoreThumbnailExternal(key) ? key : null;
 			stage = bitmap != null || failedVideo ? Stage.DONE : diskKey != null ? Stage.DISK : Stage.DECODE;
 			if (stage == Stage.DECODE) markVideoReady();
 		}
@@ -662,6 +663,7 @@ final class AttachmentGalleryThumbnails implements AutoCloseable {
 	private static void queueCacheWrite(String key, Bitmap bitmap, long generation, Handler main,
 			AttachmentGalleryThumbnailDiagnostics trace, long capture, Priority priority) {
 		CacheManager cache = CacheManager.getInstance();
+		if (!cache.canStoreThumbnailExternal(key)) return;
 		long queuedAt = trace != null ? SystemClock.elapsedRealtime() : 0;
 		if (trace != null) trace.writeQueued();
 		try {
