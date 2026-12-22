@@ -156,9 +156,29 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 
 	private boolean disposed;
 	// Retain this exact callback until dispose(): the observable itself holds only weak references.
-	private final Runnable myPostsObserver = () -> {
-		if (!disposed) updateConfigurationInternal(chanName, true);
-	};
+	private final Runnable myPostsObserver = this::refreshReplyBadge;
+
+	private void refreshReplyBadge() {
+		if (disposed) return;
+		if (recyclerView.isComputingLayout()) {
+			recyclerView.post(myPostsObserver);
+			return;
+		}
+		for (int i = 0; i < content.menu.size(); i++) {
+			ListItem item = content.menu.get(i);
+			if (item.type == ListItem.Type.MENU && item.data == MENU_ITEM_MY_POSTS) {
+				int unread = MyPostsStorage.getInstance().getUnreadCount();
+				if (unread != item.badgeCount) {
+					ArrayList<AdapterItem> previousItems = createAdapterSnapshot();
+					content.menu.set(i, new ListItem(item.type, item.data, item.iconResId, item.title, unread));
+					dispatchAdapterDiff(previousItems);
+					com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("tracked_reply_badge before="
+							+ item.badgeCount + " after=" + unread);
+				}
+				return;
+			}
+		}
+	}
 
 	public static class Page implements Comparable<Page> {
 		public final String chanName;
@@ -867,6 +887,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 	public void onDrawerOpened(@NonNull View drawerView) {
 		drawerOpened = true;
 		drawerPrewarmed = true;
+		refreshReplyBadge();
 		applyDrawerWatcherState();
 	}
 

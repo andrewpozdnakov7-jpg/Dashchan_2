@@ -4,6 +4,7 @@ import com.mishiranu.dashchan.widget.MotionDialogBuilder;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Parcel;
 import android.os.Parcelable;
@@ -15,6 +16,7 @@ import android.view.Menu;
 import android.view.MenuItem;
 import android.view.SubMenu;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -394,6 +396,125 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		return (PostsAdapter) getRecyclerView().getAdapter();
 	}
 
+	private static final long TRACKED_REPLY_READ_DELAY_MS = 500L;
+	private final HashSet<PostNumber> pendingTrackedReplies = new HashSet<>();
+	private final HashMap<PostNumber, Long> visibleTrackedReplies = new HashMap<>();
+	private final Rect trackedReplyViewport = new Rect(), trackedReplyBounds = new Rect();
+	private ViewTreeObserver trackedReplyTree;
+	private long trackedReplyDeadline = Long.MAX_VALUE;
+	private final Runnable trackedRepliesChanged = this::refreshTrackedReplyVisibility;
+	private final Runnable confirmTrackedReplies = () -> {
+		trackedReplyDeadline = Long.MAX_VALUE;
+		checkTrackedReplyVisibility(true);
+	};
+	private final ViewTreeObserver.OnPreDrawListener trackedReplyPreDraw = () -> {
+		checkTrackedReplyVisibility(false);
+		return true;
+	};
+
+	private void refreshTrackedReplyVisibility() {
+		if (getLifecycle().getCurrentState() != Lifecycle.State.RESUMED) return;
+		Page page = getPage();
+		pendingTrackedReplies.clear();
+		pendingTrackedReplies.addAll(MyPostsStorage.getInstance().getUnreadReplyNumbers(
+				page.chanName, page.boardName, page.threadNumber));
+		visibleTrackedReplies.keySet().retainAll(pendingTrackedReplies);
+		if (pendingTrackedReplies.isEmpty()) {
+			stopTrackedReplyVisibility();
+		} else {
+			ViewTreeObserver tree = getRecyclerView().getViewTreeObserver();
+			if (trackedReplyTree != tree) {
+				detachTrackedReplyPreDraw();
+				trackedReplyTree = tree;
+				tree.addOnPreDrawListener(trackedReplyPreDraw);
+			}
+			// A push can update storage while the thread itself has no pending layout or redraw.
+			getRecyclerView().postInvalidateOnAnimation();
+		}
+	}
+
+	private void scheduleTrackedReplyConfirmation(long deadline) {
+		if (trackedReplyDeadline == deadline) return;
+		ConcurrentUtils.HANDLER.removeCallbacks(confirmTrackedReplies);
+		trackedReplyDeadline = deadline;
+		if (deadline != Long.MAX_VALUE) {
+			ConcurrentUtils.HANDLER.postDelayed(confirmTrackedReplies,
+					Math.max(1L, deadline - SystemClock.uptimeMillis()));
+		}
+	}
+
+	private void stopTrackedReplyVisibility() {
+		detachTrackedReplyPreDraw();
+		pendingTrackedReplies.clear();
+		visibleTrackedReplies.clear();
+		scheduleTrackedReplyConfirmation(Long.MAX_VALUE);
+	}
+
+	private void detachTrackedReplyPreDraw() {
+		if (trackedReplyTree != null) {
+			ViewTreeObserver current = getRecyclerView().getViewTreeObserver();
+			if (trackedReplyTree.isAlive()) trackedReplyTree.removeOnPreDrawListener(trackedReplyPreDraw);
+			// A detached view's observer may have been merged into the window observer on attachment.
+			if (current != trackedReplyTree && current.isAlive()) current.removeOnPreDrawListener(trackedReplyPreDraw);
+			trackedReplyTree = null;
+		}
+	}
+
+	private void checkTrackedReplyVisibility(boolean confirm) {
+		PaddedRecyclerView recycler = getRecyclerView();
+		if (getLifecycle().getCurrentState() != Lifecycle.State.RESUMED || !recycler.isShown() || recycler.getAlpha() < 0.5f
+				|| !recycler.hasWindowFocus()
+				|| getContext() instanceof FragmentHandler handler && handler.isContentObscured()
+				|| !recycler.getGlobalVisibleRect(trackedReplyViewport)) {
+			visibleTrackedReplies.clear();
+			scheduleTrackedReplyConfirmation(Long.MAX_VALUE);
+			return;
+		}
+		long now = SystemClock.uptimeMillis();
+		HashSet<PostNumber> visible = new HashSet<>();
+		HashSet<PostNumber> read = new HashSet<>();
+		PostsAdapter adapter = getAdapter();
+		for (int i = 0; i < recycler.getChildCount(); i++) {
+			View child = recycler.getChildAt(i);
+			RecyclerView.ViewHolder holder = recycler.getChildViewHolder(child);
+			int position = holder.getBindingAdapterPosition();
+			if (!(holder instanceof UiManager.Holder postHolder) || position == RecyclerView.NO_POSITION) continue;
+			PostItem post = postHolder.getPostItem();
+			if (post == null || adapter.getItem(position) != post || !pendingTrackedReplies.contains(post.getPostNumber())
+					|| post.getHideState().hidden || !child.isShown() || child.getAlpha() < 0.5f
+					|| !child.getGlobalVisibleRect(trackedReplyBounds)
+					|| !trackedReplyBounds.intersect(trackedReplyViewport)) continue;
+			// Half of the post, or half of the viewport for a long post, must actually be visible.
+			if (trackedReplyBounds.height() < Math.max(1, Math.min(child.getHeight(), trackedReplyViewport.height()) / 2)) continue;
+			PostNumber number = post.getPostNumber();
+			visible.add(number);
+			long seenAt = visibleTrackedReplies.computeIfAbsent(number, key -> now);
+			if (confirm && now - seenAt >= TRACKED_REPLY_READ_DELAY_MS) read.add(number);
+		}
+		visibleTrackedReplies.keySet().retainAll(visible);
+		if (!read.isEmpty()) {
+			Page page = getPage();
+			Set<PostNumber> marked = MyPostsStorage.getInstance().markRepliesRead(
+					page.chanName, page.boardName, page.threadNumber, read);
+			pendingTrackedReplies.removeAll(read);
+			visibleTrackedReplies.keySet().removeAll(read);
+			if (!marked.isEmpty()) {
+				WatcherNotifications.cancelReplies(getContext(), page.chanName, page.boardName, page.threadNumber, marked);
+				com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("tracked_reply_read source=thread_visible count="
+						+ marked.size() + " pending=" + pendingTrackedReplies.size());
+			}
+			if (pendingTrackedReplies.isEmpty()) {
+				stopTrackedReplyVisibility();
+				return;
+			}
+		}
+		long deadline = Long.MAX_VALUE;
+		for (long seenAt : visibleTrackedReplies.values()) {
+			deadline = Math.min(deadline, seenAt + TRACKED_REPLY_READ_DELAY_MS);
+		}
+		scheduleTrackedReplyConfirmation(deadline);
+	}
+
 	private void setupReplyWithSwipe(PaddedRecyclerView recyclerView, PostsAdapter adapter) {
 		Page source = getPage();
 		replySwipe = new ReplySwipeController(recyclerView, adapter, new ReplySwipeController.Host() {
@@ -660,6 +781,8 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	protected void onResume() {
+		MyPostsStorage.getInstance().getObservable().register(trackedRepliesChanged);
+		refreshTrackedReplyVisibility();
 		// Experimental toolbar preferences can change while this thread remains on the back stack.
 		threadFabActions = Preferences.getEnabledThreadFabActions();
 		threadFabClick = Preferences.getThreadFabPressAction(false);
@@ -685,6 +808,8 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 	}
 
 	@Override protected void onPause() {
+		MyPostsStorage.getInstance().getObservable().unregister(trackedRepliesChanged);
+		stopTrackedReplyVisibility();
 		ConcurrentUtils.HANDLER.removeCallbacks(soyjakRetry);
 		if (replySwipe != null) replySwipe.pause();
 	}
@@ -861,6 +986,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	protected void onDestroy() {
+		stopTrackedReplyVisibility();
 		clearSoyjakRefresh();
 		CommonDatabase.getInstance().getPosts().getOwnPostObservable().unregister(ownPostObserver);
 		if (replySwipe != null) { replySwipe.close(); replySwipe = null; }
@@ -2135,8 +2261,17 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 				return;
 			}
 		}
-		WatcherNotifications.cancelReplies(getContext(),
-				page.chanName, page.boardName, page.threadNumber, result.replyPosts);
+		// Keep notifications for tracked replies until the corresponding post is actually read.
+		// Preserve the existing cancellation for ordinary untracked reply notifications.
+		if (!result.replyPosts.isEmpty()) {
+			HashSet<PostNumber> untrackedReplies = new HashSet<>(result.replyPosts);
+			untrackedReplies.removeAll(MyPostsStorage.getInstance().getUnreadReplyNumbers(
+					page.chanName, page.boardName, page.threadNumber));
+			if (!untrackedReplies.isEmpty()) {
+				WatcherNotifications.cancelReplies(getContext(),
+						page.chanName, page.boardName, page.threadNumber, untrackedReplies);
+			}
+		}
 
 		RetainableExtra retainableExtra = getRetainableExtra(RetainableExtra.FACTORY);
 		PaddedRecyclerView recyclerView = getRecyclerView();
@@ -2407,8 +2542,6 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		}
 		ParcelableExtra parcelableExtra = getParcelableExtra(ParcelableExtra.FACTORY);
 		Page page = getPage();
-		MyPostsStorage.getInstance().markThreadRead(page.chanName, page.boardName, page.threadNumber);
-
 		if (firstLayout && (parcelableExtra.scrollToPostNumber == null ||
 				!scrollToPostFromExtra(true)) && listPosition != null) {
 			listPosition.apply(getRecyclerView());
