@@ -28,9 +28,13 @@ public class DataRetentionTest {
 		assertEquals(Mode.DEFAULT, DataRetention.resolve(Category.HISTORY, "memory_only", true));
 	}
 
-	@Test public void unimplementedStoresNeverAdvertiseMemoryOnly() {
+	@Test public void diskOnlyStoresOfferExpirationWithoutMemoryOnly() {
 		assertFalse(Category.MEDIA.supports(Mode.MEMORY_ONLY));
-		assertFalse(Category.THREADS.supports(Mode.FIVE_MINUTES));
+		assertTrue(Category.THREADS.supports(Mode.FIVE_MINUTES));
+		assertTrue(Category.MEDIA.supports(Mode.FIVE_MINUTES));
+		assertTrue(Category.DIAGNOSTICS.supports(Mode.FIVE_MINUTES));
+		assertFalse(Category.THREADS.supports(Mode.MEMORY_ONLY));
+		assertFalse(Category.DIAGNOSTICS.supports(Mode.MEMORY_ONLY));
 		assertEquals(Mode.DEFAULT, DataRetention.resolve(Category.MEDIA, "memory_only", true));
 		assertTrue(Category.TRANSLATIONS.supports(Mode.MEMORY_ONLY));
 		assertFalse(Mode.MEMORY_ONLY.usesDisk());

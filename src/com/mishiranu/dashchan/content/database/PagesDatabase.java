@@ -17,6 +17,7 @@ import chan.text.ParseException;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.content.HidePerformer;
 import com.mishiranu.dashchan.content.MainApplication;
+import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.content.model.Post;
 import com.mishiranu.dashchan.content.model.PostItem;
 import com.mishiranu.dashchan.content.model.PostNumber;
@@ -609,6 +610,61 @@ public class PagesDatabase {
 		cleanup(mainExcludeThreads, true);
 	}
 
+	/** Expire closed, untracked cached threads by last access. A watched thread needs its reply baseline. */
+	public long expireCachedThreads(Set<ThreadKey> openThreads) {
+		DataRetention.Mode mode = DataRetention.get(DataRetention.Category.THREADS);
+		if (!mode.hasExpiration()) return Long.MAX_VALUE;
+		HashSet<ThreadKey> protectedThreads = ConcurrentUtils.mainGet(() -> {
+			HashSet<ThreadKey> result = new HashSet<>(openThreads);
+			for (FavoritesStorage.FavoriteItem item : FavoritesStorage.getInstance().getThreads(null)) {
+				result.add(new ThreadKey(item.chanName, item.boardName, item.threadNumber));
+			}
+			addTrackedThreads(result);
+			return result;
+		});
+		long now = System.currentTimeMillis();
+		long deadline = Long.MAX_VALUE;
+		ArrayList<ThreadKey> expired = new ArrayList<>();
+		ArrayList<Long> expiredTimes = new ArrayList<>();
+		try (Cursor cursor = database.query(Schema.Meta.TABLE_NAME, new String[] {
+				Schema.Meta.Columns.CHAN_NAME, Schema.Meta.Columns.BOARD_NAME,
+				Schema.Meta.Columns.THREAD_NUMBER, Schema.Meta.Columns.TIME}, null, null, null, null, null)) {
+			while (cursor.moveToNext()) {
+				ThreadKey key = new ThreadKey(cursor.getString(0), cursor.getString(1), cursor.getString(2));
+				if (protectedThreads.contains(key)) continue;
+				long time = cursor.getLong(3);
+				if (mode.isExpired(time, now)) {
+					expired.add(key);
+					expiredTimes.add(time);
+				} else deadline = Math.min(deadline, time + mode.lifetimeMillis);
+			}
+		}
+		if (!expired.isEmpty() && DataRetention.get(DataRetention.Category.THREADS) == mode) {
+			ArrayList<ThreadKey> removed = new ArrayList<>();
+			database.beginTransaction();
+			try {
+				for (int i = 0; i < expired.size(); i++) {
+					Expression.Filter filter = expired.get(i).filterMeta().build();
+					String[] args = java.util.Arrays.copyOf(filter.args, filter.args.length + 1);
+					args[args.length - 1] = Long.toString(expiredTimes.get(i));
+					// A thread refreshed since the scan must keep its new cache.
+					if (database.delete(Schema.Meta.TABLE_NAME, filter.value + " AND "
+							+ Schema.Meta.Columns.TIME + " = ?", args) > 0) removed.add(expired.get(i));
+				}
+				database.setTransactionSuccessful();
+			} finally { database.endTransaction(); }
+			if (!removed.isEmpty()) {
+				synchronized (cacheStates) {
+					for (ThreadKey key : removed) cacheStates.remove(key);
+				}
+				for (ThreadKey key : removed) com.mishiranu.dashchan.content.PostsWindowCache.getInstance().invalidate(key);
+				invalidateContextSnapshots();
+				checkpoint();
+			}
+		}
+		return deadline;
+	}
+
 	public void eraseAll() {
 		invalidateContextSnapshots();
 		database.delete(Schema.Meta.TABLE_NAME, null, null);
@@ -648,8 +704,10 @@ public class PagesDatabase {
 		if (meta != null) {
 			if (!temporary) {
 				ContentValues values = new ContentValues();
-				values.put(Schema.Meta.Columns.TIME, System.currentTimeMillis());
+				long touched = System.currentTimeMillis();
+				values.put(Schema.Meta.Columns.TIME, touched);
 				database.update(Schema.Meta.TABLE_NAME, values, filter.value, filter.args);
+				DataRetention.threadCacheTouched(touched);
 			}
 			return meta;
 		} else if (migratePosts(threadKey, MigrationRequest.GET_META)) {
@@ -1224,6 +1282,7 @@ public class PagesDatabase {
 			updated = database.update(Schema.Meta.TABLE_NAME, values, metaFilter.value, metaFilter.args);
 		}
 		if (updated == 0) upsertMeta(threadKey, touched, meta);
+		DataRetention.threadCacheTouched(touched);
 		if (deleted != null) {
 			updateFlags(threadKey, Expression.LongIterator.create(deleted), "| " +
 					(Schema.Posts.Flags.DELETED | Schema.Posts.Flags.MARK_DELETED));

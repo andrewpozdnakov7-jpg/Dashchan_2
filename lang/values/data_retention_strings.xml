@@ -26,7 +26,7 @@
 	<string name="security_storage_manual_favorites">Favorites</string>
 	<string name="security_storage_manual_archives">Local archives</string>
 	<string name="security_storage_manual_downloads">Downloaded files</string>
-	<string name="security_storage_manual_note">Cache retention periods do not apply to favorites, archives, or downloads.</string>
+	<string name="security_storage_manual_note">Switches control new saves. Existing favorites, archives, and downloads remain available.</string>
 	<string name="security_storage_default">Default</string>
 	<string name="security_storage_default_size">Default · %d MB</string>
 	<string name="security_storage_memory">Memory only</string>
@@ -36,7 +36,6 @@
 	<string name="security_storage_fifteen_minutes">15 minutes</string>
 	<string name="security_storage_one_hour">1 hour</string>
 	<string name="security_storage_one_day">24 hours</string>
-	<string name="security_storage_pending">Coming later</string>
 	<string name="security_storage_older_cache">Earlier cache may remain on disk</string>
 	<string name="security_storage_apply">Apply</string>
 	<string name="security_storage_clear_title">Clear cache for %s?</string>
@@ -48,7 +47,7 @@
 	<string name="security_storage_clear_failed">Could not completely clear the cache</string>
 	<string name="security_storage_save_failed">Could not save the setting</string>
 	<string name="security_storage_help_title">How the cache is retained</string>
-	<string name="security_storage_help">Cache entries expire while the app runs or on its next start. Memory-only mode prevents new cache writes to disk. Earlier cached data can be cleared separately.</string>
+	<string name="security_storage_help">Cache expires while the app runs or on startup. Memory-only mode keeps new data in RAM. Earlier cache can be cleared separately.\n\nOpen media is retained until viewing ends. Thread retention starts at last access, and open, favorite and tracked threads are kept. Diagnostic retention applies to completed reports.</string>
 	<string name="security_status_off">App lock is off</string>
 	<string name="security_status_on">App lock is on</string>
 	<string name="security_status_off_summary">You can use a PIN or biometrics to open Slooop.</string>
@@ -66,4 +65,7 @@
 	<string name="security_not_configured">Not set up</string>
 	<string name="security_reentry_help">After enabling app lock, choose when to require your PIN or biometrics again.</string>
 	<string name="security_privacy_help">After enabling app lock, customize screenshots, notification text, and video in picture-in-picture.</string>
+	<string name="security_storage_favorites_blocked">Adding favorites is disabled in data retention settings</string>
+	<string name="security_storage_archives_blocked">Creating local archives is disabled in data retention settings</string>
+	<string name="security_storage_downloads_blocked">Saving files is disabled in data retention settings</string>
 </resources>

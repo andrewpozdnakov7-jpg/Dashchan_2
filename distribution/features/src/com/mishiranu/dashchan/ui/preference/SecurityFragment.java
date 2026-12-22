@@ -151,7 +151,7 @@ public final class SecurityFragment extends PreferenceFragment {
 		IconButtonPreference row = new IconButtonPreference(requireContext(), icon, getString(title),
 				p -> getString(summary), false);
 		addPreference(row, false);
-		row.setOnClickListener(p -> MotionDialogBuilder.standard(requireContext()).setTitle(title).setMessage(message)
+		row.setOnClickListener(p -> MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal().setTitle(title).setMessage(message)
 				.setPositiveButton(android.R.string.ok, null).show());
 	}
 
@@ -205,7 +205,7 @@ public final class SecurityFragment extends PreferenceFragment {
 				}
 			} else {
 				// design-exception(D1): Preserve the original PIN help layout when compact dialogs are disabled.
-				new MotionDialogBuilder(requireContext()).setTitle(R.string.security_limits)
+				new MotionDialogBuilder(requireContext()).withPredictiveDismissal().setTitle(R.string.security_limits)
 						.setMessage(R.string.security_limits_summary).setPositiveButton(android.R.string.ok, null).show();
 			}
 			return true;
@@ -219,7 +219,9 @@ public final class SecurityFragment extends PreferenceFragment {
 	}
 	public static class PinHelp extends androidx.fragment.app.DialogFragment {
 		@NonNull @Override public android.app.Dialog onCreateDialog(Bundle state) {
-			return com.mishiranu.dashchan.widget.PinProtectionHelp.create(requireContext());
+			android.app.Dialog dialog = com.mishiranu.dashchan.widget.PinProtectionHelp.create(requireContext());
+			com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(dialog);
+			return dialog;
 		}
 	}
 

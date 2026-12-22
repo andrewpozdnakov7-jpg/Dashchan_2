@@ -4,7 +4,17 @@ import android.app.Activity;
 import android.app.Application;
 import android.os.Bundle;
 import com.mishiranu.dashchan.BuildConfig;
+import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.content.database.CommonDatabase;
+import com.mishiranu.dashchan.content.database.PagesDatabase;
+import com.mishiranu.dashchan.ui.DrawerForm;
+import com.mishiranu.dashchan.ui.FragmentHandler;
+import java.io.File;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.WeakHashMap;
 import com.mishiranu.dashchan.content.translation.TranslationController;
 import com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnailCache;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
@@ -13,28 +23,29 @@ import java.util.function.Consumer;
 /** Storage policy independently of the cache implementation and settings widgets. */
 public final class DataRetention {
 	public enum Category {
-		MEDIA("media", false),
-		MEDIA_THUMBNAILS("media_thumbnails", true),
-		ATTACHMENT_THUMBNAILS("attachment_thumbnails", true),
-		THREADS("threads", false),
-		TRANSLATIONS("translations", true),
-		HISTORY("history", true),
-		DIAGNOSTICS("diagnostics", false);
+		MEDIA("media"),
+		MEDIA_THUMBNAILS("media_thumbnails"),
+		ATTACHMENT_THUMBNAILS("attachment_thumbnails"),
+		THREADS("threads"),
+		TRANSLATIONS("translations"),
+		HISTORY("history"),
+		DIAGNOSTICS("diagnostics");
 
 		public final String id;
 		private final String preferenceKey;
-		private final boolean implemented;
 
-		Category(String id, boolean implemented) {
+		Category(String id) {
 			this.id = id;
 			preferenceKey = "data_retention_" + id;
-			this.implemented = implemented;
 		}
 
 		public boolean supports(Mode mode) {
 			if (mode == Mode.DEFAULT) return true;
-			if (!implemented) return false;
-			return this == HISTORY ? mode != Mode.MEMORY_ONLY : mode != Mode.DISABLED;
+			return switch (this) {
+				case HISTORY -> mode != Mode.MEMORY_ONLY;
+				case MEDIA, THREADS, DIAGNOSTICS -> mode.hasExpiration();
+				default -> mode != Mode.DISABLED;
+			};
 		}
 	}
 
@@ -79,6 +90,34 @@ public final class DataRetention {
 			}
 			return DEFAULT;
 		}
+	}
+
+	public enum ManualSave {
+		FAVORITES("favorites", R.string.security_storage_favorites_blocked),
+		ARCHIVES("archives", R.string.security_storage_archives_blocked),
+		DOWNLOADS("downloads", R.string.security_storage_downloads_blocked);
+
+		private final String key;
+		private final int message;
+
+		ManualSave(String id, int message) {
+			key = "data_retention_manual_" + id;
+			this.message = message;
+		}
+	}
+
+	public static boolean isManualSaveEnabled(ManualSave category) {
+		return Preferences.PREFERENCES == null || Preferences.PREFERENCES.getBoolean(category.key, true);
+	}
+
+	public static boolean setManualSaveEnabled(ManualSave category, boolean enabled) {
+		return Preferences.PREFERENCES.edit().put(category.key, enabled).commitChecked();
+	}
+
+	public static boolean allowManualSave(ManualSave category) {
+		if (isManualSaveEnabled(category)) return true;
+		ConcurrentUtils.HANDLER.post(() -> ClickableToast.show(category.message));
+		return false;
 	}
 
 	private DataRetention() {}
@@ -168,16 +207,97 @@ public final class DataRetention {
 				|| category == Category.HISTORY && Preferences.KEY_REMEMBER_HISTORY.equals(changedKey);
 	}
 
+	// Activity references are weak and accessed only on the main thread.
+	private static final WeakHashMap<Activity, Boolean> activities = new WeakHashMap<>();
+	private static final RetentionExpiry threadExpiry = new RetentionExpiry(DataRetention::expireThreadsAsync);
+
+	public static void threadCacheChanged() {
+		if (get(Category.THREADS).hasExpiration()) threadExpiry.schedule(System.currentTimeMillis() + 1000L);
+	}
+
+	public static void threadCacheTouched(long time) {
+		if (!MainApplication.getInstance().isMainProcess()) return;
+		Mode mode = get(Category.THREADS);
+		if (mode.hasExpiration()) threadExpiry.schedule(time <= 0L
+				? System.currentTimeMillis() : time + mode.lifetimeMillis);
+	}
+
+	private static void expireThreadsAsync() {
+		if (!get(Category.THREADS).hasExpiration()) return;
+		ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> {
+			try {
+				Set<PagesDatabase.ThreadKey> openThreads = ConcurrentUtils.mainGet(() -> {
+					HashSet<PagesDatabase.ThreadKey> result = new HashSet<>();
+					for (Activity activity : new ArrayList<>(activities.keySet())) {
+						if (activity instanceof FragmentHandler handler && !activity.isDestroyed()) {
+							for (DrawerForm.Page page : handler.obtainDrawerPages()) {
+								if (page.threadNumber != null) {
+									result.add(new PagesDatabase.ThreadKey(page.chanName, page.boardName, page.threadNumber));
+								}
+							}
+						}
+					}
+					return result;
+				});
+				threadExpiry.schedule(PagesDatabase.getInstance().expireCachedThreads(openThreads));
+			} catch (RuntimeException e) {
+				android.util.Log.w("DataRetention", "thread_expiry_failed " + e.getClass().getSimpleName());
+			}
+		});
+	}
+
+	private static final RetentionExpiry diagnosticExpiry = new RetentionExpiry(DataRetention::expireDiagnosticsAsync);
+
+	public static void diagnosticsChanged() {
+		if (get(Category.DIAGNOSTICS).hasExpiration()) {
+			diagnosticExpiry.schedule(System.currentTimeMillis() + 1000L);
+		}
+	}
+
+	/** Used by report owners only for completed reports, never a live capture or journal. */
+	public static long expireDiagnosticFile(File file) {
+		Mode mode = get(Category.DIAGNOSTICS);
+		if (!mode.hasExpiration() || file == null || !file.isFile()) return Long.MAX_VALUE;
+		long now = System.currentTimeMillis(), modified = file.lastModified();
+		if (mode.isExpired(modified, now)) {
+			if (!file.delete() && file.exists()) return now + 60_000L;
+			return Long.MAX_VALUE;
+		}
+		return modified + mode.lifetimeMillis;
+	}
+
+	private static void expireDiagnosticsAsync() {
+		if (!get(Category.DIAGNOSTICS).hasExpiration()) return;
+		ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> {
+			try {
+				diagnosticExpiry.schedule(com.mishiranu.dashchan.util.AppDiagnostics
+						.expireCompletedReports(MainApplication.getInstance()));
+				diagnosticExpiry.schedule(com.mishiranu.dashchan.util.CrashReports.expireCompletedReports());
+			} catch (RuntimeException e) {
+				android.util.Log.w("DataRetention", "diagnostic_expiry_failed " + e.getClass().getSimpleName());
+			}
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.expireCompletedReport(diagnosticExpiry::schedule);
+		});
+	}
+
 	/** Installed once on main-process startup, after the common database is available. */
 	static void install() {
 		Preferences.PREFERENCES.register(key -> {
-			if (isPolicyKey(Category.HISTORY, key)) {
+			if (isPolicyKey(Category.THREADS, key)) {
+				threadExpiry.cancel();
+				threadCacheChanged();
+			} else if (isPolicyKey(Category.DIAGNOSTICS, key)) {
+				diagnosticExpiry.cancel();
+				diagnosticsChanged();
+			} else if (isPolicyKey(Category.HISTORY, key)) {
 				CommonDatabase.getInstance().getHistory().retentionChanged();
 			} else if (BuildConfig.ENABLE_LOCAL_TRANSLATION && isPolicyKey(Category.TRANSLATIONS, key)) {
 				TranslationController.getInstance().refreshCacheRetention();
 			}
 		});
 		CommonDatabase.getInstance().getHistory().expireAsync();
+		threadCacheChanged();
+		diagnosticsChanged();
 		if (BuildConfig.ENABLE_LOCAL_TRANSLATION && get(Category.TRANSLATIONS).hasExpiration()) {
 			TranslationController.getInstance().refreshCacheRetention();
 		}
@@ -185,7 +305,11 @@ public final class DataRetention {
 			private int visible;
 
 			@Override public void onActivityStarted(Activity activity) {
+				activities.put(activity, true);
 				if (visible++ != 0) return;
+				threadCacheChanged();
+				diagnosticsChanged();
+				if (get(Category.MEDIA).hasExpiration()) CacheManager.getInstance().refreshMediaRetention();
 				if (get(Category.MEDIA_THUMBNAILS).hasExpiration()
 						|| get(Category.ATTACHMENT_THUMBNAILS).hasExpiration()) {
 					CacheManager.getInstance().refreshThumbnailRetention();
@@ -201,7 +325,7 @@ public final class DataRetention {
 			@Override public void onActivityResumed(Activity activity) {}
 			@Override public void onActivityPaused(Activity activity) {}
 			@Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
-			@Override public void onActivityDestroyed(Activity activity) {}
+			@Override public void onActivityDestroyed(Activity activity) { activities.remove(activity); threadCacheChanged(); }
 		});
 	}
 }

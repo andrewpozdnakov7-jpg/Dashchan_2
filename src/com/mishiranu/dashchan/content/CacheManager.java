@@ -251,6 +251,7 @@ public class CacheManager implements Runnable {
 			}
 			if (success) {
 				expireThumbnails();
+				expireMedia();
 				cleanupAsync(true, true);
 			}
 		}, "CacheIndexScan").start();
@@ -276,12 +277,68 @@ public class CacheManager implements Runnable {
 	}
 
 	private final RetentionExpiry thumbnailExpiry = new RetentionExpiry(this::refreshThumbnailRetention);
+	private final RetentionExpiry mediaExpiry = new RetentionExpiry(this::refreshMediaRetention);
+	private final java.util.WeakHashMap<Object, File> mediaInUse = new java.util.WeakHashMap<>();
+
+	/** A viewer may continue using its current file until it leaves the screen. */
+	public void retainMedia(Object owner, File file) {
+		synchronized (mediaCache) {
+			File previous = file != null ? mediaInUse.put(owner, file) : mediaInUse.remove(owner);
+			if (previous != null && !previous.equals(file)
+					&& DataRetention.get(DataRetention.Category.MEDIA).hasExpiration()) {
+				mediaExpiry.schedule(System.currentTimeMillis());
+			}
+		}
+	}
+
+	void refreshMediaRetention() {
+		com.mishiranu.dashchan.util.ConcurrentUtils.PARALLEL_EXECUTOR.execute(this::expireMedia);
+	}
+
+	private void expireMedia() {
+		long now = System.currentTimeMillis();
+		long deadline = Long.MAX_VALUE;
+		ArrayList<CacheItem> expired = new ArrayList<>();
+		synchronized (mediaCache) {
+			DataRetention.Mode mode = DataRetention.get(DataRetention.Category.MEDIA);
+			if (!mode.hasExpiration() || mediaScan.isBuilding() || cacheScanFailed) return;
+			for (CacheItem item : mediaCache.values()) {
+				if (mediaInUse.containsValue(item.file)) continue;
+				if (mode.isExpired(item.lastModified, now)) expired.add(item);
+				else deadline = Math.min(deadline, item.lastModified + mode.lifetimeMillis);
+			}
+		}
+		for (CacheItem item : expired) {
+			if (!discardExpiredMedia(item.file)) deadline = Math.min(deadline, now + 60_000L);
+		}
+		mediaExpiry.schedule(deadline);
+	}
+
+	// A caller that needs the destination immediately must not reuse expired bytes.
+	// Only completed cache entries are eligible; in-progress transfers use the existing path.
+	private boolean discardExpiredMedia(File file) {
+		DataRetention.Mode mode = DataRetention.get(DataRetention.Category.MEDIA);
+		if (file == null || !mode.hasExpiration()) return true;
+		synchronized (mediaCache) {
+			mode = DataRetention.get(DataRetention.Category.MEDIA);
+			if (mediaInUse.containsValue(file)) return true;
+			CacheItem item = mediaCache.get(cacheKey(file));
+			if (item == null || !mode.isExpired(item.lastModified, System.currentTimeMillis())) return true;
+			if (file.exists() && !file.delete()) return false;
+			validateNewCachedFile(file, CacheItem.Type.MEDIA, false);
+			return true;
+		}
+	}
 
 	void refreshThumbnailRetention() {
 		com.mishiranu.dashchan.util.ConcurrentUtils.PARALLEL_EXECUTOR.execute(this::expireThumbnails);
 	}
 
 	private final com.mishiranu.dashchan.util.SharedPreferences.Listener retentionListener = key -> {
+		if (DataRetention.isPolicyKey(DataRetention.Category.MEDIA, key)) {
+			mediaExpiry.cancel();
+			refreshMediaRetention();
+		}
 		boolean thumbnails = DataRetention.isPolicyKey(DataRetention.Category.MEDIA_THUMBNAILS, key);
 		boolean attachments = DataRetention.isPolicyKey(DataRetention.Category.ATTACHMENT_THUMBNAILS, key);
 		if (thumbnails || attachments) {
@@ -460,6 +517,7 @@ public class CacheManager implements Runnable {
 		synchronized (cacheItems) {
 			if (type == CacheItem.Type.THUMBNAILS
 					&& thumbnailRetention(file.getName()) != DataRetention.Mode.DEFAULT) return;
+			if (type == CacheItem.Type.MEDIA && DataRetention.get(DataRetention.Category.MEDIA).hasExpiration()) return;
 			String key = cacheKey(file);
 			CacheItem cacheItem = cacheItems.remove(key);
 			if (cacheItem == null && (getCacheScan(type).isBuilding() || cacheScanFailed) && file.isFile()) {
@@ -501,6 +559,10 @@ public class CacheManager implements Runnable {
 			modifyCacheSize(type, file, lengthDelta);
 			if (success) {
 				cleanupAsync(type == CacheItem.Type.THUMBNAILS, type == CacheItem.Type.MEDIA);
+				if (type == CacheItem.Type.MEDIA) {
+					DataRetention.Mode mode = DataRetention.get(DataRetention.Category.MEDIA);
+					if (mode.hasExpiration()) mediaExpiry.schedule(cacheItem.lastModified + mode.lifetimeMillis);
+				}
 			}
 		}
 	}
@@ -613,6 +675,10 @@ public class CacheManager implements Runnable {
 			return path != null ? new File(path) : null;
 		}
 		File file = getCachedOrWritableFile(getCachedFileKey(uri), CacheItem.Type.MEDIA);
+		if (DataRetention.get(DataRetention.Category.MEDIA).hasExpiration()) {
+			if (!discardExpiredMedia(file)) return null;
+			if (file != null && !file.exists()) file = getMediaFileForWrite(uri);
+		}
 		if (touch && file != null) updateCachedFileLastModified(file, CacheItem.Type.MEDIA);
 		return file;
 	}
@@ -626,7 +692,8 @@ public class CacheManager implements Runnable {
 	boolean isCompletedMediaFile(File file, long length, long modified) {
 		synchronized (mediaCache) {
 			CacheItem item = mediaCache.get(cacheKey(file));
-			return item != null && item.length == length && item.lastModified == modified;
+			return item != null && item.length == length && item.lastModified == modified
+					&& !DataRetention.get(DataRetention.Category.MEDIA).isExpired(modified, System.currentTimeMillis());
 		}
 	}
 
@@ -644,7 +711,11 @@ public class CacheManager implements Runnable {
 				if (cacheScanFailed) throw new IOException("Media cache index unavailable");
 				synchronized (mediaCache) {
 					ArrayList<File> files = new ArrayList<>(mediaCache.size());
-					for (CacheItem item : mediaCache.values()) files.add(item.file);
+					DataRetention.Mode mode = DataRetention.get(DataRetention.Category.MEDIA);
+					long now = System.currentTimeMillis();
+					for (CacheItem item : mediaCache.values()) {
+						if (!mode.isExpired(item.lastModified, now)) files.add(item.file);
+					}
 					return files;
 				}
 			}

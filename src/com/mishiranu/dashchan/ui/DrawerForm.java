@@ -1162,6 +1162,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 	});
 
 	public void updateItems(boolean pages, boolean favorites) {
+		if (pages || favorites) com.mishiranu.dashchan.content.DataRetention.threadCacheChanged();
 		updateItems(pages, favorites, createAdapterSnapshot());
 	}
 	private void updateItems(boolean pages, boolean favorites, ArrayList<AdapterItem> previousItems) {

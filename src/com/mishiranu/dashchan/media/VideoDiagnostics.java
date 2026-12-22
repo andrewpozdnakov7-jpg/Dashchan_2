@@ -442,6 +442,21 @@ public final class VideoDiagnostics {
 		uiReport.append(line);
 	}
 
+	public static long expireCompletedReports() {
+		synchronized (LOCK) {
+			if (recording || saving) return Long.MAX_VALUE;
+			File directory = getDirectory();
+			File[] files = directory != null ? directory.listFiles((dir, name) ->
+					name.startsWith(FILE_PREFIX) && name.endsWith(".txt")) : null;
+			long deadline = Long.MAX_VALUE;
+			if (files != null) for (File file : files) {
+				deadline = Math.min(deadline, com.mishiranu.dashchan.content.DataRetention.expireDiagnosticFile(file));
+			}
+			if (lastFile != null && !lastFile.isFile()) lastFile = null;
+			return deadline;
+		}
+	}
+
 	public static File getLastFile() {
 		synchronized (LOCK) {
 			return getLastFileLocked();

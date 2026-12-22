@@ -6,8 +6,6 @@ import android.os.Bundle;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
-import android.widget.LinearLayout;
-import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
@@ -16,6 +14,7 @@ import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.content.DataRetention.Category;
 import com.mishiranu.dashchan.content.DataRetention.Mode;
+import com.mishiranu.dashchan.content.DataRetention.ManualSave;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.preference.core.CheckPreference;
@@ -25,7 +24,6 @@ import com.mishiranu.dashchan.ui.preference.core.PreferenceFragment;
 import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.widget.MotionDialogBuilder;
-import com.mishiranu.dashchan.widget.InterfaceAppearance;
 import java.util.ArrayList;
 import java.util.EnumMap;
 
@@ -33,6 +31,7 @@ import java.util.EnumMap;
 public final class DataRetentionFragment extends PreferenceFragment {
 	private static final int MENU_HELP = 0x6201;
 	private final EnumMap<Category, Preference<Void>> rows = new EnumMap<>(Category.class);
+	private final EnumMap<ManualSave, CheckPreference> manualRows = new EnumMap<>(ManualSave.class);
 	private Preference<Void> manualNote;
 
 	@Override protected SharedPreferences getPreferences() { return Preferences.PREFERENCES; }
@@ -44,6 +43,7 @@ public final class DataRetentionFragment extends PreferenceFragment {
 		for (Category category : Category.values()) {
 			if (DataRetention.get(category) != Mode.DEFAULT) count++;
 		}
+		for (ManualSave category : ManualSave.values()) if (!DataRetention.isManualSaveEnabled(category)) count++;
 		return count;
 	}
 
@@ -65,17 +65,24 @@ public final class DataRetentionFragment extends PreferenceFragment {
 		addCategoryRow(Category.HISTORY);
 		addCategoryRow(Category.DIAGNOSTICS);
 		addHeader(R.string.security_storage_manual);
-		addPendingManualRow(R.drawable.ic_star_outline, R.string.security_storage_manual_favorites);
-		addPendingManualRow(R.drawable.ic_local_library, R.string.security_storage_manual_archives);
-		addPendingManualRow(R.drawable.ic_file_download, R.string.security_storage_manual_downloads);
+		addManualRow(ManualSave.FAVORITES, R.drawable.ic_star_outline, R.string.security_storage_manual_favorites);
+		addManualRow(ManualSave.ARCHIVES, R.drawable.ic_local_library, R.string.security_storage_manual_archives);
+		addManualRow(ManualSave.DOWNLOADS, R.drawable.ic_file_download, R.string.security_storage_manual_downloads);
 		manualNote = addButton(null, getString(R.string.security_storage_manual_note));
 		manualNote.setSelectable(false);
 	}
 
-	private void addPendingManualRow(int icon, int title) {
-		CheckPreference preference = addCheck(false, null, true, title, R.string.security_storage_pending)
+	private void addManualRow(ManualSave category, int icon, int title) {
+		CheckPreference preference = addCheck(false, null, DataRetention.isManualSaveEnabled(category), title, 0)
 				.asSwitch().withIcon(icon);
-		preference.setEnabled(false);
+		manualRows.put(category, preference);
+		preference.setOnClickListener(p -> {
+			boolean enabled = !DataRetention.isManualSaveEnabled(category);
+			if (!DataRetention.setManualSaveEnabled(category, enabled)) {
+				ClickableToast.show(R.string.security_storage_save_failed);
+			}
+			refreshRows();
+		});
 	}
 
 	private void addCategoryRow(Category category) {
@@ -83,13 +90,10 @@ public final class DataRetentionFragment extends PreferenceFragment {
 				p -> categorySummary(category), true);
 		rows.put(category, row);
 		addPreference(row, false);
-		if (category.supports(Mode.FIVE_MINUTES)) {
-			row.setOnClickListener(p -> new ModeDialog(category).show(getChildFragmentManager(), "retention-mode"));
-		} else row.setEnabled(false);
+		row.setOnClickListener(p -> new ModeDialog(category).show(getChildFragmentManager(), "retention-mode"));
 	}
 
 	private CharSequence categorySummary(Category category) {
-		if (!category.supports(Mode.FIVE_MINUTES)) return getString(R.string.security_storage_pending);
 		Mode mode = DataRetention.get(category);
 		String label = mode == Mode.DEFAULT && category == Category.ATTACHMENT_THUMBNAILS
 				? getString(R.string.security_storage_default_size, Preferences.getAttachmentThumbnailsCacheSize())
@@ -106,18 +110,6 @@ public final class DataRetentionFragment extends PreferenceFragment {
 			case TRANSLATIONS -> R.string.security_storage_translations;
 			case HISTORY -> R.string.security_storage_history;
 			case DIAGNOSTICS -> R.string.security_storage_diagnostics;
-		};
-	}
-
-	private static int description(Category category) {
-		return switch (category) {
-			case MEDIA -> R.string.security_storage_media_description;
-			case MEDIA_THUMBNAILS -> R.string.security_storage_thumbnails_description;
-			case ATTACHMENT_THUMBNAILS -> R.string.security_storage_attachment_description;
-			case THREADS -> R.string.security_storage_threads_description;
-			case TRANSLATIONS -> R.string.security_storage_translations_description;
-			case HISTORY -> R.string.security_storage_history_description;
-			case DIAGNOSTICS -> R.string.security_storage_diagnostics_description;
 		};
 	}
 
@@ -160,17 +152,20 @@ public final class DataRetentionFragment extends PreferenceFragment {
 		DataRetention.clearExisting(category, success -> {
 			if (isAdded() && getView() != null) {
 				Preference<Void> current = rows.get(category);
-				if (current != null) current.setEnabled(category.supports(Mode.FIVE_MINUTES));
+				if (current != null) current.setEnabled(true);
 				refreshRows();
 				ClickableToast.show(success ? R.string.security_storage_cleared : R.string.security_storage_clear_failed);
 			}
 		});
 	}
 
-	private void refreshRows() { for (Preference<Void> row : rows.values()) row.invalidate(); }
+	private void refreshRows() {
+		for (Preference<Void> row : rows.values()) row.invalidate();
+		manualRows.forEach((category, row) -> row.setValue(DataRetention.isManualSaveEnabled(category)));
+	}
 
 	@Override public void onResume() { super.onResume(); refreshRows(); }
-	@Override public void onDestroyView() { rows.clear(); manualNote = null; super.onDestroyView(); }
+	@Override public void onDestroyView() { rows.clear(); manualRows.clear(); manualNote = null; super.onDestroyView(); }
 	@Override public void onViewStateRestored(Bundle state) {
 		super.onViewStateRestored(state);
 		((FragmentHandler) requireActivity()).setTitleSubtitle(getString(R.string.security_storage_title), null);
@@ -191,7 +186,7 @@ public final class DataRetentionFragment extends PreferenceFragment {
 
 	public static final class HelpDialog extends DialogFragment {
 		@NonNull @Override public AlertDialog onCreateDialog(Bundle state) {
-			return MotionDialogBuilder.standard(requireContext()).setTitle(R.string.security_storage_help_title)
+			return MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal().setTitle(R.string.security_storage_help_title)
 					.setMessage(R.string.security_storage_help).setPositiveButton(android.R.string.ok, null).create();
 		}
 	}
@@ -215,27 +210,8 @@ public final class DataRetentionFragment extends PreferenceFragment {
 			if (!options.contains(selected)) selected = current;
 			CharSequence[] labels = new CharSequence[options.size()];
 			for (int i = 0; i < labels.length; i++) labels[i] = getString(modeTitle(category, options.get(i)));
-			MotionDialogBuilder builder = MotionDialogBuilder.standard(requireContext());
-			builder.setTitle(title(category));
-			if (InterfaceAppearance.isEnabled(builder.getContext())) {
-				Context context = builder.getContext();
-				int inset = Math.round(24 * context.getResources().getDisplayMetrics().density);
-				LinearLayout header = new LinearLayout(context);
-				header.setOrientation(LinearLayout.VERTICAL);
-				header.setPaddingRelative(inset, inset, inset, Math.round(8 * context.getResources().getDisplayMetrics().density));
-				TextView title = new TextView(context);
-				title.setId(R.id.standard_dialog_title);
-				title.setText(title(category));
-				InterfaceAppearance.standardDialogTitle(title);
-				header.addView(title);
-				TextView summary = new TextView(context);
-				summary.setText(description(category));
-				InterfaceAppearance.standardDescription(summary);
-				header.addView(summary);
-				// The standard single-choice list retains its native rows and selection. Its header explains the category.
-				builder.setCustomTitle(header);
-			}
-			builder.setNegativeButton(android.R.string.cancel, null)
+			MotionDialogBuilder builder = MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal();
+			builder.setTitle(title(category)).setNegativeButton(android.R.string.cancel, null)
 					.setSingleChoiceItems(labels, options.indexOf(selected), (dialog, index) -> selected = options.get(index))
 					.setPositiveButton(R.string.security_storage_apply, (dialog, which) -> {
 						Fragment parent = getParentFragment();
@@ -273,7 +249,7 @@ public final class DataRetentionFragment extends PreferenceFragment {
 		@NonNull @Override public AlertDialog onCreateDialog(Bundle state) {
 			Category category = Category.valueOf(requireArguments().getString("category"));
 			boolean changeMode = requireArguments().getBoolean("change_mode");
-			MotionDialogBuilder builder = MotionDialogBuilder.standard(requireContext(), true);
+			MotionDialogBuilder builder = MotionDialogBuilder.standard(requireContext(), true).withPredictiveDismissal();
 			return builder.setTitle(getString(R.string.security_storage_clear_title, getString(title(category))))
 					.setMessage(changeMode ? R.string.security_storage_clear_message : R.string.security_storage_clear_existing_message)
 					.setNegativeButton(changeMode ? R.string.security_storage_keep_existing : android.R.string.cancel, (dialog, which) -> {

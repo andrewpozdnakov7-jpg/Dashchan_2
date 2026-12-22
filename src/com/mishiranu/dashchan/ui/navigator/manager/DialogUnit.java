@@ -41,6 +41,7 @@ import chan.content.ChanPerformer;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.chan.onechan.OnechanChanConfiguration;
 import com.mishiranu.dashchan.content.ImageLoader;
 import com.mishiranu.dashchan.content.Preferences;
@@ -2205,6 +2206,7 @@ public class DialogUnit {
 	private static void startLocalArchiveProcess(FragmentManager fragmentManager,
 			String chanName, String boardName, String threadNumber, String threadTitle, Collection<Post> posts,
 			boolean saveThumbnails, boolean saveFiles, boolean createZip) {
+		if (!DataRetention.allowManualSave(DataRetention.ManualSave.ARCHIVES)) return;
 		LocalArchiveViewModel.Request request = new LocalArchiveViewModel.Request(chanName, boardName,
 				threadNumber, threadTitle, posts, saveThumbnails, saveFiles, createZip);
 		new InstanceDialog(fragmentManager, null, provider -> {

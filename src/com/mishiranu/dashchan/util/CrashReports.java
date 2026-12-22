@@ -294,6 +294,7 @@ public final class CrashReports {
 			long now = System.currentTimeMillis();
 			store.prune(now);
 			store.pruneCrashEventJournals(session, now);
+			com.mishiranu.dashchan.content.DataRetention.diagnosticsChanged();
 		} finally { lock.unlock(); }
 	}
 	private void appendCrashEventJournal(StringBuilder report, String session) {
@@ -361,6 +362,39 @@ public final class CrashReports {
 		if (current == null || current.store == null) throw new IOException("Report storage unavailable");
 		return current;
 	}
+	public static long expireCompletedReports() {
+		var mode = com.mishiranu.dashchan.content.DataRetention.get(
+				com.mishiranu.dashchan.content.DataRetention.Category.DIAGNOSTICS);
+		if (!mode.hasExpiration()) return Long.MAX_VALUE;
+		long deadline = Long.MAX_VALUE;
+		boolean removed = false;
+		try {
+			CrashReports current = available();
+			current.lock.lock();
+			try {
+				long now = System.currentTimeMillis();
+				for (File file : current.store.list()) {
+					if (com.mishiranu.dashchan.content.DataRetention.get(
+							com.mishiranu.dashchan.content.DataRetention.Category.DIAGNOSTICS) != mode) break;
+					if (mode.isExpired(file.lastModified(), now)) {
+						current.store.delete(file.getName());
+						removed = true;
+					} else deadline = Math.min(deadline, file.lastModified() + mode.lifetimeMillis);
+				}
+				File[] shares = shareDirectory(current.application).listFiles();
+				if (shares != null) for (File file : shares) {
+					if (CrashReportPolicy.shareName(file.getName())) {
+						deadline = Math.min(deadline, com.mishiranu.dashchan.content.DataRetention.expireDiagnosticFile(file));
+					}
+				}
+			} finally { current.lock.unlock(); }
+		} catch (IOException | RuntimeException e) {
+			deadline = Math.min(deadline, System.currentTimeMillis() + 60_000L);
+		}
+		if (removed) changed();
+		return deadline;
+	}
+
 	public static ArrayList<File> list() throws IOException {
 		CrashReports current = available(); current.lock.lock();
 		try { current.store.prune(System.currentTimeMillis()); return current.store.list(); } finally { current.lock.unlock(); }
@@ -390,6 +424,7 @@ public final class CrashReports {
 		pruneShares(context);
 		File file = new File(directory, "share-" + UUID.randomUUID().toString().replace("-", "") + ".txt");
 		try (FileOutputStream stream = new FileOutputStream(file)) { stream.write(report.getBytes(StandardCharsets.UTF_8)); }
+		com.mishiranu.dashchan.content.DataRetention.diagnosticsChanged();
 		return file;
 	}
 	public static File resolveShare(Context context, String name) throws IOException {

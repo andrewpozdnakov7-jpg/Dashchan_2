@@ -379,9 +379,15 @@ public final class NetworkActivityDiagnostics {
             ConcurrentUtils.HANDLER.post(() -> {
                 busy = false;
                 if (isRecording()) startObserving();
+                com.mishiranu.dashchan.content.DataRetention.diagnosticsChanged();
                 callback.accept(report);
             });
         });
+    }
+
+    public static void expireCompletedReport(java.util.function.LongConsumer callback) {
+        // Serialize with the final atomic move of the completed network report.
+        WRITER.execute(() -> callback.accept(com.mishiranu.dashchan.content.DataRetention.expireDiagnosticFile(getLastFile())));
     }
 
     public static File getLastFile() {

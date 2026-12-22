@@ -28,7 +28,7 @@
 	<string name="security_storage_manual_favorites">Избранное</string>
 	<string name="security_storage_manual_archives">Локальные архивы</string>
 	<string name="security_storage_manual_downloads">Загруженные файлы</string>
-	<string name="security_storage_manual_note">Сроки хранения кэша не действуют на избранное, архивы и загрузки.</string>
+	<string name="security_storage_manual_note">Переключатели управляют новым сохранением. Ранее сохранённые избранное, архивы и загрузки доступны.</string>
 	<string name="security_storage_default">По умолчанию</string>
 	<string name="security_storage_default_size">По умолчанию · %d МБ</string>
 	<string name="security_storage_memory">Только в оперативной памяти</string>
@@ -38,7 +38,6 @@
 	<string name="security_storage_fifteen_minutes">15 минут</string>
 	<string name="security_storage_one_hour">1 час</string>
 	<string name="security_storage_one_day">24 часа</string>
-	<string name="security_storage_pending">В разработке</string>
 	<string name="security_storage_older_cache">Старый кэш может оставаться на диске</string>
 	<string name="security_storage_apply">Применить</string>
 	<string name="security_storage_clear_title">Очистить кэш «%s»?</string>
@@ -50,7 +49,7 @@
 	<string name="security_storage_clear_failed">Не удалось полностью очистить кэш</string>
 	<string name="security_storage_save_failed">Не удалось сохранить настройку</string>
 	<string name="security_storage_help_title">Как хранится кэш</string>
-	<string name="security_storage_help">Кэш удаляется по выбранному сроку во время работы или при следующем запуске. Режим оперативной памяти исключает запись нового кэша на диск. Старый кэш можно очистить отдельно.</string>
+	<string name="security_storage_help">Кэш удаляется по выбранному сроку во время работы или при запуске. Режим оперативной памяти хранит новые данные в RAM. Старый кэш можно очистить отдельно.\n\nОткрытые медиа сохраняются до конца просмотра. Срок кэша тредов считается с последнего обращения, открытые, избранные и отслеживаемые треды сохраняются. Срок диагностики действует на завершённые отчёты.</string>
 	<string name="security_status_off">Блокировка выключена</string>
 	<string name="security_status_on">Блокировка включена</string>
 	<string name="security_status_off_summary">Для входа в Slooop можно использовать PIN-код или биометрию.</string>
@@ -68,4 +67,7 @@
 	<string name="security_not_configured">Не настроен</string>
 	<string name="security_reentry_help">После включения блокировки можно выбрать, когда снова запрашивать PIN-код или биометрию.</string>
 	<string name="security_privacy_help">После включения блокировки можно настроить снимки экрана, видимость текста уведомлений и видео в режиме «Картинка в картинке».</string>
+	<string name="security_storage_favorites_blocked">Добавление в избранное отключено в настройках хранения данных</string>
+	<string name="security_storage_archives_blocked">Создание локальных архивов отключено в настройках хранения данных</string>
+	<string name="security_storage_downloads_blocked">Сохранение файлов отключено в настройках хранения данных</string>
 </resources>
