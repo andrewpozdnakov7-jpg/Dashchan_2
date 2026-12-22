@@ -51,17 +51,24 @@ public final class SecurityFragment extends PreferenceFragment {
 
 	@Override public void onViewCreated(@NonNull View view, Bundle state) {
 		super.onViewCreated(view, state);
-		AuthenticationPolicy.Mode mode = null;
-		Details details = new Details(false, false);
-		try {
-			mode = SecurityStore.authenticationMode(requireContext());
-			details = details();
-		} catch (IOException ignored) {}
-		populate(mode, details);
+		refreshSecurityStatus();
 	}
 
 	private Details details() throws IOException {
 		return SecurityStore.update(requireContext(), s -> new Details(s.has("additional"), ExternalCleanupLedger.hasIncomplete(s)));
+	}
+
+	private void populateUnavailable() {
+		removeAllPreferences();
+		items.clear();
+		protectedItems.clear();
+		downloadsToggle = screenshotsToggle = pipToggle = replyNotificationsToggle = null;
+		displayedMode = null;
+		displayedDetails = null;
+		hero = iconButton(R.drawable.ic_lock, R.string.security_status_unknown,
+				p -> getString(R.string.security_status_unknown_summary));
+		hero.setOnClickListener(p -> refreshSecurityStatus());
+		addStorage();
 	}
 
 	private void populate(AuthenticationPolicy.Mode mode, Details details) {
@@ -239,13 +246,21 @@ public final class SecurityFragment extends PreferenceFragment {
 	}
 	@Override public void onResume() {
 		super.onResume();
-		boolean enabled = false;
+		refreshSecurityStatus();
+	}
+
+	private void refreshSecurityStatus() {
+		if (getView() == null) return;
+		boolean enabled;
 		try {
 			AuthenticationPolicy.Mode mode = SecurityStore.authenticationMode(requireContext());
 			Details details = details();
 			if (mode != displayedMode || !details.equals(displayedDetails)) populate(mode, details);
 			enabled = mode != null;
-		} catch (IOException ignored) {}
+		} catch (IOException e) {
+			populateUnavailable();
+			return;
+		}
 		for (Preference<?> item : protectedItems) item.setEnabled(enabled);
 		try {
 			if (screenshotsToggle != null) screenshotsToggle.setValue(enabled && SecurityStore.update(requireContext(), s -> s.optBoolean(SecurityStore.ALLOW_SCREENSHOTS, false)));
@@ -255,11 +270,9 @@ public final class SecurityFragment extends PreferenceFragment {
 				downloadsToggle.setValue(SecurityStore.update(requireContext(), s -> s.has("delete_downloads_uri")));
 				downloadsToggle.setEnabled(enabled && SecurityStore.update(requireContext(), s -> s.has("additional")));
 			}
-		} catch (IOException ignored) {
-			if (downloadsToggle != null) downloadsToggle.setValue(false);
-			if (screenshotsToggle != null) screenshotsToggle.setValue(false);
-			if (pipToggle != null) pipToggle.setValue(false);
-			if (replyNotificationsToggle != null) replyNotificationsToggle.setValue(true);
+		} catch (IOException e) {
+			populateUnavailable();
+			return;
 		}
 		for (Preference<?> item : items) item.invalidate();
 	}

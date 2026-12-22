@@ -536,7 +536,7 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 		soyjakScenesPreference.setOnClickListener(p -> {
 			if (!Preferences.isChanEnabled("soyjak")) return;
 			if (SoyjakPostScenes.hasPackageFiles(requireContext()) && !SoyjakPostScenes.isBusy()) {
-				new MessageDialog.Builder(requireContext())
+				new MessageDialog.Builder(requireContext()).withPredictiveDismissal()
 						.setTitle(R.string.soyjak_scenes_delete_title)
 						.setMessage(R.string.soyjak_scenes_delete_message)
 						.setPositiveButton(R.string.delete, (dialog, which) -> {
@@ -1099,6 +1099,8 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 		private static final String EXTRA_AUTHORIZATION_TYPE = "authorizationType";
 		private static final String EXTRA_AUTHORIZATION_DATA = "authorizationData";
 
+		private boolean backPending, cancelled;
+		private CheckAuthorizationViewModel viewModel;
 		public AuthorizationDialog() {}
 
 		public AuthorizationDialog(String chanName,
@@ -1115,6 +1117,12 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 		@Override
 		public ProgressDialog onCreateDialog(Bundle savedInstanceState) {
 			ProgressDialog dialog = ProgressDialog.standard(requireContext(), null);
+			if (isCancelable()) com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(dialog,
+					new com.mishiranu.dashchan.widget.PredictiveBackMotion.DialogDismissalListener() {
+						@Override public void onStarted() { backPending = true; }
+						@Override public void onCancelled() { backPending = false; deliverResult(); }
+						@Override public void onCommitted() { cancelResult(); }
+					});
 			dialog.setMessage(getString(R.string.loading__ellipsis));
 			return dialog;
 		}
@@ -1123,8 +1131,8 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 		public void onCreate(Bundle savedInstanceState) {
 			super.onCreate(savedInstanceState);
 
-			CheckAuthorizationViewModel viewModel = new ViewModelProvider(this).get(CheckAuthorizationViewModel.class);
-			if (!viewModel.hasTaskOrValue()) {
+			viewModel = new ViewModelProvider(this).get(CheckAuthorizationViewModel.class);
+			if (!viewModel.hasTaskOrValue() && viewModel.pendingResult == null) {
 				Bundle args = requireArguments();
 				Chan chan = Chan.get(args.getString(EXTRA_CHAN_NAME));
 				CheckAuthorizationTask task = new CheckAuthorizationTask(viewModel, chan,
@@ -1134,8 +1142,27 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 				viewModel.attach(task);
 			}
 			viewModel.observe(this, result -> {
-				dismiss();
-				ChanFragment chanFragment = (ChanFragment) getParentFragment();
+				if (!cancelled) { viewModel.pendingResult = result; deliverResult(); }
+			});
+		}
+
+		@Override public void onResume() { super.onResume(); deliverResult(); }
+		@Override public void onCancel(@NonNull android.content.DialogInterface dialog) {
+			cancelResult();
+			super.onCancel(dialog);
+		}
+		private void cancelResult() {
+			cancelled = true;
+			viewModel.pendingResult = null;
+			if (viewModel.getTask() != null) viewModel.getTask().cancel();
+		}
+		private void deliverResult() {
+			if (cancelled || backPending || !isResumed() || getDialog() == null || !getDialog().isShowing()
+					|| getParentFragmentManager().isStateSaved() || viewModel.pendingResult == null) return;
+			ErrorItem result = viewModel.pendingResult;
+			viewModel.pendingResult = null;
+			dismiss();
+			ChanFragment chanFragment = (ChanFragment) getParentFragment();
 				boolean pikabu = "pikabu".equals(requireArguments().getString(EXTRA_CHAN_NAME));
 				if (chanFragment != null && pikabu) chanFragment.updatePikabuAuthorizationPreferences();
 				if (result == CheckAuthorizationTask.SUCCESS) {
@@ -1158,11 +1185,12 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 						preference.performClick();
 					}
 				}
-			});
 		}
 	}
 
-	public static class CheckAuthorizationViewModel extends TaskViewModel<CheckAuthorizationTask, ErrorItem> {}
+	public static class CheckAuthorizationViewModel extends TaskViewModel<CheckAuthorizationTask, ErrorItem> {
+		ErrorItem pendingResult;
+	}
 
 	private static class CheckAuthorizationTask extends HttpHolderTask<Void, ErrorItem> {
 		public static final ErrorItem SUCCESS = new ErrorItem("");

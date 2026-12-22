@@ -1651,6 +1651,9 @@ public class VideoPlayer implements AutoCloseable {
 					transferableSurfaceGeneration = 0L;
 					releaseAllSurfaceRequestsLocked();
 					releaseDeferredSurfaceTexturesLocked(Long.MAX_VALUE, true);
+					if (com.mishiranu.dashchan.content.MainApplication.getInstance() != null) {
+						com.mishiranu.dashchan.content.CacheManager.getInstance().retainMedia(this, null);
+					}
 				}
 			}
 		}

@@ -135,6 +135,8 @@ public class AudioPlayerService extends BaseService implements MediaPlayer.OnCom
 					chanName = intent.getStringExtra(EXTRA_CHAN_NAME);
 					fileName = intent.getStringExtra(EXTRA_FILE_NAME);
 					File cachedFile = cacheManager.getMediaFile(uri, true);
+					if (cachedFile == null) cachedFile = cacheManager.getMediaFileForWrite(uri);
+					cacheManager.retainMedia(this, cachedFile);
 					if (cachedFile == null) {
 						ClickableToast.show(R.string.cache_is_unavailable);
 						cleanup(true, true);

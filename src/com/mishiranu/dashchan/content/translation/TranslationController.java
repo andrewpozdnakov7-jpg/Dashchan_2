@@ -223,8 +223,9 @@ public final class TranslationController {
 	}
 
 	private static boolean isTranslationCacheEnabled() {
-		return BuildConfig.ENABLE_LOCAL_TRANSLATION && (Preferences.isPersistentTranslationCacheEnabled()
-				|| DataRetention.get(DataRetention.Category.TRANSLATIONS) == DataRetention.Mode.MEMORY_ONLY);
+		DataRetention.Mode retention = DataRetention.get(DataRetention.Category.TRANSLATIONS);
+		return BuildConfig.ENABLE_LOCAL_TRANSLATION && (retention != DataRetention.Mode.DEFAULT
+				|| Preferences.isPersistentTranslationCacheEnabled());
 	}
 
 	private void translateCached(String scope, TranslationEngine engine, TranslationModel.Direction direction,

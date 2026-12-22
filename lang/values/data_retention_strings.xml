@@ -8,7 +8,7 @@
 	</plurals>
 	<string name="security_storage_cache">App cache</string>
 	<string name="security_storage_history_diagnostics">History and diagnostics</string>
-	<string name="security_storage_manual">Manual saving</string>
+	<string name="security_storage_manual">Allow saving</string>
 	<string name="security_storage_media">Images and videos</string>
 	<string name="security_storage_media_description">Automatically downloaded photos and videos.</string>
 	<string name="security_storage_thumbnails">Media thumbnails</string>
@@ -23,9 +23,9 @@
 	<string name="security_storage_history_description">Visited boards and threads.</string>
 	<string name="security_storage_diagnostics">Diagnostic logs</string>
 	<string name="security_storage_diagnostics_description">Records of app activity.</string>
-	<string name="security_storage_manual_favorites">Favorites</string>
-	<string name="security_storage_manual_archives">Local archives</string>
-	<string name="security_storage_manual_downloads">Downloaded files</string>
+	<string name="security_storage_manual_favorites">Add to favorites</string>
+	<string name="security_storage_manual_archives">Create local archives</string>
+	<string name="security_storage_manual_downloads">Download files</string>
 	<string name="security_storage_manual_note">Switches control new saves. Existing favorites, archives, and downloads remain available.</string>
 	<string name="security_storage_default">Default</string>
 	<string name="security_storage_default_size">Default · %d MB</string>
@@ -47,7 +47,7 @@
 	<string name="security_storage_clear_failed">Could not completely clear the cache</string>
 	<string name="security_storage_save_failed">Could not save the setting</string>
 	<string name="security_storage_help_title">How the cache is retained</string>
-	<string name="security_storage_help">Cache expires while the app runs or on startup. Memory-only mode keeps new data in RAM. Earlier cache can be cleared separately.\n\nOpen media is retained until viewing ends. Thread retention starts at last access, and open, favorite and tracked threads are kept. Diagnostic retention applies to completed reports.</string>
+	<string name="security_storage_help">Cache expires while the app runs or on startup. Memory-only mode keeps new data in RAM. Earlier cache can be cleared separately.\n\nOpen media is retained until viewing ends. Thread retention starts at last save, and open, favorite and tracked threads are kept. Diagnostic retention applies to completed reports.</string>
 	<string name="security_status_off">App lock is off</string>
 	<string name="security_status_on">App lock is on</string>
 	<string name="security_status_off_summary">You can use a PIN or biometrics to open Slooop.</string>
@@ -68,4 +68,7 @@
 	<string name="security_storage_favorites_blocked">Adding favorites is disabled in data retention settings</string>
 	<string name="security_storage_archives_blocked">Creating local archives is disabled in data retention settings</string>
 	<string name="security_storage_downloads_blocked">Saving files is disabled in data retention settings</string>
+	<string name="security_status_unknown">Unable to verify app lock</string>
+	<string name="security_status_unknown_summary">Tap to retry.</string>
+	<string name="security_storage_translation_controlled">Controlled by Security → Data retention.</string>
 </resources>

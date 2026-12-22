@@ -961,7 +961,8 @@ public class PagerUnit implements PagerInstance.Callback {
 			String path = uri.getPath();
 			cachedFile = path != null ? new File(path) : null;
 		} else {
-			cachedFile = reload ? cacheManager.getMediaFileForWrite(uri) : cacheManager.getMediaFile(uri, true);
+			cachedFile = reload ? null : cacheManager.getMediaFile(uri, true);
+			if (cachedFile == null) cachedFile = cacheManager.getMediaFileForWrite(uri);
 		}
 		cacheManager.retainMedia(this, cachedFile);
 		if (cachedFile == null) {

@@ -35,16 +35,23 @@ public class CachedMediaDialog extends DialogFragment {
 		model.result.observe(this, ignored -> openResult());
 		model.start();
 	}
+	private boolean backPending;
 	@NonNull @Override public ProgressDialog onCreateDialog(Bundle state) {
 		ProgressDialog dialog = ProgressDialog.standard(requireContext(), null);
-		if (isCancelable()) com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(dialog);
+		if (isCancelable()) com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(dialog,
+				new com.mishiranu.dashchan.widget.PredictiveBackMotion.DialogDismissalListener() {
+					@Override public void onStarted() { backPending = true; }
+					@Override public void onCancelled() { backPending = false; openResult(); }
+					@Override public void onCommitted() { model.delivered = true; model.cancel(); }
+				});
 		dialog.setMessage(getString(R.string.cache_browser_loading));
 		return dialog;
 	}
 	@Override public void onResume() { super.onResume(); openResult(); }
 	private void openResult() {
 		ScanResult result = model.result.getValue();
-		if (result == null || model.delivered || !isResumed() || getParentFragmentManager().isStateSaved()) return;
+		if (result == null || model.delivered || backPending || !isResumed()
+				|| getDialog() == null || !getDialog().isShowing() || getParentFragmentManager().isStateSaved()) return;
 		model.delivered = true;
 		if (result.items == null) ClickableToast.show(R.string.cache_is_unavailable);
 		else if (result.items.isEmpty()) ClickableToast.show(R.string.cache_browser_empty);
@@ -56,7 +63,7 @@ public class CachedMediaDialog extends DialogFragment {
 		}
 		dismiss();
 	}
-	@Override public void onCancel(@NonNull DialogInterface dialog) { model.cancel(); super.onCancel(dialog); }
+	@Override public void onCancel(@NonNull DialogInterface dialog) { model.delivered = true; model.cancel(); super.onCancel(dialog); }
 
 	private static final class ScanResult {
 		final ArrayList<GalleryItem> items;

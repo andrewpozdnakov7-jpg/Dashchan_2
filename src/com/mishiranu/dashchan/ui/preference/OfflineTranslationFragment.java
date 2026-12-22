@@ -48,12 +48,19 @@ public class OfflineTranslationFragment extends PreferenceFragment implements Tr
 		});
 		if (translationPreference.getValue()) {
 			addEnabledTranslationPreferences();
-			addCheck(true, Preferences.KEY_PERSISTENT_TRANSLATION_CACHE,
-					Preferences.DEFAULT_PERSISTENT_TRANSLATION_CACHE, R.string.persistent_translation_cache,
-					R.string.persistent_translation_cache_summary).setOnAfterChangeListener(p -> {
-				TranslationController.getInstance().unload();
-				refreshPreferences();
-			});
+			com.mishiranu.dashchan.content.DataRetention.Mode retention =
+					com.mishiranu.dashchan.content.DataRetention.get(com.mishiranu.dashchan.content.DataRetention.Category.TRANSLATIONS);
+			if (retention == com.mishiranu.dashchan.content.DataRetention.Mode.DEFAULT) {
+				addCheck(true, Preferences.KEY_PERSISTENT_TRANSLATION_CACHE,
+						Preferences.DEFAULT_PERSISTENT_TRANSLATION_CACHE, R.string.persistent_translation_cache,
+						R.string.persistent_translation_cache_summary).setOnAfterChangeListener(p -> {
+					TranslationController.getInstance().unload();
+					refreshPreferences();
+				});
+			} else {
+				addCheck(false, null, retention.usesDisk(), R.string.persistent_translation_cache,
+						R.string.security_storage_translation_controlled).setEnabled(false);
+			}
 		}
 		addButton(R.string.clear_translation_cache, R.string.clear_translation_cache_summary).setOnClickListener(p ->
 				MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal().setTitle(R.string.clear_translation_cache)

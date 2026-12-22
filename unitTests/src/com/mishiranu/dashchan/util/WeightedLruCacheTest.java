@@ -46,6 +46,17 @@ public class WeightedLruCacheTest {
 		assertEquals(0, cache.size());
 	}
 
+	@Test public void removingExpiredEntryReleasesOnlyItsWeight() {
+		WeightedLruCache<String, Long> cache = new WeightedLruCache<>(10, 4, Long::longValue);
+		cache.put("old", 4L);
+		cache.put("fresh", 6L);
+		cache.remove("old");
+		cache.remove("old");
+		assertNull(cache.get("old"));
+		assertEquals(Long.valueOf(6L), cache.get("fresh"));
+		assertEquals(6L, cache.weight());
+	}
+
 	@Test public void trimmingDoesNotMutateBorrowedValue() {
 		WeightedLruCache<String, byte[]> cache = new WeightedLruCache<>(10, 10, value -> value.length);
 		byte[] displayed = {1, 2, 3};

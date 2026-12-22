@@ -759,7 +759,9 @@ public class PostingService extends BaseService implements SendPostTask.Callback
 						.prepareNotification(this, tag, 0, builder.build()));
 			}
 
-			if (targetThreadNumber != null && Preferences.getFavoriteOnReply().isEnabled(data.optionSage)) {
+			if (targetThreadNumber != null && Preferences.getFavoriteOnReply().isEnabled(data.optionSage)
+					&& com.mishiranu.dashchan.content.DataRetention.isManualSaveEnabled(
+							com.mishiranu.dashchan.content.DataRetention.ManualSave.FAVORITES)) {
 				// Add to favorites after processing the response to ensure watcher is not triggered too early
 				FavoritesStorage.getInstance().add(chanName, data.boardName, targetThreadNumber, null, true);
 			}

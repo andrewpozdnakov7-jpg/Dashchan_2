@@ -516,12 +516,14 @@ public class UpdateFragment extends BaseListFragment {
 	}
 
 	private static void displayUpdateReminderDialog(FragmentManager fragmentManager) {
-		new InstanceDialog(fragmentManager, null, provider -> MotionDialogBuilder.standard(provider.getContext()).withPredictiveDismissal()
-				.setMessage(R.string.update_reminder__sentence)
-				.setPositiveButton(android.R.string.ok, (d, w) -> ((FragmentHandler) provider
-						.getActivity()).removeFragment())
-				.setOnCancelListener(d -> ((FragmentHandler) provider.getActivity()).removeFragment())
-				.create());
+		new InstanceDialog(fragmentManager, null, provider -> {
+			Runnable close = () -> ((FragmentHandler) provider.getActivity()).removeFragment();
+			provider.setOnCancelAction(close);
+			return MotionDialogBuilder.standard(provider.getContext()).withPredictiveDismissal()
+					.setMessage(R.string.update_reminder__sentence)
+					.setPositiveButton(android.R.string.ok, (d, w) -> close.run())
+					.create();
+		});
 	}
 
 	private static void handleListItemValidity(ReadUpdateTask.UpdateDataMap updateDataMap,

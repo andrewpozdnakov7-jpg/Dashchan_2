@@ -127,6 +127,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		public boolean initialExtract = true;
 		public boolean eraseExtract;
 		public boolean windowedMode;
+		public boolean retentionValidated;
 		public final HashMap<PostNumber, PostItem> postItems = new HashMap<>();
 		public final PostItem.HideState.Map<PostNumber> hiddenPosts = new PostItem.HideState.Map<>();
 		public final HashSet<PostNumber> userPosts = new HashSet<>();
@@ -564,6 +565,17 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		hidePerformer = new HidePerformer(context);
 		RetainableExtra retainableExtra = getRetainableExtra(RetainableExtra.FACTORY);
 		ParcelableExtra parcelableExtra = getParcelableExtra(ParcelableExtra.FACTORY);
+		boolean threadExpired = PagesDatabase.getInstance().beginThreadView(this,
+				new PagesDatabase.ThreadKey(page.chanName, page.boardName, page.threadNumber), retainableExtra.retentionValidated);
+		retainableExtra.retentionValidated = true;
+		if (threadExpired) {
+			retainableExtra.clear();
+			retainableExtra.cache = null;
+			retainableExtra.cacheState = null;
+			retainableExtra.postItems.clear();
+			retainableExtra.searchPostNumbers = Collections.emptyList();
+			retainableExtra.searching = false;
+		}
 		boolean windowedEnabled = Preferences.isWindowedThreadLoadingEnabled();
 		if (retainableExtra.windowedMode != windowedEnabled) {
 			retainableExtra.cache = null;
@@ -677,7 +689,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 			parcelableExtra.scrollToPostNumber = initRequest.postNumber;
 		}
 		PostingService.NewPostData newPost = consumeNewPostData();
-		boolean load = initRequest.recovered == null && (initRequest.shouldLoad || newPost != null);
+		boolean load = initRequest.recovered == null && (threadExpired || initRequest.shouldLoad || newPost != null);
 		if (initRequest.recovered != null) readViewModel.recover(initRequest.recovered.posts());
 		if (windowedMode) {
 			pendingWindowListPosition = takeListPosition();
@@ -1019,6 +1031,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		ConcurrentUtils.HANDLER.removeCallbacks(storePositionRunnable);
 		storePositionRunnable.run();
 		FavoritesStorage.getInstance().getObservable().unregister(this);
+		PagesDatabase.getInstance().endThreadView(this);
 		setCustomSearchView(null);
 	}
 

@@ -34,6 +34,11 @@ public final class WeightedLruCache<K, V> {
 		return entry != null ? entry.value : null;
 	}
 
+	public void remove(K key) {
+		Entry<V> previous = entries.remove(key);
+		if (previous != null) weight -= previous.weight;
+	}
+
 	public void put(K key, V value) {
 		long cost = weigh.applyAsLong(value);
 		if (cost <= 0) throw new IllegalArgumentException();

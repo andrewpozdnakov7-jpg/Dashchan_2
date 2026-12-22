@@ -42,6 +42,7 @@ public final class AttachmentGalleryThumbnailCache {
 
 	private static AttachmentGalleryThumbnailCache instance;
 	private final LinkedHashMap<Key, Bitmap> bitmaps = new LinkedHashMap<>(64, 0.75f, true);
+	private final Map<Key, Long> savedTimes = new java.util.HashMap<>();
 	private final Set<Source> hot = new HashSet<>();
 	private final int budgetBytes;
 	private int usedBytes, evicted;
@@ -104,13 +105,33 @@ public final class AttachmentGalleryThumbnailCache {
 	}
 
 	Bitmap get(Source source, Object session) {
-		return bitmaps.get(key(source, session));
+		Key key = key(source, session);
+		Bitmap bitmap = bitmaps.get(key);
+		if (bitmap != null && isExpired(savedTimes.getOrDefault(key, 0L))) {
+			bitmaps.remove(key);
+			savedTimes.remove(key);
+			usedBytes -= bitmap.getAllocationByteCount();
+			evicted++;
+			return null;
+		}
+		return bitmap;
 	}
 
-	void put(Source source, Object session, Bitmap bitmap) {
+	static boolean isExpired(long savedAt) {
+		return DataRetention.get(DataRetention.Category.ATTACHMENT_THUMBNAILS)
+				.isExpired(savedAt, System.currentTimeMillis());
+	}
+
+	long savedAt(Source source, Object session) {
+		return savedTimes.getOrDefault(key(source, session), 0L);
+	}
+
+	void put(Source source, Object session, Bitmap bitmap, long savedAt) {
 		int bytes = bitmap.getAllocationByteCount();
-		if (bytes > budgetBytes) return;
-		Bitmap previous = bitmaps.put(key(source, session), bitmap);
+		if (bytes > budgetBytes || isExpired(savedAt)) return;
+		Key key = key(source, session);
+		Bitmap previous = bitmaps.put(key, bitmap);
+		savedTimes.put(key, savedAt);
 		usedBytes += bytes - (previous != null ? previous.getAllocationByteCount() : 0);
 		trim(budgetBytes);
 	}
@@ -129,6 +150,7 @@ public final class AttachmentGalleryThumbnailCache {
 			var entry = iterator.next();
 			if (condition.test(entry.getKey())) {
 				usedBytes -= entry.getValue().getAllocationByteCount();
+				savedTimes.remove(entry.getKey());
 				iterator.remove();
 				evicted++;
 			}
@@ -238,8 +260,9 @@ public final class AttachmentGalleryThumbnailCache {
 			if (generation != warmGeneration) return;
 			long start = SystemClock.elapsedRealtime();
 			Bitmap bitmap;
+			long[] savedAt = {System.currentTimeMillis()};
 			try {
-				bitmap = CacheManager.getInstance().loadThumbnailExternal(source.diskKey(), source.size());
+				bitmap = CacheManager.getInstance().loadThumbnailExternal(source.diskKey(), source.size(), null, time -> savedAt[0] = time);
 			} catch (RuntimeException | OutOfMemoryError ignored) {
 				bitmap = null;
 			}
@@ -250,7 +273,7 @@ public final class AttachmentGalleryThumbnailCache {
 					if (result != null) result.recycle();
 					return;
 				}
-				if (result != null) put(source, null, result);
+				if (result != null) put(source, null, result, savedAt[0]);
 				PostingFormDiagnostics.recordGalleryPriority(capture, AttachmentGalleryThumbnailDiagnostics.Priority.LOW,
 						result != null ? AttachmentGalleryThumbnailDiagnostics.PriorityStats.Source.DISK
 								: AttachmentGalleryThumbnailDiagnostics.PriorityStats.Source.DISK_MISS, elapsed);

@@ -47,12 +47,19 @@ public final class CrashReportDialogs {
 	}
 	/** Restorable dialogs keep identifiers only, never the report text or an authorization lease. */
 	public abstract static class ProtectedDialog extends DialogFragment {
-		private boolean sharing;
+		private boolean sharing, backCommitted;
+		Dialog installBack(Dialog dialog) {
+			if (isCancelable()) com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(dialog,
+					new com.mishiranu.dashchan.widget.PredictiveBackMotion.DialogDismissalListener() {
+						@Override public void onCommitted() { backCommitted = true; }
+					});
+			return dialog;
+		}
 		@Override public void onCreate(Bundle state) {
 			super.onCreate(state); com.mishiranu.dashchan.ui.CrashReportPrompt.reportInteraction();
 		}
 		boolean usable() {
-			if (!isAdded() || getActivity() == null || requireActivity().isFinishing() || requireActivity().isDestroyed()
+			if (backCommitted || !isAdded() || getActivity() == null || requireActivity().isFinishing() || requireActivity().isDestroyed()
 					|| getParentFragmentManager().isStateSaved() || PrivacyReset.requiresRecovery(requireContext())
 					|| SecurityStore.locked(requireContext())) return false;
 			try { return ProfileGeneration.current(requireContext()) == requireArguments().getLong("profile", -1); }
@@ -92,10 +99,10 @@ public final class CrashReportDialogs {
 	}
 	public static final class Offer extends ProtectedDialog {
 		@Override @NonNull public Dialog onCreateDialog(Bundle state) {
-			return MotionDialogBuilder.standard(requireContext()).setTitle(R.string.crash_report_offer_title)
+			return installBack(MotionDialogBuilder.standard(requireContext()).setTitle(R.string.crash_report_offer_title)
 					.setMessage(R.string.crash_report_offer_message)
 					.setPositiveButton(R.string.crash_report_view, null).setNeutralButton(R.string.crash_report_send, null)
-					.setNegativeButton(R.string.crash_report_later, null).create();
+					.setNegativeButton(R.string.crash_report_later, null).create());
 		}
 		@Override public void onStart() {
 			super.onStart(); AlertDialog dialog = (AlertDialog) requireDialog();
@@ -111,9 +118,9 @@ public final class CrashReportDialogs {
 	public static final class Viewer extends ProtectedDialog {
 		private boolean loading;
 		@Override @NonNull public Dialog onCreateDialog(Bundle state) {
-			return MotionDialogBuilder.standard(requireContext()).setTitle(R.string.crash_reports_title)
+			return installBack(MotionDialogBuilder.standard(requireContext()).setTitle(R.string.crash_reports_title)
 					.setMessage(R.string.crash_report_loading).setPositiveButton(R.string.crash_report_send, null)
-					.setNeutralButton(R.string.delete, null).setNegativeButton(android.R.string.ok, null).create();
+					.setNeutralButton(R.string.delete, null).setNegativeButton(android.R.string.ok, null).create());
 		}
 		@Override public void onStart() {
 			super.onStart(); AlertDialog dialog = (AlertDialog) requireDialog();
@@ -122,7 +129,7 @@ public final class CrashReportDialogs {
 			dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> share());
 			dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
 				if (!usable()) return;
-				new com.mishiranu.dashchan.widget.MessageDialog.Builder(requireContext())
+				new com.mishiranu.dashchan.widget.MessageDialog.Builder(requireContext()).withPredictiveDismissal()
 						.setTitle(R.string.delete).setMessage(R.string.crash_report_delete_confirm)
 						.setPositiveButton(R.string.delete, (d, which) -> {
 							if (!usable()) return;
@@ -162,9 +169,9 @@ public final class CrashReportDialogs {
 	}
 	public static final class Test extends ProtectedDialog {
 		@Override @NonNull public Dialog onCreateDialog(Bundle state) {
-			return MotionDialogBuilder.standard(requireContext(), true).setTitle(R.string.crash_test_title)
+			return installBack(MotionDialogBuilder.standard(requireContext(), true).setTitle(R.string.crash_test_title)
 					.setMessage(R.string.crash_test_confirm).setPositiveButton(R.string.crash_test_title, null)
-					.setNegativeButton(android.R.string.cancel, null).create();
+					.setNegativeButton(android.R.string.cancel, null).create());
 		}
 		@Override public void onStart() {
 			super.onStart(); AlertDialog dialog = (AlertDialog) requireDialog();

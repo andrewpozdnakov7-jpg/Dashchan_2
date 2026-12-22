@@ -15,6 +15,17 @@ public class DataRetentionTest {
 		assertFalse(Mode.DEFAULT.isExpired(1L, created + 300_000L));
 	}
 
+	@Test public void reportCopyCannotRestartOriginalRetentionDeadline() {
+		long original = 1000000L;
+		long copy = original + 240000L;
+		assertEquals(original + 300000L, DiagnosticShareStore.boundedDeadline(
+				Mode.FIVE_MINUTES, original, copy, 3600000L));
+		assertEquals(copy + 600000L, DiagnosticShareStore.boundedDeadline(
+				Mode.ONE_DAY, original, copy, 600000L));
+		assertEquals(copy + 3600000L, DiagnosticShareStore.boundedDeadline(
+				Mode.DEFAULT, original, copy, 3600000L));
+	}
+
 	@Test public void defaultAndUnknownPreferencesPreserveExistingPolicy() {
 		assertEquals(Mode.DEFAULT, DataRetention.resolve(Category.TRANSLATIONS, null, true));
 		assertEquals(Mode.DEFAULT, DataRetention.resolve(Category.MEDIA_THUMBNAILS, "unknown", true));

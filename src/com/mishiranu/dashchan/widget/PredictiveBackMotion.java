@@ -38,27 +38,62 @@ public final class PredictiveBackMotion {
 	public boolean isCommitting() { return committing; }
 	public float getProgress() { return progress; }
 
-	/** Opt-in for native picker dialogs, preserving their cancel listener and button actions. */
+	/** Keeps asynchronous dialog owners informed without replacing their cancel listeners. */
+	public interface DialogDismissalListener {
+		default void onStarted() {}
+		default void onCancelled() {}
+		default void onCommitted() {}
+	}
+
 	public static void installDialogDismissal(Dialog dialog) {
+		installDialogDismissal(dialog, new DialogDismissalListener() {});
+	}
+
+	public static void installDialogDismissal(Dialog dialog, DialogDismissalListener listener) {
 		Window window = dialog.getWindow();
-		if (window != null && Build.VERSION.SDK_INT >= 34) {
-			Api34.install(dialog, window);
-		}
+		if (window != null && Build.VERSION.SDK_INT >= 34) Api34.install(dialog, window, listener);
 	}
 
 	@RequiresApi(34)
 	private static final class Api34 {
-		static void install(Dialog dialog, Window window) {
+		static void install(Dialog dialog, Window window, DialogDismissalListener listener) {
 			View decor = window.getDecorView();
 			if (Boolean.TRUE.equals(decor.getTag(R.id.predictive_dialog_dismissal))) return;
 			decor.setTag(R.id.predictive_dialog_dismissal, Boolean.TRUE);
-			PredictiveBackMotion motion = new PredictiveBackMotion();
 			android.window.OnBackInvokedDispatcher dispatcher = dialog.getOnBackInvokedDispatcher();
-			android.window.OnBackAnimationCallback callback = new android.window.OnBackAnimationCallback() {
-				private boolean imeOwnedGesture;
+			class Callback implements android.window.OnBackAnimationCallback, View.OnAttachStateChangeListener {
+				private final PredictiveBackMotion motion = new PredictiveBackMotion(this::motionChanged);
+				private final Runnable navigationChanged = this::updateRegistration;
+				private boolean registered, attached, gesture, imeOwned, committed, rollingBack;
+				private com.mishiranu.dashchan.util.SystemNavigationMode.Observer navigationObserver;
+
+				private void motionChanged() {
+					if (rollingBack && !motion.isBusy()) {
+						rollingBack = false;
+						listener.onCancelled();
+					}
+				}
+				private void updateRegistration() {
+					boolean enabled = attached && InterfaceMotion.isPredictiveBackEnabled();
+					if (enabled == registered) return;
+					registered = enabled;
+					if (enabled) dispatcher.registerOnBackInvokedCallback(
+							android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this);
+					else {
+						dispatcher.unregisterOnBackInvokedCallback(this);
+						if (gesture) { gesture = false; rollingBack = true; }
+						imeOwned = false;
+						motion.finish();
+					}
+				}
+
 				@Override public void onBackStarted(android.window.BackEvent event) {
-					imeOwnedGesture = isImeVisible(decor);
-					if (!imeOwnedGesture) {
+					if (committed) return;
+					imeOwned = isImeVisible(decor);
+					if (!imeOwned) {
+						rollingBack = false;
+						gesture = true;
+						listener.onStarted();
 						float direction = event.getSwipeEdge() == android.window.BackEvent.EDGE_LEFT ? 1f : -1f;
 						float distance = Math.min(decor.getWidth() * BackMotionSpec.DIALOG_TRAVEL,
 								ResourceUtils.obtainDensity(decor) * BackMotionSpec.DIALOG_MAX_TRAVEL_DP);
@@ -68,42 +103,49 @@ public final class PredictiveBackMotion {
 				}
 				@Override public void onBackProgressed(android.window.BackEvent event) { motion.progress(event.getProgress()); }
 				@Override public void onBackCancelled() {
-					imeOwnedGesture = false;
+					imeOwned = false;
+					if (gesture) { gesture = false; rollingBack = true; }
 					motion.cancel();
+					motionChanged();
 				}
 				@Override public void onBackInvoked() {
-					if (!dialog.isShowing() || motion.isCommitting()) return;
-					boolean imeOwned = imeOwnedGesture || isImeVisible(decor);
-					imeOwnedGesture = false;
-					if (imeOwned) {
+					if (!dialog.isShowing() || committed) return;
+					boolean keyboard = imeOwned || isImeVisible(decor);
+					imeOwned = false;
+					if (keyboard) {
+						if (gesture) { gesture = false; rollingBack = true; }
 						motion.finish();
 						if (isImeVisible(decor)) hideIme(decor);
-					} else if (!motion.commit(() -> {
+						return;
+					}
+					gesture = rollingBack = false;
+					committed = true;
+					listener.onCommitted();
+					if (!motion.commit(() -> {
 						window.setWindowAnimations(0);
 						dialog.cancel();
-					})) {
-						dialog.cancel();
-					}
+					})) dialog.cancel();
 				}
-			};
-			View.OnAttachStateChangeListener attachmentListener = new View.OnAttachStateChangeListener() {
-				private boolean registered;
 				@Override public void onViewAttachedToWindow(View view) {
-					if (!registered && InterfaceMotion.isPredictiveBackEnabled()) {
-						dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
-						registered = true;
-					}
+					if (attached) return;
+					attached = true;
+					committed = false;
+					com.mishiranu.dashchan.util.SystemNavigationMode.addListener(navigationChanged);
+					navigationObserver = new com.mishiranu.dashchan.util.SystemNavigationMode.Observer(decor, navigationChanged);
+					navigationObserver.refresh();
+					updateRegistration();
 				}
 				@Override public void onViewDetachedFromWindow(View view) {
-					if (registered) {
-						dispatcher.unregisterOnBackInvokedCallback(callback);
-						registered = false;
-					}
+					attached = false;
+					com.mishiranu.dashchan.util.SystemNavigationMode.removeListener(navigationChanged);
+					if (navigationObserver != null) { navigationObserver.close(); navigationObserver = null; }
+					updateRegistration();
 					motion.finish();
 				}
-			};
-			decor.addOnAttachStateChangeListener(attachmentListener);
-			if (decor.isAttachedToWindow()) attachmentListener.onViewAttachedToWindow(decor);
+			}
+			Callback callback = new Callback();
+			decor.addOnAttachStateChangeListener(callback);
+			if (decor.isAttachedToWindow()) callback.onViewAttachedToWindow(decor);
 		}
 	}
 

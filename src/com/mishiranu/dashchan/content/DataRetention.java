@@ -148,9 +148,7 @@ public final class DataRetention {
 			if (mode != Mode.DISABLED) editor.put(category.preferenceKey, mode.id);
 		} else {
 			editor.put(category.preferenceKey, mode.id);
-			if (category == Category.TRANSLATIONS && mode != Mode.DEFAULT) {
-				editor.put(Preferences.KEY_PERSISTENT_TRANSLATION_CACHE, mode.usesDisk());
-			}
+
 		}
 		return editor.commitChecked();
 	}
@@ -209,6 +207,27 @@ public final class DataRetention {
 
 	// Activity references are weak and accessed only on the main thread.
 	private static final WeakHashMap<Activity, Boolean> activities = new WeakHashMap<>();
+	private static volatile Set<PagesDatabase.ThreadKey> retentionFavorites = Set.of();
+	private static final com.mishiranu.dashchan.content.storage.FavoritesStorage.Observer favoritesObserver =
+			(item, action) -> {
+				if (action == com.mishiranu.dashchan.content.storage.FavoritesStorage.Action.ADD
+						|| action == com.mishiranu.dashchan.content.storage.FavoritesStorage.Action.REMOVE) {
+					refreshRetentionFavorites();
+					threadCacheChanged();
+				}
+			};
+
+	private static void refreshRetentionFavorites() {
+		HashSet<PagesDatabase.ThreadKey> favorites = new HashSet<>();
+		for (var item : com.mishiranu.dashchan.content.storage.FavoritesStorage.getInstance().getThreads(null)) {
+			favorites.add(new PagesDatabase.ThreadKey(item.chanName, item.boardName, item.threadNumber));
+		}
+		retentionFavorites = Set.copyOf(favorites);
+	}
+
+	public static boolean isRetentionFavorite(PagesDatabase.ThreadKey thread) {
+		return retentionFavorites.contains(thread);
+	}
 	private static final RetentionExpiry threadExpiry = new RetentionExpiry(DataRetention::expireThreadsAsync);
 
 	public static void threadCacheChanged() {
@@ -247,11 +266,25 @@ public final class DataRetention {
 	}
 
 	private static final RetentionExpiry diagnosticExpiry = new RetentionExpiry(DataRetention::expireDiagnosticsAsync);
+	private static final java.util.concurrent.CopyOnWriteArrayList<Runnable> diagnosticListeners =
+			new java.util.concurrent.CopyOnWriteArrayList<>();
+
+	public static void registerDiagnosticListener(Runnable listener) { diagnosticListeners.addIfAbsent(listener); }
+	public static void unregisterDiagnosticListener(Runnable listener) { diagnosticListeners.remove(listener); }
+	private static void notifyDiagnosticsChanged() {
+		ConcurrentUtils.HANDLER.post(() -> { for (Runnable listener : diagnosticListeners) listener.run(); });
+	}
 
 	public static void diagnosticsChanged() {
+		DiagnosticShareStore.refresh();
 		if (get(Category.DIAGNOSTICS).hasExpiration()) {
 			diagnosticExpiry.schedule(System.currentTimeMillis() + 1000L);
 		}
+	}
+
+	public static boolean isDiagnosticReadable(File file) {
+		return file != null && file.isFile()
+				&& !get(Category.DIAGNOSTICS).isExpired(file.lastModified(), System.currentTimeMillis());
 	}
 
 	/** Used by report owners only for completed reports, never a live capture or journal. */
@@ -276,12 +309,17 @@ public final class DataRetention {
 			} catch (RuntimeException e) {
 				android.util.Log.w("DataRetention", "diagnostic_expiry_failed " + e.getClass().getSimpleName());
 			}
-			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.expireCompletedReport(diagnosticExpiry::schedule);
+			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.expireCompletedReport(deadline -> {
+				diagnosticExpiry.schedule(deadline);
+				notifyDiagnosticsChanged();
+			});
 		});
 	}
 
 	/** Installed once on main-process startup, after the common database is available. */
 	static void install() {
+		refreshRetentionFavorites();
+		com.mishiranu.dashchan.content.storage.FavoritesStorage.getInstance().getObservable().register(favoritesObserver);
 		Preferences.PREFERENCES.register(key -> {
 			if (isPolicyKey(Category.THREADS, key)) {
 				threadExpiry.cancel();

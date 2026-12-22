@@ -93,6 +93,7 @@ final class AttachmentGalleryFolderCache {
 			Outcome outcome = Outcome.UNAVAILABLE;
 			long decode = 0, write = 0;
 			Bitmap bitmap = null;
+			long[] savedAt = {System.currentTimeMillis()};
 			try {
 				signal.throwIfCanceled();
 				String key = source.diskKey();
@@ -103,12 +104,12 @@ final class AttachmentGalleryFolderCache {
 					outcome = Outcome.CACHED;
 				} else if (key != null) {
 					long decodeStart = SystemClock.elapsedRealtime();
-					bitmap = AttachmentGalleryThumbnails.readSourceThumbnail(context, source, signal, null);
+					bitmap = AttachmentGalleryThumbnails.readSourceThumbnail(context, source, signal, null, time -> savedAt[0] = time);
 					decode = SystemClock.elapsedRealtime() - decodeStart;
 					signal.throwIfCanceled();
 					if (bitmap != null) {
 						long writeStart = SystemClock.elapsedRealtime();
-						outcome = cache.storeThumbnailExternal(key, bitmap, cacheGeneration)
+						outcome = cache.storeThumbnailExternal(key, bitmap, cacheGeneration, savedAt[0])
 								? Outcome.SAVED : Outcome.WRITE_FAILED;
 						write = SystemClock.elapsedRealtime() - writeStart;
 					}

@@ -387,16 +387,23 @@ public final class NetworkActivityDiagnostics {
 
     public static void expireCompletedReport(java.util.function.LongConsumer callback) {
         // Serialize with the final atomic move of the completed network report.
-        WRITER.execute(() -> callback.accept(com.mishiranu.dashchan.content.DataRetention.expireDiagnosticFile(getLastFile())));
+        WRITER.execute(() -> callback.accept(com.mishiranu.dashchan.content.DataRetention.expireDiagnosticFile(getLastFileRaw())));
     }
 
-    public static File getLastFile() {
+    private static File getLastFileRaw() {
         File file = directory == null ? null : new File(directory, "network-activity.txt");
         return file != null && file.isFile() ? file : null;
     }
 
+    public static File getLastFile() {
+        File file = getLastFileRaw();
+        return com.mishiranu.dashchan.content.DataRetention.isDiagnosticReadable(file) ? file : null;
+    }
+
     public static boolean deleteLastFile() {
-        File file = getLastFile();
-        return !busy && !isRecording() && (file == null || file.delete());
+        File file = getLastFileRaw();
+        boolean deleted = !busy && !isRecording() && (file == null || file.delete());
+        if (deleted) com.mishiranu.dashchan.content.DataRetention.diagnosticsChanged();
+        return deleted;
     }
 }

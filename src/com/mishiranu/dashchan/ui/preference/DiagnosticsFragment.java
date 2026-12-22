@@ -18,9 +18,11 @@ import java.io.File;
 
 /** One explicit capture control, before the unchanged crash-report settings. */
 public class DiagnosticsFragment extends PreferenceFragment {
+	private final Runnable diagnosticRefresh = this::refreshPreferences;
 	@Override protected SharedPreferences getPreferences() { return Preferences.PREFERENCES; }
 	@Override public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState); refreshPreferences();
+		com.mishiranu.dashchan.content.DataRetention.registerDiagnosticListener(diagnosticRefresh);
 	}
 	private void refreshPreferences() {
 		if (getView() == null) return;
@@ -123,4 +125,8 @@ public class DiagnosticsFragment extends PreferenceFragment {
 		((FragmentHandler) requireActivity()).setTitleSubtitle(getString(R.string.settings_diagnostics), null);
 	}
 	@Override public void onResume() { super.onResume(); refreshPreferences(); }
+	@Override public void onDestroyView() {
+		com.mishiranu.dashchan.content.DataRetention.unregisterDiagnosticListener(diagnosticRefresh);
+		super.onDestroyView();
+	}
 }

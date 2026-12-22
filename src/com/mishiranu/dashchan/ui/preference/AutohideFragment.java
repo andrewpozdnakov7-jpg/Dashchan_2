@@ -808,7 +808,11 @@ public class AutohideFragment extends BaseListFragment {
 		@NonNull
 		@Override
 		public android.app.Dialog onCreateDialog(Bundle savedInstanceState) {
-			if (page != null) return page.dialog();
+			if (page != null) {
+				android.app.Dialog dialog = page.dialog();
+				if (isCancelable()) com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(dialog);
+				return dialog;
+			}
 			int index = requireArguments().getInt(EXTRA_INDEX);
 			AlertDialog.Builder builder = MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal()
 					.setView(scrollView)

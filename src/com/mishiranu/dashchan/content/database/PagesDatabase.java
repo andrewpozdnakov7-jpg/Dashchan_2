@@ -66,6 +66,7 @@ public class PagesDatabase {
 				String BOARD_NAME = "board_name";
 				String THREAD_NUMBER = "thread_number";
 				String TIME = "time";
+				String SAVED_TIME = "saved_time";
 				String FLAGS = "flags";
 				String DATA = "data";
 			}
@@ -473,7 +474,7 @@ public class PagesDatabase {
 
 	private static class Helper extends SQLiteOpenHelper {
 		private static final String DATABASE_NAME = "pages.db";
-		private static final int DATABASE_VERSION = 1;
+		private static final int DATABASE_VERSION = 2;
 
 		private Helper() {
 			super(MainApplication.getInstance(), DATABASE_NAME, null, DATABASE_VERSION);
@@ -493,6 +494,7 @@ public class PagesDatabase {
 						Schema.Meta.Columns.BOARD_NAME + " TEXT NOT NULL, " +
 						Schema.Meta.Columns.THREAD_NUMBER + " TEXT NOT NULL, " +
 						Schema.Meta.Columns.TIME + " INTEGER NOT NULL, " +
+						Schema.Meta.Columns.SAVED_TIME + " INTEGER NOT NULL DEFAULT 0, " +
 						Schema.Meta.Columns.FLAGS + " INTEGER NOT NULL DEFAULT 0, " +
 						Schema.Meta.Columns.DATA + " BLOB NOT NULL, " +
 						"PRIMARY KEY (" + Schema.Meta.Columns.CHAN_NAME + ", " +
@@ -528,7 +530,15 @@ public class PagesDatabase {
 		}
 
 		@Override
-		public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {}
+		public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+			if (oldVersion < 2) {
+				db.execSQL("ALTER TABLE " + Schema.Meta.TABLE_NAME + " ADD COLUMN "
+						+ Schema.Meta.Columns.SAVED_TIME + " INTEGER NOT NULL DEFAULT 0");
+				// The former access time is the best available timestamp for legacy entries.
+				db.execSQL("UPDATE " + Schema.Meta.TABLE_NAME + " SET "
+						+ Schema.Meta.Columns.SAVED_TIME + " = " + Schema.Meta.Columns.TIME);
+			}
+		}
 
 		@Override
 		public void onOpen(SQLiteDatabase db) {}
@@ -610,7 +620,57 @@ public class PagesDatabase {
 		cleanup(mainExcludeThreads, true);
 	}
 
-	/** Expire closed, untracked cached threads by last access. A watched thread needs its reply baseline. */
+	private final java.util.WeakHashMap<Object, ThreadKey> retentionViews = new java.util.WeakHashMap<>();
+
+	public boolean beginThreadView(Object owner, ThreadKey key, boolean retainedSession) {
+		boolean expired = !retainedSession && expireThreadBeforeRead(key);
+		synchronized (retentionViews) { retentionViews.put(owner, key); }
+		return expired;
+	}
+
+	public void endThreadView(Object owner) {
+		synchronized (retentionViews) { retentionViews.remove(owner); }
+		DataRetention.threadCacheChanged();
+	}
+
+	private boolean hasRetentionView(ThreadKey key) {
+		synchronized (retentionViews) { return retentionViews.containsValue(key); }
+	}
+
+	private static boolean isTrackedOrFavorite(ThreadKey key) {
+		if (DataRetention.isRetentionFavorite(key)) return true;
+		for (MyPostsStorage.ThreadKey tracked : MyPostsStorage.getInstance().getActiveThreadKeys()) {
+			if (key.equals(new ThreadKey(tracked.chanName, tracked.boardName, tracked.threadNumber))) return true;
+		}
+		return false;
+	}
+
+	/** Check the saved timestamp before creating a new viewer or reading a closed cached thread. */
+	private boolean expireThreadBeforeRead(ThreadKey key) {
+		DataRetention.Mode mode = DataRetention.get(DataRetention.Category.THREADS);
+		if (!mode.hasExpiration() || hasRetentionView(key)) return false;
+		if (isTrackedOrFavorite(key) || hasRetentionView(key)) return false;
+		Expression.Filter filter = key.filterMeta().build();
+		long saved;
+		try (Cursor cursor = database.query(Schema.Meta.TABLE_NAME, new String[] {Schema.Meta.Columns.SAVED_TIME},
+				filter.value, filter.args, null, null, null)) {
+			if (!cursor.moveToFirst()) return false;
+			saved = cursor.getLong(0);
+		}
+		if (!mode.isExpired(saved, System.currentTimeMillis())) return false;
+		String[] args = java.util.Arrays.copyOf(filter.args, filter.args.length + 1);
+		args[args.length - 1] = Long.toString(saved);
+		if (hasRetentionView(key) || isTrackedOrFavorite(key) || DataRetention.get(DataRetention.Category.THREADS) != mode) return false;
+		if (database.delete(Schema.Meta.TABLE_NAME, filter.value + " AND " + Schema.Meta.Columns.SAVED_TIME + " = ?", args) == 0) {
+			return false; // A concurrent save replaced the expired generation.
+		}
+		synchronized (cacheStates) { cacheStates.remove(key); }
+		com.mishiranu.dashchan.content.PostsWindowCache.getInstance().invalidate(key);
+		invalidateContextSnapshots();
+		return true;
+	}
+
+	/** Expire closed, untracked cached threads by last save. A watched thread needs its reply baseline. */
 	public long expireCachedThreads(Set<ThreadKey> openThreads) {
 		DataRetention.Mode mode = DataRetention.get(DataRetention.Category.THREADS);
 		if (!mode.hasExpiration()) return Long.MAX_VALUE;
@@ -628,10 +688,10 @@ public class PagesDatabase {
 		ArrayList<Long> expiredTimes = new ArrayList<>();
 		try (Cursor cursor = database.query(Schema.Meta.TABLE_NAME, new String[] {
 				Schema.Meta.Columns.CHAN_NAME, Schema.Meta.Columns.BOARD_NAME,
-				Schema.Meta.Columns.THREAD_NUMBER, Schema.Meta.Columns.TIME}, null, null, null, null, null)) {
+				Schema.Meta.Columns.THREAD_NUMBER, Schema.Meta.Columns.SAVED_TIME}, null, null, null, null, null)) {
 			while (cursor.moveToNext()) {
 				ThreadKey key = new ThreadKey(cursor.getString(0), cursor.getString(1), cursor.getString(2));
-				if (protectedThreads.contains(key)) continue;
+				if (protectedThreads.contains(key) || hasRetentionView(key)) continue;
 				long time = cursor.getLong(3);
 				if (mode.isExpired(time, now)) {
 					expired.add(key);
@@ -644,12 +704,13 @@ public class PagesDatabase {
 			database.beginTransaction();
 			try {
 				for (int i = 0; i < expired.size(); i++) {
+					if (hasRetentionView(expired.get(i)) || DataRetention.isRetentionFavorite(expired.get(i))) continue;
 					Expression.Filter filter = expired.get(i).filterMeta().build();
 					String[] args = java.util.Arrays.copyOf(filter.args, filter.args.length + 1);
 					args[args.length - 1] = Long.toString(expiredTimes.get(i));
 					// A thread refreshed since the scan must keep its new cache.
 					if (database.delete(Schema.Meta.TABLE_NAME, filter.value + " AND "
-							+ Schema.Meta.Columns.TIME + " = ?", args) > 0) removed.add(expired.get(i));
+							+ Schema.Meta.Columns.SAVED_TIME + " = ?", args) > 0) removed.add(expired.get(i));
 				}
 				database.setTransactionSuccessful();
 			} finally { database.endTransaction(); }
@@ -684,6 +745,7 @@ public class PagesDatabase {
 
 	public Meta getMeta(@NonNull ThreadKey threadKey, boolean temporary) {
 		Objects.requireNonNull(threadKey);
+		if (expireThreadBeforeRead(threadKey)) return null;
 		String[] projection = {Schema.Meta.Columns.FLAGS, Schema.Meta.Columns.DATA};
 		Expression.Filter filter = threadKey.filterMeta().build();
 		Meta meta = null;
@@ -707,7 +769,6 @@ public class PagesDatabase {
 				long touched = System.currentTimeMillis();
 				values.put(Schema.Meta.Columns.TIME, touched);
 				database.update(Schema.Meta.TABLE_NAME, values, filter.value, filter.args);
-				DataRetention.threadCacheTouched(touched);
 			}
 			return meta;
 		} else if (migratePosts(threadKey, MigrationRequest.GET_META)) {
@@ -874,6 +935,7 @@ public class PagesDatabase {
 	public static final class PikabuCacheChangedException extends IOException {}
 
 	public PikabuCacheSnapshot getPikabuCacheSnapshot(ThreadKey key) {
+		if (expireThreadBeforeRead(key)) return null;
 		database.beginTransactionNonExclusive();
 		try {
 			PikabuCacheSnapshot snapshot = getPikabuCacheSnapshotLocked(key);
@@ -918,6 +980,7 @@ public class PagesDatabase {
 
 	public List<PostNumber> getPostNumbers(@NonNull ThreadKey threadKey) {
 		Objects.requireNonNull(threadKey);
+		expireThreadBeforeRead(threadKey);
 		String[] projection = {Schema.Posts.Columns.POST_NUMBER_MAJOR, Schema.Posts.Columns.POST_NUMBER_MINOR};
 		Expression.Filter filter = threadKey.filterPosts().build();
 		ArrayList<PostNumber> postNumbers;
@@ -935,6 +998,7 @@ public class PagesDatabase {
 			int requestedPosition, int windowSize, CancellationSignal signal)
 			throws ParseException, OperationCanceledException {
 		Objects.requireNonNull(threadKey);
+		expireThreadBeforeRead(threadKey);
 		if (windowSize <= 0) {
 			throw new IllegalArgumentException("Window size must be positive");
 		}
@@ -1080,6 +1144,7 @@ public class PagesDatabase {
 		Expression.Filter filter = threadKey.filterMeta().build();
 		ContentValues values = new ContentValues();
 		values.put(Schema.Meta.Columns.TIME, time);
+		values.put(Schema.Meta.Columns.SAVED_TIME, time > 0L ? time : System.currentTimeMillis());
 		int flags = (meta.deleted ? Schema.Meta.Flags.DELETED : 0) | (meta.error ? Schema.Meta.Flags.ERROR : 0);
 		values.put(Schema.Meta.Columns.FLAGS, flags);
 		try (JsonSerial.Writer writer = JsonSerial.writer()) {
@@ -1273,16 +1338,18 @@ public class PagesDatabase {
 		}
 
 		ArrayList<InsertResult.Reply> replies = new ArrayList<>();
-		long touched = temporary ? 0 : System.currentTimeMillis();
+		long savedAt = System.currentTimeMillis();
+		long touched = temporary ? 0 : savedAt;
 		int updated = 0;
 		if (preserveExisting) {
 			ContentValues values = new ContentValues();
 			values.put(Schema.Meta.Columns.TIME, touched);
+			values.put(Schema.Meta.Columns.SAVED_TIME, savedAt);
 			Expression.Filter metaFilter = threadKey.filterMeta().build();
 			updated = database.update(Schema.Meta.TABLE_NAME, values, metaFilter.value, metaFilter.args);
 		}
 		if (updated == 0) upsertMeta(threadKey, touched, meta);
-		DataRetention.threadCacheTouched(touched);
+		DataRetention.threadCacheTouched(savedAt);
 		if (deleted != null) {
 			updateFlags(threadKey, Expression.LongIterator.create(deleted), "| " +
 					(Schema.Posts.Flags.DELETED | Schema.Posts.Flags.MARK_DELETED));
@@ -1368,7 +1435,8 @@ public class PagesDatabase {
 			CancellationSignal signal) throws ParseException, OperationCanceledException {
 		Objects.requireNonNull(threadKey);
 		Objects.requireNonNull(cleanup);
-		Diff diff = collectLocks.lock(threadKey, () -> collectDiffPostsLocked(threadKey, cache, cleanup, signal));
+		Cache previous = expireThreadBeforeRead(threadKey) ? null : cache;
+		Diff diff = collectLocks.lock(threadKey, () -> collectDiffPostsLocked(threadKey, previous, cleanup, signal));
 		if (cache == null && diff.cache.isEmpty() && migratePosts(threadKey, MigrationRequest.COLLECT_DIFF_POSTS)) {
 			return collectDiffPosts(threadKey, cache, cleanup, signal);
 		}
