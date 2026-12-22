@@ -43,6 +43,7 @@ public final class HttpHolder {
 		if (activityCheck != null) activityOperation = operation;
 	}
 	private boolean watcherRead, watcherAutomatic, watcherChallenge;
+	private boolean automaticThreadRead, automaticNetworkDeferred;
 	private int watcherStatus;
 	private long watcherRetryAfter;
 
@@ -54,6 +55,19 @@ public final class HttpHolder {
 	}
 
 	public boolean isWatcherRead() { return watcherRead; }
+	public void setAutomaticThreadRead(boolean automatic) {
+		checkThread();
+		automaticThreadRead = automatic;
+	}
+	public boolean deferAutomaticReadIfNetworkBlocked() {
+		if (!automaticThreadRead
+				|| !com.mishiranu.dashchan.content.NetworkObserver.getInstance().isNetworkAccessBlocked()) return false;
+		checkThread();
+		automaticNetworkDeferred = true;
+		return true;
+	}
+
+	public boolean wasAutomaticNetworkDeferred() { return automaticNetworkDeferred; }
 	public boolean isAdaptiveAutomaticRead() { return watcherAutomatic; }
 	public int getWatcherStatus() { return watcherStatus; }
 	public boolean isWatcherChallenge() { return watcherChallenge; }

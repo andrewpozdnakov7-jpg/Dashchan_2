@@ -7,6 +7,8 @@ final class DefaultNetworkState<N, S> {
 	private final S disconnected;
 	private volatile S snapshot;
 	private N network;
+	private Boolean blocked;
+	record Access<N>(N network, Boolean blocked) {}
 	private long revision;
 	private long networkGeneration;
 
@@ -17,12 +19,23 @@ final class DefaultNetworkState<N, S> {
 	S get() { return snapshot; }
 	synchronized long revision() { return revision; }
 	synchronized long networkGeneration() { return networkGeneration; }
+	synchronized Access<N> access() { return new Access<>(network, blocked); }
+	synchronized boolean isBlocked() { return Boolean.TRUE.equals(blocked); }
+
+	synchronized boolean blocked(N network, boolean blocked) {
+		if (this.network == null || !Objects.equals(this.network, network)
+				|| Objects.equals(this.blocked, blocked)) return false;
+		revision++;
+		this.blocked = blocked;
+		return true;
+	}
 
 	synchronized void available(N network) {
 		revision++;
 		if (!Objects.equals(this.network, network)) {
 			networkGeneration++;
 			this.network = network;
+			blocked = null;
 			snapshot = null; // Await the new network's capabilities; never keep the old VPN/Wi-Fi flags.
 		}
 	}
@@ -39,6 +52,7 @@ final class DefaultNetworkState<N, S> {
 		revision++;
 		networkGeneration++;
 		this.network = null;
+		blocked = null;
 		snapshot = disconnected;
 		return true;
 	}
@@ -47,7 +61,10 @@ final class DefaultNetworkState<N, S> {
 		if (revision != expectedRevision || this.snapshot != null
 				|| this.network != null && !Objects.equals(this.network, network)) return false;
 		revision++;
-		if (!Objects.equals(this.network, network)) networkGeneration++;
+		if (!Objects.equals(this.network, network)) {
+			networkGeneration++;
+			blocked = null;
+		}
 		this.network = network;
 		this.snapshot = snapshot;
 		return true;

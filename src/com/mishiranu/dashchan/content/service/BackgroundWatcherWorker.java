@@ -223,13 +223,17 @@ public class BackgroundWatcherWorker extends Worker {
 		}
 	}
 
-	private static boolean isWatcherNetworkAllowed() {
-		return Preferences.isAdaptiveWatcherEnabled() ? WatcherSiteAvailability.networkAllowed()
+	private static boolean isWatcherTransportAllowed() {
+		return Preferences.isAdaptiveWatcherEnabled() ? WatcherSiteAvailability.networkTransportAllowed()
 				: !Preferences.isWatcherWifiOnly() || NetworkObserver.getInstance().hasActiveWifiTransport();
 	}
 
 	private boolean beginRun() {
-		if (!isAutomaticCheckEnabled() || !isWatcherNetworkAllowed()) {
+		if (NetworkObserver.getInstance().isNetworkAccessBlocked()) {
+			log("skip", "reason", "network_blocked");
+			return false;
+		}
+		if (!isAutomaticCheckEnabled() || !isWatcherTransportAllowed()) {
 			log("skip", "reason", "automatic_check_or_network_unavailable");
 			return false;
 		}
@@ -394,7 +398,20 @@ public class BackgroundWatcherWorker extends Worker {
 		executor = ConcurrentUtils.newThreadPool(3, 3, 0, "BackgroundWatcher", null);
 
 		for (CheckTarget target : targets) {
-			if (!acceptResults.get() || isApplicationVisible() || !isWatcherNetworkAllowed()) {
+			if (!acceptResults.get() || isApplicationVisible()) {
+				log("stop", "reason", "check_interrupted", "importance",
+						getApplicationImportance(), "startedTargets", stats.started.get());
+				stopRun(true);
+				break;
+			}
+			boolean transportAllowed = isWatcherTransportAllowed();
+			if (NetworkObserver.getInstance().isNetworkAccessBlocked()) {
+				// Drain submitted reads normally: a successful read may already contain new replies.
+				log("target_skipped", "reason", "network_blocked");
+				latch.countDown();
+				continue;
+			}
+			if (!transportAllowed) {
 				log("stop", "reason", "check_interrupted", "importance",
 						getApplicationImportance(), "startedTargets", stats.started.get());
 				stopRun(true);
@@ -615,8 +632,8 @@ public class BackgroundWatcherWorker extends Worker {
 		}
 
 		@Override
-		public void onReadPostsSkipped() {
-			log("target_skipped", "reason", "adaptive_deferred");
+		public void onReadPostsSkipped(boolean networkBlocked) {
+			log("target_skipped", "reason", networkBlocked ? "network_blocked" : "adaptive_deferred");
 			finish();
 		}
 

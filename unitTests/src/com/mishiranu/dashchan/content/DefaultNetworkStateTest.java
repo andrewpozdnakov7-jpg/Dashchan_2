@@ -91,4 +91,31 @@ public class DefaultNetworkStateTest {
 		assertTrue(state.networkGeneration() > next);
 	}
 
+	@Test public void explicitBlockSurvivesCapabilityChangesAndClearsOnUnblock() {
+		DefaultNetworkState<String, String> state = new DefaultNetworkState<>("offline");
+		state.available("wifi");
+		assertFalse(state.isBlocked());
+		assertTrue(state.blocked("wifi", true));
+		state.capabilities("wifi", "wifi+vpn");
+		assertTrue(state.isBlocked());
+		assertFalse(state.blocked("wifi", true));
+		assertTrue(state.blocked("wifi", false));
+		assertFalse(state.isBlocked());
+	}
+
+	@Test public void staleBlockCannotDeferReadsOnTheNewDefaultNetwork() {
+		DefaultNetworkState<String, String> state = new DefaultNetworkState<>("offline");
+		state.available("wifi");
+		state.blocked("wifi", true);
+		state.available("mobile");
+		assertFalse(state.isBlocked());
+		assertFalse(state.blocked("wifi", true));
+		assertTrue(state.blocked("mobile", true));
+		assertFalse(state.blocked("wifi", false));
+		assertTrue(state.isBlocked());
+		assertTrue(state.lost("mobile"));
+		assertFalse(state.isBlocked());
+		assertFalse(state.blocked("mobile", true));
+	}
+
 }

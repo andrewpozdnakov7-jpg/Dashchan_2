@@ -58,8 +58,6 @@ public class NetworkObserver {
 			new DefaultNetworkState<>(Snapshot.DISCONNECTED);
 	private final CopyOnWriteArraySet<Runnable> listeners = new CopyOnWriteArraySet<>();
 	private final boolean observing;
-	private record BlockedNetwork(Network network, boolean blocked) {}
-	private volatile BlockedNetwork blockedNetwork;
 
 	private NetworkObserver() {
 		Context context = MainApplication.getInstance();
@@ -82,16 +80,15 @@ public class NetworkObserver {
 
 				@Override
 				public void onLost(@NonNull Network network) {
-					BlockedNetwork blocked = blockedNetwork;
-					if (blocked != null && blocked.network.equals(network)) blockedNetwork = null;
 					if (state.lost(network)) notifyListeners();
 				}
 
 				@Override
 				public void onBlockedStatusChanged(@NonNull Network network, boolean blocked) {
-					blockedNetwork = new BlockedNetwork(network, blocked);
+					boolean changed = state.blocked(network, blocked);
 					NetworkActivityDiagnostics.event("event=network_blocked_changed network_handle="
-							+ network.getNetworkHandle() + " blocked=" + blocked, true);
+							+ network.getNetworkHandle() + " blocked=" + blocked + " changed=" + changed, true);
+					if (changed) notifyListeners();
 				}
 
 				@Override
@@ -112,6 +109,9 @@ public class NetworkObserver {
 
 	public long getNetworkGeneration() { return state.networkGeneration(); }
 
+	/** Only an explicit callback for the current default network can defer automatic reads. */
+	public boolean isNetworkAccessBlocked() { return state.isBlocked(); }
+
 	private static String linkDiagnostics(LinkProperties properties) {
 		if (properties == null) return " link_properties=unavailable";
 		StringJoiner servers = new StringJoiner(",");
@@ -128,15 +128,15 @@ public class NetworkObserver {
 		try {
 			Network active = connectivityManager.getActiveNetwork();
 			NetworkCapabilities capabilities = active != null ? connectivityManager.getNetworkCapabilities(active) : null;
-			BlockedNetwork blocked = blockedNetwork;
 			Snapshot cached = getSnapshot();
+			DefaultNetworkState.Access<Network> access = state.access();
 			ActivityManager manager = MainApplication.getInstance().getSystemService(ActivityManager.class);
 			String result = " network_generation=" + getNetworkGeneration()
 					+ " active_network=" + (active != null ? active.getNetworkHandle() : "none")
-					+ " blocked=" + (active != null && blocked != null && active.equals(blocked.network)
-							? Boolean.toString(blocked.blocked) : "unknown")
-					+ " callback_network=" + (blocked != null ? blocked.network.getNetworkHandle() : "none")
-					+ " callback_blocked=" + (blocked != null ? Boolean.toString(blocked.blocked) : "unknown")
+					+ " blocked=" + (active != null && active.equals(access.network()) && access.blocked() != null
+							? access.blocked() : "unknown")
+					+ " callback_network=" + (access.blocked() != null ? access.network().getNetworkHandle() : "none")
+					+ " callback_blocked=" + (access.blocked() != null ? access.blocked() : "unknown")
 					+ " cached_available=" + cached.available + " cached_validated=" + cached.validated
 					+ " restrict_background=" + connectivityManager.getRestrictBackgroundStatus()
 					+ " app_background_restricted=" + (manager != null && manager.isBackgroundRestricted());

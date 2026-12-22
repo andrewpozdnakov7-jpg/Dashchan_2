@@ -317,7 +317,8 @@ public class WatcherService extends BaseService {
 		@Override
 		public boolean refresh(boolean reload, int checkInterval, NetworkDiagnostics.PostTrace postTrace) {
 			boolean automatic = checkInterval > 0 && !reload && postTrace == null;
-			if (automatic && !isForumCheckAllowed(threadKey)) return false;
+			if (automatic && (!isForumCheckAllowed(threadKey)
+					|| NetworkObserver.getInstance().isNetworkAccessBlocked())) return false;
 			if (automatic && Preferences.isAdaptiveWatcherEnabled()
 					&& WatcherSiteAvailability.allowedAt(threadKey.chanName, threadKey.boardName,
 							System.currentTimeMillis()) > System.currentTimeMillis()) return false;
@@ -634,6 +635,7 @@ public class WatcherService extends BaseService {
 		public long lastUpdate;
 		private boolean manualQueued;
 		private boolean firstTrackedCheck;
+		private boolean networkDeferred;
 
 		private PagesDatabase.ThreadKey databaseKey() {
 			return new PagesDatabase.ThreadKey(threadKey.chanName, threadKey.boardName, threadKey.threadNumber);
@@ -657,6 +659,7 @@ public class WatcherService extends BaseService {
 				ChanPerformer.ReadPostsResult recovered, NetworkDiagnostics.Origin origin,
 				NetworkDiagnostics.PostTrace postTrace, boolean automatic) {
 			cancel();
+			networkDeferred = false;
 			Set<PendingUserPost> pendingUserPosts = PostingService.getPendingUserPosts(threadKey.chanName,
 					threadKey.boardName, threadKey.threadNumber);
 			ReadPostsTask task = new ReadPostsTask(this, Chan.get(threadKey.chanName),
@@ -767,22 +770,28 @@ public class WatcherService extends BaseService {
 		}
 
 		@Override
-		public void onReadPostsSkipped() {
-			onTaskFinished(false);
+		public void onReadPostsSkipped(boolean networkBlocked) {
+			onTaskFinished(false, networkBlocked);
 			for (InternalSession session : getSessionConcurrentIterable(threadKey)) {
 				session.onReadPostsSuccess(PagesDatabase.getInstance().getCacheState(databaseKey()), CONSUME_REPLIES_EMPTY);
 			}
+			if (networkBlocked && !Preferences.isAdaptiveWatcherEnabled()
+					&& !NetworkObserver.getInstance().isNetworkAccessBlocked()) {
+				refreshAll(null, false, false);
+			}
 		}
 
-		private void onTaskFinished() { onTaskFinished(true); }
+		private void onTaskFinished() { onTaskFinished(true, false); }
 
-		private void onTaskFinished(boolean attempted) {
+		private void onTaskFinished(boolean attempted, boolean networkBlocked) {
 			task.worker.release();
 			task = null;
-			lastUpdate = SystemClock.elapsedRealtime();
+			if (!networkBlocked) lastUpdate = SystemClock.elapsedRealtime();
+			networkDeferred = networkBlocked;
 			manualQueued = false;
 			if (attempted) firstTrackedCheck = false;
-			state = WatcherState.IDLE;
+			state = networkBlocked && NetworkObserver.getInstance().isNetworkAccessBlocked()
+					? WatcherState.UNAVAILABLE : WatcherState.IDLE;
 			enqueuedWatcherItems.remove(this);
 			if (deleted) {
 				FavoritesStorage.getInstance().setWatcherEnabled(threadKey.chanName,
@@ -808,6 +817,7 @@ public class WatcherService extends BaseService {
 	private int notificationColor;
 	private ResolveItemsTask resolveItemsTask;
 	private long lastRefreshAll;
+	private boolean lastNetworkAccessBlocked;
 
 	@Override
 	public void onCreate() {
@@ -817,6 +827,9 @@ public class WatcherService extends BaseService {
 		updateNotificationColor();
 		addOnDestroyListener(ChanDatabase.getInstance().requireCookies());
 		Preferences.PREFERENCES.register(preferencesListener);
+		NetworkObserver observer = NetworkObserver.getInstance();
+		lastNetworkAccessBlocked = observer.isNetworkAccessBlocked();
+		observer.addListener(networkAccessListener);
 		if (Preferences.isAdaptiveWatcherEnabled()) WatcherSiteAvailability.addListener(adaptiveSiteListener);
 		FavoritesStorage.getInstance().getObservable().register(favoritesObserver);
 		MyPostsStorage.getInstance().getObservable().register(myPostsObserver);
@@ -847,6 +860,7 @@ public class WatcherService extends BaseService {
 			resolveItemsTask = null;
 		}
 		Preferences.PREFERENCES.unregister(preferencesListener);
+		NetworkObserver.getInstance().removeListener(networkAccessListener);
 		WatcherSiteAvailability.removeListener(adaptiveSiteListener);
 		FavoritesStorage.getInstance().getObservable().unregister(favoritesObserver);
 		MyPostsStorage.getInstance().getObservable().unregister(myPostsObserver);
@@ -997,6 +1011,14 @@ public class WatcherService extends BaseService {
 					Chan chan = Chan.get(watcherItem.threadKey.chanName);
 					if (isWatcherSupported(chan) && !isBlocked(watcherItem.threadKey)
 							&& isForumCheckAllowed(watcherItem.threadKey)) {
+						if (!watcherItem.manualQueued && NetworkObserver.getInstance().isNetworkAccessBlocked()) {
+							watcherItem.networkDeferred = true;
+							watcherItem.state = WatcherState.UNAVAILABLE;
+							iterator.remove();
+							notifyWatcherUpdate(watcherItem);
+							NetworkActivityDiagnostics.event("event=watcher_read_deferred reason=network_blocked", false);
+							continue;
+						}
 						HashSet<InternalSession> sessions = sessionsMap.get(watcherItem.threadKey);
 						Worker worker;
 						if (sessions != null && !sessions.isEmpty()) {
@@ -1047,6 +1069,7 @@ public class WatcherService extends BaseService {
 			scheduleAdaptiveRefresh(forceForeground);
 			return;
 		}
+		if (NetworkObserver.getInstance().isNetworkAccessBlocked()) return;
 		if (enqueuedWatcherItems.isEmpty()) {
 			boolean foreground = forceForeground;
 			if (!foreground) {
@@ -1296,6 +1319,16 @@ public class WatcherService extends BaseService {
 		if (Preferences.isAdaptiveWatcherEnabled()) refreshAll(null, false, false);
 	};
 
+	private final Runnable networkAccessListener = () -> {
+		boolean blocked = NetworkObserver.getInstance().isNetworkAccessBlocked();
+		if (blocked == lastNetworkAccessBlocked) return;
+		lastNetworkAccessBlocked = blocked;
+		if (!Preferences.isAdaptiveWatcherEnabled()) {
+			lastRefreshAll = 0L;
+			refreshAll(null, false, false);
+		}
+	};
+
 	private final Runnable refreshAllRunnable = () -> {
 		lastRefreshAll = 0;
 		refreshAll(null, false, false);
@@ -1307,8 +1340,10 @@ public class WatcherService extends BaseService {
 			return;
 		}
 		long now = SystemClock.elapsedRealtime();
-		boolean unavailable = !forceNetwork && Preferences.isWatcherWifiOnly() &&
-				!NetworkObserver.getInstance().hasActiveWifiTransport();
+		NetworkObserver observer = NetworkObserver.getInstance();
+		boolean networkBlocked = !forceNetwork && observer.isNetworkAccessBlocked();
+		boolean unavailable = networkBlocked || !forceNetwork && Preferences.isWatcherWifiOnly() &&
+				!observer.hasActiveWifiTransport();
 		for (WatcherItem watcherItem : watcherItems.values()) {
 			if (chanName == null || chanName.equals(watcherItem.threadKey.chanName)) {
 				Chan chan = Chan.get(watcherItem.threadKey.chanName);
@@ -1316,6 +1351,10 @@ public class WatcherService extends BaseService {
 				if (isWatcherSupported(chan) && !isBlocked(watcherItem.threadKey) &&
 						isWorkEnabled(watcherItem.threadKey) && (forceNow || interval > 0)) {
 					if (unavailable) {
+						if (networkBlocked && watcherItem.task == null && !watcherItem.manualQueued
+								&& (forceNow || watcherItem.checkInterval(now, interval))) {
+							watcherItem.networkDeferred = true;
+						}
 						if (watcherItem.state == WatcherState.IDLE) {
 							watcherItem.state = WatcherState.UNAVAILABLE;
 							notifyWatcherUpdate(watcherItem);
@@ -1334,11 +1373,14 @@ public class WatcherService extends BaseService {
 								&& chan.performer instanceof PikabuChanPerformer) {
 							watcherItem.manualQueued = true;
 						} else if (watcherItem.state != WatcherState.ENQUEUED &&
-								(forceNow || watcherItem.checkInterval(now, interval))) {
+								(forceNow || watcherItem.networkDeferred || watcherItem.checkInterval(now, interval))) {
 							watcherItem.state = WatcherState.ENQUEUED;
 							watcherItem.manualQueued = forceNetwork;
 							notifyWatcherUpdate(watcherItem);
 							enqueuedWatcherItems.add(watcherItem);
+						} else if (watcherItem.state == WatcherState.UNAVAILABLE && watcherItem.task == null) {
+							watcherItem.state = WatcherState.IDLE;
+							notifyWatcherUpdate(watcherItem);
 						}
 					}
 				}

@@ -1436,11 +1436,15 @@ public class ChanPerformer implements Chan.Linked {
 		}
 
 		private static boolean prepareReadRetry(HttpException exception, int failedAttempt, HttpHolder holder) {
+			if (holder != null && holder.deferAutomaticReadIfNetworkBlocked()) return false;
 			boolean adaptive = holder != null && holder.isAdaptiveAutomaticRead();
 			if (adaptive) {
 				int status = exception.getResponseCode();
 				if (status <= 0) status = holder.getWatcherStatus();
-				if (!com.mishiranu.dashchan.content.service.WatcherSiteAvailability.networkAllowed()) return false;
+				if (!com.mishiranu.dashchan.content.service.WatcherSiteAvailability.networkAllowed()) {
+					holder.deferAutomaticReadIfNetworkBlocked();
+					return false;
+				}
 				ErrorItem.Type type = exception.getErrorItemAndHandle().type;
 				if (!com.mishiranu.dashchan.content.service.WatcherSitePolicy.mayRetry(failedAttempt, status,
 						type == ErrorItem.Type.READ_TIMEOUT || type == ErrorItem.Type.CONNECT_TIMEOUT,
@@ -1452,7 +1456,8 @@ public class ChanPerformer implements Chan.Linked {
 					"of", adaptive ? 2 : READ_MAX_ATTEMPTS, "delay", delay);
 			if (adaptive) com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event(
 					"event=watcher_read_retry attempt=" + (failedAttempt + 1) + " delay_ms=" + delay, true);
-			boolean proceed = CancellableSleep.await(delay, () -> holder != null && holder.isInterrupted());
+			boolean proceed = CancellableSleep.await(delay, () -> holder != null && (holder.isInterrupted()
+					|| holder.deferAutomaticReadIfNetworkBlocked()));
 			if (!proceed) Logger.write(Logger.Type.DEBUG, "ReadRetry", "backoff_cancelled");
 			return proceed;
 		}

@@ -25,6 +25,7 @@ public final class WatcherSiteAvailability {
 	private static volatile boolean ready;
 	private static volatile long networkStableAt;
 	private static String lastNetwork;
+	private static boolean lastAccessBlocked;
 	private static boolean observing;
 
 	private WatcherSiteAvailability() {}
@@ -75,9 +76,12 @@ public final class WatcherSiteAvailability {
 		NetworkObserver.Snapshot state = observer.getSnapshot();
 		String signature = observer.getNetworkGeneration() + ":" + state.available + ":" + state.internet
 				+ ":" + state.wifi + ":" + state.cellular + ":" + state.vpn;
-		if (signature.equals(lastNetwork)) return;
-		boolean changed = lastNetwork != null;
+		boolean blocked = observer.isNetworkAccessBlocked();
+		boolean networkChanged = !signature.equals(lastNetwork);
+		if (!networkChanged && blocked == lastAccessBlocked) return;
+		boolean changed = networkChanged && lastNetwork != null;
 		lastNetwork = signature;
+		lastAccessBlocked = blocked;
 		if (changed) {
 			networkStableAt = state.available && state.internet ? System.currentTimeMillis() + 5000L : 0L;
 			NetworkActivityDiagnostics.event("event=watcher_network_changed stable_at=" + networkStableAt, true);
@@ -87,7 +91,12 @@ public final class WatcherSiteAvailability {
 	}
 
 	public static boolean networkAllowed() {
-		NetworkObserver.Snapshot state = NetworkObserver.getInstance().getSnapshot();
+		return !NetworkObserver.getInstance().isNetworkAccessBlocked() && networkTransportAllowed();
+	}
+
+	static boolean networkTransportAllowed() {
+		NetworkObserver observer = NetworkObserver.getInstance();
+		NetworkObserver.Snapshot state = observer.getSnapshot();
 		return state.available && state.internet && (!Preferences.isWatcherWifiOnly() || state.wifi);
 	}
 

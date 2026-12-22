@@ -16,6 +16,7 @@ import chan.http.HttpHolder;
 import chan.http.HttpValidator;
 import chan.util.CommonUtils;
 import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.content.NetworkObserver;
 import com.mishiranu.dashchan.chan.pikabu.PikabuReadData;
 import com.mishiranu.dashchan.chan.pikabu.PikabuChanPerformer;
 import com.mishiranu.dashchan.content.OwnPostRegistration;
@@ -64,6 +65,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		void onReadPostsRedirect(RedirectException.Target target);
 		void onReadPostsFail(ErrorItem errorItem);
 		default void onReadPostsSkipped() { onReadPostsFail(new ErrorItem(ErrorItem.Type.UNKNOWN)); }
+		default void onReadPostsSkipped(boolean networkBlocked) { onReadPostsSkipped(); }
 	}
 
 	public interface Result {
@@ -281,8 +283,22 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		return true;
 	}
 
+	private boolean isAutomaticNetworkBlocked() {
+		if (!automatic || recovered != null || chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE)
+				|| !NetworkObserver.getInstance().isNetworkAccessBlocked()) return false;
+		return markAutomaticNetworkBlocked();
+	}
+
+	private boolean markAutomaticNetworkBlocked() {
+		checkMode = "network_blocked";
+		if (networkCheck != null) networkCheck.event("watcher_read_deferred reason=network_blocked", true);
+		return true;
+	}
+
 	private Result runScheduled(HttpHolder holder) {
-		if (isCancelled() || isAutomaticForumExcluded()) return new Result.Skipped();
+		if (isCancelled() || isAutomaticForumExcluded() || isAutomaticNetworkBlocked()) return new Result.Skipped();
+		holder.setAutomaticThreadRead(automatic && recovered == null
+				&& !chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE));
 		if (!Preferences.isAdaptiveWatcherEnabled()
 				|| chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE)) return runRead(holder);
 		if (recovered != null) {
@@ -315,6 +331,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		if (automatic) {
 			try {
 				if (!WatcherSiteAvailability.acquireAutomatic(chan.name, boardName)) {
+					if (isAutomaticNetworkBlocked()) return new Result.Skipped();
 					checkMode = "site_paused_or_network_unavailable";
 					NetworkActivityDiagnostics.event("event=watcher_read_deferred reason=site_paused_or_network_unavailable", true);
 					return new Result.Skipped();
@@ -325,11 +342,15 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 				return new Result.Skipped();
 			}
 		}
-		if (isCancelled() || isAutomaticForumExcluded()
+		if (isCancelled() || isAutomaticForumExcluded() || isAutomaticNetworkBlocked()
 				|| automatic && !WatcherSiteAvailability.networkAllowed()) return new Result.Skipped();
 		holder.setWatcherRead(automatic);
-		store.attempt(key, System.currentTimeMillis());
+		long attemptedAt = System.currentTimeMillis();
+		long previousAttempt = store.attempt(key, attemptedAt);
 		Result result = runRead(holder);
+		if (result instanceof Result.Skipped && "network_blocked".equals(checkMode)) {
+			store.restoreAttempt(key, attemptedAt, previousAttempt);
+		}
 		if (!(result instanceof Result.Skipped) && !isCancelled() && !holder.isInterrupted()) {
 			int status = observedHttpFailure != null && observedHttpFailure.getResponseCode() > 0
 					? observedHttpFailure.getResponseCode() : holder.getWatcherStatus();
@@ -417,7 +438,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		try {
 			ChanPerformer.ReadPostsResult result;
 			try {
-				if (isCancelled() || isAutomaticForumExcluded()) return new Result.Skipped();
+				if (isCancelled() || isAutomaticForumExcluded() || isAutomaticNetworkBlocked()) return new Result.Skipped();
 				String lastPostNumber = lastExistingPostNumber != null ? lastExistingPostNumber.toString() : null;
 				result = recovered != null ? recovered : chan.performer.safe().onReadPosts(pikabu != null ? pikabu
 						: new ChanPerformer.ReadPostsData(chan.name, boardName, threadNumber, lastPostNumber,
@@ -580,6 +601,8 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 					insertResult.replies, insertResult.newCount, insertResult.newPosts, confirmedRead);
 		} catch (HttpException e) {
 			if (automatic && (isCancelled() || isAutomaticForumExcluded())) return new Result.Skipped();
+			if (e.isRetryableReadException() && (holder.wasAutomaticNetworkDeferred()
+					? markAutomaticNetworkBlocked() : isAutomaticNetworkBlocked())) return new Result.Skipped();
 			observedHttpFailure = e;
 			int responseCode = e.getResponseCode();
 			if (responseCode == HttpURLConnection.HTTP_NOT_MODIFIED) {
@@ -657,7 +680,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 			Result.Redirect redirect = (Result.Redirect) result;
 			callback.onReadPostsRedirect(redirect.target);
 		} else if (result instanceof Result.Skipped) {
-			callback.onReadPostsSkipped();
+			callback.onReadPostsSkipped("network_blocked".equals(checkMode));
 		} else if (result instanceof Result.Fail) {
 			Result.Fail fail = (Result.Fail) result;
 			callback.onReadPostsFail(fail.errorItem);

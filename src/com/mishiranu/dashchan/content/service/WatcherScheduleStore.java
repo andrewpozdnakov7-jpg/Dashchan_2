@@ -148,8 +148,16 @@ public final class WatcherScheduleStore {
 		}
 	}
 
-	public synchronized void attempt(PagesDatabase.ThreadKey key, long now) {
-		save(key, load(key).attempt(now));
+	public synchronized long attempt(PagesDatabase.ThreadKey key, long now) {
+		WatcherSchedule.State state = load(key);
+		save(key, state.attempt(now));
+		return state.lastAttempt;
+	}
+
+	/** A read deferred by Android's network policy must remain due. The target lease is still held. */
+	public synchronized void restoreAttempt(PagesDatabase.ThreadKey key, long attemptedAt, long previousAttempt) {
+		WatcherSchedule.State state = load(key);
+		if (state.lastAttempt == attemptedAt) save(key, state.attempt(previousAttempt));
 	}
 
 	public synchronized void success(PagesDatabase.ThreadKey key, long now) {
