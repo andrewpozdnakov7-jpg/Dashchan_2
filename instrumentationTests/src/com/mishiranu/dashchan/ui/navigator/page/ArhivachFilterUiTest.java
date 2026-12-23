@@ -50,6 +50,19 @@ public class ArhivachFilterUiTest {
 		});
 	}
 
+	@Test public void applyingReorderedTagsChangesSummaryButKeepsTheSameRequest() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			var state = new ArhivachFilterState(new androidx.lifecycle.SavedStateHandle());
+			Tag first = new Tag("1", "First"), second = new Tag("2", "Second");
+			ArhivachQuery original = ArhivachQuery.DEFAULT.withTags(List.of(first, second));
+			state.setDraft(original); state.apply(); state.begin();
+			ArhivachQuery reordered = original.withTags(List.of(second, first));
+			state.setDraft(reordered); state.apply();
+			assertEquals(reordered, state.applied());
+			assertTrue(original.sameRequest(state.applied()));
+			assertFalse(original.sameRequest(reordered.withSort(ArhivachQuery.Sort.VIEWS)));
+		});
+	}
 	@Test public void periodWithoutTagsHasNoDuplicatedSummary() {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			Context context = ThemeEngine.attach(InstrumentationRegistry.getInstrumentation().getTargetContext());

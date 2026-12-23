@@ -99,9 +99,12 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		public boolean prefetchErrorShown;
 
 		public DialogUnit.StackInstance.State dialogsState;
+		ThreadsAdapter.SearchSnapshot savedSearch;
+		String savedSearchAnchor;
 
 		@Override
 		public void clear() {
+			savedSearch = null; savedSearchAnchor = null;
 			if (dialogsState != null) {
 				dialogsState.dropState();
 				dialogsState = null;
@@ -172,7 +175,10 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		if (!isArhivach()) return false;
 		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
 		ArhivachQuery query = arhivachState().applied();
-		if (query.equals(extra.arhivachQuery)) return false;
+		if (query.sameRequest(extra.arhivachQuery)) {
+			extra.arhivachQuery = query;
+			return false;
+		}
 		cancelPagePrefetch(true);
 		cancelHiddenThreadsAutoFill();
 		getViewModel(ReadViewModel.class).attach(null);
@@ -451,6 +457,9 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 			retainableExtra.onechanCaNewsSort = getOnechanCaNewsSort();
 		}
 		ListPosition listPosition = takeListPosition();
+		ThreadsAdapter.SearchSnapshot savedSearch = retainableExtra.savedSearch;
+		String searchAnchor = retainableExtra.savedSearchAnchor;
+		retainableExtra.savedSearch = null; retainableExtra.savedSearchAnchor = null;
 		boolean restoredCachedItems = false;
 		if (initRequest.openCatalog) {
 			openCatalog();
@@ -464,6 +473,14 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 				adapter.setItems(retainableExtra.pendingThreadsUpdate
 						? retainableExtra.publishedPostItems : retainableExtra.cachedPostItems,
 						retainableExtra.startPageNumber == PAGE_NUMBER_CATALOG);
+				boolean searchRestored = adapter.restoreSearchSnapshot(savedSearch);
+				if (listPosition != null && !StringUtils.isEmpty(currentFilter) && !searchRestored) {
+					adapter.restoreAnchorAfterSearch(() -> {
+						int index = searchAnchor != null ? adapter.findThreadPosition(searchAnchor) : -1;
+						if (adapter.getItemCount() > 0) new ListPosition(index >= 0 ? index :
+								Math.min(listPosition.position, adapter.getItemCount() - 1), listPosition.offset).apply(recyclerView);
+					});
+				}
 				ensureVisibleThreadsTarget(retainableExtra);
 				// Restored content must enable the same overlays as a completed load.
 				// Keep the saved scroll position; restoring navigation needs no network refresh.
@@ -658,6 +675,11 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 	protected void onRequestStoreExtra(boolean saveToStack) {
 		ThreadsAdapter adapter = getAdapter();
 		RetainableExtra retainableExtra = getRetainableExtra(RetainableExtra.FACTORY);
+		retainableExtra.savedSearch = adapter.saveSearchSnapshot();
+		ListPosition anchor = !StringUtils.isEmpty(currentFilter) ? getListPosition() : null;
+		PostItem item = anchor != null && anchor.position >= 0 && anchor.position < adapter.getItemCount()
+				? adapter.getThread(anchor.position) : null;
+		retainableExtra.savedSearchAnchor = item != null ? item.getThreadNumber() : null;
 		if (retainableExtra.dialogsState != null) {
 			retainableExtra.dialogsState.dropState();
 		}
@@ -972,7 +994,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		new InstanceDialog(fragmentManager, null, provider -> {
 			Chan chan = Chan.get(chanName);
 			Context context = provider.getContext();
-			AlertDialog dialog = MotionDialogBuilder.standard(context)
+			AlertDialog dialog = MotionDialogBuilder.standard(context).withPredictiveDismissal()
 					.setTitle(R.string.summary)
 					.setPositiveButton(android.R.string.ok, null)
 					.create();
@@ -1089,6 +1111,15 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		currentFilter = null;
 	}
 
+	@Override
+	public boolean canRememberSearchPreview() {
+		return !StringUtils.isEmpty(currentFilter) && getAdapter().saveSearchSnapshot() != null
+				&& !getRecyclerView().hasPendingAdapterUpdates() && !getRecyclerView().isLayoutRequested();
+	}
+	@Override public boolean isBackPreviewDestinationReady() {
+		return StringUtils.isEmpty(currentFilter) || !getRecyclerView().isShown()
+				|| getAdapter().isSearchPreviewReady() && !getRecyclerView().hasPendingAdapterUpdates();
+	}
 	@Override
 	public void onSearchQueryChange(String query) {
 		cancelPagePrefetch(false);

@@ -73,6 +73,7 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		Boolean translationEnabled;
 		boolean sortDirty;
 		String savedAnchorKey;
+		ThreadsAdapter.SearchSnapshot savedSearch;
 		ListPosition savedAnchorPosition;
 		DialogUnit.StackInstance.State dialogsState;
 
@@ -83,6 +84,7 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 			hiddenThreads.clear();
 			notifiedResult = null;
 			savedAnchorKey = null;
+			savedSearch = null;
 			savedAnchorPosition = null;
 			if (dialogsState != null) {
 				dialogsState.dropState();
@@ -532,6 +534,8 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		// Only retained, complete source pages may be displayed on entry.
 		ListPosition listPosition = takeListPosition();
 		String savedAnchor = retainableExtra.savedAnchorKey;
+		ThreadsAdapter.SearchSnapshot savedSearch = retainableExtra.savedSearch;
+		retainableExtra.savedSearch = null;
 		if (retainableExtra.savedAnchorPosition != null) listPosition = retainableExtra.savedAnchorPosition;
 		ArrayList<PostItem> restored = collectCards(retainableExtra, !retainableExtra.sortDirty);
 		retainableExtra.sortDirty = false;
@@ -539,6 +543,7 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		retainableExtra.cachedPostItems.addAll(restored);
 		if (!restored.isEmpty()) {
 			adapter.setItems(Collections.singleton(retainableExtra.cachedPostItems), false);
+			adapter.restoreSearchSnapshot(savedSearch);
 			// Restored content must enable the same overlays as a completed load.
 			switchList();
 			if (listPosition != null && listPosition.position >= 0 && adapter.getItemCount() > 0) {
@@ -548,6 +553,10 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 				PostItem anchor = adapter.getThread(pendingAnchorPosition.position);
 				pendingAnchorKey = savedAnchor != null ? savedAnchor : anchor != null ? makeThreadKey(anchor) : null;
 				restoreScrollAnchor();
+			} else if (listPosition != null && !StringUtils.isEmpty(currentFilter)) {
+				keepStartPosition = false;
+				pendingAnchorPosition = listPosition; pendingAnchorKey = savedAnchor;
+				adapter.restoreAnchorAfterSearch(this::restoreScrollAnchor);
 			} else {
 				new ListPosition(0, 0).apply(recyclerView);
 			}
@@ -639,6 +648,7 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		}
 		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
 		captureScrollAnchor();
+		extra.savedSearch = getAdapter().saveSearchSnapshot();
 		extra.savedAnchorKey = pendingAnchorKey;
 		extra.savedAnchorPosition = pendingAnchorPosition;
 		if (extra.dialogsState != null) {
@@ -1058,6 +1068,15 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		return false;
 	}
 
+	@Override
+	public boolean canRememberSearchPreview() {
+		return !StringUtils.isEmpty(currentFilter) && getAdapter().saveSearchSnapshot() != null
+				&& !getRecyclerView().hasPendingAdapterUpdates() && !getRecyclerView().isLayoutRequested();
+	}
+	@Override public boolean isBackPreviewDestinationReady() {
+		return StringUtils.isEmpty(currentFilter) || !getRecyclerView().isShown()
+				|| getAdapter().isSearchPreviewReady() && !getRecyclerView().hasPendingAdapterUpdates();
+	}
 	@Override
 	public void onSearchQueryChange(String query) {
 		resetScrollIntent();

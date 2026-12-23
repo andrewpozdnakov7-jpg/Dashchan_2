@@ -21,13 +21,15 @@ public final class AsyncCatalogSearch<T> {
 	private final IdentityHashMap<T, CatalogSearch.Document> documents = new IdentityHashMap<>();
 	private final Function<T, CatalogSearch.Document> capture;
 	private final Consumer<List<T>> onResult;
+	private final Runnable onFailure;
 	private long generation;
 	private Runnable pendingCapture;
 	private SearchTask task;
 
-	public AsyncCatalogSearch(Function<T, CatalogSearch.Document> capture, Consumer<List<T>> onResult) {
+	public AsyncCatalogSearch(Function<T, CatalogSearch.Document> capture, Consumer<List<T>> onResult, Runnable onFailure) {
 		this.capture = capture;
 		this.onResult = onResult;
+		this.onFailure = onFailure;
 	}
 
 	/** Identity is a content revision: PostItem wraps a final Post; refresh supplies replacement items. */
@@ -36,6 +38,8 @@ public final class AsyncCatalogSearch<T> {
 		for (T item : items) retained.put(item, Boolean.TRUE);
 		documents.keySet().retainAll(retained.keySet());
 	}
+
+	public boolean isPending() { return pendingCapture != null || task != null; }
 
 	public void cancel() {
 		generation++;
@@ -136,7 +140,7 @@ public final class AsyncCatalogSearch<T> {
 			} catch (ExecutionException e) {
 				Log.e("CatalogSearch", "Background search failed", e.getCause());
 				ConcurrentUtils.HANDLER.post(() -> {
-					if (task == this) task = null;
+					if (task == this && generation == requestGeneration) { task = null; onFailure.run(); }
 				});
 			}
 		}

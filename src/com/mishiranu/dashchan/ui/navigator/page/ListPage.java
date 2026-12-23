@@ -328,6 +328,8 @@ public abstract class ListPage implements LifecycleOwner, PullableWrapper.PullCa
 
 	public void onAppearanceOptionChanged(int what) {}
 
+	public boolean canRememberSearchPreview() { return false; }
+	public boolean isBackPreviewDestinationReady() { return true; }
 	public void onSearchQueryChange(String query) {}
 
 	public boolean onSearchSubmit(String query) {

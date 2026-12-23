@@ -19,13 +19,7 @@ public final class ArhivachFilterState extends ViewModel {
 	public void begin() { setDraft(applied()); }
 	public void setDraft(ArhivachQuery query) { state.set("draft", query.toBundle()); }
 	public void apply() {
-		ArhivachQuery previous = applied(), next = draft();
-		var previousIds = previous.tags().stream().map(tag -> tag.id()).collect(java.util.stream.Collectors.toSet());
-		var nextIds = next.tags().stream().map(tag -> tag.id()).collect(java.util.stream.Collectors.toSet());
-		if (previous.sort() != next.sort() || previous.period() != next.period() || !previousIds.equals(nextIds)
-				|| !java.util.Objects.equals(previous.from(), next.from()) || !java.util.Objects.equals(previous.to(), next.to())) {
-			state.set("applied", next.toBundle());
-		}
+		state.set("applied", draft().toBundle());
 		state.remove("draft");
 	}
 	public void clear() {

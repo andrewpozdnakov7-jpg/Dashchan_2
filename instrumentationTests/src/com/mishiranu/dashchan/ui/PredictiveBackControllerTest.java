@@ -17,9 +17,28 @@ import com.mishiranu.dashchan.R;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-/** Pixel and lifecycle contracts; no network, settings writes, or real fragment navigation. */
+/** Pixel and lifecycle contracts; no network or real fragment navigation. */
 @RunWith(AndroidJUnit4.class)
 public class PredictiveBackControllerTest {
+	@Test public void sfwChangeInvalidatesOtherwiseIdenticalSnapshot() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			var preferences = com.mishiranu.dashchan.content.Preferences.PREFERENCES;
+			String key = com.mishiranu.dashchan.content.Preferences.KEY_SFW_MODE;
+			boolean existed = preferences.contains(key);
+			boolean old = com.mishiranu.dashchan.content.Preferences.isSfwMode();
+			FrameLayout host = new FrameLayout(ThemeEngine.attach(InstrumentationRegistry.getInstrumentation().getTargetContext()));
+			host.layout(0, 0, 100, 200);
+			try {
+				var before = new PredictiveBackController.Signature(host);
+				assertEquals(before, new PredictiveBackController.Signature(host));
+				com.mishiranu.dashchan.content.Preferences.setSfwMode(!old);
+				assertNotEquals(before, new PredictiveBackController.Signature(host));
+			} finally {
+				if (existed) com.mishiranu.dashchan.content.Preferences.setSfwMode(old);
+				else preferences.edit().remove(key).close();
+			}
+		});
+	}
 	private static class Fixture {
 		final android.content.Context context = ThemeEngine.attach(
 				InstrumentationRegistry.getInstrumentation().getTargetContext());

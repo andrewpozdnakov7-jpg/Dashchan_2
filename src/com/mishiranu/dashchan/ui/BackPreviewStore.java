@@ -25,6 +25,16 @@ final class BackPreviewStore implements BackPreviewBudget.Cache {
 	private final PreviewMemoryPolicy memoryPolicy;
 	private Object owner, nearest;
 	private long profileGeneration = Long.MIN_VALUE;
+	private com.mishiranu.dashchan.util.SystemNavigationMode.Mode navigationMode =
+			com.mishiranu.dashchan.util.SystemNavigationMode.Mode.UNKNOWN;
+	boolean updateNavigationMode(com.mishiranu.dashchan.util.SystemNavigationMode.Mode mode) {
+		var unknown = com.mishiranu.dashchan.util.SystemNavigationMode.Mode.UNKNOWN;
+		if (mode == unknown) return false;
+		boolean changed = navigationMode != unknown && navigationMode != mode;
+		navigationMode = mode;
+		record("navigation_mode changed=" + changed);
+		return changed;
+	}
 	BackPreviewStore() { this(false, null); }
 	BackPreviewStore(boolean retained) { this(retained, null); }
 	private BackPreviewStore(boolean retained, Context application) {

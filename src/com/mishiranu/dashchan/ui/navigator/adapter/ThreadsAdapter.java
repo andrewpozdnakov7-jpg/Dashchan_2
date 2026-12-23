@@ -95,6 +95,48 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 	private String archivePreviewQuery;
 	private final AsyncCatalogSearch<PostItem> catalogSearch;
 	private boolean searchActive;
+	private SearchSnapshot completedSearch;
+	private Runnable restoredSearchAnchor;
+	public static final class SearchSnapshot {
+		private final String query;
+		private final java.util.Locale locale = java.util.Locale.getDefault();
+		private final ArrayList<PostItem> source, result;
+		private SearchSnapshot(String query, List<PostItem> source, List<PostItem> result) {
+			this.query = query; this.source = new ArrayList<>(source); this.result = new ArrayList<>(result);
+		}
+		private boolean matches(String query, List<PostItem> source) {
+			if (!java.util.Objects.equals(this.query, query) || !locale.equals(java.util.Locale.getDefault())
+					|| this.source.size() != source.size()) return false;
+			for (int i = 0; i < source.size(); i++) if (this.source.get(i) != source.get(i)) return false;
+			return true;
+		}
+	}
+	private List<PostItem> searchSource() { return catalogSortedPostItems != null ? catalogSortedPostItems : postItems; }
+	public SearchSnapshot saveSearchSnapshot() {
+		return completedSearch != null && !catalogSearch.isPending() && completedSearch.matches(filterText, searchSource())
+				? completedSearch : null;
+	}
+	public boolean restoreSearchSnapshot(SearchSnapshot snapshot) {
+		if (snapshot == null || !snapshot.matches(filterText, searchSource())) {
+			if (!StringUtils.isEmpty(filterText) && com.mishiranu.dashchan.media.VideoDiagnostics.isExtendedRecording())
+				com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("back_catalog_search restore=async");
+			return false;
+		}
+		List<AdapterListUpdate.Row> before = captureRows();
+		catalogSearch.cancel();
+		filteredPostItems = new ArrayList<>(snapshot.result);
+		completedSearch = snapshot;
+		archivePreviewQuery = "arhivach".equals(configurationSet.chanName) ? filterText : null;
+		dispatchRows(before, true, "restore_search");
+		if (com.mishiranu.dashchan.media.VideoDiagnostics.isExtendedRecording())
+			com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("back_catalog_search restore=retained rows=" + getItemCount());
+		return true;
+	}
+	public boolean isSearchPreviewReady() {
+		return StringUtils.isEmpty(filterText) || !catalogSearch.isPending()
+				&& (searchActive || completedSearch != null || postItems.isEmpty());
+	}
+	public void restoreAnchorAfterSearch(Runnable action) { restoredSearchAnchor = action; }
 	private Preferences.CatalogSort catalogSort = Preferences.CatalogSort.UNSORTED;
 	private boolean cardsMode;
 	private GridMode gridMode;
@@ -121,7 +163,17 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 			String query = "arhivach".equals(configurationSet.chanName) ? filterText : null;
 			boolean rebind = !java.util.Objects.equals(archivePreviewQuery, query);
 			archivePreviewQuery = query;
+			completedSearch = new SearchSnapshot(filterText, searchSource(), result);
 			dispatchRows(before, rebind, "search_result");
+			Runnable anchor = restoredSearchAnchor; restoredSearchAnchor = null;
+			if (anchor != null) anchor.run();
+			if (com.mishiranu.dashchan.media.VideoDiagnostics.isExtendedRecording())
+				com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("back_catalog_search rows=" + getItemCount()
+						+ " restored_anchor=" + (anchor != null));
+		}, () -> {
+			restoredSearchAnchor = null;
+			if (com.mishiranu.dashchan.media.VideoDiagnostics.isExtendedRecording())
+				com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("back_catalog_search outcome=error rows=" + getItemCount());
 		});
 		registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
 			@Override public void onChanged() {
@@ -469,7 +521,8 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 		if (searchActive != active) {
 			searchActive = active;
 			if (active) {
-				if (!StringUtils.isEmpty(filterText)) {
+				if (!StringUtils.isEmpty(filterText) && (completedSearch == null
+						|| !completedSearch.matches(filterText, searchSource()))) {
 					// Resume the same query without clearing its existing rows/scroll position.
 					catalogSearch.submit(catalogSortedPostItems != null ? catalogSortedPostItems : postItems,
 							filterText);
@@ -482,6 +535,7 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 
 	public void disposeSearch() {
 		searchActive = false;
+		restoredSearchAnchor = null; completedSearch = null;
 		catalogSearch.clear();
 	}
 
@@ -513,6 +567,7 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 
 	public void applyFilter(String text) {
 		if (!StringUtils.emptyIfNull(filterText).equals(StringUtils.emptyIfNull(text))) {
+			completedSearch = null; restoredSearchAnchor = null;
 			if (searchActive && "arhivach".equals(configurationSet.chanName)
 					&& !StringUtils.isEmpty(text)) {
 				// A query edit does not change the dataset. Keep the last published rows
@@ -571,6 +626,8 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 			}
 		}
 		if (sorting || filter) {
+			if (completedSearch != null && completedSearch.matches(filterText, searchSource())) return;
+			completedSearch = null;
 			catalogSearch.cancel();
 			String text = filterText;
 			if (!StringUtils.isEmpty(text)) {

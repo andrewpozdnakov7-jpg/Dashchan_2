@@ -273,6 +273,31 @@ public class PredictiveStage23ControllerTest {
 			});
 		}
 	}
+	@Test public void destinationWithPendingFilterHoldsTheSourceUntilReady() {
+		Assume.assumeTrue(ValueAnimator.areAnimatorsEnabled());
+		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+			PredictiveBackLayout[] host = {null};
+			scenario.onActivity(a -> { host[0] = new PredictiveBackLayout(a); a.setContentView(host[0]); });
+			InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+			scenario.onActivity(a -> {
+				PredictiveBackController controller = new PredictiveBackController(host[0]);
+				boolean[] ready = {false}; int[] navigation = {0};
+				try {
+					controller.install(image(), null, true);
+					assertTrue(controller.commit(() -> navigation[0]++));
+					controller.destinationCommitted(null, () -> ready[0]);
+					host[0].getViewTreeObserver().dispatchOnPreDraw();
+					assertFalse((Boolean) field(controller, "destinationReady"));
+					assertNull(field(controller, "animator"));
+					ready[0] = true;
+					host[0].getViewTreeObserver().dispatchOnPreDraw();
+					assertTrue((Boolean) field(controller, "destinationReady"));
+					((ValueAnimator) field(controller, "animator")).end();
+					assertFalse(controller.isBusy()); assertEquals(1, navigation[0]);
+				} finally { controller.close(); }
+			});
+		}
+	}
 	@Test public void readyDestinationIsNotTimedOutWhileItsCompletionAnimatorIsStillRunning() {
 		Assume.assumeTrue(ValueAnimator.areAnimatorsEnabled());
 		FrameLayout[] host = {null}; PredictiveBackController[] controller = {null}; Bitmap previous = image(); int[] actions = {0};
