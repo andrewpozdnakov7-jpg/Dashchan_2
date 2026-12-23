@@ -15,10 +15,11 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.lifecycle.ViewModelProvider;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 import chan.content.Chan;
 import chan.content.InvalidResponseException;
 import chan.http.HttpException;
@@ -44,16 +45,29 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 	private final LinkedHashMap<String, ArhivachChanPerformer.Tag> selected = new LinkedHashMap<>();
 	private ArhivachFilterState state;
 	private EditText input;
-	private LinearLayout selectedRow, resultRows;
+	private LinearLayout selectedRow;
+	private RecyclerView resultList;
+	private TagsAdapter resultAdapter;
+	private final ArhivachTagPaging paging = new ArhivachTagPaging();
 	private List<ArhivachChanPerformer.TagSuggestion> results = List.of();
 	private int page = 1;
 	private boolean hasMore;
+	private boolean loading, forwardScroll;
 	private ErrorItem tagRequestError;
 	private HttpHolderTask<Void, TagResult> task;
 	private long generation;
 	private boolean selectionInitialized;
 	private String queryText = "";
 	private final Runnable submit = this::requestTags;
+	private final Runnable checkNextPage = () -> {
+		boolean forward = forwardScroll;
+		forwardScroll = false;
+		if (resultList == null || loading || task != null || !hasMore || tagRequestError != null) return;
+		LinearLayoutManager layout = (LinearLayoutManager) resultList.getLayoutManager();
+		int last = Math.min(results.size() - 1, layout.findLastVisibleItemPosition());
+		boolean shortList = !resultList.canScrollVertically(-1) && !resultList.canScrollVertically(1);
+		if (paging.shouldLoad(last, forward, shortList)) requestTags();
+	};
 
 	private record TagResult(ArhivachChanPerformer.TagSuggestions suggestions, ErrorItem error) {}
 
@@ -89,12 +103,18 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 		selectedRow.setPadding(dp(16), 0, dp(16), 0);
 		selectedScroll.addView(selectedRow, new HorizontalScrollView.LayoutParams(-2, -2));
 		root.addView(selectedScroll, new LinearLayout.LayoutParams(-1, -2));
-		ScrollView scroll = new ScrollView(context);
-		resultRows = new LinearLayout(context);
-		resultRows.setOrientation(LinearLayout.VERTICAL);
-		resultRows.setPadding(dp(16), dp(8), dp(16), dp(8));
-		scroll.addView(resultRows, new ScrollView.LayoutParams(-1, -2));
-		root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+		resultList = new RecyclerView(context);
+		resultList.setLayoutManager(new LinearLayoutManager(context));
+		resultList.setItemAnimator(null);
+		resultList.setPadding(dp(16), dp(8), dp(16), dp(8));
+		resultAdapter = new TagsAdapter();
+		resultList.setAdapter(resultAdapter);
+		resultList.addOnScrollListener(new RecyclerView.OnScrollListener() {
+			@Override public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+				if (dy >= 0) schedulePrefetch(dy > 0);
+			}
+		});
+		root.addView(resultList, new LinearLayout.LayoutParams(-1, 0, 1));
 		input.addTextChangedListener(new TextWatcher() {
 			@Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
 			@Override public void onTextChanged(CharSequence s, int start, int before, int count) { schedule(); }
@@ -119,10 +139,15 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 
 	@Override public void onDestroyView() {
 		cancelRequest();
+		if (resultList != null) {
+			resultList.clearOnScrollListeners();
+			resultList.setAdapter(null);
+		}
 		if (input != null) queryText = input.getText().toString();
 		input = null;
 		selectedRow = null;
-		resultRows = null;
+		resultList = null;
+		resultAdapter = null;
 		super.onDestroyView();
 	}
 
@@ -150,7 +175,9 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 			chip.setOnClickListener(v -> {
 				selected.remove(tag.id());
 				bindSelected();
-				if (!results.isEmpty()) bindResults();
+				for (int i = 0; i < results.size(); i++) {
+					if (results.get(i).tag().id().equals(tag.id())) { resultAdapter.notifyItemChanged(i); break; }
+				}
 			});
 			selectedRow.addView(chip, new LinearLayout.LayoutParams(-2, -2));
 		}
@@ -159,34 +186,47 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 	private void cancelRequest() {
 		generation++;
 		ConcurrentUtils.HANDLER.removeCallbacks(submit);
+		if (resultList != null) resultList.removeCallbacks(checkNextPage);
+		forwardScroll = false;
 		if (task != null) { task.cancel(); task = null; }
+	}
+
+	private void schedulePrefetch(boolean forward) {
+		if (resultList == null) return;
+		forwardScroll |= forward;
+		resultList.removeCallbacks(checkNextPage);
+		resultList.post(checkNextPage);
 	}
 
 	private void schedule() {
 		cancelRequest();
+		int previousCount = results.size();
 		results = List.of();
 		page = 1;
+		paging.reset();
 		hasMore = false;
 		tagRequestError = null;
-		showMessage(R.string.arhivach_tag_loading);
+		loading = true;
+		if (previousCount > 0) resultAdapter.notifyItemRangeRemoved(0, previousCount);
+		resultAdapter.notifyItemChanged(0);
+		resultList.scrollToPosition(0);
 		ConcurrentUtils.HANDLER.postDelayed(submit, 250L);
 	}
 
-	private void showMessage(int id) {
-		if (resultRows == null) return;
-		resultRows.removeAllViews();
-		TextView text = new TextView(requireContext());
+	private void showMessage(LinearLayout parent, int id) {
+		TextView text = new TextView(parent.getContext());
 		text.setText(id);
 		InterfaceAppearance.standardDescription(text);
-		resultRows.addView(text);
+		parent.addView(text);
 	}
 
 	private void requestTags() {
-		if (input == null || resultRows == null || task != null) return;
+		if (input == null || resultList == null || task != null) return;
 		String query = input.getText().toString().trim();
 		int requestedPage = page;
 		tagRequestError = null;
-		if (requestedPage == 1) showMessage(R.string.arhivach_tag_loading);
+		loading = true;
+		resultAdapter.notifyItemChanged(results.size());
 		long request = ++generation;
 		Chan chan = Chan.get("arhivach");
 		task = new HttpHolderTask<Void, TagResult>(chan) {
@@ -199,11 +239,12 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 				}
 			}
 			@Override protected void onComplete(TagResult result) {
-				if (request != generation || resultRows == null) return;
+				if (request != generation || resultList == null) return;
 				task = null;
+				loading = false;
 				if (result == null || result.error() != null) {
 					tagRequestError = result != null ? result.error() : new ErrorItem(ErrorItem.Type.UNKNOWN);
-					bindResults();
+					resultAdapter.notifyItemChanged(results.size());
 				} else {
 					var unique = new LinkedHashMap<String, ArhivachChanPerformer.TagSuggestion>();
 					if (requestedPage > 1) for (var item : results) unique.put(item.tag().id(), item);
@@ -212,30 +253,44 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 					results = List.copyOf(unique.values());
 					hasMore = result.suggestions().hasMore() && unique.size() > before;
 					page = requestedPage + 1;
-					bindResults();
+					paging.appended(before, results.size());
+					if (results.size() > before) resultAdapter.notifyItemRangeInserted(before, results.size() - before);
+					resultAdapter.notifyItemChanged(results.size());
+					schedulePrefetch(false);
 				}
 			}
 		};
 		task.execute(ConcurrentUtils.PARALLEL_EXECUTOR);
 	}
 
-	private void bindResults() {
-		if (resultRows == null) return;
-		if (results.isEmpty()) {
-			showMessage(tagRequestError != null ? R.string.arhivach_tag_failed : R.string.arhivach_tag_empty);
-			if (tagRequestError != null) bindRetry();
-			return;
+	private final class TagsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+		@Override public int getItemCount() { return results.size() + 1; }
+		@Override public int getItemViewType(int position) { return position == results.size() ? 1 : 0; }
+		@NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+			View row;
+			if (type == 0) {
+				CheckBox checkBox = new CheckBox(parent.getContext());
+				checkBox.setMinimumHeight(dp(56));
+				InterfaceAppearance.standardFormChoice(checkBox);
+				row = checkBox;
+			} else {
+				LinearLayout footer = new LinearLayout(parent.getContext());
+				footer.setOrientation(LinearLayout.VERTICAL);
+				row = footer;
+			}
+			row.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
+			return new RecyclerView.ViewHolder(row) {};
 		}
-		resultRows.removeAllViews();
-		for (var item : results) {
+		@Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
+			if (position == results.size()) { bindFooter((LinearLayout) holder.itemView); return; }
+			var item = results.get(position);
 			var tag = item.tag();
-			CheckBox row = new CheckBox(requireContext());
+			CheckBox row = (CheckBox) holder.itemView;
+			row.setOnCheckedChangeListener(null);
 			String detail = item.hint().isEmpty() ? item.count() : item.hint() +
 					(item.count().isEmpty() ? "" : " · " + item.count());
 			row.setText(detail.isEmpty() ? tag.title() : tag.title() + "\n" + detail);
-			row.setMinimumHeight(dp(56));
 			row.setChecked(selected.containsKey(tag.id()));
-			InterfaceAppearance.standardFormChoice(row);
 			row.setOnCheckedChangeListener((button, checked) -> {
 				if (checked && selected.size() >= 5 && !selected.containsKey(tag.id())) {
 					button.setChecked(false);
@@ -245,26 +300,34 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 				if (checked) selected.put(tag.id(), tag); else selected.remove(tag.id());
 				bindSelected();
 			});
-			resultRows.addView(row, new LinearLayout.LayoutParams(-1, -2));
-		}
-		if (tagRequestError != null) {
-			bindRetry();
-		} else if (hasMore) {
-			Button more = ArhivachFiltersFragment.action(requireContext(), R.string.arhivach_more_tags, false);
-			more.setOnClickListener(v -> { more.setEnabled(false); requestTags(); });
-			resultRows.addView(more);
 		}
 	}
 
-	private void bindRetry() {
+	private void bindFooter(LinearLayout footer) {
+		footer.removeAllViews();
+		if (loading) {
+			showMessage(footer, R.string.arhivach_tag_loading);
+		} else if (tagRequestError != null) {
+			showMessage(footer, R.string.arhivach_tag_failed);
+			bindRetry(footer);
+		} else if (results.isEmpty()) {
+			showMessage(footer, R.string.arhivach_tag_empty);
+		} else if (hasMore) {
+			Button more = ArhivachFiltersFragment.action(requireContext(), R.string.arhivach_more_tags, false);
+			more.setOnClickListener(v -> { more.setEnabled(false); requestTags(); });
+			footer.addView(more);
+		}
+	}
+
+	private void bindRetry(LinearLayout footer) {
 		Button retry = ArhivachFiltersFragment.action(requireContext(), R.string.arhivach_filters_retry, false);
 		retry.setOnClickListener(v -> { retry.setEnabled(false); requestTags(); });
-		resultRows.addView(retry);
+		footer.addView(retry);
 		if (tagRequestError.type == ErrorItem.Type.BROWSER_CHALLENGE || tagRequestError.type == ErrorItem.Type.FIREWALL_BLOCK) {
 			Button browser = ArhivachFiltersFragment.action(requireContext(), R.string.arhivach_open_browser, false);
 			browser.setOnClickListener(v -> NavigationUtils.handleUri(requireActivity(), "arhivach",
 					Uri.parse("https://arhivach.vc/"), NavigationUtils.BrowserType.APP_WEBVIEW));
-			resultRows.addView(browser);
+			footer.addView(browser);
 		}
 	}
 }

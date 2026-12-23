@@ -25,6 +25,21 @@ public class ArhivachTagSearchTest {
 		assertTrue(ArhivachChanPerformer.parseTagSuggestions("slooop_tags({\"limit\":1,\"tags\":[{\"id\":12,\"title\":\"/b/\"}]});").hasMore());
 	}
 
+	@Test public void technicalFalseHintIsOmittedButZeroCountAndRealLabelsRemain() throws Exception {
+		var tags = ArhivachChanPerformer.parseTagSuggestions("{\"tags\":["
+				+ "{\"id\":1,\"title\":\"false\",\"hint\":false,\"count\":0},"
+				+ "{\"id\":2,\"title\":\"name\",\"hint\":\" false \"},"
+				+ "{\"id\":3,\"title\":\"name\",\"hint\":null},"
+				+ "{\"id\":4,\"title\":\"name\"},"
+				+ "{\"id\":5,\"title\":\"name\",\"hint\":\"false positive\"},"
+				+ "{\"id\":6,\"title\":\"name\",\"hint\":\" \"}]}").suggestions();
+		assertEquals("false", tags.get(0).tag().title());
+		assertEquals("0", tags.get(0).count());
+		for (int i = 0; i < 4; i++) assertEquals("", tags.get(i).hint());
+		assertEquals("false positive", tags.get(4).hint());
+		assertEquals("", tags.get(5).hint());
+	}
+
 	@Test public void taggedPageDoesNotChangeTheOrdinaryBoardUri() {
 		ArhivachChanLocator locator = (ArhivachChanLocator) Chan.get("arhivach").locator;
 		var query = ArhivachQuery.DEFAULT.withTags(List.of(new ArhivachChanPerformer.Tag("62", "/a/"),

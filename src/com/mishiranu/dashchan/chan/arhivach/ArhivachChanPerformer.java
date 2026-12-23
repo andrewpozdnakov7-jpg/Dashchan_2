@@ -80,8 +80,9 @@ public class ArhivachChanPerformer extends ChanPerformer {
 				String id = item.getString("id").trim(), title = item.getString("title").trim();
 				if (id.isEmpty() || id.contains(",") || title.isEmpty() || item.isNull("id")
 						|| item.isNull("title")) throw new JSONException("Invalid tag");
-				if (id.matches("[0-9]+")) results.putIfAbsent(id, new TagSuggestion(new Tag(id, title),
-						item.isNull("hint") ? "" : item.optString("hint", ""),
+				String hint = item.isNull("hint") ? "" : item.optString("hint", "").trim();
+				if ("false".equalsIgnoreCase(hint)) hint = "";
+				if (id.matches("[0-9]+")) results.putIfAbsent(id, new TagSuggestion(new Tag(id, title), hint,
 						item.isNull("count") ? "" : item.optString("count", "")));
 			}
 			int limit = object.optInt("limit", 0);
