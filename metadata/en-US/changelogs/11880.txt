@@ -1,0 +1,9 @@
+- 🇮🇹 Experimental DioChan and Vecchiochan support: reading, catalogs, search and attachments. Enable them in Forums settings.
+- Arhivach. Search and select multiple tags, sort by date, views, bookmarks and post count.
+- Arhivach. Filter by day, week, month, all time or a custom date range, with an updated filter interface.
+- New site access check screen with a cat, page restoration and per-forum access reset.
+- Fixed loading of the combined My boards feed and attachment thumbnails.
+- Improved cache retention enforcement.
+- Refined Predictive Back, scroll restoration and the navigation bar animation in expanded-screen mode.
+
+Benvenuti, amici italiani! 🇮🇹🐱 Enjoy the boards! 🐾
