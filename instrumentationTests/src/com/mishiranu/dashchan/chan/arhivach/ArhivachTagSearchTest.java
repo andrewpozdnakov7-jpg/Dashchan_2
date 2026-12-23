@@ -4,6 +4,7 @@ import static org.junit.Assert.*;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import chan.content.Chan;
 import chan.content.InvalidResponseException;
+import chan.text.ParseException;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -57,5 +58,42 @@ public class ArhivachTagSearchTest {
 		assertTrue(parser.matchesQuery(ArhivachQuery.DEFAULT));
 		assertFalse(parser.matchesQuery(ArhivachQuery.DEFAULT.withSort(ArhivachQuery.Sort.VIEWS)));
 		assertFalse(parser.matchesQuery(ArhivachQuery.DEFAULT.withPeriod(ArhivachQuery.Period.WEEK, null, null)));
+	}
+
+	private static ArhivachThreadsParser parseFiltered(String html, ArhivachQuery query) throws Exception {
+		var parser = new ArhivachThreadsParser(Chan.get("arhivach").performer, false);
+		parser.convertFilteredThreads(new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)), query);
+		return parser;
+	}
+
+	@Test public void validEmptyListingDiffersFromUnexpectedHtml() throws Exception {
+		String empty = "<div class=\"thread_list\"><div class=\"alert\">Ничего не найдено.</div></div>";
+		assertTrue(parseFiltered(empty, ArhivachQuery.DEFAULT).isRecognizedListing());
+		try { parseFiltered("<html><title>Unavailable</title></html>", ArhivachQuery.DEFAULT); fail(); }
+		catch (ParseException expected) {}
+	}
+
+	@Test public void verifiesCountersTagsAndSortInFilteredListing() throws Exception {
+		String listing = "<table><tr id=\"thread_row_25\"><td><span class=\"thread_posts_count\">5</span></td></tr></table>";
+		assertTrue(parseFiltered(listing, ArhivachQuery.DEFAULT).isRecognizedListing());
+		for (String counter : List.of("", "invalid")) {
+			try { parseFiltered(listing.replace(">5<", ">" + counter + "<"), ArhivachQuery.DEFAULT); fail(); }
+			catch (ParseException expected) {}
+		}
+		String selected = "<input id=\"sel1\" value=\"62:/a/ - Anime;4:2ch\">";
+		var query = ArhivachQuery.DEFAULT.withTags(List.of(new ArhivachChanPerformer.Tag("62", "/a/"),
+				new ArhivachChanPerformer.Tag("4", "2ch")));
+		assertTrue(parseFiltered(selected + listing, query).matchesQuery(query));
+		try { parseFiltered(selected + listing, ArhivachQuery.DEFAULT); fail(); }
+		catch (ParseException expected) {}
+		String sort = "<div id=\"sort_group\"><a href=\"/index/bydate/weekly/\" class=\"btn active\">Date</a></div>";
+		try { parseFiltered(sort + listing, query.withSort(ArhivachQuery.Sort.VIEWS)); fail(); }
+		catch (ParseException expected) {}
+		String period = "<div id=\"filter_date_group\"><a id=\"daterange\" href=\"#\" class=\"btn active\">1.1.2026 - 2.12.2026</a></div>";
+		assertTrue(parseFiltered(period + listing, ArhivachQuery.DEFAULT.withPeriod(ArhivachQuery.Period.CUSTOM,
+				"2026-01-01", "2026-12-02")).isRecognizedListing());
+		try { parseFiltered(period + listing, ArhivachQuery.DEFAULT.withPeriod(ArhivachQuery.Period.CUSTOM,
+				"2026-12-01", "2026-12-02")); fail(); }
+		catch (ParseException expected) {}
 	}
 }

@@ -48,6 +48,7 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 	private List<ArhivachChanPerformer.TagSuggestion> results = List.of();
 	private int page = 1;
 	private boolean hasMore;
+	private ErrorItem tagRequestError;
 	private HttpHolderTask<Void, TagResult> task;
 	private long generation;
 	private boolean selectionInitialized;
@@ -166,6 +167,7 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 		results = List.of();
 		page = 1;
 		hasMore = false;
+		tagRequestError = null;
 		showMessage(R.string.arhivach_tag_loading);
 		ConcurrentUtils.HANDLER.postDelayed(submit, 250L);
 	}
@@ -183,6 +185,7 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 		if (input == null || resultRows == null || task != null) return;
 		String query = input.getText().toString().trim();
 		int requestedPage = page;
+		tagRequestError = null;
 		if (requestedPage == 1) showMessage(R.string.arhivach_tag_loading);
 		long request = ++generation;
 		Chan chan = Chan.get("arhivach");
@@ -199,18 +202,8 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 				if (request != generation || resultRows == null) return;
 				task = null;
 				if (result == null || result.error() != null) {
-					if (requestedPage == 1) showMessage(R.string.arhivach_tag_failed);
-					else { hasMore = false; bindResults(); }
-					Button retry = ArhivachFiltersFragment.action(requireContext(), R.string.arhivach_filters_retry, false);
-					retry.setOnClickListener(v -> requestTags());
-					resultRows.addView(retry);
-					if (result != null && (result.error().type == ErrorItem.Type.BROWSER_CHALLENGE
-							|| result.error().type == ErrorItem.Type.FIREWALL_BLOCK)) {
-						Button browser = ArhivachFiltersFragment.action(requireContext(), R.string.arhivach_open_browser, false);
-						browser.setOnClickListener(v -> NavigationUtils.handleUri(requireActivity(), "arhivach",
-								Uri.parse("https://arhivach.vc/"), NavigationUtils.BrowserType.APP_WEBVIEW));
-						resultRows.addView(browser);
-					}
+					tagRequestError = result != null ? result.error() : new ErrorItem(ErrorItem.Type.UNKNOWN);
+					bindResults();
 				} else {
 					var unique = new LinkedHashMap<String, ArhivachChanPerformer.TagSuggestion>();
 					if (requestedPage > 1) for (var item : results) unique.put(item.tag().id(), item);
@@ -228,7 +221,11 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 
 	private void bindResults() {
 		if (resultRows == null) return;
-		if (results.isEmpty()) { showMessage(R.string.arhivach_tag_empty); return; }
+		if (results.isEmpty()) {
+			showMessage(tagRequestError != null ? R.string.arhivach_tag_failed : R.string.arhivach_tag_empty);
+			if (tagRequestError != null) bindRetry();
+			return;
+		}
 		resultRows.removeAllViews();
 		for (var item : results) {
 			var tag = item.tag();
@@ -250,10 +247,24 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 			});
 			resultRows.addView(row, new LinearLayout.LayoutParams(-1, -2));
 		}
-		if (hasMore) {
+		if (tagRequestError != null) {
+			bindRetry();
+		} else if (hasMore) {
 			Button more = ArhivachFiltersFragment.action(requireContext(), R.string.arhivach_more_tags, false);
 			more.setOnClickListener(v -> { more.setEnabled(false); requestTags(); });
 			resultRows.addView(more);
+		}
+	}
+
+	private void bindRetry() {
+		Button retry = ArhivachFiltersFragment.action(requireContext(), R.string.arhivach_filters_retry, false);
+		retry.setOnClickListener(v -> { retry.setEnabled(false); requestTags(); });
+		resultRows.addView(retry);
+		if (tagRequestError.type == ErrorItem.Type.BROWSER_CHALLENGE || tagRequestError.type == ErrorItem.Type.FIREWALL_BLOCK) {
+			Button browser = ArhivachFiltersFragment.action(requireContext(), R.string.arhivach_open_browser, false);
+			browser.setOnClickListener(v -> NavigationUtils.handleUri(requireActivity(), "arhivach",
+					Uri.parse("https://arhivach.vc/"), NavigationUtils.BrowserType.APP_WEBVIEW));
+			resultRows.addView(browser);
 		}
 	}
 }

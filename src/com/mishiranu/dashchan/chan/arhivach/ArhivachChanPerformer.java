@@ -41,10 +41,10 @@ public class ArhivachChanPerformer extends ChanPerformer {
 		HttpResponse response = perform(uri, preset, validator);
 		try (InputStream input = response.open()) {
 			ArhivachThreadsParser parser = new ArhivachThreadsParser(this, updateBoardPagesCount);
-			ReadThreadsResult result = new ReadThreadsResult(parser.convertThreads(input)).setValidator(response.getValidator());
-			if (expectedQuery != null && !parser.matchesQuery(expectedQuery)) throw new InvalidResponseException();
+			ReadThreadsResult result = new ReadThreadsResult(expectedQuery != null
+					? parser.convertFilteredThreads(input, expectedQuery) : parser.convertThreads(input)).setValidator(response.getValidator());
 			return new FilteredThreads(result, parser.getPagesCount());
-		} catch (ParseException e) {
+		} catch (ParseException | RuntimeException e) {
 			throw new InvalidResponseException(e);
 		} catch (IOException e) {
 			throw response.fail(e);
@@ -94,16 +94,19 @@ public class ArhivachChanPerformer extends ChanPerformer {
 	/** Load the page for exactly the selected tags; keep global board pagination independent. */
 	public FilteredThreads readFilteredThreads(ArhivachQuery query, int pageNumber, HttpHolder holder,
 			HttpValidator validator) throws HttpException, InvalidResponseException {
-		if (pageNumber < 0 || pageNumber > Integer.MAX_VALUE / PAGE_SIZE) throw new IllegalArgumentException("Invalid page");
-		if (query.tags().size() > 5) throw new IllegalArgumentException("Too many tags");
+		if (pageNumber < 0 || pageNumber > Integer.MAX_VALUE / PAGE_SIZE || query.tags().size() > 5) {
+			throw new InvalidResponseException(new IllegalArgumentException("Invalid archive query"));
+		}
 		LinkedHashSet<String> ids = new LinkedHashSet<>();
 		for (Tag tag : query.tags()) {
 			if (tag.id == null || !tag.id.matches("[0-9]+") || !ids.add(tag.id)) {
-				throw new IllegalArgumentException("Invalid tag identifier");
+				throw new InvalidResponseException(new IllegalArgumentException("Invalid tag identifier"));
 			}
 		}
 		ArhivachChanLocator locator = ArhivachChanLocator.get(this);
-		Uri uri = locator.createFilteredBoardUri(pageNumber, query);
+		Uri uri;
+		try { uri = locator.createFilteredBoardUri(pageNumber, query); }
+		catch (java.time.DateTimeException | IllegalArgumentException e) { throw new InvalidResponseException(e); }
 		return readThreadList(uri, () -> holder, validator, query.isDefault(), query);
 	}
 

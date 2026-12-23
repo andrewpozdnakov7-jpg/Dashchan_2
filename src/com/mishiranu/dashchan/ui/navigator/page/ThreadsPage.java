@@ -143,7 +143,6 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 	private boolean supportsPagePrefetch() {
 		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
 		return pageActive && Preferences.isThreadPagePreloadEnabled() && !Preferences.isPageByPage()
-				&& extra.arhivachQuery.isDefault()
 				&& extra.startPageNumber >= 0 && StringUtils.isEmpty(currentFilter)
 				&& !extra.cachedPostItems.isEmpty() && !getAdapter().isRealEmpty();
 	}
@@ -1302,7 +1301,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 			finishHiddenThreadsAutoFill(true);
 			return;
 		}
-		if (pagesCount == ChanConfiguration.PAGES_COUNT_INVALID &&
+		if ((pagesCount == ChanConfiguration.PAGES_COUNT_INVALID || !retainableExtra.arhivachQuery.isDefault()) &&
 				retainableExtra.autoFillPages >= MAX_UNKNOWN_PAGES_AUTO_FILL) {
 			finishHiddenThreadsAutoFill(false);
 			return;
@@ -1420,6 +1419,9 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 			PostItem.HideState.Map<String> hiddenThreads, int pagesCount) {
 		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
 		if (pagesCount > 0) extra.arhivachPagesCount = pagesCount;
+		if (append && !checkModified && (postItems == null || postItems.isEmpty())) {
+			extra.arhivachPagesCount = Math.max(1, pageNumber);
+		}
 		onReadThreadsSuccess(postItems, pageNumber, boardSpeed, append, checkModified, validator, hiddenThreads);
 	}
 
@@ -1445,6 +1447,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		if (retainableExtra.cachedPostItems.isEmpty()) {
 			append = false;
 		}
+		boolean filteredAppendWithRows = !retainableExtra.arhivachQuery.isDefault() && append && postItems != null;
 		if (hiddenThreads != null) {
 			if (!append) {
 				retainableExtra.hiddenThreads.clear();
@@ -1469,9 +1472,19 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 				}
 			}
 		}
-		if (!retainableExtra.arhivachQuery.isDefault() && append && !checkModified
-				&& (postItems == null || postItems.isEmpty())) {
-			retainableExtra.arhivachPagesCount = Math.max(1, pageNumber);
+		if (filteredAppendWithRows && postItems.isEmpty()) {
+			// A nonempty server page consisting only of duplicates still consumes that offset.
+			retainableExtra.cachedPostItems.add(postItems);
+			retainableExtra.pendingThreadsUpdate = true;
+			if (autoFill) {
+				continueHiddenThreadsAutoFill();
+			} else {
+				publishPendingThreads();
+				recyclerView.getPullable().cancelBusyState();
+				switchList();
+				cancelAppendScroll();
+			}
+			return;
 		}
 		if (autoFill && (postItems == null || postItems.isEmpty())) {
 			finishHiddenThreadsAutoFill(true);
