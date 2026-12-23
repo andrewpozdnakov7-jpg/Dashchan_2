@@ -734,7 +734,24 @@ public class PagerUnit implements PagerInstance.Callback {
 		updateActive();
 	}
 
+	private int cachedPhotoModeGeneration;
+
+	private void discardCachedPhotoPages() {
+		Chan chan = Chan.get(galleryInstance.chanName);
+		for (int i = 0; i < viewPager.getChildCount(); i++) {
+			PagerInstance.ViewHolder holder = (PagerInstance.ViewHolder) viewPager.getChildAt(i).getTag();
+			discardCompletedCachedPhoto(holder, chan);
+		}
+	}
+
 	public void switchMode(boolean galleryMode, int duration) {
+		int modeGeneration = ++cachedPhotoModeGeneration;
+		boolean reopeningFromGrid = this.galleryMode && !galleryMode;
+		if (reopeningFromGrid) {
+			// The outgoing grid transition may retain the old frame. Discard it before
+			// making the pager visible again, including a selection of the same index.
+			discardCachedPhotoPages();
+		}
 		this.galleryMode = galleryMode;
 		updateImageTikTokButton(getCurrentGalleryItem());
 		updateActive();
@@ -754,6 +771,15 @@ public class PagerUnit implements PagerInstance.Callback {
 						.setListener(new AnimationUtils.VisibilityListener(viewPager, View.GONE)).start();
 			} else {
 				viewPager.setVisibility(View.GONE);
+			}
+			// The closing animation may use the decoded original. Once grid mode is
+			// committed, release it unless the user has already opened another page.
+			if (duration > 0) {
+				viewPager.postDelayed(() -> {
+					if (this.galleryMode && cachedPhotoModeGeneration == modeGeneration) discardCachedPhotoPages();
+				}, duration);
+			} else {
+				discardCachedPhotoPages();
 			}
 		} else {
 			viewPager.setVisibility(View.VISIBLE);
@@ -1074,6 +1100,20 @@ public class PagerUnit implements PagerInstance.Callback {
 
 	static boolean canApplyThumbnail(PagerInstance.ViewHolder holder, boolean awaitImmediate, boolean matchingResource) {
 		return holder.videoPageFrame == null && (awaitImmediate || matchingResource && !holder.photoView.hasImage());
+	}
+
+	/** End an owned-media viewing session; the next entry must acquire a fresh readable-file lease. */
+	static boolean discardCompletedCachedPhoto(PagerInstance.ViewHolder holder, Chan chan) {
+		if (holder == null || holder.loadState != PagerInstance.LoadState.COMPLETE || !isStaticPhotoHolder(holder, chan)) {
+			return false;
+		}
+		Uri uri = holder.galleryItem.getFileUri(chan);
+		if (uri == null || !"file".equals(uri.getScheme()) || uri.getPath() == null
+				|| !CacheManager.getInstance().isOwnedMedia(new File(uri.getPath()))) return false;
+		if (holder.thumbnailTarget != null) ImageLoader.getInstance().cancel(holder.thumbnailTarget);
+		holder.recyclePhotoView();
+		holder.loadState = PagerInstance.LoadState.PREVIEW_OR_LOADING;
+		return true;
 	}
 
 	static boolean bindVideoPageFrame(PagerInstance.ViewHolder holder, VideoPageFrame frame) {
@@ -1468,6 +1508,9 @@ public class PagerUnit implements PagerInstance.Callback {
 
 		private void applySideViewData(PagerInstance.ViewHolder holder, int index, boolean active) {
 			GalleryItem galleryItem = galleryItems.get(index);
+			if (!active || holder.galleryItem != galleryItem) {
+				discardCompletedCachedPhoto(holder, Chan.get(galleryInstance.chanName));
+			}
 			holder.playButton.setVisibility(View.GONE);
 			holder.errorHolder.layout.setVisibility(View.GONE);
 			if (!active) {
