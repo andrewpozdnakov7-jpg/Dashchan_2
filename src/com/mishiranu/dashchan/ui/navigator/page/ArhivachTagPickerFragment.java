@@ -65,7 +65,8 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 		if (resultList == null || loading || task != null || !hasMore || tagRequestError != null) return;
 		LinearLayoutManager layout = (LinearLayoutManager) resultList.getLayoutManager();
 		int last = Math.min(results.size() - 1, layout.findLastVisibleItemPosition());
-		boolean shortList = !resultList.canScrollVertically(-1) && !resultList.canScrollVertically(1);
+		boolean shortList = !resultList.canScrollVertically(-1)
+				&& layout.findLastCompletelyVisibleItemPosition() >= results.size() - 1;
 		if (paging.shouldLoad(last, forward, shortList)) requestTags();
 	};
 
