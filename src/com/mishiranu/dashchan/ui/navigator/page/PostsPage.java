@@ -198,6 +198,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	private ArhivachModeViewModel arhivachMode;
 	private ArhivachImagesTask arhivachTask;
+	private String arhivachImagesToastId;
 
 	private final class ArhivachImagesTask extends HttpHolderTask<Void, Map<PostNumber, Post>> {
 		private final ArhivachChanPerformer performer;
@@ -226,13 +227,13 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 			boolean first = arhivachMode.media == null;
 			if (media == null) {
 				disableArhivachImages();
-				if (isRunning()) ClickableToast.show(R.string.arhivach_images_error);
+				if (isRunning()) arhivachImagesToastId = ClickableToast.show(R.string.arhivach_images_error);
 				return;
 			}
 			arhivachMode.media = media;
 			applyArhivachImages(media);
 			if (first && media.isEmpty() && isRunning()) {
-				ClickableToast.show(R.string.arhivach_images_empty);
+				arhivachImagesToastId = ClickableToast.show(R.string.arhivach_images_empty);
 			}
 		}
 	}
@@ -255,6 +256,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 	}
 
 	private void disableArhivachImages() {
+		dismissArhivachImagesToast();
 		cancelArhivachTask();
 		arhivachMode.enabled = false;
 		arhivachMode.media = null;
@@ -913,7 +915,14 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		scheduleSoyjakRetry();
 	}
 
+	private void dismissArhivachImagesToast() {
+		if (arhivachImagesToastId == null) return;
+		if (ClickableToast.isShowing(arhivachImagesToastId)) ClickableToast.cancel();
+		arhivachImagesToastId = null;
+	}
+
 	@Override protected void onPause() {
+		dismissArhivachImagesToast();
 		MyPostsStorage.getInstance().getObservable().unregister(trackedRepliesChanged);
 		stopTrackedReplyVisibility();
 		ConcurrentUtils.HANDLER.removeCallbacks(soyjakRetry);
@@ -1092,6 +1101,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	protected void onDestroy() {
+		dismissArhivachImagesToast();
 		cancelArhivachTask();
 		stopTrackedReplyVisibility();
 		clearSoyjakRefresh();

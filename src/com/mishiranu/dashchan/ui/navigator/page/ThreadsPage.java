@@ -697,8 +697,13 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		menu.add(0, R.id.menu_translate, 0, R.string.translate_posts)
 				.setIcon(getActionBarIcon(R.attr.iconActionTranslate))
 				.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
-		menu.add(0, R.id.menu_search, 0, R.string.search)
-				.setShowAsAction(MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW);
+		MenuItem search = menu.add(0, R.id.menu_search, 0, R.string.search);
+		if ("arhivach".equals(getPage().chanName)) {
+			search.setIcon(getActionBarIcon(R.attr.iconActionSearch));
+			search.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS | MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW);
+		} else {
+			search.setShowAsAction(MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW);
+		}
 		menu.add(0, R.id.menu_catalog, 0, R.string.catalog);
 		menu.add(0, R.id.menu_pages, 0, R.string.pages);
 		SubMenu sorting = menu.addSubMenu(0, R.id.menu_sorting, 0, R.string.sorting);
@@ -746,7 +751,8 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 			translateItem.setTitle(getAdapter().isTranslationEnabled()
 					? R.string.show_original_posts : R.string.translate_posts);
 		}
-		menu.findItem(R.id.menu_search).setTitle(board.allowSearch ? R.string.search : R.string.filter);
+		menu.findItem(R.id.menu_search).setTitle(board.allowSearch ? R.string.search
+				: "arhivach".equals(page.chanName) ? R.string.arhivach_filter_loaded : R.string.filter);
 		menu.findItem(R.id.menu_catalog).setVisible(board.allowCatalog && !isCatalogOpen);
 		menu.findItem(R.id.menu_pages).setVisible(board.allowCatalog && isCatalogOpen);
 		menu.findItem(R.id.menu_sorting).setVisible(board.allowThreadsSorting || board.allowCatalog && isCatalogOpen);
@@ -957,6 +963,12 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 			}
 		}
 		return result;
+	}
+
+	@Override
+	public void onSearchCancel() {
+		// PageFragment has already cleared the adapter. Null means the action view is closed.
+		currentFilter = null;
 	}
 
 	@Override
@@ -1247,7 +1259,11 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		extra.pendingThreadsUpdate = false;
 		extra.pendingThreadsReset = false;
 		notifyTitleChanged();
-		updateOptionsMenu();
+		// Rebuilding the expanded SearchView can re-request the IME after it was dismissed.
+		// An empty string still means open. PageFragment invalidates on search exit.
+		if (currentFilter == null || !"arhivach".equals(getPage().chanName)) {
+			updateOptionsMenu();
+		}
 		if (initiallyEmpty && !adapter.isRealEmpty()) showScaleAnimation();
 	}
 

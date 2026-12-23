@@ -91,6 +91,8 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 	private final SourceLabelProvider sourceLabelProvider;
 
 	private String filterText;
+	// Bound together with the last completed result, never with text still being typed.
+	private String archivePreviewQuery;
 	private final AsyncCatalogSearch<PostItem> catalogSearch;
 	private boolean searchActive;
 	private Preferences.CatalogSort catalogSort = Preferences.CatalogSort.UNSORTED;
@@ -116,7 +118,10 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 				postItem.getComment(Chan.get(sourceChanName(postItem))).toString()), result -> {
 			List<AdapterListUpdate.Row> before = captureRows();
 			filteredPostItems = new ArrayList<>(result);
-			dispatchRows(before, false, "search_result");
+			String query = "arhivach".equals(configurationSet.chanName) ? filterText : null;
+			boolean rebind = !java.util.Objects.equals(archivePreviewQuery, query);
+			archivePreviewQuery = query;
+			dispatchRows(before, rebind, "search_result");
 		});
 		registerAdapterDataObserver(new RecyclerView.AdapterDataObserver() {
 			@Override public void onChanged() {
@@ -169,7 +174,8 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 			case THREAD_CARD: {
 				if (payloads.isEmpty()) {
 					uiManager.view().bindThreadView(holder, postItem, itemConfiguration,
-							sourceLabelProvider != null ? sourceLabelProvider.getSourceLabel(postItem) : null);
+							sourceLabelProvider != null ? sourceLabelProvider.getSourceLabel(postItem) : null,
+							archivePreviewQuery);
 				} else {
 					for (Object object : payloads) {
 						if (object instanceof AttachmentItem) {
@@ -507,10 +513,21 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 
 	public void applyFilter(String text) {
 		if (!StringUtils.emptyIfNull(filterText).equals(StringUtils.emptyIfNull(text))) {
+			if (searchActive && "arhivach".equals(configurationSet.chanName)
+					&& !StringUtils.isEmpty(text)) {
+				// A query edit does not change the dataset. Keep the last published rows
+				// until the matching generation replaces them in one diff. submit cancels
+				// the previous task. Dataset updates still follow the identity checks below.
+				filterText = text;
+				catalogSearch.submit(catalogSortedPostItems != null ? catalogSortedPostItems : postItems, text);
+				return;
+			}
 			List<AdapterListUpdate.Row> before = captureRows();
 			filterText = text;
 			applyCurrentSortingAndFilter(false, true);
-			dispatchRows(before, false, "filter");
+			boolean clearPreview = archivePreviewQuery != null && StringUtils.isEmpty(text);
+			if (clearPreview) archivePreviewQuery = null;
+			dispatchRows(before, clearPreview, "filter");
 		}
 	}
 
