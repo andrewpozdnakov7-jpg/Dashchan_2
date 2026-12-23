@@ -1145,7 +1145,11 @@ public class DialogUnit {
 	public void retryVisibleAttachmentPreviews(StackInstance stackInstance) {
 		for (View view : stackInstance.dialogStack.getVisibleViews()) {
 			DialogHolder<?> holder = (DialogHolder<?>) view.getTag();
-			if (holder.dialogProvider.configurationSet.hasActiveAttachmentPreviews()) holder.notifyDataSetChanged();
+			UiManager.ConfigurationSet configuration = holder.dialogProvider.configurationSet;
+			if (configuration.hasActiveAttachmentPreviews()) {
+				configuration.contextCacheOnly = true;
+				holder.notifyDataSetChanged();
+			}
 		}
 		if (stackInstance.retryAttachmentGridPreviews != null) stackInstance.retryAttachmentGridPreviews.run();
 	}
