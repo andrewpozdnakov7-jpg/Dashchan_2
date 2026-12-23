@@ -184,6 +184,41 @@ public class PredictiveStage23ControllerTest {
 			SystemNavigationModeFixture.setMode(old);
 		}
 	}
+	@Test public void confirmedMissingPreviewRevealsLiveDestinationOnlyAfterMatchingPreDraw() {
+		Assume.assumeTrue(ValueAnimator.areAnimatorsEnabled());
+		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+			PredictiveBackLayout[] host = {null};
+			scenario.onActivity(a -> { host[0] = new PredictiveBackLayout(a); a.setContentView(host[0]); });
+			InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+			scenario.onActivity(a -> {
+				PredictiveBackController controller = new PredictiveBackController(host[0]);
+				Bitmap pixels = Bitmap.createBitmap(host[0].getWidth(), host[0].getHeight(), Bitmap.Config.ARGB_8888);
+				try {
+					Bitmap source = image();
+					source.eraseColor(android.graphics.Color.RED);
+					controller.install(source, null, true);
+					controller.progress(.8f);
+					assertTrue(controller.commit(() -> host[0].setBackgroundColor(android.graphics.Color.BLUE)));
+					assertNull(field(controller, "animator"));
+					controller.destinationCommitted(null);
+					host[0].getViewTreeObserver().dispatchOnPreDraw();
+					ValueAnimator motion = (ValueAnimator) field(controller, "animator");
+					assertNotNull(motion);
+					motion.pause();
+					motion.setCurrentFraction(.45f);
+					host[0].draw(new android.graphics.Canvas(pixels));
+					int exposed = pixels.getPixel(1, pixels.getHeight() / 2);
+					int covered = pixels.getPixel(pixels.getWidth() - 2, pixels.getHeight() / 2);
+					assertTrue(android.graphics.Color.blue(exposed) > android.graphics.Color.red(exposed));
+					assertTrue(android.graphics.Color.red(covered) > android.graphics.Color.blue(covered));
+					motion.end();
+					assertFalse(controller.isBusy());
+					assertTrue(source.isRecycled());
+				} finally { controller.close(); pixels.recycle(); }
+			});
+		}
+	}
+
 	@Test public void failedCurrentCaptureUsesTheMainActivityAdapterOnceAndLateReadyCannotTouchNextGesture() {
 		Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 34);
 		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {

@@ -62,6 +62,60 @@ public class PredictiveBackControllerTest {
 		});
 	}
 
+	@Test public void missingPreviewKeepsBothEdgesCoveredUntilMatchingPreDraw() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			for (boolean left : new boolean[] {true, false}) {
+				PredictiveBackLayout host = new PredictiveBackLayout(ThemeEngine.attach(
+						InstrumentationRegistry.getInstrumentation().getTargetContext()));
+				host.layout(0, 0, 100, 200);
+				host.setBackgroundColor(Color.RED);
+				int[] captures = {0}, navigations = {0};
+				PredictiveBackController controller = new PredictiveBackController(host, () -> {}, view -> {
+					captures[0]++;
+					Bitmap source = Bitmap.createBitmap(100, 200, Bitmap.Config.ARGB_8888);
+					view.draw(new Canvas(source));
+					return source;
+				});
+				Bitmap pixels = Bitmap.createBitmap(100, 200, Bitmap.Config.ARGB_8888);
+				try {
+					controller.install(null, null, left);
+					controller.progress(1f);
+					host.draw(new Canvas(pixels));
+					assertRedEdges(pixels);
+					controller.cancel();
+					assertEquals(0, captures[0]);
+					assertFalse(controller.isBusy());
+					controller.install(null, null, left);
+					controller.progress(.7f);
+					assertTrue(controller.commit(() -> {
+						navigations[0]++;
+						host.setBackgroundColor(Color.BLUE);
+					}));
+					controller.destinationCommitted(new Object());
+					host.getViewTreeObserver().dispatchOnPreDraw();
+					host.draw(new Canvas(pixels));
+					assertRedEdges(pixels);
+					assertTrue(controller.isCommitting());
+					controller.destinationCommitted(null);
+					host.getViewTreeObserver().dispatchOnPreDraw();
+					// The unattached fixture completes synchronously once ready.
+					host.draw(new Canvas(pixels));
+					assertEquals(Color.BLUE, pixels.getPixel(5, 100));
+					assertFalse(controller.isBusy());
+					assertEquals(1, captures[0]);
+					assertEquals(1, navigations[0]);
+				} finally { controller.close(); pixels.recycle(); }
+			}
+		});
+	}
+
+	private static void assertRedEdges(Bitmap pixels) {
+		for (int x : new int[]{1, 50, 98}) {
+			int pixel = pixels.getPixel(x, 100);
+			assertTrue(Color.red(pixel) > 200 && Color.blue(pixel) == 0 && Color.green(pixel) == 0);
+		}
+	}
+
 	@Test public void commitNavigatesOnceAndKeepsTheCoverUntilDestinationPreDraw() {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			Fixture f = new Fixture(true); int[] navigation = {0};

@@ -59,6 +59,7 @@ final class PredictiveBackController {
 	private OneShotPreDrawListener preDraw;
 	private boolean tracking, committing, animationDone, destinationReady;
 	private float position, direction;
+	private int heldScrim;
 	private float initialTouchY, verticalOffset, gestureStartPosition, gestureStartVerticalOffset;
 	private int width, height;
 	private final Runnable timeout = this::finish;
@@ -281,13 +282,14 @@ final class PredictiveBackController {
 		Bitmap preview = saved != null && saved.signature.equals(now) ? saved.image : null;
 		if (saved != null && preview == null) recordState("start_viewport_mismatch saved_width="
 				+ saved.signature.width + " saved_height=" + saved.signature.height);
-		// A missing destination uses the window surface, never an unrelated cached page.
-		// Current pixels are drawn live: touch feedback or a new draw cannot invalidate the start.
+		// A mismatched snapshot cannot be stretched or reused. In that case the confirmed
+		// destination itself will draw under the outgoing page, starting at its first pre-draw.
 		install(null, preview, fromLeft);
 		destinationKey = target;
 		if (VideoDiagnostics.isExtendedRecording()) record("start_target " + VideoDiagnostics.backPreviewHistory(target)
 				+ " cache_entry=" + (saved != null) + " viewport_matches=" + (preview != null));
-		recordState("start live=1 previous_cached=" + (preview != null));
+		recordState("start live=1 previous_cached=" + (preview != null)
+				+ " reveal=" + (preview != null ? "snapshot" : "after_pre_draw"));
 		return true;
 	}
 	boolean start(Object target, boolean fromLeft, float touchY) {
@@ -378,23 +380,37 @@ final class PredictiveBackController {
 		try {
 			navigation.run();
 			// Navigation can synchronously cause focus loss, layout, or teardown.
-			if (committing) animateTo(1f, (int) BackMotionSpec.COMPLETE_MS, () -> { animationDone = true; finishIfReady(); });
+			if (committing && !needsLiveDestination()) completeMotion();
 		} catch (RuntimeException | Error e) {
 			finish(); throw e;
 		}
 		return true;
 	}
 
+	private boolean needsLiveDestination() { return liveHost != null && incoming == null; }
+
+	private void completeMotion() {
+		animateTo(1f, (int) BackMotionSpec.COMPLETE_MS, () -> { animationDone = true; finishIfReady(); });
+	}
+
 	/** Called from the actual destination's runOnCommit, then wait for its first laid-out frame. */
 	void destinationCommitted(Object key) {
-		if (!committing || !java.util.Objects.equals(key, destinationKey)) return;
+		if (!committing || destinationReady || !java.util.Objects.equals(key, destinationKey)) return;
 		if (preDraw != null) preDraw.removeListener();
 		int owner = generation;
 		preDraw = OneShotPreDrawListener.add(host, () -> {
 			if (generation != owner || !committing) return;
 			preDraw = null; destinationReady = true;
 			// Only readiness is bounded. A valid Animator may legitimately run for 2s at 10x.
-			host.removeCallbacks(timeout); finishIfReady();
+			host.removeCallbacks(timeout);
+			if (needsLiveDestination()) {
+				// No cached pixels were exposed during tracking. Start flush with the live
+				// destination, not a third of a screen away. Keep the existing timeout/owner.
+				heldScrim = dragScrim();
+				position = verticalOffset = 0f;
+				recordState("live_destination_ready");
+				completeMotion();
+			} else finishIfReady();
 		});
 	}
 
@@ -427,7 +443,7 @@ final class PredictiveBackController {
 		if (outgoing != null) { BackPreviewBudget.release(outgoing); outgoing = null; }
 		if (incomingLeased) BackPreviewBudget.release(incoming);
 		incomingLeased = false;
-		incoming = null; destinationKey = null; position = verticalOffset = 0f;
+		incoming = null; destinationKey = null; position = verticalOffset = 0f; heldScrim = 0;
 		if (wasBusy) stateChanged.run();
 	}
 
@@ -498,13 +514,29 @@ final class PredictiveBackController {
 	private void drawFrame(Canvas canvas) {
 		drawFrame(canvas, null);
 	}
+	private int dragScrim() {
+		return Math.round(BackMotionSpec.SCREEN_SCRIM_ALPHA * Math.min(1f, position / BackMotionSpec.SCREEN_TRAVEL));
+	}
+
 	private void drawFrame(Canvas canvas, PredictiveBackLayout.Content content) {
 		if (!busy) return;
 		canvas.drawColor(ThemeEngine.getTheme(host.getContext()).window);
 		frame.set(0, 0, width, height);
-		frame.offset(-direction * width * BackMotionSpec.SCREEN_PARALLAX * (1f - position), 0f);
 		paint.setAlpha(255);
-		if (incoming != null && !incoming.isRecycled()) canvas.drawBitmap(incoming, null, frame, paint);
+		if (needsLiveDestination() && content != null) {
+			if (!committing || !destinationReady) {
+				// Give reversible feedback without sliding the page off an empty window.
+				// Once confirmed, keep the frozen source opaque throughout fragment replacement.
+				if (outgoing != null) canvas.drawBitmap(outgoing, null, frame, paint);
+				else content.draw(canvas);
+				canvas.drawColor(dragScrim() << 24);
+				return;
+			}
+			content.draw(canvas);
+		} else if (incoming != null && !incoming.isRecycled()) {
+			frame.offset(-direction * width * BackMotionSpec.SCREEN_PARALLAX * (1f - position), 0f);
+			canvas.drawBitmap(incoming, null, frame, paint);
+		}
 		canvas.drawColor(Math.round(BackMotionSpec.SCREEN_SCRIM_ALPHA * (1f - position)) << 24);
 		float shrink = Math.min(1f, position / BackMotionSpec.SCREEN_TRAVEL);
 		float insetX = width * BackMotionSpec.SCREEN_INSET * shrink, insetY = height * BackMotionSpec.SCREEN_INSET * shrink;
@@ -513,8 +545,10 @@ final class PredictiveBackController {
 		float radius = BackMotionSpec.SCREEN_RADIUS_DP * ResourceUtils.obtainDensity(host) * shrink;
 		clip.reset(); clip.addRoundRect(frame, radius, radius, Path.Direction.CW);
 		int save = canvas.save(); canvas.clipPath(clip);
-		if (outgoing != null) canvas.drawBitmap(outgoing, null, frame, paint);
-		else if (!committing && content != null) {
+		if (outgoing != null) {
+			canvas.drawBitmap(outgoing, null, frame, paint);
+			if (heldScrim != 0) canvas.drawColor(Math.round(heldScrim * (1f - position)) << 24);
+		} else if (!committing && content != null) {
 			canvas.translate(frame.left, frame.top);
 			canvas.scale(frame.width() / width, frame.height() / height);
 			canvas.drawColor(ThemeEngine.getTheme(host.getContext()).window);
