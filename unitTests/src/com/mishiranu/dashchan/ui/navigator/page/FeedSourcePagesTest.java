@@ -7,6 +7,18 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 public class FeedSourcePagesTest {
+	@Test public void initialLoadRequiresUnattemptedSourcesAndNoFirstPage() {
+		FeedSourcePages<String> a = new FeedSourcePages<>(), b = new FeedSourcePages<>();
+		assertFalse(FeedSourcePages.shouldStartInitial(java.util.List.of()));
+		assertTrue(FeedSourcePages.shouldStartInitial(java.util.List.of(a, b)));
+		a.markFirstAttempted(); b.markFirstAttempted();
+		assertFalse(FeedSourcePages.shouldStartInitial(java.util.List.of(a, b)));
+		FeedSourcePages<String> replacement = new FeedSourcePages<>();
+		assertTrue(FeedSourcePages.shouldStartInitial(java.util.List.of(replacement)));
+		a.accept(0, "empty", true);
+		assertFalse(FeedSourcePages.shouldStartInitial(java.util.List.of(a, replacement)));
+		assertFalse(a.canRequestInitial());
+	}
 	@Test public void appendRequiresACompletedFirstPage() {
 		FeedSourcePages<String> pages = new FeedSourcePages<>();
 		assertFalse(pages.canAppend(10));

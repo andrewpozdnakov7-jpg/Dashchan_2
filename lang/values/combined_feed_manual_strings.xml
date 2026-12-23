@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="combined_feed_pull_to_load">Pull down to load threads</string>
+    <string name="combined_feed_no_active_sources">No enabled boards in this feed</string>
+    <string name="combined_feed_no_visible_threads">No threads to display</string>
 </resources>

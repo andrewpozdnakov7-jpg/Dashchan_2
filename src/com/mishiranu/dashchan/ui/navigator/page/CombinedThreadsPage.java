@@ -140,6 +140,12 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 
 		private boolean isLoading() { return !pending.isEmpty(); }
 		private boolean isAppending() { return isLoading() && append; }
+		private boolean shouldStartInitial() {
+			if (data == null || feedId == null || isLoading()) return false;
+			ArrayList<FeedSourcePages<?>> pages = new ArrayList<>();
+			for (SourceState source : data.sources.values()) if (active(source.source)) pages.add(source.pages);
+			return FeedSourcePages.shouldStartInitial(pages);
+		}
 
 		private static boolean active(CombinedFeedStorage.Source source) {
 			return Preferences.isChanEnabled(source.chanName) && Chan.get(source.chanName).name != null;
@@ -197,10 +203,13 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 
 		private boolean load(boolean failedOnly, boolean next, String reason) {
 			if (data == null || feedId == null || isLoading()) return false;
+			boolean initial = "initial_empty".equals(reason);
+			if (initial && !shouldStartInitial()) return false;
 			ArrayList<PendingRead> requests = new ArrayList<>();
 			for (java.util.Map.Entry<String, SourceState> entry : data.sources.entrySet()) {
 				SourceState source = entry.getValue();
 				if (!active(source.source)) continue;
+				if (initial && !source.pages.canRequestInitial()) continue;
 				int page;
 				if (failedOnly) {
 					if (source.error == null) continue;
@@ -218,6 +227,7 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 			operationSources.clear();
 			operation = NetworkActivityCheck.beginFeed(feedId, reason, total);
 			for (PendingRead request : requests) {
+				if (request.page == 0) request.source.pages.markFirstAttempted();
 				pending.put(request.key, request);
 				operationSources.add(request.key);
 			}
@@ -422,7 +432,10 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 	};
 
 	private final SharedPreferences.Listener forumListener = key -> {
-		if (Preferences.getChanNameByEnabledKey(key) != null && getRecyclerView().getAdapter() != null) syncFeedSettings();
+		if (Preferences.getChanNameByEnabledKey(key) != null && getRecyclerView().getAdapter() != null) {
+			syncFeedSettings();
+			maybeLoadInitial();
+		}
 	};
 
 	private boolean appendNext(String reason) {
@@ -572,6 +585,7 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		}
 		adapter.setSearchActive(true);
 		syncFeedSettings();
+		maybeLoadInitial();
 		LoadResult current = getViewModel(ReadViewModel.class).result.getValue();
 		if (feed != null && current != null) render(current, false);
 		adapter.retryVisibleAttachmentPreviews(getRecyclerView());
@@ -753,6 +767,12 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		}
 	}
 
+	private void maybeLoadInitial() {
+		if (!pageActive || feed == null || getRecyclerView().getAdapter() == null) return;
+		ReadViewModel model = getViewModel(ReadViewModel.class);
+		if (model.shouldStartInitial()) refresh("initial_empty", false);
+	}
+
 	private ArrayList<PostItem> collectCards(RetainableExtra extra, boolean preserveOrder) {
 		LinkedHashMap<String, PostItem> current = new LinkedHashMap<>();
 		if (feed != null) for (SourceState source : extra.sources.values()) {
@@ -804,7 +824,7 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		} else recyclerView.getPullable().cancelBusyState();
 		switchList();
 		if (emptyHint != null) {
-			boolean empty = items.isEmpty() && loadResult.pending() == 0;
+			boolean empty = items.isEmpty() && loadResult.pending() == 0 && !getViewModel(ReadViewModel.class).shouldStartInitial();
 			emptyHint.setVisibility(empty ? View.VISIBLE : View.GONE);
 			if (empty) {
 				ErrorItem firstError = null;
@@ -813,7 +833,10 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 					break;
 				}
 				if (firstError != null) emptyHint.setText(firstError.toString());
-				else emptyHint.setText(R.string.combined_feed_pull_to_load);
+				else if (extra.sources.isEmpty()) emptyHint.setText(R.string.combined_feed_no_active_sources);
+				else if (extra.sources.values().stream().anyMatch(source -> source.pages.hasFirstPage())) {
+					emptyHint.setText(R.string.combined_feed_no_visible_threads);
+				} else emptyHint.setText(R.string.combined_feed_pull_to_load);
 			}
 		}
 		if (loadResult.notifyFailure() && extra.failedSources > 0 && !items.isEmpty()
@@ -1069,6 +1092,9 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 
 	@Override
 	public void onCombinedFeedsChanged() {
-		if (getRecyclerView().getAdapter() != null) syncFeedSettings();
+		if (getRecyclerView().getAdapter() != null) {
+			syncFeedSettings();
+			maybeLoadInitial();
+		}
 	}
 }
