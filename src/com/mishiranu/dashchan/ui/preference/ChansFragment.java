@@ -97,6 +97,8 @@ public class ChansFragment extends PreferenceFragment implements FragmentHandler
 				: "d3ru".equals(chan.name) ? R.string.forum_d3 : 0;
 		CharSequence title = titleResId != 0 ? getString(titleResId) : chan.configuration.getTitle();
 		CharSequence summary = onechanCa ? getString(R.string.onechan_ca_summary)
+				: "diochan".equals(chan.name) || "vecchiochan".equals(chan.name)
+				? getString(R.string.italian_forum_experimental_summary)
 				: "soyjak".equals(chan.name) ? getString(R.string.soyjak_experimental_summary)
 				: chan.configuration instanceof FourchanChanConfiguration fourchan
 				? getString(fourchan.isNativeRepliesEnabled() ? R.string.fourchan_native_replies : R.string.read_only)

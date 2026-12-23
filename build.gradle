@@ -506,6 +506,7 @@ android {
 		resources.srcDirs = ['unitTests/resources']
 	}
 	sourceSets.androidTest.java.srcDirs = ['instrumentationTests/src']
+	sourceSets.androidTest.assets.srcDirs = ['instrumentationTests/assets']
 	// Material, security and predictive fixtures run for both distributions.
 	['Github', 'Fdroid'].each { distribution ->
 		sourceSets.maybeCreate('test' + distribution).java.srcDir 'distribution/material3/unitTests/src'

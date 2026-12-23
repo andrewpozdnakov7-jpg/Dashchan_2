@@ -333,6 +333,7 @@
     <string name="quote__verb">Quota</string>
     <string name="rating">Votazione</string>
     <string name="read_only">Sola lettura</string>
+    <string name="italian_forum_experimental_summary">Supporto sperimentale per la lettura.</string>
     <string name="read_timeout_expired">Timeout lettura scaduto</string>
     <string name="reason">Motivo</string>
     <string name="reduce">Riduci</string>

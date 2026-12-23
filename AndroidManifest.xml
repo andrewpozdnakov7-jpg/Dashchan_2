@@ -134,6 +134,10 @@
 				<data android:host="014chan.org" />
 				<data android:host="dobrochan.cc" />
 				<data android:host="www.dobrochan.cc" />
+				<data android:host="diochan.com" />
+				<data android:host="www.diochan.com" />
+				<data android:host="vecchiochan.com" />
+				<data android:host="www.vecchiochan.com" />
 			</intent-filter>
 
 		</activity>

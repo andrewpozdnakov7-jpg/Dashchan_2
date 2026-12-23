@@ -17,6 +17,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -336,7 +337,8 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 			super.onInitializeAccessibilityNodeInfo(info);
 			info.setClassName(CheckBox.class.getName());
 			info.setCheckable(true);
-			info.setChecked(check.isChecked());
+			AccessibilityNodeInfoCompat.wrap(info).setChecked(check.isChecked()
+					? AccessibilityNodeInfoCompat.CHECKED_STATE_TRUE : AccessibilityNodeInfoCompat.CHECKED_STATE_FALSE);
 		}
 
 		private void toggleTag() {
