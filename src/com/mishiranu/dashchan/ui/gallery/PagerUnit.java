@@ -1032,8 +1032,9 @@ public class PagerUnit implements PagerInstance.Callback {
 									+ " page_frame=" + (holder.videoPageFrame != null) + " has_image=" + holder.photoView.hasImage());
 				}
 				if (setImage) {
-					SimpleBitmapDrawable next = new SimpleBitmapDrawable(bitmap,
-							holder.galleryItem.width, holder.galleryItem.height, false);
+					int width = holder.galleryItem.width, height = holder.galleryItem.height;
+					SimpleBitmapDrawable next = width > 0 && height > 0
+							? new SimpleBitmapDrawable(bitmap, width, height, false) : new SimpleBitmapDrawable(bitmap, false);
 					boolean fitScreen = holder.galleryItem.isVideo(chan);
 					boolean keepScale = this.keepScale && !fitScreen;
 					boolean predictive = holder.photoView.getTag(R.id.gallery_motion_owner) instanceof PredictivePhotoPresentation;
@@ -1077,7 +1078,8 @@ public class PagerUnit implements PagerInstance.Callback {
 			VideoDiagnostics.recordImageCache("pager_thumbnail", "fallback", media != null ? media.toString() : null,
 					uri != null ? uri.toString() : null, "source=site_thumbnail reason=no_matching_page_frame");
 		}
-		if (uri != null && holder.galleryItem.width > 0 && holder.galleryItem.height > 0) {
+		if (uri != null && (holder.galleryItem.width > 0 && holder.galleryItem.height > 0
+				|| holder.galleryItem.isImage(chan) && com.mishiranu.dashchan.content.CachedMedia.isCachedThumbnail(uri))) {
 			target.awaitImmediate = true;
 			target.keepScale = keepScale;
 			try {
@@ -1104,7 +1106,9 @@ public class PagerUnit implements PagerInstance.Callback {
 
 	/** End an owned-media viewing session; the next entry must acquire a fresh readable-file lease. */
 	static boolean discardCompletedCachedPhoto(PagerInstance.ViewHolder holder, Chan chan) {
-		if (holder == null || holder.loadState != PagerInstance.LoadState.COMPLETE || !isStaticPhotoHolder(holder, chan)) {
+		if (holder == null || holder.loadState != PagerInstance.LoadState.COMPLETE || holder.galleryItem == null
+				|| !holder.galleryItem.isImage(chan) || holder.animatedPngDecoder != null || holder.gifDecoder != null
+				|| holder.animatedWebp != null) {
 			return false;
 		}
 		Uri uri = holder.galleryItem.getFileUri(chan);

@@ -347,13 +347,20 @@ public class CacheManager implements Runnable {
 		if (file == null || !file.isFile()) return false;
 		if (!isOwnedMedia(file)) return true;
 		synchronized (mediaCache) {
+			return isMediaReadableAt(file, DataRetention.get(DataRetention.Category.MEDIA), System.currentTimeMillis());
+		}
+	}
+
+	boolean isMediaReadableAt(File file, DataRetention.Mode mode, long now) {
+		if (file == null || !file.isFile()) return false;
+		if (!isOwnedMedia(file)) return true;
+		synchronized (mediaCache) {
 			if (mediaWrites.contains(file) || incompleteMarker(file).exists()
 					|| file.getName().endsWith(".part") || file.getName().endsWith(".incomplete")) return false;
-			DataRetention.Mode mode = DataRetention.get(DataRetention.Category.MEDIA);
 			if (!mode.hasExpiration()) return true;
 			CacheItem item = mediaCache.get(cacheKey(file));
 			return item != null && item.length == file.length() && item.lastModified == file.lastModified()
-					&& !mode.isExpired(item.lastModified, System.currentTimeMillis());
+					&& !mode.isExpired(item.lastModified, now);
 		}
 	}
 

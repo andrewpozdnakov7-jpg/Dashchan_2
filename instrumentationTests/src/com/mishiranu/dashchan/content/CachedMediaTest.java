@@ -78,6 +78,33 @@ public class CachedMediaTest {
 		assertNull(CachedMedia.extension(html, html.length));
 	}
 
+	@Test public void ownedOriginalReadChecksExactExpiryEvenBeforeDiskCleanup() throws Exception {
+		CacheManager manager = CacheManager.getInstance();
+		File directory = manager.getMediaDirectory();
+		assertNotNull(directory);
+		String name = (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "");
+		File file = new File(directory, name);
+		Object owner = new Object();
+		try {
+			png(directory, name, System.currentTimeMillis());
+			manager.retainMedia(owner, file);
+			manager.handleDownloadedFile(file, true);
+			long created = file.lastModified();
+			DataRetention.Mode mode = DataRetention.Mode.FIVE_MINUTES;
+			long boundary = created + mode.lifetimeMillis;
+			assertTrue(manager.isOwnedMedia(file));
+			assertTrue(manager.isMediaReadableAt(file, mode, boundary - 1));
+			assertTrue(file.isFile());
+			assertFalse(manager.isMediaReadableAt(file, mode, boundary));
+			assertTrue(file.delete());
+			assertFalse(manager.isMediaReadableAt(file, mode, boundary));
+		} finally {
+			file.delete();
+			manager.handleDownloadedFile(file, false);
+			manager.retainMedia(owner, null);
+		}
+	}
+
 	@Test public void localThumbnailKeepsDateTypeAndSharedCacheIdentitySeparate() {
 		Uri file = Uri.fromFile(new File("/cache/media/" + "a".repeat(64)));
 		CachedMediaThumbnailIndex.Link link = CachedMediaThumbnailIndex.Link.parse("dvach", "b".repeat(64));
