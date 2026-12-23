@@ -12,8 +12,14 @@ import android.view.MenuItem;
 import android.view.SubMenu;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.view.Gravity;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.text.TextUtils;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.FragmentManager;
+import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.RecyclerView;
@@ -26,6 +32,7 @@ import chan.http.HttpValidator;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.chan.arhivach.ArhivachQuery;
 import com.mishiranu.dashchan.chan.onechan.OnechanChanConfiguration;
 import com.mishiranu.dashchan.content.HidePerformer;
 import com.mishiranu.dashchan.content.Preferences;
@@ -40,6 +47,7 @@ import com.mishiranu.dashchan.content.storage.FavoritesStorage;
 import com.mishiranu.dashchan.content.translation.TranslationController;
 import com.mishiranu.dashchan.ui.DialogMenu;
 import com.mishiranu.dashchan.ui.DrawerForm;
+import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.InstanceDialog;
 import com.mishiranu.dashchan.ui.ThreadHideSwipeController;
 import com.mishiranu.dashchan.widget.InterfaceAppearance;
@@ -79,6 +87,8 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		public int boardSpeed;
 		public HttpValidator validator;
 		public Preferences.OnechanCaNewsSort onechanCaNewsSort;
+		public ArhivachQuery arhivachQuery = ArhivachQuery.DEFAULT;
+		public int arhivachPagesCount = 1;
 		public Boolean translationEnabled;
 		public int visibleThreadsTarget;
 		public int autoFillPages;
@@ -114,6 +124,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 	private boolean prefetchBusy;
 	private boolean prefetchScrollForward;
 	private String currentFilter;
+	private LinearLayout arhivachSummary;
 
 	private final Runnable checkPrefetch = () -> {
 		boolean allowStart = prefetchScrollForward;
@@ -132,6 +143,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 	private boolean supportsPagePrefetch() {
 		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
 		return pageActive && Preferences.isThreadPagePreloadEnabled() && !Preferences.isPageByPage()
+				&& extra.arhivachQuery.isDefault()
 				&& extra.startPageNumber >= 0 && StringUtils.isEmpty(currentFilter)
 				&& !extra.cachedPostItems.isEmpty() && !getAdapter().isRealEmpty();
 	}
@@ -142,7 +154,89 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 	}
 
 	private boolean hasThreadsPage(int number) {
-		return number >= 0 && number < Math.max(1, getChan().configuration.getPagesCount(getPage().boardName));
+		return number >= 0 && number < Math.max(1, threadsPagesCount());
+	}
+
+	private int threadsPagesCount() {
+		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
+		return !extra.arhivachQuery.isDefault() ? extra.arhivachPagesCount
+				: getChan().configuration.getPagesCount(getPage().boardName);
+	}
+
+	private boolean isArhivach() { return "arhivach".equals(getPage().chanName); }
+
+	private ArhivachFilterState arhivachState() {
+		return new ViewModelProvider(getHostActivity()).get(ArhivachFilterState.class);
+	}
+
+	private boolean updateArhivachQuery() {
+		if (!isArhivach()) return false;
+		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
+		ArhivachQuery query = arhivachState().applied();
+		if (query.equals(extra.arhivachQuery)) return false;
+		cancelPagePrefetch(true);
+		cancelHiddenThreadsAutoFill();
+		getViewModel(ReadViewModel.class).attach(null);
+		extra.arhivachQuery = query;
+		extra.arhivachPagesCount = 1;
+		extra.cachedPostItems.clear();
+		extra.publishedPostItems.clear();
+		extra.hiddenThreads.clear();
+		extra.startPageNumber = 0;
+		extra.validator = null;
+		extra.pendingThreadsUpdate = false;
+		extra.pendingThreadsReset = false;
+		extra.visibleThreadsTarget = 0;
+		extra.challengedPageNumber = Integer.MIN_VALUE;
+		clearBrowserChallenge();
+		getAdapter().setItems(extra.cachedPostItems, false);
+		return true;
+	}
+
+	private void removeArhivachSummary() {
+		if (arhivachSummary != null) {
+			if (arhivachSummary.getParent() instanceof android.view.ViewGroup parent) parent.removeView(arhivachSummary);
+			arhivachSummary = null;
+		}
+	}
+
+	private void updateArhivachSummary() {
+		removeArhivachSummary();
+		if (!isArhivach()) return;
+		ArhivachQuery query = getRetainableExtra(RetainableExtra.FACTORY).arhivachQuery;
+		if (query.isDefault()) return;
+		Context context = getContext();
+		int padding = Math.round(16 * ResourceUtils.obtainDensity(context));
+		arhivachSummary = new LinearLayout(context);
+		arhivachSummary.setGravity(Gravity.CENTER_VERTICAL);
+		arhivachSummary.setPadding(padding, 0, padding, 0);
+		TextView label = new TextView(context);
+		ArrayList<String> summary = new ArrayList<>();
+		if (!query.tags().isEmpty()) summary.add(getResources().getQuantityString(R.plurals.arhivach_filter_tag_count,
+				query.tags().size(), query.tags().size()));
+		if (query.period() != ArhivachQuery.Period.ALL) summary.add(getString(ArhivachFiltersFragment.periodLabel(query.period())));
+		if (query.sort() != ArhivachQuery.Sort.DATE) summary.add(getString(ArhivachFiltersFragment.sortLabel(query.sort())));
+		label.setText(String.join(" · ", summary));
+		label.setSingleLine(true);
+		label.setEllipsize(TextUtils.TruncateAt.END);
+		label.setOnClickListener(v -> openArhivachFilters());
+		InterfaceAppearance.standardDescription(label);
+		arhivachSummary.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+		Button clear = ArhivachFiltersFragment.action(context, R.string.arhivach_clear_filters, false);
+		clear.setText("×");
+		clear.setContentDescription(getString(R.string.arhivach_clear_filters));
+		clear.setOnClickListener(v -> {
+			arhivachState().clear();
+			if (updateArhivachQuery()) loadThreadsPage(0, false, false, false);
+			updateArhivachSummary();
+		});
+		arhivachSummary.addView(clear, new LinearLayout.LayoutParams(-2, -2));
+		((FragmentHandler) getHostActivity()).getToolbarExtra().addView(arhivachSummary);
+	}
+
+	private void openArhivachFilters() {
+		arhivachState().begin();
+		((FragmentHandler) getHostActivity()).pushFragment(new ArhivachFiltersFragment());
 	}
 
 	private void checkPagePrefetch(boolean allowStart) {
@@ -358,6 +452,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 
 		InitRequest initRequest = getInitRequest();
 		ReadViewModel readViewModel = getViewModel(ReadViewModel.class);
+		updateArhivachQuery();
 		if (retainableExtra.onechanCaNewsSort == null) {
 			retainableExtra.onechanCaNewsSort = getOnechanCaNewsSort();
 		}
@@ -485,6 +580,8 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		if (hideSwipe != null) hideSwipe.resume();
 		RetainableExtra retainableExtra = getRetainableExtra(RetainableExtra.FACTORY);
 		ThreadsAdapter adapter = getAdapter();
+		if (updateArhivachQuery()) loadThreadsPage(0, false, false, false);
+		updateArhivachSummary();
 		Preferences.OnechanCaNewsSort newsSort = getOnechanCaNewsSort();
 		if (newsSort != null && newsSort != retainableExtra.onechanCaNewsSort) {
 			retainableExtra.onechanCaNewsSort = newsSort;
@@ -524,6 +621,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 	@Override
 	protected void onPause() {
 		pageActive = false;
+		removeArhivachSummary();
 		if (hideSwipe != null) hideSwipe.pause();
 		cancelPagePrefetch(false);
 		getAdapter().setSearchActive(false);
@@ -534,6 +632,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 	@Override
 	protected void onDestroy() {
 		pageActive = false;
+		removeArhivachSummary();
 		if (hideSwipe != null) { hideSwipe.close(); hideSwipe = null; }
 		cancelPagePrefetch(false);
 		getAdapter().disposeSearch();
@@ -701,6 +800,12 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		if ("arhivach".equals(getPage().chanName)) {
 			search.setIcon(getActionBarIcon(R.attr.iconActionSearch));
 			search.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS | MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW);
+			android.graphics.drawable.Drawable icon = getContext().getDrawable(R.drawable.ic_action_filter).mutate();
+			icon.setTint(ResourceUtils.getColor(getContext(), android.R.attr.textColorPrimary));
+			menu.add(0, R.id.menu_arhivach_filters, 0, R.string.arhivach_filters).setIcon(icon)
+					.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+			menu.add(0, R.id.menu_arhivach_site_search, 0, R.string.arhivach_search_site);
+			menu.add(0, R.id.menu_arhivach_open_number, 0, R.string.arhivach_open_number);
 		} else {
 			search.setShowAsAction(MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW);
 		}
@@ -783,7 +888,26 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 	public boolean onOptionsItemSelected(MenuItem item) {
 		cancelAppendScroll();
 		Page page = getPage();
-		if (item.getItemId() == R.id.menu_refresh) {
+		if (item.getItemId() == R.id.menu_arhivach_filters) {
+			openArhivachFilters();
+			return true;
+		} else if (item.getItemId() == R.id.menu_arhivach_site_search) {
+			NavigationUtils.handleUri(getContext(), page.chanName, getChan().locator.buildPath(),
+					NavigationUtils.BrowserType.APP_WEBVIEW);
+			return true;
+		} else if (item.getItemId() == R.id.menu_arhivach_open_number) {
+			android.widget.EditText number = new android.widget.EditText(getContext());
+			number.setSingleLine(true);
+			number.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+			MotionDialogBuilder.standard(getContext()).withPredictiveDismissal().setTitle(R.string.arhivach_open_number)
+					.setInputView(number).setNegativeButton(android.R.string.cancel, null)
+					.setPositiveButton(android.R.string.ok, (dialog, which) -> {
+						String id = number.getText().toString().trim();
+						if (id.matches("[1-9][0-9]*")) getUiManager().navigator().navigatePosts(page.chanName,
+								page.boardName, id, null, null);
+					}).show();
+			return true;
+		} else if (item.getItemId() == R.id.menu_refresh) {
 			refreshThreads(RefreshPage.CURRENT);
 			return true;
 		} else if (item.getItemId() == R.id.menu_translate) {
@@ -1057,7 +1181,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		ReadViewModel readViewModel = getViewModel(ReadViewModel.class);
 		PaddedRecyclerView recyclerView = getRecyclerView();
 		if (pageNumber < PAGE_NUMBER_CATALOG || pageNumber >=
-				Math.max(chan.configuration.getPagesCount(page.boardName), 1)) {
+				Math.max(threadsPagesCount(), 1)) {
 			recyclerView.getPullable().cancelBusyState();
 			if (prefetch) {
 				getRetainableExtra(RetainableExtra.FACTORY).prefetch
@@ -1090,6 +1214,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 					&& retainableExtra.startPageNumber == pageNumber ? retainableExtra.validator : null;
 			ReadThreadsTask task = new ReadThreadsTask(readViewModel.callback,
 					chan, page.boardName, pageNumber, validator, append, recovered);
+			if (isArhivach()) task.forArhivachQuery(retainableExtra.arhivachQuery);
 			task.execute(ConcurrentUtils.PARALLEL_EXECUTOR);
 			readViewModel.attach(task);
 			if (autoFill || prefetch) {
@@ -1172,7 +1297,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		}
 		Page page = getPage();
 		int nextPageNumber = retainableExtra.startPageNumber + retainableExtra.cachedPostItems.size();
-		int pagesCount = getChan().configuration.getPagesCount(page.boardName);
+		int pagesCount = threadsPagesCount();
 		if (pagesCount != ChanConfiguration.PAGES_COUNT_INVALID && nextPageNumber >= pagesCount) {
 			finishHiddenThreadsAutoFill(true);
 			return;
@@ -1290,6 +1415,15 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 	}
 
 	@Override
+	public void onReadArhivachThreadsSuccess(List<PostItem> postItems, int pageNumber,
+			int boardSpeed, boolean append, boolean checkModified, HttpValidator validator,
+			PostItem.HideState.Map<String> hiddenThreads, int pagesCount) {
+		RetainableExtra extra = getRetainableExtra(RetainableExtra.FACTORY);
+		if (pagesCount > 0) extra.arhivachPagesCount = pagesCount;
+		onReadThreadsSuccess(postItems, pageNumber, boardSpeed, append, checkModified, validator, hiddenThreads);
+	}
+
+	@Override
 	public void onReadThreadsSuccess(List<PostItem> postItems, int pageNumber,
 			int boardSpeed, boolean append, boolean checkModified, HttpValidator validator,
 			PostItem.HideState.Map<String> hiddenThreads) {
@@ -1335,6 +1469,10 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 				}
 			}
 		}
+		if (!retainableExtra.arhivachQuery.isDefault() && append && !checkModified
+				&& (postItems == null || postItems.isEmpty())) {
+			retainableExtra.arhivachPagesCount = Math.max(1, pageNumber);
+		}
 		if (autoFill && (postItems == null || postItems.isEmpty())) {
 			finishHiddenThreadsAutoFill(true);
 			return;
@@ -1376,7 +1514,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 				adapter.notifyNotModified();
 				recyclerView.scrollToPosition(0);
 			} else if (adapter.isRealEmpty()) {
-				switchError(R.string.empty_response);
+				switchError(!retainableExtra.arhivachQuery.isDefault() ? R.string.arhivach_no_threads : R.string.empty_response);
 			} else {
 				ClickableToast.show(R.string.empty_response);
 			}

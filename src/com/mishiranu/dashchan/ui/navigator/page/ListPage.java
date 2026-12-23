@@ -168,6 +168,10 @@ public abstract class ListPage implements LifecycleOwner, PullableWrapper.PullCa
 		return fragment.getChildFragmentManager();
 	}
 
+	protected final androidx.fragment.app.FragmentActivity getHostActivity() {
+		return fragment.requireActivity();
+	}
+
 	protected final <T extends ViewModel> T getViewModel(Class<T> modelClass) {
 		return new ViewModelProvider(fragment).get(modelClass);
 	}

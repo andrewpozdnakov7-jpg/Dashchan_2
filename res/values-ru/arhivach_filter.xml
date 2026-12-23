@@ -1,4 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+	<string name="arhivach_search_site">Поиск на сайте</string>
+	<string name="arhivach_open_number">Открыть по номеру Архивача</string>
+	<string name="arhivach_bookmarks_hint">Учитываются закладки на сайте Архивача.</string>
 	<string name="arhivach_filter_loaded">Поиск по списку</string>
+	<string name="arhivach_filters">Фильтры</string>
+	<string name="arhivach_tags">Теги</string>
+	<string name="arhivach_select_tags">Выбор тегов</string>
+	<string name="arhivach_add_tag">Добавить тег</string>
+	<string name="arhivach_find_tag">Найти тег</string>
+	<string name="arhivach_tag_hint">Название, имиджборда или доска</string>
+	<string name="arhivach_tag_initial">Введи название тега или доски</string>
+	<string name="arhivach_tag_loading">Поиск тегов…</string>
+	<string name="arhivach_tag_empty">Тегов не найдено</string>
+	<string name="arhivach_tag_failed">Не удалось загрузить теги</string>
+	<string name="arhivach_more_tags">Загрузить ещё теги</string>
+	<string name="arhivach_tag_limit">Можно выбрать до пяти тегов</string>
+	<string name="arhivach_filters_apply">Применить</string>
+	<string name="arhivach_filters_reset">Сбросить</string>
+	<string name="arhivach_tags_done">Готово</string>
+	<string name="arhivach_filters_retry">Повторить</string>
+	<string name="arhivach_period">Период</string>
+	<string name="arhivach_sort">Сортировка</string>
+	<string name="arhivach_sort_date">По дате</string>
+	<string name="arhivach_sort_views">По просмотрам</string>
+	<string name="arhivach_sort_bookmarks">По закладкам</string>
+	<string name="arhivach_sort_posts">По числу постов</string>
+	<string name="arhivach_period_all">Всё время</string>
+	<string name="arhivach_period_day">За 24 часа</string>
+	<string name="arhivach_period_week">За неделю</string>
+	<string name="arhivach_period_month">За месяц</string>
+	<string name="arhivach_period_custom">Свой период</string>
+	<string name="arhivach_period_from">С</string>
+	<string name="arhivach_period_to">По</string>
+	<string name="arhivach_invalid_dates">Конец периода раньше начала</string>
+	<string name="arhivach_no_threads">Тредов не найдено</string>
+	<string name="arhivach_clear_filters">Сбросить фильтры</string>
+	<plurals name="arhivach_filter_tag_count"><item quantity="one">%d тег</item><item quantity="few">%d тега</item><item quantity="many">%d тегов</item><item quantity="other">%d тега</item></plurals>
 </resources>

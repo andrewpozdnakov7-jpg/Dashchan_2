@@ -26,9 +26,26 @@ public class ArhivachThreadsParser {
 	private final LinkedHashMap<Post, Integer> postHolders = new LinkedHashMap<>();
 	private final ArrayList<FileAttachment> attachments = new ArrayList<>();
 	private boolean nextThumbnail;
+	private int pagesCount = 1;
+	private ArhivachQuery.Sort activeSort;
+	private ArhivachQuery.Period activePeriod;
+
+	int getPagesCount() { return pagesCount; }
+	boolean matchesQuery(ArhivachQuery query) {
+		return (activeSort == null || activeSort == query.sort())
+				&& (activePeriod == null || activePeriod == query.period());
+	}
 
 	private static final Pattern PATTERN_BLOCK_TEXT = Pattern.compile("<a style=\"display:block;\".*?>(.*)</a>");
 	private static final Pattern PATTERN_SUBJECT = Pattern.compile("^<b>(.*?)</b> &mdash; ");
+	private static final Pattern PAGE_NUMBER = Pattern.compile("<a\\b[^>]*>\\s*(\\d+)\\s*</a>", Pattern.CASE_INSENSITIVE);
+	private static final Pattern ACTIVE_LINK = Pattern.compile("<a\\b(?=[^>]*\\bclass=\"[^\"]*\\bactive\\b[^\"]*\")"
+			+ "[^>]*\\bhref=\"([^\"]*)\"[^>]*>", Pattern.CASE_INSENSITIVE);
+
+	private static String activeLink(String html) {
+		Matcher matcher = ACTIVE_LINK.matcher(html);
+		return matcher.find() ? matcher.group(1).split("[?#]", 2)[0] : "";
+	}
 	private static final Pattern PATTERN_NOT_ARCHIVED = Pattern.compile("<a.*?>\\[.*?] Ожидание обновления</a>");
 
 	public ArhivachThreadsParser(Object linked, boolean handlePagesCount) {
@@ -137,14 +154,33 @@ public class ArhivachThreadsParser {
 				}
 				holder.post = null;
 			})
-			.equals("a", "title", "Последняя страница")
-			.open((instance, holder, tagName, a) -> holder.handlePagesCount)
+			.equals("div", "id", "sort_group")
 			.content((instance, holder, text) -> {
-				try {
-					holder.configuration.storePagesCount(null, Integer.parseInt(text.trim()));
-				} catch (NumberFormatException e) {
-					// Ignore exception
+				String link = activeLink(text);
+				if (link.contains("/bydate/")) holder.activeSort = ArhivachQuery.Sort.DATE;
+				else if (link.contains("/viewed/")) holder.activeSort = ArhivachQuery.Sort.VIEWS;
+				else if (link.contains("/faved/")) holder.activeSort = ArhivachQuery.Sort.BOOKMARKS;
+				else if (link.contains("/postcount/")) holder.activeSort = ArhivachQuery.Sort.POSTS;
+			})
+			.equals("div", "id", "filter_date_group")
+			.content((instance, holder, text) -> {
+				String link = activeLink(text);
+				if (link.contains("/alltime/")) holder.activePeriod = ArhivachQuery.Period.ALL;
+				else if (link.contains("/daily/")) holder.activePeriod = ArhivachQuery.Period.DAY;
+				else if (link.contains("/weekly/")) holder.activePeriod = ArhivachQuery.Period.WEEK;
+				else if (link.contains("/monthly/")) holder.activePeriod = ArhivachQuery.Period.MONTH;
+			})
+			.starts("div", "class", "pagination")
+			.content((instance, holder, text) -> {
+				Matcher matcher = PAGE_NUMBER.matcher(text);
+				while (matcher.find()) {
+					try {
+						holder.pagesCount = Math.max(holder.pagesCount, Integer.parseInt(matcher.group(1)));
+					} catch (NumberFormatException e) {
+						// Ignore malformed page labels.
+					}
 				}
+				if (holder.handlePagesCount) holder.configuration.storePagesCount(null, holder.pagesCount);
 			})
 			.prepare();
 }

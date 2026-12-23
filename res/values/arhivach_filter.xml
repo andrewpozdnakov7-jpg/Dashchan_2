@@ -1,4 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+	<item type="id" name="menu_arhivach_filters" />
+	<item type="id" name="menu_arhivach_site_search" />
+	<item type="id" name="menu_arhivach_open_number" />
+	<string name="arhivach_search_site">Search on website</string>
+	<string name="arhivach_open_number">Open by archive number</string>
+	<string name="arhivach_bookmarks_hint">Bookmarks count is the number of bookmarks on Arhivach.</string>
 	<string name="arhivach_filter_loaded">Search this list</string>
+	<string name="arhivach_filters">Filters</string>
+	<string name="arhivach_tags">Tags</string>
+	<string name="arhivach_select_tags">Select tags</string>
+	<string name="arhivach_add_tag">Add tag</string>
+	<string name="arhivach_find_tag">Find a tag</string>
+	<string name="arhivach_tag_hint">Topic, imageboard or board</string>
+	<string name="arhivach_tag_initial">Enter a tag or board name</string>
+	<string name="arhivach_tag_loading">Finding tags…</string>
+	<string name="arhivach_tag_empty">No tags found</string>
+	<string name="arhivach_tag_failed">Couldn’t load tags</string>
+	<string name="arhivach_more_tags">Load more tags</string>
+	<string name="arhivach_tag_limit">Select up to five tags</string>
+	<string name="arhivach_filters_apply">Apply</string>
+	<string name="arhivach_filters_reset">Reset</string>
+	<string name="arhivach_tags_done">Done</string>
+	<string name="arhivach_filters_retry">Retry</string>
+	<string name="arhivach_period">Period</string>
+	<string name="arhivach_sort">Sort by</string>
+	<string name="arhivach_sort_date">Date</string>
+	<string name="arhivach_sort_views">Views</string>
+	<string name="arhivach_sort_bookmarks">Bookmarks</string>
+	<string name="arhivach_sort_posts">Post count</string>
+	<string name="arhivach_period_all">All time</string>
+	<string name="arhivach_period_day">Last 24 hours</string>
+	<string name="arhivach_period_week">Last week</string>
+	<string name="arhivach_period_month">Last month</string>
+	<string name="arhivach_period_custom">Custom range</string>
+	<string name="arhivach_period_from">From</string>
+	<string name="arhivach_period_to">To</string>
+	<string name="arhivach_invalid_dates">End date is before the start date</string>
+	<string name="arhivach_no_threads">No threads found</string>
+	<string name="arhivach_clear_filters">Clear filters</string>
+	<plurals name="arhivach_filter_tag_count"><item quantity="one">%d tag</item><item quantity="other">%d tags</item></plurals>
 </resources>

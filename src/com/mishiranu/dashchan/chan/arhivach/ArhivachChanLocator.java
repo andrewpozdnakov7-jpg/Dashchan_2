@@ -2,7 +2,10 @@ package com.mishiranu.dashchan.chan.arhivach;
 
 import android.net.Uri;
 import chan.content.ChanLocator;
-import java.util.List;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 public class ArhivachChanLocator extends ChanLocator {
@@ -32,14 +35,45 @@ public class ArhivachChanLocator extends ChanLocator {
 				: buildPath();
 	}
 
-	Uri createTagSuggestionsUri(String query) {
-		return buildQuery("ajax", "callback", "", "act", "tagcomplete", "q", query);
+	Uri createTagSuggestionsUri(String query, int page) {
+		return buildQuery("ajax/", "callback", "slooop_tags", "act", "tagcomplete", "create", "0",
+				"nobrackets", "0", "only_board", "0", "q", query, "page", Integer.toString(page));
 	}
 
-	Uri createTaggedBoardUri(int pageNumber, List<String> tagIds) {
-		if (tagIds.isEmpty()) return createBoardUri(null, pageNumber);
-		return buildPath("index", Integer.toString(ArhivachChanPerformer.PAGE_SIZE * pageNumber))
-				.buildUpon().appendQueryParameter("tags", String.join(",", tagIds)).build();
+	Uri createFilteredBoardUri(int pageNumber, ArhivachQuery query) {
+		if (query.isDefault()) return createBoardUri(null, pageNumber);
+		String sort = switch (query.sort()) {
+			case DATE -> "bydate";
+			case VIEWS -> "viewed";
+			case BOOKMARKS -> "faved";
+			case POSTS -> "postcount";
+		};
+		String period = switch (query.period()) {
+			case ALL -> "alltime";
+			case DAY -> "daily";
+			case WEEK -> "weekly";
+			case MONTH -> "monthly";
+			case CUSTOM -> {
+				DateTimeFormatter format = DateTimeFormatter.ofPattern("d.M.uuuu", Locale.ROOT);
+				yield LocalDate.parse(query.from()).format(format) + "-" + LocalDate.parse(query.to()).format(format);
+			}
+		};
+		String offset = pageNumber > 0 ? Integer.toString(ArhivachChanPerformer.PAGE_SIZE * pageNumber) : null;
+		Uri.Builder uri;
+		if (query.sort() == ArhivachQuery.Sort.DATE && query.period() == ArhivachQuery.Period.ALL) {
+			// These are the exact links emitted by the archive for tag-only results.
+			uri = (offset != null ? buildPath("index", offset + "/") : buildPath("/")).buildUpon();
+		} else {
+			// The server recognizes the offset after the sort and period segments.
+			uri = (offset != null ? buildPath("index", sort, period, offset + "/")
+					: buildPath("index", sort, period + "/")).buildUpon();
+		}
+		if (!query.tags().isEmpty()) {
+			ArrayList<String> ids = new ArrayList<>();
+			for (var tag : query.tags()) ids.add(tag.id());
+			uri.appendQueryParameter("tags", String.join(",", ids));
+		}
+		return uri.build();
 	}
 	Uri createAllImagesUri(String threadNumber) {
 		return buildPath("thread", threadNumber, "allimages/");

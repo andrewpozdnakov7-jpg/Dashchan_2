@@ -4,6 +4,8 @@ import static org.junit.Assert.*;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import chan.content.Chan;
 import chan.content.InvalidResponseException;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -16,20 +18,44 @@ public class ArhivachTagSearchTest {
 				"({\"tags\":[{\"id\":12,\"title\":\"/b/\"},{\"id\":13,\"title\":\"/biz/\"},"
 						+ "{\"id\":12,\"title\":\"Duplicate\"}]});");
 		assertEquals(List.of(new ArhivachChanPerformer.Tag("12", "/b/"),
-				new ArhivachChanPerformer.Tag("13", "/biz/")), tags);
-		assertTrue(ArhivachChanPerformer.parseTagSuggestions("{\"tags\":[]}").isEmpty());
+				new ArhivachChanPerformer.Tag("13", "/biz/")), tags.suggestions().stream()
+				.map(ArhivachChanPerformer.TagSuggestion::tag).collect(java.util.stream.Collectors.toList()));
+		assertTrue(ArhivachChanPerformer.parseTagSuggestions("{\"tags\":[]}").suggestions().isEmpty());
+		assertTrue(ArhivachChanPerformer.parseTagSuggestions("slooop_tags({\"limit\":1,\"tags\":[{\"id\":12,\"title\":\"/b/\"}]});").hasMore());
 	}
 
 	@Test public void taggedPageDoesNotChangeTheOrdinaryBoardUri() {
 		ArhivachChanLocator locator = (ArhivachChanLocator) Chan.get("arhivach").locator;
-		var uri = locator.createTaggedBoardUri(2, List.of("12", "13"));
-		assertEquals("/index/50", uri.getPath());
-		assertEquals("12,13", uri.getQueryParameter("tags"));
-		assertEquals(locator.createBoardUri(null, 0), locator.createTaggedBoardUri(0, List.of()));
+		var query = ArhivachQuery.DEFAULT.withTags(List.of(new ArhivachChanPerformer.Tag("62", "/a/"),
+				new ArhivachChanPerformer.Tag("4", "2ch")));
+		var uri = locator.createFilteredBoardUri(2, query);
+		assertEquals("/index/50/", uri.getPath());
+		assertEquals("62,4", uri.getQueryParameter("tags"));
+		assertEquals(locator.createBoardUri(null, 0), locator.createFilteredBoardUri(0, ArhivachQuery.DEFAULT));
+		assertEquals("/index/viewed/weekly/", locator.createFilteredBoardUri(0, query.withSort(ArhivachQuery.Sort.VIEWS)
+				.withPeriod(ArhivachQuery.Period.WEEK, null, null)).getPath());
+		assertEquals("/index/viewed/weekly/25/", locator.createFilteredBoardUri(1, query.withSort(ArhivachQuery.Sort.VIEWS)
+				.withPeriod(ArhivachQuery.Period.WEEK, null, null)).getPath());
+		assertEquals("/index/bydate/1.1.2026-2.12.2026/", locator.createFilteredBoardUri(0,
+				query.withPeriod(ArhivachQuery.Period.CUSTOM, "2026-01-01", "2026-12-02")).getPath());
+		assertEquals(query, ArhivachQuery.fromBundle(query.toBundle()));
 	}
 
 	@Test(expected = InvalidResponseException.class)
 	public void rejectsHtmlAndOtherNonTagResponses() throws Exception {
 		ArhivachChanPerformer.parseTagSuggestions("<html>Unavailable</html>");
+	}
+
+	@Test public void paginationAndActiveFiltersAreParsedIndependently() throws Exception {
+		var parser = new ArhivachThreadsParser(Chan.get("arhivach").performer, false);
+		String html = "<div id=\"sort_group\"><a href=\"/index/bydate/weekly/\" class=\"btn active\">Date</a></div>"
+				+ "<div id=\"filter_date_group\"><a href=\"/index/faved/alltime/\" class=\"btn active\">All</a></div>"
+				+ "<div class=\"pagination pagination-centered\"><ul><li><a href=\"/index/0/\">1</a></li>"
+				+ "<li><a href=\"/index/50/\">3</a></li></ul></div>";
+		parser.convertThreads(new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
+		assertEquals(3, parser.getPagesCount());
+		assertTrue(parser.matchesQuery(ArhivachQuery.DEFAULT));
+		assertFalse(parser.matchesQuery(ArhivachQuery.DEFAULT.withSort(ArhivachQuery.Sort.VIEWS)));
+		assertFalse(parser.matchesQuery(ArhivachQuery.DEFAULT.withPeriod(ArhivachQuery.Period.WEEK, null, null)));
 	}
 }
