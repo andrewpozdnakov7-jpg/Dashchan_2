@@ -29,6 +29,14 @@ public record ArhivachQuery(List<ArhivachChanPerformer.Tag> tags, Sort sort, Per
 
 	public boolean isDefault() { return equals(DEFAULT); }
 
+	/** Tag ordering and refreshed labels only change the presentation, not the matching archives. */
+	public boolean sameRequest(ArhivachQuery other) {
+		return sort == other.sort && period == other.period
+				&& java.util.Objects.equals(from, other.from) && java.util.Objects.equals(to, other.to)
+				&& tags.stream().map(ArhivachChanPerformer.Tag::id).collect(java.util.stream.Collectors.toSet())
+						.equals(other.tags.stream().map(ArhivachChanPerformer.Tag::id).collect(java.util.stream.Collectors.toSet()));
+	}
+
 	public ArhivachQuery withTags(List<ArhivachChanPerformer.Tag> tags) {
 		return new ArhivachQuery(tags, sort, period, from, to);
 	}

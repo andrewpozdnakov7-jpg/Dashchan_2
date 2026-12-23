@@ -59,9 +59,18 @@ final class PredictiveBackController {
 	private OneShotPreDrawListener preDraw;
 	private boolean tracking, committing, animationDone, destinationReady;
 	private float position, direction;
+	private int heldScrim;
+	private Signature activeSignature;
+	private boolean visibilityInvalidated;
 	private float initialTouchY, verticalOffset, gestureStartPosition, gestureStartVerticalOffset;
 	private int width, height;
-	private final Runnable timeout = this::finish;
+	private long commitStarted;
+	private boolean waitingForList;
+	private final Runnable timeout = () -> {
+		recordState("destination_wait_timeout elapsed_ms=" + (android.os.SystemClock.elapsedRealtime() - commitStarted)
+				+ " pending_filter=" + waitingForList);
+		finish();
+	};
 	private final Drawable layer = new BaseDrawable() {
 		@Override public void draw(Canvas canvas) { drawFrame(canvas); }
 	};
@@ -139,6 +148,11 @@ final class PredictiveBackController {
 		final float fontScale;
 		final Rect windowBounds;
 		final Object theme, insets, presentation;
+		final boolean sfw = Preferences.isSfwMode();
+		final boolean removeHidden = Preferences.isRemoveHiddenThreads();
+		final boolean removeHiddenPosts = Preferences.isRemoveHiddenPosts();
+		final boolean showSpoilers = Preferences.isShowSpoilers();
+		final long hideRevision = com.mishiranu.dashchan.content.storage.AutohideStorage.getInstance().getRevision();
 		Signature(View view) {
 			width = view.getWidth(); height = view.getHeight(); direction = view.getLayoutDirection();
 			android.content.res.Configuration configuration = view.getResources().getConfiguration();
@@ -167,6 +181,13 @@ final class PredictiveBackController {
 					Preferences.isShowSpoilers(),
 					Preferences.isShowMyPosts(),
 					Preferences.isCutThumbnails(),
+					configuration.getLocales(), configuration.uiMode,
+					Preferences.isDisplayIcons(), Preferences.isDisplayPostYear(),
+					Preferences.isHideThreadTitle(), Preferences.isShowOriginalPostTitle(),
+					Preferences.getDisplayDateFormat(), Preferences.getPostMarksColorMode(),
+					Preferences.getUserPostMarkColor(), Preferences.getReplyPostMarkColor(),
+					Preferences.getHighlightUnreadMode(), Preferences.getCatalogSort(),
+					Preferences.getThreadToolbarAction(),
 					Preferences.PREFERENCES.getBoolean(
 							Preferences.KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX, false));
 		}
@@ -175,7 +196,9 @@ final class PredictiveBackController {
 					&& density == other.density && Float.compare(fontScale, other.fontScale) == 0
 					&& windowBounds.equals(other.windowBounds) && theme == other.theme
 					&& java.util.Objects.equals(insets, other.insets)
-					&& java.util.Objects.equals(presentation, other.presentation);
+					&& java.util.Objects.equals(presentation, other.presentation)
+					&& sfw == other.sfw && removeHidden == other.removeHidden && removeHiddenPosts == other.removeHiddenPosts
+					&& hideRevision == other.hideRevision;
 		}
 		@Override public boolean equals(Object other) {
 			if (!(other instanceof Signature)) return false;
@@ -184,7 +207,7 @@ final class PredictiveBackController {
 		}
 		@Override public int hashCode() {
 			return java.util.Objects.hash(width, height, direction, orientation, rotation, density,
-					fontScale, windowBounds, theme, insets, presentation);
+					fontScale, windowBounds, theme, insets, presentation, sfw, removeHidden, removeHiddenPosts, hideRevision);
 		}
 	}
 	private void updateSignature(Signature now, String stage) {
@@ -281,13 +304,15 @@ final class PredictiveBackController {
 		Bitmap preview = saved != null && saved.signature.equals(now) ? saved.image : null;
 		if (saved != null && preview == null) recordState("start_viewport_mismatch saved_width="
 				+ saved.signature.width + " saved_height=" + saved.signature.height);
-		// A missing destination uses the window surface, never an unrelated cached page.
-		// Current pixels are drawn live: touch feedback or a new draw cannot invalidate the start.
+		// A mismatched snapshot cannot be stretched or reused. In that case the confirmed
+		// destination itself will draw under the outgoing page, starting at its first pre-draw.
 		install(null, preview, fromLeft);
+		activeSignature = now;
 		destinationKey = target;
 		if (VideoDiagnostics.isExtendedRecording()) record("start_target " + VideoDiagnostics.backPreviewHistory(target)
 				+ " cache_entry=" + (saved != null) + " viewport_matches=" + (preview != null));
-		recordState("start live=1 previous_cached=" + (preview != null));
+		recordState("start live=1 previous_cached=" + (preview != null)
+				+ " reveal=" + (preview != null ? "snapshot" : "after_pre_draw"));
 		return true;
 	}
 	boolean start(Object target, boolean fromLeft, float touchY) {
@@ -373,28 +398,54 @@ final class PredictiveBackController {
 		}
 		tracking = false; committing = true;
 		record("commit source_frozen=" + (outgoing != null));
-		animationDone = destinationReady = false;
+		animationDone = destinationReady = waitingForList = false;
+		commitStarted = android.os.SystemClock.elapsedRealtime();
 		host.postDelayed(timeout, BackMotionSpec.DESTINATION_WAIT_MS);
 		try {
 			navigation.run();
 			// Navigation can synchronously cause focus loss, layout, or teardown.
-			if (committing) animateTo(1f, (int) BackMotionSpec.COMPLETE_MS, () -> { animationDone = true; finishIfReady(); });
+			if (committing && !needsLiveDestination()) completeMotion();
 		} catch (RuntimeException | Error e) {
 			finish(); throw e;
 		}
 		return true;
 	}
 
+	private boolean needsLiveDestination() { return liveHost != null && incoming == null; }
+
+	private void completeMotion() {
+		animateTo(1f, (int) BackMotionSpec.COMPLETE_MS, () -> { animationDone = true; finishIfReady(); });
+	}
+
 	/** Called from the actual destination's runOnCommit, then wait for its first laid-out frame. */
-	void destinationCommitted(Object key) {
-		if (!committing || !java.util.Objects.equals(key, destinationKey)) return;
+	void destinationCommitted(Object key) { destinationCommitted(key, () -> true); }
+	void destinationCommitted(Object key, java.util.function.BooleanSupplier ready) {
+		if (!committing || destinationReady || !java.util.Objects.equals(key, destinationKey)) return;
 		if (preDraw != null) preDraw.removeListener();
 		int owner = generation;
 		preDraw = OneShotPreDrawListener.add(host, () -> {
 			if (generation != owner || !committing) return;
-			preDraw = null; destinationReady = true;
+			preDraw = null;
+			if (!ready.getAsBoolean()) {
+				if (!waitingForList) recordState("destination_wait pending_filter=true");
+				waitingForList = true;
+				destinationCommitted(key, ready);
+				host.postInvalidateOnAnimation();
+				return;
+			}
+			destinationReady = true;
+			recordState("destination_ready elapsed_ms=" + (android.os.SystemClock.elapsedRealtime() - commitStarted)
+					+ " waited_for_filter=" + waitingForList);
 			// Only readiness is bounded. A valid Animator may legitimately run for 2s at 10x.
-			host.removeCallbacks(timeout); finishIfReady();
+			host.removeCallbacks(timeout);
+			if (needsLiveDestination()) {
+				// No cached pixels were exposed during tracking. Start flush with the live
+				// destination, not a third of a screen away. Keep the existing timeout/owner.
+				heldScrim = dragScrim();
+				position = verticalOffset = 0f;
+				recordState("live_destination_ready");
+				completeMotion();
+			} else finishIfReady();
 		});
 	}
 
@@ -427,12 +478,16 @@ final class PredictiveBackController {
 		if (outgoing != null) { BackPreviewBudget.release(outgoing); outgoing = null; }
 		if (incomingLeased) BackPreviewBudget.release(incoming);
 		incomingLeased = false;
-		incoming = null; destinationKey = null; position = verticalOffset = 0f;
+		incoming = null; destinationKey = null; position = verticalOffset = 0f; heldScrim = 0;
+		activeSignature = null; visibilityInvalidated = false;
 		if (wasBusy) stateChanged.run();
 	}
 
 	void clear() {
 		clear("explicit");
+	}
+	boolean navigationModeChanged(com.mishiranu.dashchan.util.SystemNavigationMode.Mode mode) {
+		return store.updateNavigationMode(mode);
 	}
 	void clear(String reason) {
 		recordState("clear_requested reason=" + reason);
@@ -482,6 +537,8 @@ final class PredictiveBackController {
 				+ " orientation_changed=" + (signature.orientation != now.orientation || signature.rotation != now.rotation)
 				+ " density_changed=" + (signature.density != now.density || Float.compare(signature.fontScale, now.fontScale) != 0)
 				+ " theme_changed=" + (signature.theme != now.theme)
+				+ " sfw_changed=" + (signature.sfw != now.sfw)
+				+ " hide_rules_changed=" + (signature.hideRevision != now.hideRevision || signature.removeHidden != now.removeHidden)
 				+ " presentation_changed=" + !java.util.Objects.equals(signature.presentation, now.presentation)
 				+ " insets_changed=" + !java.util.Objects.equals(signature.insets, now.insets));
 	}
@@ -498,13 +555,44 @@ final class PredictiveBackController {
 	private void drawFrame(Canvas canvas) {
 		drawFrame(canvas, null);
 	}
+	private int dragScrim() {
+		return Math.round(BackMotionSpec.SCREEN_SCRIM_ALPHA * Math.min(1f, position / BackMotionSpec.SCREEN_TRAVEL));
+	}
+
 	private void drawFrame(Canvas canvas, PredictiveBackLayout.Content content) {
 		if (!busy) return;
+		Signature signature = activeSignature;
+		if (signature != null && (visibilityInvalidated || signature.sfw != Preferences.isSfwMode()
+				|| signature.showSpoilers != Preferences.isShowSpoilers()
+				|| signature.removeHidden != Preferences.isRemoveHiddenThreads()
+				|| signature.removeHiddenPosts != Preferences.isRemoveHiddenPosts()
+				|| signature.hideRevision != com.mishiranu.dashchan.content.storage.AutohideStorage.getInstance().getRevision())) {
+			// Stop exposing frozen pixels immediately; release their ownership after this draw.
+			if (!visibilityInvalidated) {
+				visibilityInvalidated = true;
+				int owner = generation;
+				host.post(() -> { if (owner == generation) clear("visibility_changed_during_gesture"); });
+			}
+			if (content != null) content.draw(canvas);
+			return;
+		}
 		canvas.drawColor(ThemeEngine.getTheme(host.getContext()).window);
 		frame.set(0, 0, width, height);
-		frame.offset(-direction * width * BackMotionSpec.SCREEN_PARALLAX * (1f - position), 0f);
 		paint.setAlpha(255);
-		if (incoming != null && !incoming.isRecycled()) canvas.drawBitmap(incoming, null, frame, paint);
+		if (needsLiveDestination() && content != null) {
+			if (!committing || !destinationReady) {
+				// Give reversible feedback without sliding the page off an empty window.
+				// Once confirmed, keep the frozen source opaque throughout fragment replacement.
+				if (outgoing != null) canvas.drawBitmap(outgoing, null, frame, paint);
+				else content.draw(canvas);
+				canvas.drawColor(dragScrim() << 24);
+				return;
+			}
+			content.draw(canvas);
+		} else if (incoming != null && !incoming.isRecycled()) {
+			frame.offset(-direction * width * BackMotionSpec.SCREEN_PARALLAX * (1f - position), 0f);
+			canvas.drawBitmap(incoming, null, frame, paint);
+		}
 		canvas.drawColor(Math.round(BackMotionSpec.SCREEN_SCRIM_ALPHA * (1f - position)) << 24);
 		float shrink = Math.min(1f, position / BackMotionSpec.SCREEN_TRAVEL);
 		float insetX = width * BackMotionSpec.SCREEN_INSET * shrink, insetY = height * BackMotionSpec.SCREEN_INSET * shrink;
@@ -513,8 +601,10 @@ final class PredictiveBackController {
 		float radius = BackMotionSpec.SCREEN_RADIUS_DP * ResourceUtils.obtainDensity(host) * shrink;
 		clip.reset(); clip.addRoundRect(frame, radius, radius, Path.Direction.CW);
 		int save = canvas.save(); canvas.clipPath(clip);
-		if (outgoing != null) canvas.drawBitmap(outgoing, null, frame, paint);
-		else if (!committing && content != null) {
+		if (outgoing != null) {
+			canvas.drawBitmap(outgoing, null, frame, paint);
+			if (heldScrim != 0) canvas.drawColor(Math.round(heldScrim * (1f - position)) << 24);
+		} else if (!committing && content != null) {
 			canvas.translate(frame.left, frame.top);
 			canvas.scale(frame.width() / width, frame.height() / height);
 			canvas.drawColor(ThemeEngine.getTheme(host.getContext()).window);

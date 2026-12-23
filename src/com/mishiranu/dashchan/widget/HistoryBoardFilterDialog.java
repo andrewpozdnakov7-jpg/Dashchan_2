@@ -65,7 +65,7 @@ public final class HistoryBoardFilterDialog {
 	}
 	public static AlertDialog create(Context context, Collection<Board> boards, State state,
 			Consumer<Collection<Board>> apply, LifecycleOwner owner) {
-		MotionDialogBuilder builder = MotionDialogBuilder.standard(context);
+		MotionDialogBuilder builder = MotionDialogBuilder.standard(context).withPredictiveDismissal();
 		Context dialogContext = builder.getContext();
 		float density = ResourceUtils.obtainDensity(dialogContext);
 		int padding = dialogContext.getResources().getDimensionPixelSize(R.dimen.dialog_padding_view);

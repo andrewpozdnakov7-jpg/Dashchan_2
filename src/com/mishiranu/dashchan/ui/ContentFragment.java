@@ -126,6 +126,8 @@ public abstract class ContentFragment extends Fragment implements MenuProvider {
 	public View getPredictiveSearchView() { return null; }
 	public long getSearchBackRevision() { return getBackActionRevision(); }
 	public boolean commitPredictiveSearchBack(View expected, long revision) { return false; }
+	public boolean canRememberSearchPreview() { return false; }
+	public boolean isBackPreviewDestinationReady() { return true; }
 
 	/**
 	 * Returns whether this fragment represents the user's current forum destination rather than a temporary

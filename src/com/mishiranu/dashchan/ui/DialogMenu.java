@@ -119,8 +119,12 @@ public class DialogMenu {
 		updateInternal(dialog, null);
 	}
 
-	public AlertDialog create() {
-		AlertDialog.Builder builder = standard ? MotionDialogBuilder.standard(context) : new MotionDialogBuilder(context);
+	public AlertDialog create() { return create(true); }
+
+	public AlertDialog create(boolean predictiveDismissal) {
+		// design-exception(D1): Existing legacy themed media menus retain their original dialog family.
+		MotionDialogBuilder builder = standard ? MotionDialogBuilder.standard(context) : new MotionDialogBuilder(context);
+		if (predictiveDismissal) builder.withPredictiveDismissal();
 		RecyclerView recyclerView = new PaddedRecyclerView(builder.getContext());
 		recyclerView.setId(R.id.standard_menu_list);
 		recyclerView.setMotionEventSplittingEnabled(false);

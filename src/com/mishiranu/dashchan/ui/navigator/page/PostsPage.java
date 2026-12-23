@@ -1815,7 +1815,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 					}
 				}
 			}
-			AlertDialog dialog = MotionDialogBuilder.standard(context)
+			AlertDialog dialog = MotionDialogBuilder.standard(context).withPredictiveDismissal()
 					.setTitle(R.string.summary)
 					.setPositiveButton(android.R.string.ok, null)
 					.create();

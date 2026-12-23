@@ -24,6 +24,23 @@ public class BackPreviewStoreTest {
 		host.layout(0, 0, 100, 200);
 		return host;
 	}
+	@Test public void firstNavigationModeObservationDoesNotInvalidateRetainedStore() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			BackPreviewStore store = new BackPreviewStore(true);
+			var gestures = com.mishiranu.dashchan.util.SystemNavigationMode.Mode.GESTURES;
+			var buttons = com.mishiranu.dashchan.util.SystemNavigationMode.Mode.BUTTONS;
+			try {
+				PredictiveBackController first = new PredictiveBackController(host(), () -> {}, store);
+				assertFalse(first.navigationModeChanged(gestures)); first.close();
+				PredictiveBackController next = new PredictiveBackController(host(), () -> {}, store);
+				try {
+					assertFalse(next.navigationModeChanged(gestures));
+					assertTrue(next.navigationModeChanged(buttons));
+					assertFalse(next.navigationModeChanged(buttons));
+				} finally { next.close(); }
+			} finally { store.close(); }
+		});
+	}
 	@Test public void cacheSurvivesControllerReplacementAndLateOldOwnerCannotPruneIt() {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			BackPreviewStore store = new BackPreviewStore(true);

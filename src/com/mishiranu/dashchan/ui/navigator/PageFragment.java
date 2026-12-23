@@ -245,10 +245,19 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 	private OneShotPreDrawListener listRevealListener;
 	private Runnable doOnResume;
 	private boolean searchMode = false;
-	private long searchBackRevision;
+	private long searchBackRevision, searchViewRevision;
 	private boolean predictiveSearchCommit;
 	@Override public View getPredictiveSearchView() { return searchMode ? searchView : null; }
-	@Override public long getSearchBackRevision() { return searchBackRevision; }
+	@Override public long getSearchBackRevision() { return searchBackRevision + searchViewRevision; }
+	@Override public boolean canRememberSearchPreview() {
+		return searchMode && searchView != null && !(threadFabMenu != null && threadFabMenu.isOpen())
+				&& listPage != null && getView() != null && getView().isShown()
+				&& !ContentStateMotion.isActive(getView()) && !ContentStateMotion.isActive(recyclerView)
+				&& listPage.canRememberSearchPreview();
+	}
+	@Override public boolean isBackPreviewDestinationReady() {
+		return listPage != null && listPage.isBackPreviewDestinationReady();
+	}
 	@Override public long getBackActionRevision() { return searchBackRevision; }
 
 	public boolean isThreadPage() { return getPage().content == Page.Content.POSTS; }
@@ -265,7 +274,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		recyclerView.onThreadPredictiveBack(stage, repair);
 	}
 	@Override public boolean commitPredictiveSearchBack(View expected, long revision) {
-		if (!searchMode || searchView != expected || searchBackRevision != revision) return false;
+		if (!searchMode || searchView != expected || getSearchBackRevision() != revision) return false;
 		predictiveSearchCommit = true;
 		try { return setSearchMode(false); } finally { predictiveSearchCommit = false; }
 	}
@@ -557,7 +566,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 				}
 			});
 			searchView.setOnChangeListener(query -> {
-				searchBackRevision++;
+				if (searchMode && !java.util.Objects.equals(searchCurrentQuery, query)) searchBackRevision++;
 				if (listPage != null) {
 					listPage.onSearchQueryChange(query);
 				}
@@ -692,7 +701,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 			menu.add(0, R.id.menu_fourchan_diagnostics, 0, R.string.fourchan_diagnostics_title);
 		}
 		if (primary) {
-			searchBackRevision++;
+			searchViewRevision++;
 			MenuItem searchMenuItem = menu.findItem(R.id.menu_search);
 			this.searchMenuItem = searchMenuItem;
 			if (searchMenuItem != null) {

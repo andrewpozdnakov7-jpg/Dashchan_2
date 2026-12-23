@@ -354,6 +354,11 @@ public class CategoriesFragment extends PreferenceFragment {
 	}
 
 	@Override public View getPredictiveSearchView() { return canHandleBack() ? searchView : null; }
+	@Override public boolean canRememberSearchPreview() {
+		View root = getView();
+		return getPredictiveSearchView() != null && searchQuery != null && !searchQuery.isEmpty()
+				&& root != null && root.isShown() && !root.isLayoutRequested();
+	}
 	@Override public long getBackActionRevision() { return searchBackRevision; }
 	@Override public boolean commitPredictiveSearchBack(View expected, long revision) {
 		if (getPredictiveSearchView() != expected || expected == null || searchBackRevision != revision) return false;

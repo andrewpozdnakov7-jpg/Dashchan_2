@@ -303,7 +303,7 @@ final class ContextDialogProvider extends DialogUnit.DialogProvider<ContextDialo
 		PagesDatabase.ThreadKey thread = new PagesDatabase.ThreadKey(target.source(), target.board(), target.thread());
 		PagesDatabase.Cache.State seedRevision = db.getCacheState(thread);
 		long seedEpoch = db.getContextEpoch();
-		if (cacheErased) { loading = false; updateStatus(); return; }
+		if (cacheErased) { finishFailedRead(); return; }
 		ContextSource.Snapshot cached = snapshot != null ? snapshot : source.postsProvider.getContextSnapshot();
 		if (ContextSource.reusable(cached, target, seedRevision, seedEpoch)) {
 			snapshot = cached;
@@ -321,7 +321,7 @@ final class ContextDialogProvider extends DialogUnit.DialogProvider<ContextDialo
 					loading = false;
 					if (seedEpoch != db.getContextEpoch() || loaded.epoch() != seedEpoch) { invalidateCache.run(); return; }
 					if (loaded.changed() || !seedRevision.equals(loaded.revision())
-							|| !loaded.revision().equals(db.getCacheState(thread))) { failed = true; updateStatus(); return; }
+							|| !loaded.revision().equals(db.getCacheState(thread))) { finishFailedRead(); return; }
 					updatesAvailable = false; failed = false;
 					source.postsProvider.setContextSnapshot(loaded);
 					snapshot = loaded; rebuild();
@@ -330,10 +330,18 @@ final class ContextDialogProvider extends DialogUnit.DialogProvider<ContextDialo
 				if (token.isCanceled()) return;
 				android.util.Log.w("DiscussionContext", "local_read_failed type=" + e.getClass().getSimpleName());
 				ConcurrentUtils.HANDLER.post(() -> {
-					if (!closed && current == generation) { loading = false; failed = true; updateStatus(); }
+					if (!closed && current == generation) finishFailedRead();
 				});
 			}
 		});
+	}
+	private void finishFailedRead() {
+		loading = false; failed = true; updateStatus();
+		HistoryBackPreview preview = backPreview;
+		if (preview != null && preview.isCommitting()) {
+			record("destination_ready outcome=read_error elapsed_ms=" + (android.os.SystemClock.elapsedRealtime() - loadStarted));
+			preview.destinationReady();
+		}
 	}
 	private void rebuild() {
 		if (closed || snapshot == null) return;
@@ -355,7 +363,7 @@ final class ContextDialogProvider extends DialogUnit.DialogProvider<ContextDialo
 			} catch (RuntimeException e) {
 				android.util.Log.w("DiscussionContext", "graph_failed type=" + e.getClass().getSimpleName());
 				ConcurrentUtils.HANDLER.post(() -> {
-					if (!closed && current == generation) { loading = false; failed = true; updateStatus(); }
+					if (!closed && current == generation) finishFailedRead();
 				});
 			}
 		});
@@ -365,7 +373,7 @@ final class ContextDialogProvider extends DialogUnit.DialogProvider<ContextDialo
 		if (data.epoch() != PagesDatabase.getInstance().getContextEpoch()) { invalidateCache.run(); return; }
 		if (!data.revision().equals(PagesDatabase.getInstance().getCacheState(new PagesDatabase.ThreadKey(
 				factory.target.source(), factory.target.board(), factory.target.thread())))) {
-			loading = false; failed = true; updateStatus(); return;
+			finishFailedRead(); return;
 		}
 		displayedResult = result;
 		Factory.Viewport viewport = factory.viewport != null ? factory.viewport : !selectedAnchor ? captureViewport() : null;
@@ -464,7 +472,10 @@ final class ContextDialogProvider extends DialogUnit.DialogProvider<ContextDialo
 				if (closed || generation != owner || list != recycler || !factory.target.equals(target)) return;
 				restoreDraw = null;
 				if (factory.viewport == viewport) factory.viewport = null;
-				if (backPreview != null) backPreview.destinationReady();
+				if (backPreview != null) {
+					record("destination_ready outcome=success elapsed_ms=" + (android.os.SystemClock.elapsedRealtime() - loadStarted));
+					backPreview.destinationReady();
+				}
 				scheduleFrame();
 			});
 		};

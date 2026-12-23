@@ -1058,7 +1058,8 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 					scheduleSystemBackCallbackUpdate();
 					if (contentNavigation.shouldSaveSession()) savePagesSession();
 					scheduleContentNavigationDrain();
-					if (predictiveCommit) predictiveBack.destinationCommitted(fragment.getBackPreviewKey());
+					if (predictiveCommit) predictiveBack.destinationCommitted(fragment.getBackPreviewKey(),
+							fragment::isBackPreviewDestinationReady);
 					prepareBackPreview();
 				}
 			}).commit();
@@ -1893,14 +1894,19 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		if (predictiveBack != null && !predictiveCommit) {
 			predictiveBack.finish();
 			finishLocalToolbarMotion();
-			if (currentFragment != null && localBackAction(currentFragment) == 0 && !isInPictureInPictureMode()) {
+			int action = currentFragment != null ? localBackAction(currentFragment) : 0;
+			boolean searchPreview = action == 3 && currentFragment.canRememberSearchPreview()
+					&& !com.mishiranu.dashchan.widget.PredictiveBackMotion.isImeVisible(getWindow().getDecorView());
+			if (currentFragment != null && (action == 0 || searchPreview) && !isInPictureInPictureMode()) {
+				if (searchPreview && VideoDiagnostics.isExtendedRecording())
+					VideoDiagnostics.recordUi("back_capture search_preview=eligible");
 				predictiveBack.remember(currentFragment.getBackPreviewKey());
 			} else if (currentFragment != null) {
 				com.mishiranu.dashchan.media.VideoDiagnostics.recordBackPreviewEvent(
 						currentFragment.getBackPreviewKey(), "capture_not_requested_local_action_or_pip");
 				if (com.mishiranu.dashchan.media.VideoDiagnostics.isExtendedRecording()) {
 					recordBackRoute("capture_not_requested", currentFragment, fragment.getBackPreviewKey(),
-							fragment.getClass().getSimpleName(), localBackAction(currentFragment));
+							fragment.getClass().getSimpleName(), action);
 				}
 				predictiveBack.forget(currentFragment.getBackPreviewKey());
 			}
@@ -2850,6 +2856,16 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 					(backGestureLocalAction == 0 && peekBackDestination(current) != backGestureDestination) ||
 					(backGestureSearch != null && (current.getPredictiveSearchView() != backGestureSearch ||
 							current.getSearchBackRevision() != backGestureSearchRevision))) {
+				if (VideoDiagnostics.isExtendedRecording()) {
+					long revision = current != null ? current.getBackActionRevision() : -1;
+					VideoDiagnostics.recordUi("back_rejected reason=" + (current == backGestureSource
+							&& revision != backGestureLocalRevision ? "revision_changed" : "owner_or_route_changed")
+							+ " same_owner=" + (current == backGestureSource)
+							+ " expected_action=" + backGestureLocalAction + " actual_action=" + localBackAction(current)
+							+ " expected_revision=" + backGestureLocalRevision + " actual_revision=" + revision
+							+ " expected_search_revision=" + backGestureSearchRevision + " actual_search_revision="
+							+ (current != null ? current.getSearchBackRevision() : -1));
+				}
 				resetPredictiveBackView(false);
 				backGestureAborted = false;
 				scheduleSystemBackCallbackUpdate();
@@ -2860,11 +2876,16 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			ContentFragment page = backGestureSource;
 			View search = backGestureSearch; long revision = backGestureSearchRevision;
 			backGestureStarted = false; backGestureSource = null; backGestureSearch = null;
-			searchBack.commit(() -> {
-				if (getCurrentFragment("FragmentAccess/commitSearchBack") == page && localBackAction(page) == 3)
+			Runnable closeSearch = () -> {
+				if (getCurrentFragment("FragmentAccess/commitSearchBack") == page && localBackAction(page) == 3
+						&& page.getPredictiveSearchView() == search && page.getSearchBackRevision() == revision)
 					page.commitPredictiveSearchBack(search, revision);
 				scheduleSystemBackCallbackUpdate();
-			});
+			};
+			if (!searchBack.commit(closeSearch)) {
+				if (VideoDiagnostics.isExtendedRecording()) VideoDiagnostics.recordUi("back_search fallback=local_close");
+				closeSearch.run();
+			}
 			return;
 		}
 		if (backGestureStarted && webBack != null && backGestureSource == webBack && backGestureLocalAction == 3) {
@@ -3180,11 +3201,12 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		// Returning from the background in the same mode must keep predictive snapshots.
 		if (changed && drawerForm != null && toolbarHolder != null) {
 			invalidateHomeUpState();
-			refreshBackMotionPolicy();
+			refreshBackMotionPolicy(predictiveBack != null && predictiveBack.navigationModeChanged(next));
 		} else updateSystemBackCallback();
 	}
 
-	private void refreshBackMotionPolicy() {
+	private void refreshBackMotionPolicy() { refreshBackMotionPolicy(true); }
+	private void refreshBackMotionPolicy(boolean invalidatePreview) {
 		finishLocalToolbarMotion();
 		com.mishiranu.dashchan.widget.SurfaceMotion.updatePopupPolicies();
 		com.mishiranu.dashchan.widget.InterfaceAppearance.refreshTree(findViewById(android.R.id.content));
@@ -3201,7 +3223,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		if (screenMotion != null) screenMotion.finish();
 		if (threadMotion != null) threadMotion.clear();
 		resetPredictiveBackView(false);
-		if (predictiveBack != null) predictiveBack.clear("motion_policy_changed");
+		if (predictiveBack != null && invalidatePreview) predictiveBack.clear("motion_policy_changed");
 		if (drawerMotion != null) drawerMotion.updatePolicy();
 		prepareBackPreview();
 		updateSystemBackCallback();
@@ -3219,6 +3241,11 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			// Recreate all captured drawer surfaces/holders together (including the
 			// status-bar foreground and DrawerAppearance's original background).
 			recreate();
+		} else if (Preferences.KEY_SFW_MODE.equals(key) || Preferences.KEY_SHOW_SPOILERS.equals(key)
+				|| Preferences.KEY_REMOVE_HIDDEN_THREADS.equals(key) || Preferences.KEY_REMOVE_HIDDEN_POSTS.equals(key)) {
+			resetPredictiveBackView(false);
+			if (predictiveBack != null) predictiveBack.clear("visibility_preference_changed");
+			prepareBackPreview();
 		} else if (Preferences.KEY_POSTING_BACK_SINGLE_GESTURE.equals(key)) {
 			resetPredictiveBackView(false);
 			updateSystemBackCallback();

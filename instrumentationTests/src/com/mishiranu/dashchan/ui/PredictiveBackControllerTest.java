@@ -17,9 +17,28 @@ import com.mishiranu.dashchan.R;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
-/** Pixel and lifecycle contracts; no network, settings writes, or real fragment navigation. */
+/** Pixel and lifecycle contracts; no network or real fragment navigation. */
 @RunWith(AndroidJUnit4.class)
 public class PredictiveBackControllerTest {
+	@Test public void sfwChangeInvalidatesOtherwiseIdenticalSnapshot() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			var preferences = com.mishiranu.dashchan.content.Preferences.PREFERENCES;
+			String key = com.mishiranu.dashchan.content.Preferences.KEY_SFW_MODE;
+			boolean existed = preferences.contains(key);
+			boolean old = com.mishiranu.dashchan.content.Preferences.isSfwMode();
+			FrameLayout host = new FrameLayout(ThemeEngine.attach(InstrumentationRegistry.getInstrumentation().getTargetContext()));
+			host.layout(0, 0, 100, 200);
+			try {
+				var before = new PredictiveBackController.Signature(host);
+				assertEquals(before, new PredictiveBackController.Signature(host));
+				com.mishiranu.dashchan.content.Preferences.setSfwMode(!old);
+				assertNotEquals(before, new PredictiveBackController.Signature(host));
+			} finally {
+				if (existed) com.mishiranu.dashchan.content.Preferences.setSfwMode(old);
+				else preferences.edit().remove(key).close();
+			}
+		});
+	}
 	private static class Fixture {
 		final android.content.Context context = ThemeEngine.attach(
 				InstrumentationRegistry.getInstrumentation().getTargetContext());
@@ -60,6 +79,60 @@ public class PredictiveBackControllerTest {
 				} finally { f.close(); }
 			}
 		});
+	}
+
+	@Test public void missingPreviewKeepsBothEdgesCoveredUntilMatchingPreDraw() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			for (boolean left : new boolean[] {true, false}) {
+				PredictiveBackLayout host = new PredictiveBackLayout(ThemeEngine.attach(
+						InstrumentationRegistry.getInstrumentation().getTargetContext()));
+				host.layout(0, 0, 100, 200);
+				host.setBackgroundColor(Color.RED);
+				int[] captures = {0}, navigations = {0};
+				PredictiveBackController controller = new PredictiveBackController(host, () -> {}, view -> {
+					captures[0]++;
+					Bitmap source = Bitmap.createBitmap(100, 200, Bitmap.Config.ARGB_8888);
+					view.draw(new Canvas(source));
+					return source;
+				});
+				Bitmap pixels = Bitmap.createBitmap(100, 200, Bitmap.Config.ARGB_8888);
+				try {
+					controller.install(null, null, left);
+					controller.progress(1f);
+					host.draw(new Canvas(pixels));
+					assertRedEdges(pixels);
+					controller.cancel();
+					assertEquals(0, captures[0]);
+					assertFalse(controller.isBusy());
+					controller.install(null, null, left);
+					controller.progress(.7f);
+					assertTrue(controller.commit(() -> {
+						navigations[0]++;
+						host.setBackgroundColor(Color.BLUE);
+					}));
+					controller.destinationCommitted(new Object());
+					host.getViewTreeObserver().dispatchOnPreDraw();
+					host.draw(new Canvas(pixels));
+					assertRedEdges(pixels);
+					assertTrue(controller.isCommitting());
+					controller.destinationCommitted(null);
+					host.getViewTreeObserver().dispatchOnPreDraw();
+					// The unattached fixture completes synchronously once ready.
+					host.draw(new Canvas(pixels));
+					assertEquals(Color.BLUE, pixels.getPixel(5, 100));
+					assertFalse(controller.isBusy());
+					assertEquals(1, captures[0]);
+					assertEquals(1, navigations[0]);
+				} finally { controller.close(); pixels.recycle(); }
+			}
+		});
+	}
+
+	private static void assertRedEdges(Bitmap pixels) {
+		for (int x : new int[]{1, 50, 98}) {
+			int pixel = pixels.getPixel(x, 100);
+			assertTrue(Color.red(pixel) > 200 && Color.blue(pixel) == 0 && Color.green(pixel) == 0);
+		}
 	}
 
 	@Test public void commitNavigatesOnceAndKeepsTheCoverUntilDestinationPreDraw() {

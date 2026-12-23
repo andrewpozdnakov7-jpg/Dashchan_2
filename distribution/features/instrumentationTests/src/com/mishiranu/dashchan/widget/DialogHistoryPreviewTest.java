@@ -90,6 +90,37 @@ public class DialogHistoryPreviewTest {
 	}
 	@Test public void providerCancelKeepsCurrentPostAndOuterWindow() { fixture(false); }
 	@Test public void providerCommitStepsOnceWithoutPoppingOuterWindow() { fixture(true); }
+	@Test public void unequalHistoryHeightsRejectTheFrozenPreview() {
+		SystemNavigationMode.Mode old = SystemNavigationMode.get();
+		TextView[] child = {null}; BackPreviewFrame[] previous = {null};
+		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+			scenario.onActivity(a -> {
+				SystemNavigationModeFixture.setMode(SystemNavigationMode.Mode.GESTURES);
+				android.widget.FrameLayout root = new android.widget.FrameLayout(a);
+				child[0] = new TextView(a); child[0].setText("Short history");
+				root.addView(child[0], new android.widget.FrameLayout.LayoutParams(-1, 120));
+				a.setContentView(root);
+			});
+			InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+			scenario.onActivity(a -> {
+				previous[0] = BackPreviewFrame.capture(child[0], false); assertNotNull(previous[0]);
+				child[0].getLayoutParams().height = 240; child[0].requestLayout();
+			});
+			InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+			scenario.onActivity(a -> {
+				BackPreviewFrame current = BackPreviewFrame.capture(child[0], false); assertNotNull(current);
+				try {
+					assertNotEquals(previous[0].height, current.height);
+					assertNull(HistoryBackPreview.start(child[0], previous[0], current, true, () -> true));
+				} finally { current.release(); }
+			});
+		} finally {
+			InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+				if (previous[0] != null) previous[0].release();
+				SystemNavigationModeFixture.setMode(old);
+			});
+		}
+	}
 	@Test public void ordinaryQuoteBackPopsOnlyOneOuterEntry() {
 		try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
 			DialogStack<Provider>[] stack = new DialogStack[1];
