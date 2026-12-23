@@ -130,6 +130,28 @@ public class ScreenMotionControllerTest {
 			assertTrue(ScreenMotionController.externalSurface(group)); assertFalse(ScreenMotionController.externalSurface(view));
 		});
 	}
+
+	@Test public void transparentToolbarExtraInheritsActualParentSurface() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			Fixture f = new Fixture(); f.controller.finish();
+			FrameLayout parent = new FrameLayout(f.context);
+			parent.setBackgroundColor(Color.rgb(234, 240, 246));
+			MotionToolbarExtra extra = new MotionToolbarExtra(f.context, null);
+			parent.addView(extra, new FrameLayout.LayoutParams(100, 48));
+			parent.measure(View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY),
+					View.MeasureSpec.makeMeasureSpec(100, View.MeasureSpec.EXACTLY));
+			parent.layout(0, 0, 100, 100);
+			Bitmap bitmap = ScreenMotionController.captureChrome(extra, 5000, Color.BLUE, parent);
+			assertNotNull(bitmap);
+			try { assertEquals(Color.rgb(234, 240, 246), bitmap.getPixel(0, 0)); }
+			finally { bitmap.recycle(); }
+			extra.setBackgroundColor(Color.GREEN);
+			bitmap = ScreenMotionController.captureChrome(extra, 5000, Color.BLUE, parent);
+			assertNotNull(bitmap);
+			try { assertEquals(Color.GREEN, bitmap.getPixel(0, 0)); }
+			finally { bitmap.recycle(); }
+		});
+	}
 	@Test public void hiddenToolbarAndFormattingChildrenCannotConsumeATapAndKeepEnabledState() {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			Fixture f = new Fixture(); f.controller.finish();

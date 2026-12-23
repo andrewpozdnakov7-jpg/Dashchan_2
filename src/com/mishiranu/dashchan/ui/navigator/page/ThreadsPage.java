@@ -62,6 +62,7 @@ import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.widget.DividerItemDecoration;
 import com.mishiranu.dashchan.widget.ListPosition;
+import com.mishiranu.dashchan.widget.ExpandedLayout;
 import com.mishiranu.dashchan.widget.PaddedRecyclerView;
 import com.mishiranu.dashchan.widget.PullableWrapper;
 import com.mishiranu.dashchan.widget.SummaryLayout;
@@ -125,6 +126,9 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 	private boolean prefetchScrollForward;
 	private String currentFilter;
 	private LinearLayout arhivachSummary;
+	private final View.OnLayoutChangeListener arhivachSummaryLayout = (view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+		if (view == arhivachSummary && pageActive) setArhivachSummaryInset(b - t);
+	};
 
 	private final Runnable checkPrefetch = () -> {
 		boolean allowStart = prefetchScrollForward;
@@ -194,9 +198,15 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 
 	private void removeArhivachSummary() {
 		if (arhivachSummary != null) {
+			arhivachSummary.removeOnLayoutChangeListener(arhivachSummaryLayout);
 			if (arhivachSummary.getParent() instanceof android.view.ViewGroup parent) parent.removeView(arhivachSummary);
 			arhivachSummary = null;
+			setArhivachSummaryInset(0);
 		}
+	}
+
+	private void setArhivachSummaryInset(int height) {
+		if (getRecyclerView().getParent() instanceof ExpandedLayout layout) layout.setExtraTop(Math.max(0, height));
 	}
 
 	private void updateArhivachSummary() {
@@ -230,7 +240,16 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 			updateArhivachSummary();
 		});
 		arhivachSummary.addView(clear, new LinearLayout.LayoutParams(-2, -2));
-		((FragmentHandler) getHostActivity()).getToolbarExtra().addView(arhivachSummary);
+		android.widget.FrameLayout toolbarExtra = ((FragmentHandler) getHostActivity()).getToolbarExtra();
+		arhivachSummary.addOnLayoutChangeListener(arhivachSummaryLayout);
+		toolbarExtra.addView(arhivachSummary, new android.widget.FrameLayout.LayoutParams(-1, -2));
+		// Use the measured row height immediately, as the posting formatting panel does.
+		int width = Math.max(toolbarExtra.getWidth(), getRecyclerView().getWidth());
+		if (width > 0) {
+			arhivachSummary.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+					View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+			setArhivachSummaryInset(arhivachSummary.getMeasuredHeight());
+		}
 	}
 
 	private void openArhivachFilters() {

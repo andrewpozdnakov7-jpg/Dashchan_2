@@ -7,6 +7,7 @@ import android.animation.ValueAnimator;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.view.SurfaceView;
@@ -121,6 +122,15 @@ public final class ScreenMotionController {
 	}
 
 	static Bitmap capture(View view, int maxPixels, int background) {
+		return capture(view, maxPixels, background, null);
+	}
+
+	/** Capture only the chrome and the surfaces behind it, without including content or sibling buttons. */
+	static Bitmap captureChrome(View view, int maxPixels, int background, View surfaceRoot) {
+		return capture(view, maxPixels, background, surfaceRoot);
+	}
+
+	private static Bitmap capture(View view, int maxPixels, int background, View surfaceRoot) {
 		Bitmap bitmap = null;
 		long started = PerformanceDiagnostics.now();
 		boolean success = false;
@@ -132,11 +142,35 @@ public final class ScreenMotionController {
 					Bitmap.Config.ARGB_8888);
 			Canvas canvas = new Canvas(bitmap); canvas.drawColor(background);
 			canvas.scale(bitmap.getWidth() / (float) w, bitmap.getHeight() / (float) h);
+			if (surfaceRoot != null && descendsFrom(view, surfaceRoot)) {
+				int[] origin = new int[2];
+				view.getLocationInWindow(origin);
+				drawParentSurfaces(view, surfaceRoot, origin, canvas);
+			}
 			SnapshotDrawing.draw(view, canvas); success = true; return bitmap;
 		} catch (RuntimeException | OutOfMemoryError e) {
 			if (bitmap != null) bitmap.recycle(); return null;
 		} finally {
 			PerformanceDiagnostics.finish("Motion/screenSnapshot", started, success, true);
+		}
+	}
+
+	private static void drawParentSurfaces(View view, View surfaceRoot, int[] origin, Canvas canvas) {
+		if (view == surfaceRoot || !(view.getParent() instanceof View parent)) return;
+		drawParentSurfaces(parent, surfaceRoot, origin, canvas);
+		Drawable drawable = parent.getBackground();
+		if (drawable == null || parent.getWidth() <= 0 || parent.getHeight() <= 0) return;
+		int[] location = new int[2];
+		parent.getLocationInWindow(location);
+		int save = canvas.save();
+		Rect previous = new Rect(drawable.getBounds());
+		try {
+			canvas.translate(location[0] - origin[0], location[1] - origin[1]);
+			drawable.setBounds(0, 0, parent.getWidth(), parent.getHeight());
+			SnapshotDrawing.draw(drawable, canvas);
+		} finally {
+			drawable.setBounds(previous);
+			canvas.restoreToCount(save);
 		}
 	}
 
@@ -303,7 +337,7 @@ public final class ScreenMotionController {
 				parentY = parent instanceof View ? ((View) parent).getTranslationY() : 0f;
 				bounds = ScreenMotionController.bounds(view, chromeHost);
 				bitmap = bounds != null && view.isShown() && alpha > 0f
-						? capture(view, CHROME_PIXELS, ThemeEngine.getTheme(view.getContext()).primary) : null;
+						? captureChrome(view, CHROME_PIXELS, ThemeEngine.getTheme(view.getContext()).primary, chromeHost) : null;
 				view.setTag(R.id.screen_motion_owner, Session.this);
 				view.setAlpha(0f);
 				view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
