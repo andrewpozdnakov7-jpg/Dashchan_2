@@ -19,7 +19,11 @@ public final class HistoryBackPreview {
 	private float fraction;
 	private boolean accepted, holding, released;
 	private final PredictiveTransition transition;
-	private final Runnable deadline = this::close;
+	private final Runnable deadline = () -> {
+		if (com.mishiranu.dashchan.media.VideoDiagnostics.isExtendedRecording())
+			com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("back_history destination_wait_timeout");
+		close();
+	};
 	private final Runnable ready = this::close;
 	private final Drawable layer = new Drawable() {
 		final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -58,7 +62,13 @@ public final class HistoryBackPreview {
 	public static HistoryBackPreview start(View host, BackPreviewFrame previous, BackPreviewFrame current,
 			boolean fromLeft, BooleanSupplier owner) {
 		if (previous == null || current == null || !previous.valid(host) || !current.valid(host)
-				|| current.height != host.getHeight() || !owner.getAsBoolean()) return null;
+				|| current.height != host.getHeight() || previous.height != current.height || !owner.getAsBoolean()) {
+			if (com.mishiranu.dashchan.media.VideoDiagnostics.isExtendedRecording())
+				com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("back_history rejected previous_height="
+						+ (previous != null ? previous.height : -1) + " current_height="
+						+ (current != null ? current.height : -1) + " host_height=" + host.getHeight());
+			return null;
+		}
 		return new HistoryBackPreview(host, previous, current, fromLeft, owner);
 	}
 	private HistoryBackPreview(View host, BackPreviewFrame previous, BackPreviewFrame current,

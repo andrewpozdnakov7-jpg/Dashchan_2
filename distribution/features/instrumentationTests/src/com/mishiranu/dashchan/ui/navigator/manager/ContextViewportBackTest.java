@@ -204,6 +204,28 @@ public class ContextViewportBackTest {
 			});
 		}
 	}
+	@Test public void committedHistoryReadFailureReleasesTheOverlay() {
+		try (Fixture f = new Fixture()) {
+			f.scroll(5, -31); f.toB(); f.scroll(7, -19);
+			HistoryBackPreview[] back = {null};
+			f.main(() -> {
+				back[0] = f.provider.startBackPreview(true); assertNotNull(back[0]);
+				assertTrue(back[0].commit(() -> assertTrue(f.provider.onBackPressed())));
+				((PredictiveTransition) field(back[0], "transition")).finish();
+				try {
+					for (String name : new String[]{"cancelWork", "finishFailedRead"}) {
+						var method = ContextDialogProvider.class.getDeclaredMethod(name);
+						method.setAccessible(true); method.invoke(f.provider);
+					}
+				} catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+				assertTrue((Boolean) field(f.provider, "failed"));
+			});
+			long start = SystemClock.elapsedRealtime();
+			f.await(() -> !back[0].isBusy());
+			assertTrue(SystemClock.elapsedRealtime() - start < 4000);
+			f.main(() -> { assertEquals(0, f.factory.history.size()); assertTrue(f.root.isShown()); });
+		}
+	}
 	@Test public void recycledProviderKeepsLogicalHistoryAndRestoresItsViewportWithoutOldViews() {
 		try (Fixture f = new Fixture()) {
 			f.scroll(5, -31); ContextDialogProvider.Factory.Viewport[] a = {null}, b = {null};
