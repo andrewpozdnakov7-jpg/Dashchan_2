@@ -59,7 +59,8 @@ public class ArhivachChanPerformer extends ChanPerformer {
 	public TagSuggestions readTagSuggestions(String query, int page, HttpHolder holder)
 			throws HttpException, InvalidResponseException {
 		String text = query != null ? query.trim() : "";
-		Uri uri = ArhivachChanLocator.get(this).createTagSuggestionsUri(text, page);
+		ArhivachChanLocator locator = ArhivachChanLocator.get(this);
+		Uri uri = locator.createTagSuggestionsUri(text, page);
 		return parseTagSuggestions(perform(uri, () -> holder, null).readString());
 	}
 
@@ -101,7 +102,8 @@ public class ArhivachChanPerformer extends ChanPerformer {
 				throw new IllegalArgumentException("Invalid tag identifier");
 			}
 		}
-		Uri uri = ArhivachChanLocator.get(this).createFilteredBoardUri(pageNumber, query);
+		ArhivachChanLocator locator = ArhivachChanLocator.get(this);
+		Uri uri = locator.createFilteredBoardUri(pageNumber, query);
 		return readThreadList(uri, () -> holder, validator, query.isDefault(), query);
 	}
 
