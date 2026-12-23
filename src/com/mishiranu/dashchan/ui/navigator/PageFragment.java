@@ -10,12 +10,14 @@ import android.os.Bundle;
 import android.os.Parcelable;
 import android.util.Pair;
 import android.view.ActionMode;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import androidx.annotation.NonNull;
 import androidx.core.view.OneShotPreDrawListener;
@@ -49,6 +51,9 @@ import com.mishiranu.dashchan.util.NavigationUtils;
 import com.mishiranu.dashchan.widget.CustomSearchView;
 import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.widget.ExpandedLayout;
+import com.mishiranu.dashchan.widget.InterfaceAppearance;
+import com.mishiranu.dashchan.widget.MotionDialogBuilder;
+import com.mishiranu.dashchan.widget.SiteVerificationView;
 import com.mishiranu.dashchan.widget.ListPosition;
 import com.mishiranu.dashchan.widget.MenuExpandListener;
 import com.mishiranu.dashchan.widget.PaddedRecyclerView;
@@ -69,6 +74,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 	private static final String EXTRA_PARCELABLE_EXTRA = "parcelableExtra";
 	private static final String EXTRA_INIT_ERROR_ITEM = "initErrorItem";
 	private static final String EXTRA_BROWSER_CHALLENGE = "browserChallenge";
+	private static final String EXTRA_VERIFICATION_NOTICE = "verificationNotice";
 	private static final String EXTRA_READ_TOKEN = "siteReadToken";
 	private static final String EXTRA_SEARCH_CURRENT_QUERY = "searchCurrentQuery";
 	private static final String EXTRA_SEARCH_SUBMIT_QUERY = "searchSubmitQuery";
@@ -148,6 +154,10 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 	private ViewFactory.ErrorHolder errorHolder;
 	private Button localNetworkSettingsButton;
 	private LinearLayout browserChallengeActions;
+	private View ordinaryError;
+	private SiteVerificationView verificationView;
+	private FrameLayout noticeHost;
+	private boolean noticeVisible;
 	private String readToken;
 	private boolean browserChallenge;
 	private PaddedRecyclerView recyclerView;
@@ -301,6 +311,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		initErrorItem = savedInstanceState != null
 				? AndroidUtils.getParcelable(savedInstanceState, EXTRA_INIT_ERROR_ITEM, ErrorItem.class) : null;
 		browserChallenge = savedInstanceState != null && savedInstanceState.getBoolean(EXTRA_BROWSER_CHALLENGE);
+		noticeVisible = savedInstanceState != null && browserChallenge && savedInstanceState.getBoolean(EXTRA_VERIFICATION_NOTICE);
 		readToken = savedInstanceState != null ? savedInstanceState.getString(EXTRA_READ_TOKEN) : null;
 		searchCurrentQuery = savedInstanceState != null ? savedInstanceState
 				.getString(EXTRA_SEARCH_CURRENT_QUERY) : null;
@@ -316,7 +327,10 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		actionBarLockerPull = "pull-" + UUID.randomUUID();
 		actionBarLockerSearch = "search-" + UUID.randomUUID();
 
-		ExpandedLayout layout = new ExpandedLayout(container.getContext(), false, getPage().content == Page.Content.POSTS);
+		boolean postsPage = getPage().content == Page.Content.POSTS;
+		boolean useGlance = resetAccessMenuId() != 0 && InterfaceAppearance.isEnabled(container.getContext());
+		ExpandedLayout layout = useGlance ? new VerificationPageLayout(container.getContext(), postsPage)
+				: new ExpandedLayout(container.getContext(), false, postsPage);
 		recyclerView = new PaddedRecyclerView(layout.getContext());
 		recyclerView.setThreadList(getPage().content == Page.Content.POSTS);
 		layout.addView(recyclerView, ExpandedLayout.LayoutParams.MATCH_PARENT,
@@ -333,7 +347,15 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		progressView = ViewFactory.createProgressLayout(layout, standardService);
 		// The same bounded service-page registry owns loading, error and page appearance.
 		errorHolder = ViewFactory.createErrorLayout(layout, standardService);
-		if (resetAccessMenuId() != 0) {
+		if (useGlance) {
+			// Keep the same direct state target for insets, content motion and menu visibility.
+			ordinaryError = errorHolder.layout;
+			FrameLayout states = new FrameLayout(layout.getContext());
+			states.addView(ordinaryError, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+			errorHolder = new ViewFactory.ErrorHolder(states, errorHolder.text);
+			noticeHost = new FrameLayout(layout.getContext());
+			noticeHost.setVisibility(View.GONE);
+		} else if (resetAccessMenuId() != 0) {
 			browserChallengeActions = new LinearLayout(layout.getContext());
 			browserChallengeActions.setOrientation(LinearLayout.VERTICAL);
 			browserChallengeActions.setVisibility(View.GONE);
@@ -362,9 +384,10 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 			addBrowserChallengeButton(R.string.site_access_reset_short,
 					() -> SiteAccessAction.reset(this, getPage().chanName));
 		}
-		if (standardService) com.mishiranu.dashchan.widget.InterfaceAppearance.standardPage(layout);
+		if (standardService) InterfaceAppearance.standardPage(layout);
 		errorHolder.layout.setVisibility(View.GONE);
 		layout.addView(errorHolder.layout);
+		if (noticeHost != null) layout.addView(noticeHost);
 		if (getPage().content == Page.Content.POSTS || getPage().content == Page.Content.THREADS
 				|| getPage().content == Page.Content.COMBINED_THREADS) {
 			quickNavigation = new ThreadQuickNavigation(recyclerView, true);
@@ -428,6 +451,9 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		errorHolder = null;
 		localNetworkSettingsButton = null;
 		browserChallengeActions = null;
+		ordinaryError = null;
+		verificationView = null;
+		noticeHost = null;
 		recyclerView = null;
 		quickNavigation = null;
 		threadFabMenu = null;
@@ -520,6 +546,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 			outState.putParcelable(EXTRA_INIT_ERROR_ITEM, initErrorItem);
 		}
 		outState.putBoolean(EXTRA_BROWSER_CHALLENGE, browserChallenge);
+		outState.putBoolean(EXTRA_VERIFICATION_NOTICE, noticeVisible);
 		outState.putString(EXTRA_READ_TOKEN, readToken);
 		outState.putString(EXTRA_SEARCH_CURRENT_QUERY, searchCurrentQuery);
 		outState.putString(EXTRA_SEARCH_SUBMIT_QUERY, searchSubmitQuery);
@@ -705,6 +732,10 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		if (isFourchanPage()) {
 			menu.add(0, R.id.menu_fourchan_open_browser, 0, R.string.fourchan_open_browser);
 			menu.add(0, R.id.menu_fourchan_diagnostics, 0, R.string.fourchan_diagnostics_title);
+			if (noticeHost != null) {
+				menu.add(0, R.id.menu_fourchan_verify_email, 0, R.string.fourchan_verify_email)
+						.setVisible(browserChallenge);
+			}
 		}
 		int resetId = resetAccessMenuId();
 		if (resetId != 0) menu.add(0, resetId, 0, R.string.site_access_reset);
@@ -751,6 +782,8 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 			menu.findItem(R.id.menu_soyjak_open_page).setVisible(showActions);
 			menu.findItem(R.id.menu_soyjak_retry).setVisible(showActions);
 			if (isSoyjakPage()) menu.findItem(R.id.menu_soyjak_diagnostics).setVisible(true);
+			MenuItem email = menu.findItem(R.id.menu_fourchan_verify_email);
+			if (email != null) email.setVisible(browserChallenge);
 		}
 		for (int i = 0; i < menu.size(); i++) {
 			MenuItem menuItem = menu.getItem(i);
@@ -764,7 +797,12 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 	public boolean onMenuItemSelected(@NonNull MenuItem item) {
 		int resetId = resetAccessMenuId();
 		if (resetId != 0 && item.getItemId() == resetId) {
-			SiteAccessAction.reset(this, getPage().chanName);
+			if (noticeHost != null) confirmReadReset();
+			else SiteAccessAction.reset(this, getPage().chanName);
+			return true;
+		}
+		if (item.getItemId() == R.id.menu_fourchan_verify_email && isFourchanPage() && browserChallenge) {
+			((FragmentHandler) requireActivity()).pushFragment(BrowserFragment.forFourchanEmail());
 			return true;
 		}
 		if (item.getItemId() == R.id.menu_arhivach_open_browser && isArhivachPage()) {
@@ -884,6 +922,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 	@Override
 	public void switchList() {
 		threadContentVisible = true;
+		if (noticeVisible && browserChallenge && noticeHost != null) showVerificationNotice();
 		ContentStateMotion.Session motion = prepareStateMotion(recyclerView);
 		if (quickNavigation != null) quickNavigation.setContentVisible(true);
 		initErrorItem = null;
@@ -916,8 +955,22 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 		}
 		initErrorItem = errorItem;
 		progressView.setVisibility(View.GONE);
-		errorHolder.layout.setVisibility(View.VISIBLE);
 		boolean verification = isReadVerification(errorItem);
+		hideVerificationNotice();
+		if (ordinaryError != null) {
+			ordinaryError.setVisibility(verification ? View.GONE : View.VISIBLE);
+			if (verification && verificationView == null) {
+				verificationView = SiteVerificationView.page(requireContext(), !browserChallenge,
+						this::openReadVerification, this::retryRead, this::confirmReadReset);
+				((ViewGroup) errorHolder.layout).addView(verificationView,
+						ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+			}
+			if (verificationView != null) {
+				if (verification) verificationView.setHost(verificationHost());
+				verificationView.setVisibility(verification ? View.VISIBLE : View.GONE);
+			}
+		}
+		errorHolder.layout.setVisibility(View.VISIBLE);
 		errorHolder.text.setText(verification ? getString(R.string.soyjak_browser_challenge) : errorItem.toString());
 		boolean localNetworkError = errorItem.type == ErrorItem.Type.LOCAL_NETWORK_PERMISSION
 				&& getPage().chanName != null;
@@ -944,12 +997,83 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 
 	@Override
 	public boolean showBrowserChallenge(ErrorItem errorItem) {
-		if (!isReadVerification(errorItem)) return false;
+		if (!isReadVerification(errorItem)) {
+			if (noticeHost != null) setBrowserChallenge(false);
+			return false;
+		}
 		if (isSoyjakPage()) SoyjakDiagnostics.event("ui_challenge_shown", null);
 		setBrowserChallenge(true);
-		ClickableToast.show(getString(R.string.soyjak_browser_challenge), null,
-				new ClickableToast.Button(R.string.soyjak_open_page, true, this::openReadVerification));
+		if (noticeHost != null) {
+			showVerificationNotice();
+		} else {
+			ClickableToast.show(getString(R.string.soyjak_browser_challenge), null,
+					new ClickableToast.Button(R.string.soyjak_open_page, true, this::openReadVerification));
+		}
 		return true;
+	}
+
+	private String verificationHost() {
+		String site = getPage().chanName;
+		Chan chan = Chan.get(site);
+		String host = chan != null ? chan.locator.getPreferredHost() : null;
+		// Never display a URL, query string or a user-info component in the prompt.
+		return host != null && host.length() <= 253 && host.matches("[a-zA-Z0-9._-]+") ? host : site;
+	}
+
+	private void confirmReadReset() {
+		if (!isResumed() || getParentFragmentManager().isStateSaved()) return;
+		String site = getPage().chanName;
+		MotionDialogBuilder.standard(requireContext(), true).withPredictiveDismissal()
+				.setTitle(R.string.site_access_reset_question)
+				.setMessage(getString(R.string.site_access_reset_message, verificationHost()))
+				.setNegativeButton(android.R.string.cancel, null)
+				.setPositiveButton(R.string.site_access_reset_confirm, (dialog, which) -> SiteAccessAction.reset(this, site))
+				.show();
+	}
+
+	private void showVerificationNotice() {
+		noticeVisible = true;
+		SiteVerificationView notice = (SiteVerificationView) noticeHost.getChildAt(0);
+		if (notice == null) {
+			notice = SiteVerificationView.notice(requireContext(),
+					this::openReadVerification, this::hideVerificationNotice);
+			noticeHost.addView(notice, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+					ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+		}
+		notice.setHost(verificationHost());
+		noticeHost.setVisibility(View.VISIBLE);
+	}
+
+	private void hideVerificationNotice() {
+		// "Later" dismisses only the prompt. The challenge and its menu actions stay available.
+		noticeVisible = false;
+		if (noticeHost != null) noticeHost.setVisibility(View.GONE);
+	}
+
+	/** Preserve the direct recycler parent used by thread filters and the existing system insets. */
+	private final class VerificationPageLayout extends ExpandedLayout {
+		VerificationPageLayout(Context context, boolean posts) {
+			super(context, false, posts);
+		}
+
+		@Override protected void onMeasure(int width, int height) {
+			int reserved = 0;
+			if (noticeHost != null && noticeHost.getVisibility() == VISIBLE && noticeHost.getChildCount() > 0) {
+				measureChild(noticeHost, width, height);
+				// The host already includes the toolbar and navigation padding. Reserve only the actual notice.
+				reserved = noticeHost.getChildAt(0).getMeasuredHeight();
+			}
+			reserve(getRecyclerView(), reserved);
+			reserve(quickNavigation, reserved);
+			reserve(threadFabMenu, reserved);
+			super.onMeasure(width, height);
+		}
+
+		private void reserve(View view, int height) {
+			if (view != null && view.getParent() == this && view.getLayoutParams() instanceof LayoutParams params) {
+				params.bottomMargin = height;
+			}
+		}
 	}
 
 	private boolean isReadVerification(ErrorItem error) {
@@ -1019,6 +1143,7 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 	}
 
 	private void setBrowserChallenge(boolean value) {
+		if (!value) hideVerificationNotice();
 		if (browserChallenge != value) {
 			browserChallenge = value;
 			invalidateOptionsMenu();
