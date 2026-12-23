@@ -185,7 +185,7 @@ public class ArhivachChanPerformer extends ChanPerformer {
 		} catch (HttpException e) {
 			// The site no longer accepts the copy: drop it and let the user pass again.
 			String type = errorName(e);
-			ArhivachBrowserSession.clearOnChallenge(e.getResponseCode(), type);
+			ArhivachBrowserSession.clearOnChallenge(type);
 			ArhivachBrowserSession.log("native_error path=" + uri.getPath()
 					+ " code=" + e.getResponseCode() + " type=" + type);
 			throw e;

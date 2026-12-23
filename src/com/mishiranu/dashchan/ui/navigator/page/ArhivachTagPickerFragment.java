@@ -33,7 +33,8 @@ import com.mishiranu.dashchan.content.model.ErrorItem;
 import com.mishiranu.dashchan.ui.ContentFragment;
 import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
-import com.mishiranu.dashchan.util.NavigationUtils;
+import com.mishiranu.dashchan.ui.BrowserFragment;
+import com.mishiranu.dashchan.ui.SiteReadRecovery;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
 import com.mishiranu.dashchan.widget.AppearanceTypography.Role;
@@ -65,6 +66,8 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 	private long generation;
 	private boolean selectionInitialized;
 	private String queryText = "";
+	private String readToken;
+	private String owner = java.util.UUID.randomUUID().toString();
 	private final Runnable submit = this::requestTags;
 	private final Runnable checkNextPage = () -> {
 		boolean forward = forwardScroll;
@@ -88,7 +91,11 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 					? ArhivachQuery.fromBundle(savedInstanceState.getBundle("selection")).tags() : state.draft().tags();
 			selected.clear();
 			for (var tag : tags) selected.put(tag.id(), tag);
-			if (savedInstanceState != null) queryText = savedInstanceState.getString("query", "");
+			if (savedInstanceState != null) {
+				queryText = savedInstanceState.getString("query", "");
+				owner = savedInstanceState.getString("pickerOwner", owner);
+				readToken = savedInstanceState.getString("readToken");
+			}
 			selectionInitialized = true;
 		}
 		Context context = requireContext();
@@ -155,13 +162,15 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 		super.onViewCreated(view, savedInstanceState);
 		((FragmentHandler) requireActivity()).setTitleSubtitle(getString(R.string.arhivach_select_tags), null);
 		input.requestFocus();
-		schedule();
+		if (!restoreTagRequest()) schedule();
 	}
 
 	@Override public void onSaveInstanceState(@NonNull Bundle outState) {
 		super.onSaveInstanceState(outState);
 		outState.putBundle("selection", state.draft().withTags(new ArrayList<>(selected.values())).toBundle());
 		outState.putString("query", input != null ? input.getText().toString() : queryText);
+		outState.putString("pickerOwner", owner);
+		outState.putString("readToken", readToken);
 	}
 
 	@Override public void onDestroyView() {
@@ -405,14 +414,53 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 		}
 	}
 
+	private void openTagVerification() {
+		if (!isResumed() || getParentFragmentManager().isStateSaved() || tagRequestError == null
+				|| input == null || resultList == null || task != null) return;
+		var request = new ViewModelProvider(requireActivity()).get(SiteReadRecovery.class).startTags(owner, page);
+		if (request == null) return;
+		readToken = request.token();
+		LinearLayoutManager layout = (LinearLayoutManager) resultList.getLayoutManager();
+		int first = Math.max(0, layout.findFirstVisibleItemPosition());
+		View row = layout.findViewByPosition(first);
+		int offset = row != null ? layout.getDecoratedTop(row) - resultList.getPaddingTop() : 0;
+		state.tagReturn = new ArhivachFilterState.TagReturn(readToken, input.getText().toString(),
+				results, page, first, offset, tagRequestError);
+		((FragmentHandler) requireActivity()).pushFragment(new BrowserFragment(Uri.parse("https://arhivach.vc/"))
+				.forReadVerification(request));
+	}
+
+	private boolean restoreTagRequest() {
+		if (readToken == null) return false;
+		String token = readToken;
+		readToken = null;
+		SiteReadRecovery model = new ViewModelProvider(requireActivity()).get(SiteReadRecovery.class);
+		var verified = model.consume(token, owner, null);
+		model.cancel(token);
+		var snapshot = state.tagReturn;
+		if (snapshot == null || !snapshot.token().equals(token)) return false;
+		state.tagReturn = null;
+		if (!snapshot.query().equals(input.getText().toString())) return false;
+		results = snapshot.rows();
+		page = snapshot.page();
+		paging.reset();
+		paging.appended(0, results.size());
+		tagRequestError = snapshot.failure();
+		if (!results.isEmpty()) resultAdapter.notifyItemRangeInserted(0, results.size());
+		resultAdapter.notifyItemChanged(results.size());
+		((LinearLayoutManager) resultList.getLayoutManager()).scrollToPositionWithOffset(snapshot.first(), snapshot.offset());
+		// Back keeps the failed footer and the selection. Only a completed check repeats the page.
+		if (verified != null && verified.number() == page) requestTags();
+		return true;
+	}
+
 	private void bindRetry(LinearLayout footer) {
 		Button retry = ArhivachFiltersFragment.action(requireContext(), R.string.arhivach_filters_retry, false);
 		retry.setOnClickListener(v -> { retry.setEnabled(false); requestTags(); });
 		footer.addView(retry);
 		if (tagRequestError.type == ErrorItem.Type.BROWSER_CHALLENGE || tagRequestError.type == ErrorItem.Type.FIREWALL_BLOCK) {
-			Button browser = ArhivachFiltersFragment.action(requireContext(), R.string.arhivach_open_browser, false);
-			browser.setOnClickListener(v -> NavigationUtils.handleUri(requireActivity(), "arhivach",
-					Uri.parse("https://arhivach.vc/"), NavigationUtils.BrowserType.APP_WEBVIEW));
+			Button browser = ArhivachFiltersFragment.action(requireContext(), R.string.site_access_verify, false);
+			browser.setOnClickListener(v -> openTagVerification());
 			footer.addView(browser);
 		}
 	}

@@ -87,6 +87,8 @@ public class BoardsPage extends ListPage implements BoardsAdapter.Callback,
 		ReadViewModel readViewModel = getViewModel(ReadViewModel.class);
 		if (initRequest.recovered != null) {
 			refreshBoards(false, initRequest.recovered.boards());
+		} else if (initRequest.verified != null && !readViewModel.hasTaskOrValue()) {
+			refreshBoards(false);
 		} else if (initRequest.errorItem != null) {
 			switchError(initRequest.errorItem);
 		} else {

@@ -2402,12 +2402,12 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		return currentFragment != null && currentFragment.onSearchRequested();
 	}
 
-	void returnFromSoyjakVerification(BrowserFragment owner, Runnable action) {
-		if (owner != getCurrentFragment("FragmentAccess/soyjakVerification") || isContentObscured()) return;
+	void returnFromReadVerification(BrowserFragment owner, Runnable action) {
+		if (owner != getCurrentFragment("FragmentAccess/readVerification") || isContentObscured()) return;
 		if (backGestureStarted) {
 			// Leave the current gesture in charge. The user can retry the current document after it ends.
 			owner.allowRecoveryRetry();
-		} else if (!deferContentNavigation(() -> returnFromSoyjakVerification(owner, action))) {
+		} else if (!deferContentNavigation(() -> returnFromReadVerification(owner, action))) {
 			action.run();
 		}
 	}
@@ -2805,8 +2805,10 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			}
 		}
 		if (drawerMotion != null) drawerMotion.recover(true);
+		BrowserFragment browser = backGestureSource instanceof BrowserFragment b ? b : null;
 		resetPredictiveBackView(true);
 		backGestureAborted = false;
+		if (browser != null) browser.resumeReadAfterBackCancel();
 	}
 
 	private void resetPredictiveBackView(boolean animate) {

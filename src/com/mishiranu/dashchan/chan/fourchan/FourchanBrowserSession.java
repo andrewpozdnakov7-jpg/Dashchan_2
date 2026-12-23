@@ -7,6 +7,7 @@ import android.util.Log;
 import android.webkit.CookieManager;
 import chan.content.Chan;
 import chan.util.StringUtils;
+import com.mishiranu.dashchan.chan.SiteAccess;
 import com.mishiranu.dashchan.content.AdvancedPreferences;
 import com.mishiranu.dashchan.content.MainApplication;
 import com.mishiranu.dashchan.content.net.UserAgentProvider;
@@ -42,11 +43,9 @@ public final class FourchanBrowserSession {
 	private static final String LEGACY_COOKIE_HEADER = "webview.cookies";
 	private static final String PREF_FIREWALL_AT = "webview.firewallAt";
 	private static final int MAX_COOKIE_HEADER = 8192;
-	private static final String SITE_URL = "https://sys.4chan.org/";
 	/** Page on the host that actually serves the CAPTCHA, so its clearance also covers sys. */
 	public static final String VERIFICATION_URL = "https://sys.4chan.org/signin";
 	private static final AtomicBoolean RETRY_POSTING = new AtomicBoolean();
-	private static final AtomicBoolean RETRY_PAGE = new AtomicBoolean();
 	private static final java.util.concurrent.atomic.AtomicReference<String> WEBVIEW_CHALLENGE =
 			new java.util.concurrent.atomic.AtomicReference<>();
 	private static volatile long webViewChallengeAt;
@@ -142,35 +141,37 @@ public final class FourchanBrowserSession {
 		}
 	}
 
-	/** Explicit user action: clears both the stored copy and the site cookies in the WebView. */
-	public static void resetAccess() {
+	/** Manual reset of reading access only. */
+	public static boolean resetAccess() {
 		clearStoredClearance("user_reset");
-		discardWebViewChallenge("user_reset");
-		android.content.SharedPreferences.Editor editor = preferences().edit();
-		for (String key : preferences().getAll().keySet()) {
-			if (key.startsWith(PREF_COOKIE_PREFIX) || LEGACY_COOKIE_HEADER.equals(key)) {
-				editor.remove(key);
+		// The per-host snapshots may contain an unrelated login. Remove only the reader key.
+		SharedPreferences.Editor editor = preferences().edit();
+		for (var entry : preferences().getAll().entrySet()) {
+			String key = entry.getKey();
+			if ((key.startsWith(PREF_COOKIE_PREFIX) || LEGACY_COOKIE_HEADER.equals(key))
+					&& entry.getValue() instanceof String header) {
+				String kept = withoutAccessCookie(header);
+				if (kept.isEmpty()) editor.remove(key);
+				else if (!kept.equals(header)) editor.putString(key, kept);
 			}
 		}
 		editor.apply();
-		try {
-			CookieManager manager = CookieManager.getInstance();
-			// The clearance can belong to a bare host or to the whole domain, and the
-			// safe-for-work mirror uses a different domain. Expire every variant so a
-			// stale copy cannot be picked up again.
-			for (String url : new String[] {"https://4chan.org/", "https://www.4chan.org/",
-					"https://boards.4chan.org/", SITE_URL, "https://4channel.org/",
-					"https://boards.4channel.org/"}) {
-				for (String domain : new String[] {"", "; Domain=4chan.org", "; Domain=.4chan.org",
-						"; Domain=4channel.org", "; Domain=.4channel.org"}) {
-					manager.setCookie(url, CLEARANCE_COOKIE + "=; Max-Age=0; Path=/" + domain);
-				}
-			}
-			manager.flush();
-			log("webview_cookies_cleared");
-		} catch (RuntimeException e) {
-			log("webview_cookies_clear_failed " + e.getClass().getSimpleName());
+		boolean regular = SiteAccess.expire(CHAN_NAME, CLEARANCE_COOKIE, "4chan.org", "4chan.org",
+				"www.4chan.org", "boards.4chan.org", "sys.4chan.org");
+		boolean safe = SiteAccess.expire(CHAN_NAME, CLEARANCE_COOKIE, "4channel.org",
+				"4channel.org", "www.4channel.org", "boards.4channel.org", "sys.4channel.org");
+		return regular && safe;
+	}
+
+	static String withoutAccessCookie(String header) {
+		StringBuilder kept = new StringBuilder();
+		for (String pair : header.split(";")) {
+			String part = pair.trim();
+			if (part.isEmpty() || part.startsWith(CLEARANCE_COOKIE + "=")) continue;
+			if (kept.length() > 0) kept.append("; ");
+			kept.append(part);
 		}
+		return kept.toString();
 	}
 
 	public static String cookieStatus() {
@@ -204,20 +205,11 @@ public final class FourchanBrowserSession {
 
 	/** Requests one automatic retry when the verification browser is closed. */
 	public static void requestRetryAfterBrowser(boolean posting) {
-		(posting ? RETRY_POSTING : RETRY_PAGE).set(true);
-	}
-
-	/** Requests one automatic retry of the page behind a browsing WebView. */
-	public static void requestRetryPage() {
-		RETRY_PAGE.set(true);
+		if (posting) RETRY_POSTING.set(true);
 	}
 
 	public static boolean consumeRetryPosting() {
 		return RETRY_POSTING.getAndSet(false);
-	}
-
-	public static boolean consumeRetryPage() {
-		return RETRY_PAGE.getAndSet(false);
 	}
 
 	public static String userAgentStatus() {

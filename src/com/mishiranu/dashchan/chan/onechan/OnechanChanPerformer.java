@@ -111,11 +111,7 @@ public class OnechanChanPerformer extends ChanPerformer {
 			if (bridge) {
 				// The site no longer accepts the copy: drop it and let the user pass again.
 				String type = errorName(e);
-				if (e.getResponseCode() == HttpURLConnection.HTTP_FORBIDDEN) {
-					OnechanBrowserSession.clearOnForbidden(e.getResponseCode());
-				} else {
-					OnechanBrowserSession.clearOnChallenge(e.getResponseCode(), type);
-				}
+				OnechanBrowserSession.clearOnReadChallenge(type);
 				String status = "status=failed error=" + type;
 				OnechanDiagnostics.setLastResponse(status);
 				OnechanBrowserSession.log("native_error path=" + uri.getPath()

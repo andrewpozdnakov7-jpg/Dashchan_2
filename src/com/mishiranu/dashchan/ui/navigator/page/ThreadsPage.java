@@ -28,6 +28,7 @@ import chan.http.HttpValidator;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.chan.SiteAccess;
 import com.mishiranu.dashchan.chan.arhivach.ArhivachQuery;
 import com.mishiranu.dashchan.chan.onechan.OnechanChanConfiguration;
 import com.mishiranu.dashchan.content.HidePerformer;
@@ -101,6 +102,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		public DialogUnit.StackInstance.State dialogsState;
 		ThreadsAdapter.SearchSnapshot savedSearch;
 		String savedSearchAnchor;
+		ListPosition verifiedPosition;
 
 		@Override
 		public void clear() {
@@ -452,7 +454,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 
 		InitRequest initRequest = getInitRequest();
 		ReadViewModel readViewModel = getViewModel(ReadViewModel.class);
-		updateArhivachQuery();
+		boolean queryChanged = updateArhivachQuery();
 		if (retainableExtra.onechanCaNewsSort == null) {
 			retainableExtra.onechanCaNewsSort = getOnechanCaNewsSort();
 		}
@@ -506,8 +508,19 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 				}
 			} else if (initRequest.recovered != null) {
 				var request = initRequest.recovered.request();
-				loadThreadsPage(request.pageNumber(), request.append(), restoredCachedItems,
-						false, false, initRequest.recovered.threads());
+				if (loadThreadsPage(request.pageNumber(), request.append(), restoredCachedItems,
+						false, false, initRequest.recovered.threads()) && restoredCachedItems) {
+					retainableExtra.verifiedPosition = listPosition;
+					cancelAppendScroll();
+				}
+			} else if (initRequest.verified != null && !queryChanged
+					&& (!initRequest.verified.append() || restoredCachedItems)) {
+				// Resume exactly one failed foreground operation, including a catalog or an append.
+				if (loadThreadsPage(initRequest.verified.number(), initRequest.verified.append(), restoredCachedItems, false)
+						&& restoredCachedItems) {
+					retainableExtra.verifiedPosition = listPosition;
+					cancelAppendScroll();
+				}
 			} else if (load) {
 				ChanConfiguration.Board board = chan.configuration.safe().obtainBoard(page.boardName);
 				retainableExtra.cachedPostItems.clear();
@@ -1223,6 +1236,7 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 			RetainableExtra retainableExtra = getRetainableExtra(RetainableExtra.FACTORY);
 			getAdapter().setSecretAbuAllowed(false);
 			if (!autoFill && !prefetch) {
+				retainableExtra.verifiedPosition = null;
 				retainableExtra.requestedAppend = append;
 				cancelAppendScroll();
 				if (append && !getAdapter().isRealEmpty() && !recyclerView.canScrollVertically(1)) {
@@ -1366,8 +1380,14 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		if (!extra.pendingThreadsUpdate) return;
 		PaddedRecyclerView recyclerView = getRecyclerView();
 		ThreadsAdapter adapter = getAdapter();
-		ListPosition position = extra.pendingThreadsReset ? null : ListPosition.obtain(recyclerView,
+		// Prefer the current row if the user moved while the retry was loading.
+		ListPosition saved = extra.verifiedPosition;
+		extra.verifiedPosition = null;
+		ListPosition position = extra.pendingThreadsReset && saved == null ? null : ListPosition.obtain(recyclerView,
 				index -> index < adapter.getItemCount() && !adapter.isSecretAbuPosition(index));
+		if (position == null && saved != null && saved.position >= 0 && saved.position < adapter.getItemCount()) {
+			position = saved;
+		}
 		PostItem anchor = position != null ? adapter.getThread(position.position) : null;
 		boolean initiallyEmpty = adapter.isRealEmpty();
 		int previousCount = adapter.getItemCount();
@@ -1382,10 +1402,13 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		}
 		extra.publishedPostItems.clear();
 		extra.publishedPostItems.addAll(extra.cachedPostItems);
-		if (extra.pendingThreadsReset) {
+		if (extra.pendingThreadsReset && saved == null) {
 			recyclerView.scrollToPosition(0);
 		} else if (anchor != null) {
 			int index = adapter.findThreadPosition(anchor.getThreadNumber());
+			if (index < 0 && saved != null && adapter.getItemCount() > 0) {
+				index = Math.min(position.position, adapter.getItemCount() - 1);
+			}
 			if (index >= 0 && (!extra.prefetch.isLoading() || index != position.position)) {
 				// Simple background append needs no scroll command: RecyclerView retains the visible rows
 				// and an ongoing fling. Restore explicitly only if sorting moved the anchor.
@@ -1549,9 +1572,11 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 			recyclerView.getPullable().cancelBusyState();
 			switchList();
 			cancelAppendScroll();
+			boolean keepPosition = retainableExtra.verifiedPosition != null;
+			retainableExtra.verifiedPosition = null;
 			if (checkModified && postItems == null) {
 				adapter.notifyNotModified();
-				recyclerView.scrollToPosition(0);
+				if (!keepPosition) recyclerView.scrollToPosition(0);
 			} else if (adapter.isRealEmpty()) {
 				switchError(!retainableExtra.arhivachQuery.isDefault() ? R.string.arhivach_no_threads : R.string.empty_response);
 			} else {
@@ -1601,28 +1626,24 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 			finishHiddenThreadsAutoFill(false);
 		}
 		cancelAppendScroll();
-		if (errorItem.type == ErrorItem.Type.BROWSER_CHALLENGE) {
+		retainableExtra.verifiedPosition = null;
+		if (SiteAccess.supports(getPage().chanName) && (errorItem.type == ErrorItem.Type.BROWSER_CHALLENGE
+				|| errorItem.type == ErrorItem.Type.FIREWALL_BLOCK)) {
 			retainableExtra.challengedPageNumber = pageNumber;
-			retainableExtra.challengedAppend = !autoFill && retainableExtra.requestedAppend;
+			retainableExtra.challengedAppend = autoFill || retainableExtra.requestedAppend;
+			getAdapter().setSecretAbuAllowed(false);
 			if (getAdapter().isRealEmpty()) switchError(errorItem);
 			else showBrowserChallenge(errorItem);
 			return;
 		}
-		if (errorItem.type == ErrorItem.Type.FIREWALL_BLOCK
-				&& ("arhivach".equals(getPage().chanName)
-				|| ChanManager.BUILTIN_ONECHAN_CA_NAME.equals(getPage().chanName))) {
-			// Keep the requested page for the browser action when the error screen is restored.
-			ErrorItem pageError = new ErrorItem(errorItem.type, pageNumber);
-			getAdapter().setSecretAbuAllowed(false);
-			if (getAdapter().isRealEmpty()) switchError(pageError);
-			else showBrowserChallenge(pageError);
-			return;
-		}
+		retainableExtra.challengedPageNumber = Integer.MIN_VALUE;
+		clearBrowserChallenge();
 		String message = errorItem.type == ErrorItem.Type.BOARD_NOT_EXISTS && pageNumber >= 1
 				? getString(R.string.number_page_doesnt_exist__format, pageNumber) : errorItem.toString();
 		getAdapter().setSecretAbuAllowed(false);
 		if (getAdapter().isRealEmpty()) {
-			if (errorItem.type == ErrorItem.Type.LOCAL_NETWORK_PERMISSION) switchError(errorItem);
+			if (errorItem.type == ErrorItem.Type.LOCAL_NETWORK_PERMISSION
+					|| errorItem.type == ErrorItem.Type.BROWSER_CHALLENGE) switchError(errorItem);
 			else switchError(message);
 		} else {
 			ClickableToast.show(message);

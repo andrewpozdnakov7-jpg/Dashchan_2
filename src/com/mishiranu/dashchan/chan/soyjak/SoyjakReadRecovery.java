@@ -57,6 +57,11 @@ public final class SoyjakReadRecovery extends ViewModel {
 		return pending != null && pending.token.equals(token) ? pending : null;
 	}
 
+	public void reset() {
+		pending = null;
+		ready = null;
+	}
+
 	public void cancel(String token) {
 		if (find(token) != null) pending = null;
 	}

@@ -68,6 +68,8 @@ import com.mishiranu.dashchan.util.LocalNetworkPermission;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.util.WebViewUtils;
+import com.mishiranu.dashchan.chan.SiteAccess;
+import com.mishiranu.dashchan.ui.SiteAccessAction;
 import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.widget.MessageDialog;
 import com.mishiranu.dashchan.widget.ProgressDialog;
@@ -296,10 +298,23 @@ public class ChanFragment extends PreferenceFragment implements FragmentHandler.
 				}
 			}
 		}
+		if (SiteAccess.supports(chanName)) {
+			addButton(R.string.site_access_reset, R.string.site_access_reset_summary)
+					.setOnClickListener(p -> SiteAccessAction.reset(this, chanName));
+		}
 		if ("soyjak".equals(chanName)) {
 			if (SoyjakPostScenes.isSupported()) addSoyjakScenesPreference();
-			addButton(R.string.soyjak_reset_session, R.string.soyjak_reset_session_summary)
-					.setOnClickListener(p -> resetSoyjakSession());
+			addButton(R.string.soyjak_full_reset, R.string.soyjak_reset_session_summary)
+					.setOnClickListener(p -> MotionDialogBuilder.standard(requireContext(), true)
+							.withPredictiveDismissal().setTitle(R.string.soyjak_full_reset)
+							.setMessage(R.string.soyjak_full_reset_warning)
+							.setNegativeButton(android.R.string.cancel, null)
+							.setPositiveButton(R.string.site_access_reset_confirm, (dialog, which) -> {
+								if (isResumed()) {
+									SiteAccessAction.invalidate(this, chanName);
+									resetSoyjakSession();
+								}
+							}).show());
 		}
 		if (chan.configuration instanceof FourchanChanConfiguration) {
 			addButton(R.string.fourchan_verify_email, R.string.fourchan_verify_email_summary)

@@ -7,6 +7,7 @@ import android.util.Log;
 import android.webkit.CookieManager;
 import chan.content.Chan;
 import chan.util.StringUtils;
+import com.mishiranu.dashchan.chan.SiteAccess;
 import com.mishiranu.dashchan.content.AdvancedPreferences;
 import com.mishiranu.dashchan.content.MainApplication;
 import com.mishiranu.dashchan.content.net.UserAgentProvider;
@@ -14,7 +15,6 @@ import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Continues the session opened by the user in the visible 1chan.ca browser.
@@ -39,8 +39,6 @@ public final class OnechanBrowserSession {
 	private static final String CLEARANCE_COOKIE = "cf_clearance";
 	private static final String PREFS_NAME = "onechanca.bridge";
 	private static final String PREF_SAVED_AT = "clearance.savedAt";
-	private static final String SITE_URL = "https://1chan.ca/";
-	private static final AtomicBoolean RETRY_AFTER_BROWSER = new AtomicBoolean();
 
 	private OnechanBrowserSession() {}
 
@@ -87,9 +85,11 @@ public final class OnechanBrowserSession {
 		log("clearance_cleared reason=" + reason);
 	}
 
-	/** Drops the stored copy after the site answered a request with HTTP 403. */
-	public static void clearOnForbidden(int responseCode) {
-		if (responseCode == HttpURLConnection.HTTP_FORBIDDEN) clearStoredClearance("http_403");
+	/** A read permission failure on one board must not reset the entire forum. */
+	public static void clearOnReadChallenge(String errorType) {
+		if ("FIREWALL_BLOCK".equals(errorType) || "BROWSER_CHALLENGE".equals(errorType)) {
+			clearStoredClearance("challenge");
+		}
 	}
 
 	/**
@@ -103,23 +103,10 @@ public final class OnechanBrowserSession {
 		}
 	}
 
-	/** Explicit user action: clears both the stored copy and the site cookies in the WebView. */
-	public static void resetAccess() {
+	/** Manual reset of reading access only. */
+	public static boolean resetAccess() {
 		clearStoredClearance("user_reset");
-		try {
-			CookieManager manager = CookieManager.getInstance();
-			// The clearance is a domain cookie (.1chan.ca); expire every variant the
-			// WebView might have stored so a stale copy cannot be picked up again.
-			manager.setCookie(SITE_URL, CLEARANCE_COOKIE + "=; Max-Age=0; Path=/");
-			manager.setCookie(SITE_URL, CLEARANCE_COOKIE + "=; Max-Age=0; Path=/; Domain=1chan.ca");
-			manager.setCookie(SITE_URL, CLEARANCE_COOKIE + "=; Max-Age=0; Path=/; Domain=.1chan.ca");
-			manager.setCookie("https://www.1chan.ca/",
-					CLEARANCE_COOKIE + "=; Max-Age=0; Path=/; Domain=1chan.ca");
-			manager.flush();
-			log("webview_cookies_cleared");
-		} catch (RuntimeException e) {
-			log("webview_cookies_clear_failed " + e.getClass().getSimpleName());
-		}
+		return SiteAccess.expire(CHAN_NAME, CLEARANCE_COOKIE, "1chan.ca", "1chan.ca", "www.1chan.ca");
 	}
 
 	public static String cookieStatus() {
@@ -144,15 +131,6 @@ public final class OnechanBrowserSession {
 				|| "Attention Required! | Cloudflare".equals(title)
 				|| title.startsWith("Один момент")
 				|| title.startsWith("Выполнение проверки");
-	}
-
-	/** Requests one automatic retry when the verification browser is closed. */
-	public static void requestRetryAfterBrowser() {
-		RETRY_AFTER_BROWSER.set(true);
-	}
-
-	public static boolean consumeRetryAfterBrowser() {
-		return RETRY_AFTER_BROWSER.getAndSet(false);
 	}
 
 	public static String userAgentStatus() {
