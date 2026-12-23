@@ -11,7 +11,6 @@ import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.mishiranu.dashchan.ui.posting.AttachmentGalleryFragment.BackRoute;
 import com.mishiranu.dashchan.util.InterfaceMotion;
-import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.widget.BackMotionSpec;
 import com.mishiranu.dashchan.widget.PredictiveBackMotion;
 import com.mishiranu.dashchan.widget.PredictiveTransition;
@@ -80,13 +79,14 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 		behavior.setDraggable(false);
 		float y = sheet.getTranslationY();
 		float actionY = attachAction != null ? attachAction.getTranslationY() : 0f;
-		float x = viewport.getTranslationX();
+		android.graphics.drawable.ColorDrawable scrim = new android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK);
+		scrim.setBounds(0, 0, viewport.getWidth(), viewport.getHeight());
+		scrim.setAlpha(0);
+		if (!root) viewport.getOverlay().add(scrim);
 		float dim = window.getAttributes().dimAmount;
 		int height = sheet.getParent() instanceof View host
 				? Math.max(sheet.getHeight(), host.getHeight() - sheet.getTop()) : sheet.getHeight();
-		float direction = swipeEdge == BackEvent.EDGE_LEFT ? 1f : -1f;
-		float travel = Math.min(viewport.getWidth() * BackMotionSpec.DIALOG_TRAVEL,
-				ResourceUtils.obtainDensity(viewport) * BackMotionSpec.DIALOG_MAX_TRAVEL_DP);
+		record("start root=" + root);
 		BackRoute expected = route;
 		if (root) rootMotion.accept(true);
 		transition = new PredictiveTransition(sheet, new PredictiveTransition.Presentation() {
@@ -96,7 +96,7 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 					sheet.setTranslationY(y + height * fraction);
 					if (attachAction != null) attachAction.setTranslationY(actionY + height * fraction);
 					window.setDimAmount(dim * (1f - fraction));
-				} else viewport.setTranslationX(x + direction * travel * fraction);
+				} else scrim.setAlpha(Math.round(BackMotionSpec.SCREEN_SCRIM_ALPHA * fraction));
 			}
 			@Override public void restore() {
 				if (root) {
@@ -104,7 +104,7 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 					if (attachAction != null) attachAction.setTranslationY(actionY);
 					window.setDimAmount(dim);
 					rootMotion.accept(false);
-				} else viewport.setTranslationX(x);
+				} else viewport.getOverlay().remove(scrim);
 				behavior.setDraggable(draggable);
 			}
 		});
@@ -116,12 +116,14 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 
 	@Override public void onBackCancelled() {
 		gestureStarted = false;
+		record("cancel");
 		if (transition != null) transition.cancel();
 	}
 
 	@Override public void onBackInvoked() {
 		if (!dialog.isShowing() || transition != null && transition.isCommitting()) return;
 		BackRoute expected = currentRoute.get();
+		record("invoke root=" + (expected != null && expected.folder() == null));
 		if (gestureStarted && !Objects.equals(route, expected)) {
 			gestureStarted = false;
 			finish();
@@ -149,6 +151,11 @@ final class AttachmentGallerySheetBack implements OnBackAnimationCallback {
 	void geometryChanged() {
 		// Drop an obsolete visual pose; an accepted Back still completes through its existing owner.
 		finish();
+	}
+
+	private static void record(String event) {
+		if (com.mishiranu.dashchan.media.VideoDiagnostics.isExtendedRecording())
+			com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("back_attachment_folder " + event);
 	}
 
 	private void finish() {
