@@ -35,7 +35,8 @@ public final class ArchiveThreadTitleResolver {
 			}
 			return titles;
 		});
-		ArrayList<ThreadSummary> resolvedSummaries = null;
+		ArrayList<String> titles = new ArrayList<>(threadSummaries.size());
+		ArrayList<PagesDatabase.ThreadKey> missingPosts = new ArrayList<>();
 		for (int i = 0; i < threadSummaries.size(); i++) {
 			ThreadSummary threadSummary = threadSummaries.get(i);
 			String title = threadSummary.getDescription();
@@ -47,7 +48,19 @@ public final class ArchiveThreadTitleResolver {
 						threadSummary.getBoardName(), threadSummary.getThreadNumber());
 			}
 			if (StringUtils.isEmptyOrWhitespace(title)) {
-				Post originalPost = PagesDatabase.getInstance().getOriginalPost(new PagesDatabase.ThreadKey(chan.name,
+				missingPosts.add(new PagesDatabase.ThreadKey(chan.name,
+						threadSummary.getBoardName(), threadSummary.getThreadNumber()));
+			}
+			titles.add(title);
+		}
+		Map<PagesDatabase.ThreadKey, Post> originalPosts = missingPosts.isEmpty() ? java.util.Collections.emptyMap()
+				: PagesDatabase.getInstance().getOriginalPosts(missingPosts);
+		ArrayList<ThreadSummary> resolvedSummaries = null;
+		for (int i = 0; i < threadSummaries.size(); i++) {
+			ThreadSummary threadSummary = threadSummaries.get(i);
+			String title = titles.get(i);
+			if (StringUtils.isEmptyOrWhitespace(title)) {
+				Post originalPost = originalPosts.get(new PagesDatabase.ThreadKey(chan.name,
 						threadSummary.getBoardName(), threadSummary.getThreadNumber()));
 				if (originalPost != null) {
 					title = PostItem.createPost(originalPost, chan, threadSummary.getBoardName(),

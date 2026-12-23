@@ -795,6 +795,23 @@ public class PagesDatabase {
 				Schema.Posts.Columns.POST_NUMBER_MINOR + " " + order;
 	}
 
+	/** Apply the saved-generation deadline in the same SQL snapshot as the post lookup. */
+	private Expression.Filter.Builder filterReadablePosts(ThreadKey key, Set<ThreadKey> trackedThreads) {
+		Expression.Filter.Builder filter = key.filterPosts();
+		DataRetention.Mode mode = DataRetention.get(DataRetention.Category.THREADS);
+		if (mode.hasExpiration() && !hasRetentionView(key) && !DataRetention.isRetentionFavorite(key)
+				&& !(trackedThreads != null ? trackedThreads.contains(key) : isTrackedOrFavorite(key))) {
+			long now = System.currentTimeMillis();
+			filter.raw("EXISTS (SELECT 1 FROM " + Schema.Meta.TABLE_NAME + " AS retained WHERE "
+					+ "retained." + Schema.Meta.Columns.CHAN_NAME + " = " + Schema.Posts.TABLE_NAME + "." + Schema.Posts.Columns.CHAN_NAME
+					+ " AND retained." + Schema.Meta.Columns.BOARD_NAME + " = " + Schema.Posts.TABLE_NAME + "." + Schema.Posts.Columns.BOARD_NAME
+					+ " AND retained." + Schema.Meta.Columns.THREAD_NUMBER + " = " + Schema.Posts.TABLE_NAME + "." + Schema.Posts.Columns.THREAD_NUMBER
+					+ " AND retained." + Schema.Meta.Columns.SAVED_TIME + " > " + Math.max(0L, mode.cutoff(now))
+					+ " AND retained." + Schema.Meta.Columns.SAVED_TIME + " <= " + now + ")");
+		}
+		return filter;
+	}
+
 	public PostNumber getLastExistingPostNumber(@NonNull ThreadKey threadKey) {
 		return getLastPostNumber(threadKey, false);
 	}
@@ -807,7 +824,7 @@ public class PagesDatabase {
 	private PostNumber getLastPostNumber(@NonNull ThreadKey threadKey, boolean includeDeleted) {
 		Objects.requireNonNull(threadKey);
 		String[] projection = {Schema.Posts.Columns.POST_NUMBER_MAJOR, Schema.Posts.Columns.POST_NUMBER_MINOR};
-		Expression.Filter filter = threadKey.filterPosts()
+		Expression.Filter filter = filterReadablePosts(threadKey, null)
 				.raw(includeDeleted ? "1" : "NOT (" + Schema.Posts.Columns.FLAGS + " & " + Schema.Posts.Flags.DELETED + ")")
 				.build();
 		try (Cursor cursor = database.query(Schema.Posts.TABLE_NAME, projection, filter.value,
@@ -817,10 +834,26 @@ public class PagesDatabase {
 	}
 
 	public Post getOriginalPost(@NonNull ThreadKey threadKey) {
+		return getOriginalPost(threadKey, null);
+	}
+
+	/** Reuse one tracking snapshot for a list of archive titles. */
+	public Map<ThreadKey, Post> getOriginalPosts(Collection<ThreadKey> keys) {
+		Map<ThreadKey, Post> result = new HashMap<>();
+		Set<ThreadKey> tracked = new HashSet<>();
+		if (DataRetention.get(DataRetention.Category.THREADS).hasExpiration()) addTrackedThreads(tracked);
+		for (ThreadKey key : keys) {
+			Post post = getOriginalPost(key, tracked);
+			if (post != null) result.put(key, post);
+		}
+		return result;
+	}
+
+	private Post getOriginalPost(@NonNull ThreadKey threadKey, Set<ThreadKey> trackedThreads) {
 		Objects.requireNonNull(threadKey);
 		String[] projection = {Schema.Posts.Columns.POST_NUMBER_MAJOR,
 				Schema.Posts.Columns.POST_NUMBER_MINOR, Schema.Posts.Columns.DATA};
-		Expression.Filter filter = threadKey.filterPosts().build();
+		Expression.Filter filter = filterReadablePosts(threadKey, trackedThreads).build();
 		try (Cursor cursor = database.query(Schema.Posts.TABLE_NAME, projection,
 				filter.value, filter.args, null, null, orderByPostNumber(false), "1")) {
 			if (cursor.moveToFirst()) {
@@ -841,7 +874,7 @@ public class PagesDatabase {
 		Objects.requireNonNull(threadKey);
 		String[] projection = {Schema.Posts.Columns.POST_NUMBER_MAJOR,
 				Schema.Posts.Columns.POST_NUMBER_MINOR, Schema.Posts.Columns.DATA};
-		Expression.Filter filter = threadKey.filterPosts()
+		Expression.Filter filter = filterReadablePosts(threadKey, null)
 				.raw("NOT (" + Schema.Posts.Columns.FLAGS + " & " + Schema.Posts.Flags.DELETED + ")")
 				.build();
 		try (Cursor cursor = database.query(Schema.Posts.TABLE_NAME, projection,
@@ -870,7 +903,7 @@ public class PagesDatabase {
 	public ContextPage readContextPage(ThreadKey key, PostNumber after, PostNumber exact,
 			Set<PostNumber> loaded, CancellationSignal signal) {
 		String major = Schema.Posts.Columns.POST_NUMBER_MAJOR, minor = Schema.Posts.Columns.POST_NUMBER_MINOR;
-		Expression.Filter filter = key.filterPosts().build();
+		Expression.Filter filter = filterReadablePosts(key, null).build();
 		String where = filter.value;
 		ArrayList<String> args = new ArrayList<>(java.util.Arrays.asList(filter.args));
 		if (exact != null) {

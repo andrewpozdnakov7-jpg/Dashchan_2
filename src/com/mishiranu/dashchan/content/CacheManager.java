@@ -357,6 +357,15 @@ public class CacheManager implements Runnable {
 		}
 	}
 
+	/** Acquire a new local-media viewing session without a gap between validation and retention. */
+	public boolean retainReadableMedia(Object owner, File file) {
+		synchronized (mediaCache) {
+			boolean readable = isMediaReadable(file);
+			retainMedia(owner, readable ? file : null);
+			return readable;
+		}
+	}
+
 	/** A viewer may continue using its current file until it leaves the screen. */
 	public void retainMedia(Object owner, File file) {
 		synchronized (mediaCache) {
@@ -790,6 +799,7 @@ public class CacheManager implements Runnable {
 	}
 
 	public File getMediaFileForWrite(Uri uri) {
+		if (uri == null || "file".equals(uri.getScheme())) return null;
 		String key = getCachedFileKey(uri);
 		File file = key != null ? CacheDirectory.child(getMediaDirectory(), key) : null;
 		if (file == null) return null;
@@ -821,13 +831,19 @@ public class CacheManager implements Runnable {
 		if (com.mishiranu.dashchan.util.ConcurrentUtils.isMain()) {
 			throw new IllegalStateException("Media cache listing must run off the UI thread");
 		}
+		boolean retried = false;
 		while (true) {
 			if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new InterruptedException();
 			CountDownLatch latch = cacheBuildingLatch;
 			if (latch != null && !latch.await(100, TimeUnit.MILLISECONDS)) continue;
 			synchronized (scanLock) {
 				if (latch != cacheBuildingLatch) continue;
-				if (cacheScanFailed) throw new IOException("Media cache index unavailable");
+				if (cacheScanFailed) {
+					if (retried) throw new IOException("Media cache index unavailable");
+					retried = true;
+					syncCache();
+					continue;
+				}
 				synchronized (mediaCache) {
 					ArrayList<File> files = new ArrayList<>(mediaCache.size());
 					DataRetention.Mode mode = DataRetention.get(DataRetention.Category.MEDIA);

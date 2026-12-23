@@ -899,8 +899,7 @@ public class VideoUnit {
 		GalleryItem next = tikTokModeCallback.getNextItem();
 		if (next == null || !next.isOpenableVideo(chan)) { nextVideoPreparation.stop(); return; }
 		Uri uri = next.getFileUri(chan);
-		File file = uri != null && "file".equals(uri.getScheme()) && uri.getPath() != null ? new File(uri.getPath())
-				: uri != null ? CacheManager.getInstance().getMediaFile(uri, false) : null;
+		File file = uri != null ? CacheManager.getInstance().getMediaFile(uri, false) : null;
 		nextVideoPreparation.request(uri, file);
 	}
 
@@ -929,8 +928,7 @@ public class VideoUnit {
 		Chan chan = Chan.get(instance.galleryInstance.chanName);
 		if (!item.isOpenableVideo(chan)) return null;
 		Uri uri = item.getFileUri(chan);
-		File file = uri != null && "file".equals(uri.getScheme()) && uri.getPath() != null ? new File(uri.getPath())
-				: uri != null ? CacheManager.getInstance().getMediaFile(uri, false) : null;
+		File file = uri != null ? CacheManager.getInstance().getMediaFile(uri, false) : null;
 		if (uri == null || file == null || !file.isFile()) {
 			VideoDiagnostics.recordImageCache("page_frame", "miss", uri != null ? uri.toString() : null, null,
 					"owner=" + System.identityHashCode(this) + " reason=local_file_unavailable");

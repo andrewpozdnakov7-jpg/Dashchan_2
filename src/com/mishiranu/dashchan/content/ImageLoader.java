@@ -169,7 +169,7 @@ public class ImageLoader {
 					} else if (fileScheme) {
 						String path = uri.getPath();
 						File file = path != null ? new File(path) : null;
-						if (file != null && file.isFile()) {
+						if (CacheManager.getInstance().isMediaReadable(file)) {
 							if (CachedMedia.isVideoThumbnail(uri)) {
 								if (enhancedCachedMedia) {
 									try (AssetFileDescriptor source = new AssetFileDescriptor(ParcelFileDescriptor.open(file,

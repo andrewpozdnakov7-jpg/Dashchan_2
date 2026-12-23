@@ -960,11 +960,12 @@ public class PagerUnit implements PagerInstance.Callback {
 		if (uri != null && "file".equals(uri.getScheme())) {
 			String path = uri.getPath();
 			cachedFile = path != null ? new File(path) : null;
+			if (!cacheManager.retainReadableMedia(this, cachedFile)) cachedFile = null;
 		} else {
 			cachedFile = reload ? null : cacheManager.getMediaFile(uri, true);
 			if (cachedFile == null) cachedFile = cacheManager.getMediaFileForWrite(uri);
+			cacheManager.retainMedia(this, cachedFile);
 		}
-		cacheManager.retainMedia(this, cachedFile);
 		if (cachedFile == null) {
 			showError(holder, galleryInstance.context.getString(R.string.cache_is_unavailable));
 		} else if (isImage) {
