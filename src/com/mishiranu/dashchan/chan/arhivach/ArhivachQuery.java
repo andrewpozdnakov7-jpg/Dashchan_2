@@ -9,6 +9,7 @@ import java.util.List;
 /** Search state belongs to an Arhivach listing, independently of the local text filter. */
 public record ArhivachQuery(List<ArhivachChanPerformer.Tag> tags, Sort sort, Period period,
 		String from, String to) {
+	public static final int MAX_TAGS = 5;
 	public enum Sort { DATE, VIEWS, BOOKMARKS, POSTS }
 	public enum Period { ALL, DAY, WEEK, MONTH, CUSTOM }
 
@@ -17,7 +18,7 @@ public record ArhivachQuery(List<ArhivachChanPerformer.Tag> tags, Sort sort, Per
 	public ArhivachQuery {
 		tags = List.copyOf(tags);
 		HashSet<String> ids = new HashSet<>();
-		if (tags.size() > 5) throw new IllegalArgumentException("Too many tags");
+		if (tags.size() > MAX_TAGS) throw new IllegalArgumentException("Too many tags");
 		for (var tag : tags) {
 			if (tag.id() == null || !tag.id().matches("[0-9]+") || !ids.add(tag.id()) || tag.title() == null) {
 				throw new IllegalArgumentException("Invalid tag");

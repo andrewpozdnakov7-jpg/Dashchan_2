@@ -12,11 +12,7 @@ import android.view.MenuItem;
 import android.view.SubMenu;
 import android.view.View;
 import android.view.ViewTreeObserver;
-import android.view.Gravity;
-import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.TextView;
-import android.text.TextUtils;
 import androidx.annotation.NonNull;
 import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.ViewModelProvider;
@@ -215,31 +211,11 @@ public class ThreadsPage extends ListPage implements ThreadsAdapter.Callback,
 		ArhivachQuery query = getRetainableExtra(RetainableExtra.FACTORY).arhivachQuery;
 		if (query.isDefault()) return;
 		Context context = getContext();
-		int padding = Math.round(16 * ResourceUtils.obtainDensity(context));
-		arhivachSummary = new LinearLayout(context);
-		arhivachSummary.setGravity(Gravity.CENTER_VERTICAL);
-		arhivachSummary.setPadding(padding, 0, padding, 0);
-		TextView label = new TextView(context);
-		ArrayList<String> summary = new ArrayList<>();
-		if (!query.tags().isEmpty()) summary.add(getResources().getQuantityString(R.plurals.arhivach_filter_tag_count,
-				query.tags().size(), query.tags().size()));
-		if (query.period() != ArhivachQuery.Period.ALL) summary.add(getString(ArhivachFiltersFragment.periodLabel(query.period())));
-		if (query.sort() != ArhivachQuery.Sort.DATE) summary.add(getString(ArhivachFiltersFragment.sortLabel(query.sort())));
-		label.setText(String.join(" · ", summary));
-		label.setSingleLine(true);
-		label.setEllipsize(TextUtils.TruncateAt.END);
-		label.setOnClickListener(v -> openArhivachFilters());
-		InterfaceAppearance.standardDescription(label);
-		arhivachSummary.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-		Button clear = ArhivachFiltersFragment.action(context, R.string.arhivach_clear_filters, false);
-		clear.setText("×");
-		clear.setContentDescription(getString(R.string.arhivach_clear_filters));
-		clear.setOnClickListener(v -> {
+		arhivachSummary = new ArhivachFilterUi(context).summary(query, this::openArhivachFilters, () -> {
 			arhivachState().clear();
 			if (updateArhivachQuery()) loadThreadsPage(0, false, false, false);
 			updateArhivachSummary();
 		});
-		arhivachSummary.addView(clear, new LinearLayout.LayoutParams(-2, -2));
 		android.widget.FrameLayout toolbarExtra = ((FragmentHandler) getHostActivity()).getToolbarExtra();
 		arhivachSummary.addOnLayoutChangeListener(arhivachSummaryLayout);
 		toolbarExtra.addView(arhivachSummary, new android.widget.FrameLayout.LayoutParams(-1, -2));

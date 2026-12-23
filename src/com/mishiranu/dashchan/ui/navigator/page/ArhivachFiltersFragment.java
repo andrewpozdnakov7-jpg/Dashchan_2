@@ -20,8 +20,11 @@ import com.mishiranu.dashchan.chan.arhivach.ArhivachQuery;
 import com.mishiranu.dashchan.ui.ContentFragment;
 import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.util.ResourceUtils;
+import com.mishiranu.dashchan.util.ViewUtils;
+import com.mishiranu.dashchan.widget.AppearanceTypography;
 import com.mishiranu.dashchan.widget.InterfaceAppearance;
 import com.mishiranu.dashchan.widget.MotionDialogBuilder;
+import com.mishiranu.dashchan.widget.ThemeEngine;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.FormatStyle;
@@ -58,6 +61,7 @@ public final class ArhivachFiltersFragment extends ContentFragment {
 		fields.setPadding(dp(16), dp(12), dp(16), dp(12));
 		scroll.addView(fields, new ScrollView.LayoutParams(-1, -2));
 
+		new ArhivachFilterUi(context).divider(root);
 		LinearLayout actions = new LinearLayout(context);
 		actions.setGravity(Gravity.CENTER_VERTICAL);
 		actions.setPadding(dp(16), dp(8), dp(16), dp(8));
@@ -96,51 +100,49 @@ public final class ArhivachFiltersFragment extends ContentFragment {
 		Button button = new Button(context);
 		button.setText(label);
 		button.setAllCaps(false);
+		button.setSingleLine(false);
+		button.setMaxLines(Integer.MAX_VALUE);
+		button.setEllipsize(null);
 		InterfaceAppearance.standardCustomAction(button, primary);
+		button.setMinHeight(Math.round(48 * ResourceUtils.obtainDensity(context)));
 		return button;
-	}
-
-	private void heading(int label) {
-		TextView title = new TextView(requireContext());
-		title.setText(label);
-		title.setPadding(0, dp(12), 0, dp(8));
-		InterfaceAppearance.standardFormHeading(title);
-		fields.addView(title);
 	}
 
 	private void bind() {
 		if (fields == null) return;
 		fields.removeAllViews();
 		Context context = requireContext();
+		ArhivachFilterUi ui = new ArhivachFilterUi(context);
 		ArhivachQuery query = state.draft();
-		heading(R.string.arhivach_tags);
+		fields.addView(ui.heading(R.string.arhivach_tags, getString(R.string.arhivach_selection_count,
+				query.tags().size(), ArhivachQuery.MAX_TAGS)), -1, -2);
 		if (query.tags().isEmpty()) {
 			TextView hint = new TextView(context);
 			hint.setText(R.string.arhivach_tag_hint);
 			InterfaceAppearance.standardDescription(hint);
 			fields.addView(hint);
 		}
+		var chips = ui.chips();
 		for (var tag : query.tags()) {
-			Button chip = new Button(context);
-			chip.setText(tag.title() + "  ×");
-			chip.setAllCaps(false);
-			InterfaceAppearance.standardCustomAction(chip, false);
-			chip.setOnClickListener(v -> {
+			ui.chip(chips, tag.title(), true, () -> {
 				var tags = new ArrayList<>(state.draft().tags());
 				tags.removeIf(t -> t.id().equals(tag.id()));
 				state.setDraft(state.draft().withTags(tags));
 				bind();
 			});
-			fields.addView(chip, new LinearLayout.LayoutParams(-2, -2));
 		}
-		Button add = action(context, R.string.arhivach_add_tag, false);
-		add.setOnClickListener(v -> ((FragmentHandler) requireActivity()).pushFragment(new ArhivachTagPickerFragment()));
-		fields.addView(add, new LinearLayout.LayoutParams(-2, -2));
+		boolean full = query.tags().size() == ArhivachQuery.MAX_TAGS;
+		if (full) {
+			Button edit = action(context, R.string.arhivach_edit_tags, false);
+			edit.setOnClickListener(v -> openTags());
+			chips.addView(edit);
+		} else ui.chip(chips, getString(R.string.arhivach_add_short), false, this::openTags);
+		LinearLayout.LayoutParams chipLayout = new LinearLayout.LayoutParams(-1, -2);
+		chipLayout.bottomMargin = dp(12);
+		fields.addView(chips, chipLayout);
 
-		heading(R.string.arhivach_period);
-		Button period = action(context, PERIODS[query.period().ordinal()], false);
-		period.setOnClickListener(v -> choosePeriod());
-		fields.addView(period, new LinearLayout.LayoutParams(-1, -2));
+		ui.divider(fields);
+		fields.addView(ui.period(PERIODS[query.period().ordinal()], this::choosePeriod), -1, -2);
 		if (query.period() == ArhivachQuery.Period.CUSTOM) {
 			addDateField(true, query.from());
 			addDateField(false, query.to());
@@ -152,25 +154,43 @@ public final class ArhivachFiltersFragment extends ContentFragment {
 			}
 		}
 
-		heading(R.string.arhivach_sort);
+		ui.divider(fields);
+		fields.addView(ui.heading(R.string.arhivach_sort, null), -1, -2);
+		TextView sortHint = ui.text(AppearanceTypography.Role.BODY_MEDIUM, true);
+		sortHint.setText(R.string.arhivach_bookmarks_hint);
+		sortHint.setVisibility(query.sort() == ArhivachQuery.Sort.BOOKMARKS ? View.VISIBLE : View.GONE);
+		sortHint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
 		RadioGroup group = new RadioGroup(context);
 		group.setOrientation(LinearLayout.VERTICAL);
 		for (ArhivachQuery.Sort sort : ArhivachQuery.Sort.values()) {
 			RadioButton button = new RadioButton(context);
 			button.setId(View.generateViewId());
 			button.setText(SORTS[sort.ordinal()]);
-			button.setMinimumHeight(dp(48));
+			ThemeEngine.applyStyle(button);
+			if (InterfaceAppearance.isEnabled(context)) {
+				AppearanceTypography.apply(button, AppearanceTypography.Role.BODY_LARGE);
+			}
+			button.setPaddingRelative(dp(12), dp(8), dp(8), dp(8));
+			button.setMinHeight(dp(48));
 			InterfaceAppearance.standardFormChoice(button);
-			group.addView(button);
+			ViewUtils.setSelectableItemBackground(button);
+			group.addView(button, new RadioGroup.LayoutParams(-1, -2));
 			if (sort == query.sort()) group.check(button.getId());
-			button.setOnClickListener(v -> state.setDraft(state.draft().withSort(sort)));
 		}
-		fields.addView(group);
-		TextView sortHint = new TextView(context);
-		sortHint.setText(R.string.arhivach_bookmarks_hint);
-		InterfaceAppearance.standardDescription(sortHint);
-		fields.addView(sortHint);
+		group.setOnCheckedChangeListener((parent, id) -> {
+			int index = parent.indexOfChild(parent.findViewById(id));
+			if (index < 0) return;
+			ArhivachQuery.Sort sort = ArhivachQuery.Sort.values()[index];
+			state.setDraft(state.draft().withSort(sort));
+			sortHint.setVisibility(sort == ArhivachQuery.Sort.BOOKMARKS ? View.VISIBLE : View.GONE);
+		});
+		fields.addView(group, -1, -2);
+		fields.addView(sortHint, -1, -2);
 		apply.setEnabled(valid(query));
+	}
+
+	private void openTags() {
+		((FragmentHandler) requireActivity()).pushFragment(new ArhivachTagPickerFragment());
 	}
 
 	private static boolean valid(ArhivachQuery query) {

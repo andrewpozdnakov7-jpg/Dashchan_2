@@ -5,16 +5,16 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
+import android.view.Gravity;
 import android.view.LayoutInflater;
-import android.view.Menu;
-import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.lifecycle.ViewModelProvider;
@@ -24,6 +24,7 @@ import chan.content.Chan;
 import chan.content.InvalidResponseException;
 import chan.http.HttpException;
 import chan.http.HttpHolder;
+import com.google.android.material.chip.ChipGroup;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.arhivach.ArhivachChanPerformer;
 import com.mishiranu.dashchan.chan.arhivach.ArhivachQuery;
@@ -34,18 +35,24 @@ import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.NavigationUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
+import com.mishiranu.dashchan.util.ViewUtils;
+import com.mishiranu.dashchan.widget.AppearanceTypography.Role;
 import com.mishiranu.dashchan.widget.InterfaceAppearance;
+import com.mishiranu.dashchan.widget.ThemeEngine;
+import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 
 /** A separate draft selection. Back drops edits; Done transfers them to the enclosing filter editor. */
 public final class ArhivachTagPickerFragment extends ContentFragment {
-	private static final int MENU_DONE = 0x6310;
 	private final LinkedHashMap<String, ArhivachChanPerformer.Tag> selected = new LinkedHashMap<>();
 	private ArhivachFilterState state;
 	private EditText input;
-	private LinearLayout selectedRow;
+	private ArhivachFilterUi ui;
+	private ChipGroup selectedRow;
+	private ScrollView selectedScroll;
+	private Button done;
 	private RecyclerView resultList;
 	private TagsAdapter resultAdapter;
 	private final ArhivachTagPaging paging = new ArhivachTagPaging();
@@ -88,22 +95,32 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 		LinearLayout root = new LinearLayout(context);
 		root.setOrientation(LinearLayout.VERTICAL);
 		InterfaceAppearance.standardPage(root);
-		input = new EditText(context);
-		input.setSingleLine(true);
-		input.setHint(R.string.arhivach_find_tag);
-		input.setText(queryText);
-		input.setMinimumHeight(dp(48));
+		ui = new ArhivachFilterUi(context);
+		input = ui.search(queryText);
 		LinearLayout.LayoutParams inputLayout = new LinearLayout.LayoutParams(-1, -2);
 		inputLayout.setMargins(dp(16), dp(12), dp(16), dp(8));
 		root.addView(input, inputLayout);
 
-		HorizontalScrollView selectedScroll = new HorizontalScrollView(context);
-		selectedScroll.setHorizontalScrollBarEnabled(false);
-		selectedRow = new LinearLayout(context);
-		selectedRow.setOrientation(LinearLayout.HORIZONTAL);
-		selectedRow.setPadding(dp(16), 0, dp(16), 0);
-		selectedScroll.addView(selectedRow, new HorizontalScrollView.LayoutParams(-2, -2));
-		root.addView(selectedScroll, new LinearLayout.LayoutParams(-1, -2));
+		// The weighted viewport is measured after search and Done. Keep room for results
+		// when all five titles wrap, the keyboard opens or the phone rotates.
+		LinearLayout body = new LinearLayout(context);
+		body.setOrientation(LinearLayout.VERTICAL);
+		root.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+		selectedScroll = new ScrollView(context) {
+			@Override protected void onMeasure(int widthSpec, int heightSpec) {
+				if (MeasureSpec.getMode(heightSpec) != MeasureSpec.UNSPECIFIED) {
+					int available = MeasureSpec.getSize(heightSpec);
+					int cap = Math.min(available / 2, Math.max(0, available - dp(56)));
+					heightSpec = MeasureSpec.makeMeasureSpec(cap < dp(48) ? 0 : cap, MeasureSpec.AT_MOST);
+				}
+				super.onMeasure(widthSpec, heightSpec);
+			}
+		};
+		selectedScroll.setPaddingRelative(dp(16), 0, dp(16), 0);
+		selectedRow = ui.chips();
+		selectedScroll.addView(selectedRow, new ScrollView.LayoutParams(-1, -2));
+		body.addView(selectedScroll, -1, -2);
+		ui.divider(body);
 		resultList = new RecyclerView(context);
 		resultList.setLayoutManager(new LinearLayoutManager(context));
 		resultList.setItemAnimator(null);
@@ -115,7 +132,16 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 				if (dy >= 0) schedulePrefetch(dy > 0);
 			}
 		});
-		root.addView(resultList, new LinearLayout.LayoutParams(-1, 0, 1));
+		body.addView(resultList, new LinearLayout.LayoutParams(-1, 0, 1));
+		ui.divider(root);
+		done = ArhivachFiltersFragment.action(context, R.string.arhivach_tags_done, true);
+		done.setOnClickListener(v -> {
+			state.setDraft(state.draft().withTags(new ArrayList<>(selected.values())));
+			((FragmentHandler) requireActivity()).removeFragment();
+		});
+		LinearLayout.LayoutParams doneLayout = new LinearLayout.LayoutParams(-1, -2);
+		doneLayout.setMargins(dp(16), dp(8), dp(16), dp(8));
+		root.addView(done, doneLayout);
 		input.addTextChangedListener(new TextWatcher() {
 			@Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
 			@Override public void onTextChanged(CharSequence s, int start, int before, int count) { schedule(); }
@@ -147,40 +173,27 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 		if (input != null) queryText = input.getText().toString();
 		input = null;
 		selectedRow = null;
+		selectedScroll = null;
+		done = null;
+		ui = null;
 		resultList = null;
 		resultAdapter = null;
 		super.onDestroyView();
 	}
 
-	@Override public void onCreateOptionsMenu(Menu menu, boolean primary) {
-		menu.add(0, MENU_DONE, 0, R.string.arhivach_tags_done).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
-	}
-
-	@Override public boolean onMenuItemSelected(MenuItem item) {
-		if (item.getItemId() == MENU_DONE) {
-			state.setDraft(state.draft().withTags(new ArrayList<>(selected.values())));
-			((FragmentHandler) requireActivity()).removeFragment();
-			return true;
-		}
-		return super.onMenuItemSelected(item);
-	}
-
 	private void bindSelected() {
 		if (selectedRow == null) return;
+		done.setText(getString(R.string.arhivach_selection_done, selected.size(), ArhivachQuery.MAX_TAGS));
+		selectedScroll.setVisibility(selected.isEmpty() ? View.GONE : View.VISIBLE);
 		selectedRow.removeAllViews();
 		for (var tag : selected.values()) {
-			Button chip = new Button(requireContext());
-			chip.setText(tag.title() + "  ×");
-			chip.setAllCaps(false);
-			InterfaceAppearance.standardCustomAction(chip, false);
-			chip.setOnClickListener(v -> {
+			ui.chip(selectedRow, tag.title(), true, () -> {
 				selected.remove(tag.id());
 				bindSelected();
 				for (int i = 0; i < results.size(); i++) {
 					if (results.get(i).tag().id().equals(tag.id())) { resultAdapter.notifyItemChanged(i); break; }
 				}
 			});
-			selectedRow.addView(chip, new LinearLayout.LayoutParams(-2, -2));
 		}
 	}
 
@@ -264,17 +277,105 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 		task.execute(ConcurrentUtils.PARALLEL_EXECUTOR);
 	}
 
+	/** A single checkable target. Child controls only draw; recycling cannot fire a selection callback. */
+	private final class TagRow extends LinearLayout {
+		private final TextView title, hint, count;
+		private final CheckBox check;
+		private ArhivachChanPerformer.Tag bound;
+
+		TagRow(Context context) {
+			super(context);
+			setOrientation(VERTICAL);
+			setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+			LinearLayout content = new LinearLayout(context);
+			content.setGravity(Gravity.CENTER_VERTICAL);
+			content.setMinimumHeight(dp(52));
+			content.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+			LinearLayout labels = new LinearLayout(context);
+			labels.setOrientation(VERTICAL);
+			labels.setPaddingRelative(0, dp(8), dp(8), dp(8));
+			title = ui.text(Role.BODY_LARGE, false);
+			hint = ui.text(Role.BODY_MEDIUM, true);
+			labels.addView(title, -1, -2);
+			labels.addView(hint, -1, -2);
+			content.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
+			count = ui.text(Role.BODY_MEDIUM, true);
+			count.setGravity(Gravity.END);
+			content.addView(count, -2, -2);
+			check = new CheckBox(context);
+			ThemeEngine.applyStyle(check);
+			check.setClickable(false);
+			check.setFocusable(false);
+			check.setBackground(null);
+			LinearLayout.LayoutParams checkLayout = new LinearLayout.LayoutParams(-2, -2);
+			checkLayout.setMarginStart(dp(12));
+			content.addView(check, checkLayout);
+			addView(content, -1, -2);
+			ui.divider(this);
+			ViewUtils.setSelectableItemBackground(this);
+			setFocusable(true);
+			setOnClickListener(v -> toggleTag());
+		}
+
+		@Override protected void onMeasure(int widthSpec, int heightSpec) {
+			int limit = MeasureSpec.getSize(widthSpec) / 3;
+			if (count.getMaxWidth() != limit) count.setMaxWidth(limit);
+			super.onMeasure(widthSpec, heightSpec);
+		}
+
+		@Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+			super.onInitializeAccessibilityNodeInfo(info);
+			info.setClassName(CheckBox.class.getName());
+			info.setCheckable(true);
+			info.setChecked(check.isChecked());
+		}
+
+		private void toggleTag() {
+			if (bound == null || selectedRow == null) return;
+			boolean add = !selected.containsKey(bound.id());
+			if (add && selected.size() >= ArhivachQuery.MAX_TAGS) {
+				com.mishiranu.dashchan.widget.ClickableToast.show(R.string.arhivach_tag_limit);
+				return;
+			}
+			if (add) selected.put(bound.id(), bound); else selected.remove(bound.id());
+			check.setChecked(add);
+			bindSelected();
+			if (add) {
+				ScrollView scroll = selectedScroll;
+				androidx.core.view.OneShotPreDrawListener.add(scroll, () -> {
+					if (scroll == selectedScroll) scroll.scrollTo(0, selectedRow.getHeight());
+				});
+			}
+		}
+
+		void bind(ArhivachChanPerformer.TagSuggestion item, NumberFormat numbers) {
+			bound = item.tag();
+			title.setText(bound.title());
+			hint.setText(item.hint());
+			hint.setVisibility(item.hint().isEmpty() ? GONE : VISIBLE);
+			String value = item.count().trim();
+			if (!value.isEmpty() && value.length() <= 18 && android.text.TextUtils.isDigitsOnly(value)) {
+				try { value = numbers.format(Long.parseLong(value)); }
+				catch (NumberFormatException ignored) { /* Keep the display value supplied by the site. */ }
+			}
+			count.setText(value);
+			count.setVisibility(value.isEmpty() ? GONE : VISIBLE);
+			check.setChecked(selected.containsKey(bound.id()));
+			setContentDescription(bound.title() + (item.hint().isEmpty() ? "" : ", " + item.hint())
+					+ (value.isEmpty() ? "" : ", " + value));
+		}
+	}
+
 	private final class TagsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
+		private final NumberFormat numbers = NumberFormat.getIntegerInstance(
+				getResources().getConfiguration().getLocales().get(0));
+
 		@Override public int getItemCount() { return results.size() + 1; }
 		@Override public int getItemViewType(int position) { return position == results.size() ? 1 : 0; }
 		@NonNull @Override public RecyclerView.ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int type) {
 			View row;
-			if (type == 0) {
-				CheckBox checkBox = new CheckBox(parent.getContext());
-				checkBox.setMinimumHeight(dp(56));
-				InterfaceAppearance.standardFormChoice(checkBox);
-				row = checkBox;
-			} else {
+			if (type == 0) row = new TagRow(parent.getContext());
+			else {
 				LinearLayout footer = new LinearLayout(parent.getContext());
 				footer.setOrientation(LinearLayout.VERTICAL);
 				row = footer;
@@ -283,24 +384,8 @@ public final class ArhivachTagPickerFragment extends ContentFragment {
 			return new RecyclerView.ViewHolder(row) {};
 		}
 		@Override public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
-			if (position == results.size()) { bindFooter((LinearLayout) holder.itemView); return; }
-			var item = results.get(position);
-			var tag = item.tag();
-			CheckBox row = (CheckBox) holder.itemView;
-			row.setOnCheckedChangeListener(null);
-			String detail = item.hint().isEmpty() ? item.count() : item.hint() +
-					(item.count().isEmpty() ? "" : " · " + item.count());
-			row.setText(detail.isEmpty() ? tag.title() : tag.title() + "\n" + detail);
-			row.setChecked(selected.containsKey(tag.id()));
-			row.setOnCheckedChangeListener((button, checked) -> {
-				if (checked && selected.size() >= 5 && !selected.containsKey(tag.id())) {
-					button.setChecked(false);
-					com.mishiranu.dashchan.widget.ClickableToast.show(R.string.arhivach_tag_limit);
-					return;
-				}
-				if (checked) selected.put(tag.id(), tag); else selected.remove(tag.id());
-				bindSelected();
-			});
+			if (position == results.size()) bindFooter((LinearLayout) holder.itemView);
+			else ((TagRow) holder.itemView).bind(results.get(position), numbers);
 		}
 	}
 

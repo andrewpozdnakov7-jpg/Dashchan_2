@@ -11,6 +11,12 @@
 	<string name="arhivach_tags">Tags</string>
 	<string name="arhivach_select_tags">Select tags</string>
 	<string name="arhivach_add_tag">Add tag</string>
+	<string name="arhivach_add_short">Add</string>
+	<string name="arhivach_remove_tag">Remove tag %1$s</string>
+	<string name="arhivach_selection_count">%1$d of %2$d</string>
+	<string name="arhivach_selection_done">Done (%1$d of %2$d)</string>
+	<string name="arhivach_more_selected">+%1$d</string>
+	<string name="arhivach_edit_tags">Edit tags</string>
 	<string name="arhivach_find_tag">Find a tag</string>
 	<string name="arhivach_tag_hint">Topic, imageboard or board</string>
 	<string name="arhivach_tag_initial">Enter a tag or board name</string>
