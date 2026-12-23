@@ -33,7 +33,7 @@ import okhttp3.ResponseBody;
  * thumbnails and attachments, while their posting and captcha requests stay on the legacy
  * path until they are tested separately.</p>
  *
- * <p>When {@code firewallBlockOnChallenge} is set, a Cloudflare 403/503 is reported as
+ * <p>When {@code firewallBlockOnChallenge} is set, a confirmed site check is reported as
  * {@link ErrorItem.Type#FIREWALL_BLOCK}, which the 1chan.ca and Arhivach screens already
  * understand. Soyjak keeps its own {@code BROWSER_CHALLENGE} flow.</p>
  */
@@ -68,6 +68,10 @@ final class OkHttpTransport implements HttpTransport {
 				.followRedirects(false)
 				.followSslRedirects(false)
 				.build();
+	}
+
+	static boolean isReaderChallenge(int code, String mitigation) {
+		return (code == 403 || code == 503 || code == 200) && "challenge".equalsIgnoreCase(mitigation);
 	}
 
 	@Override
@@ -224,7 +228,16 @@ final class OkHttpTransport implements HttpTransport {
 			response.close();
 			throw new HttpException(304, message);
 		}
-		if (firewallBlockOnChallenge) {
+		// CF-Ray also accompanies ordinary denials. Limit this distinction to reader traffic.
+		// Do not change 4chan's dedicated captcha transport or any posting request.
+		boolean reader = getLike && (firewallBlockOnChallenge || "soyjak".equals(chanName));
+		if (reader && isReaderChallenge(code, response.header("CF-Mitigated"))) {
+			response.close();
+			if (diagnostics != null) diagnostics.event("native_challenge", "transport=okhttp status=" + code);
+			throw new HttpException(firewallBlockOnChallenge ? ErrorItem.Type.FIREWALL_BLOCK
+					: ErrorItem.Type.BROWSER_CHALLENGE, true, false);
+		}
+		if (!reader && firewallBlockOnChallenge) {
 			String cfMitigated = response.header("CF-Mitigated");
 			boolean cloudflare = (code == 403 || code == 503)
 					&& (cfMitigated != null || response.header("CF-RAY") != null);
@@ -239,7 +252,7 @@ final class OkHttpTransport implements HttpTransport {
 		}
 		if (code >= 400 && request.successOnly) {
 			response.close();
-			if (code == 403) {
+			if (!reader && code == 403) {
 				throw new HttpException(ErrorItem.Type.BROWSER_CHALLENGE, true, false);
 			}
 			throw new HttpException(code, message);

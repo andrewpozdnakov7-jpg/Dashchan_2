@@ -4,6 +4,7 @@ import android.net.Uri;
 import android.webkit.CookieManager;
 import chan.content.Chan;
 import chan.util.StringUtils;
+import com.mishiranu.dashchan.chan.SiteAccess;
 
 /**
  * Continues the session opened by the user in the visible Soyjak browser.
@@ -19,6 +20,15 @@ import chan.util.StringUtils;
  */
 public final class SoyjakBrowserSession {
 	private SoyjakBrowserSession() {}
+
+	/** Keep the separate full-session reset in forum settings for posting issues. */
+	public static boolean resetAccess() {
+		Chan chan = Chan.get(SoyjakDiagnostics.CHAN_NAME);
+		chan.configuration.storeCookie(SoyjakDiagnostics.CLEARANCE_COOKIE, null, null);
+		chan.configuration.commit();
+		return SiteAccess.expire(SoyjakDiagnostics.CHAN_NAME, SoyjakDiagnostics.CLEARANCE_COOKIE,
+				"soyjak.st", "soyjak.st", "www.soyjak.st", "4.p.soyjak.st", "6.p.soyjak.st");
+	}
 
 	/** Copies the clearance of the visible browser session. Must be called from the UI thread. */
 	public static boolean storeCookies(String url) {

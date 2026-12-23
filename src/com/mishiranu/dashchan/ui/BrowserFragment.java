@@ -79,7 +79,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	private static final String EXTRA_SOYJAK_SITE = "soyjak.site";
 	private static final String EXTRA_SOYJAK_REPLY = "soyjak.reply_form";
 	private static final String EXTRA_RECOVERY_TOKEN = "soyjak.recovery";
-	private static final String EXTRA_ONECHAN_SITE = "onechanca.site";
+	private static final String EXTRA_SITE_READ = "site.read.token";
 	private static final String EXTRA_FOURCHAN_EMAIL = "fourchan.email";
 	private static final String EXTRA_FOURCHAN_SITE = "fourchan.site";
 	private static final String EXTRA_FOURCHAN_VERIFY = "fourchan.verify";
@@ -143,10 +143,10 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		return fragment;
 	}
 
-	public static BrowserFragment forOnechanPage(Uri uri) {
-		BrowserFragment fragment = new BrowserFragment(uri);
-		fragment.requireArguments().putBoolean(EXTRA_ONECHAN_SITE, true);
-		return fragment;
+	/** Only an explicit foreground verification can return to a reader. A plain WebView stays open. */
+	public BrowserFragment forReadVerification(SiteReadRecovery.Request request) {
+		requireArguments().putString(EXTRA_SITE_READ, request.token());
+		return this;
 	}
 
 	public static BrowserFragment forSoyjakReply(Uri uri) {
@@ -187,7 +187,8 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	private String readyDocument;
 	private String loadingDocument;
 	private boolean mainFrameFailed;
-	private boolean onechanCloseScheduled;
+	private SiteReadRecovery siteRecovery;
+	private String siteReadToken;
 	private boolean fourchanCloseScheduled;
 	private long documentRevision;
 	private long backHistoryRevision;
@@ -263,11 +264,6 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		return arguments != null && arguments.getBoolean(EXTRA_SOYJAK_SITE);
 	}
 
-	private boolean isOnechanSite() {
-		Bundle arguments = getArguments();
-		return arguments != null && arguments.getBoolean(EXTRA_ONECHAN_SITE);
-	}
-
 	private boolean isFourchanSite() {
 		Bundle arguments = getArguments();
 		return arguments != null && arguments.getBoolean(EXTRA_FOURCHAN_SITE);
@@ -321,9 +317,25 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 
 	private void cancelRecovery() {
 		if (recovery != null) recovery.cancel(recoveryToken);
+		if (siteRecovery != null) siteRecovery.cancel(siteReadToken);
+	}
+
+	private SiteReadRecovery.Request pendingRead() {
+		return siteRecovery != null ? siteRecovery.find(siteReadToken) : null;
+	}
+
+	void resumeReadAfterBackCancel() {
+		if (webView != null && (pendingRead() != null || pendingRecovery() != null)) {
+			webView.post(this::readRecoveryDocument);
+		}
 	}
 
 	private void readRecoveryDocument() {
+		SiteReadRecovery.Request siteRead = pendingRead();
+		if (siteRead != null) {
+			checkReaderPage(siteRead);
+			return;
+		}
 		SoyjakReadRecovery.Request request = pendingRecovery();
 		WebView source = webView;
 		String url = readyDocument;
@@ -361,7 +373,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 					SoyjakDiagnostics.event("recovery_result", "parsed=" + (parsed != null)
 							+ " content=" + request.content());
 					if (parsed != null && requireActivity() instanceof MainActivity activity) {
-						activity.returnFromSoyjakVerification(this, () -> {
+						activity.returnFromReadVerification(this, () -> {
 							if (source == webView && revision == documentRevision && isResumed()
 									&& url.equals(source.getUrl()) && recovery.complete(parsed)) {
 								activity.removeFragment();
@@ -374,6 +386,65 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	}
 
 	private String navigationDrawerLocker;
+
+	private static boolean readerOrigin(SiteReadRecovery.Request request, Uri uri) {
+		if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null
+				|| !uri.getHost().equalsIgnoreCase(uri.getEncodedAuthority())) return false;
+		return switch (request.site()) {
+			case ArhivachBrowserSession.CHAN_NAME -> ArhivachBrowserSession.isSite(uri);
+			case OnechanBrowserSession.CHAN_NAME -> OnechanBrowserSession.isSite(uri);
+			case FourchanBrowserSession.CHAN_NAME -> switch (uri.getHost()) {
+				case "boards.4chan.org", "boards.4channel.org", "4chan.org", "www.4chan.org",
+						"4channel.org", "www.4channel.org" -> true;
+				default -> false;
+			};
+			default -> false;
+		};
+	}
+
+	// Ask only whether the visible page has the site's normal content. No form interaction,
+	// document export, polling or timer. Native loading handles the actual result, including errors.
+	private void checkReaderPage(SiteReadRecovery.Request request) {
+		WebView source = webView;
+		String url = readyDocument;
+		long revision = documentRevision;
+		if (source == null || !isResumed() || !source.isShown() || mainFrameFailed || url == null
+				|| !url.equals(source.getUrl()) || readRevision == revision) return;
+		Uri current = Uri.parse(url);
+		Uri start = getInitialUri();
+		if (!readerOrigin(request, current) || !readerOrigin(request, start)
+				|| !start.getPathSegments().equals(current.getPathSegments())) return;
+		String selector = switch (request.site()) {
+			case ArhivachBrowserSession.CHAN_NAME -> ".thread_list, .thread_posts_count, .post .post_comment_body";
+			case OnechanBrowserSession.CHAN_NAME -> ".b-blog-entry[id], .b-blog-panel_b-submenu a[href]";
+			case FourchanBrowserSession.CHAN_NAME -> "#boardNavDesktop, #boards, .board .thread, #threads .thread";
+			default -> null;
+		};
+		if (selector == null) return;
+		readRevision = revision;
+		source.evaluateJavascript("document.readyState === 'complete' && !!document.querySelector('"
+				+ selector + "')", value -> {
+			if (source != webView || revision != documentRevision || pendingRead() != request) return;
+			if (!"true".equals(value)) return;
+			if (!isResumed() || !source.isShown() || getParentFragmentManager().isStateSaved()
+					|| ((FragmentHandler) requireActivity()).isContentObscured()) {
+				readRevision = -1;
+				return;
+			}
+			finishRead(request, source, revision, url);
+		});
+	}
+
+	private void finishRead(SiteReadRecovery.Request request, WebView source, long revision, String url) {
+		if (getActivity() instanceof MainActivity activity && request != null) {
+			activity.returnFromReadVerification(this, () -> {
+				if (source != webView || revision != documentRevision || pendingRead() != request
+						|| !isResumed() || !source.isShown() || getParentFragmentManager().isStateSaved()) return;
+				if (url != null && (mainFrameFailed || !url.equals(source.getUrl()))) return;
+				if (siteRecovery.complete(request)) activity.removeFragment();
+			});
+		}
+	}
 
 	@Override
 	public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
@@ -394,6 +465,8 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		Bundle arguments = getArguments();
 		recoveryToken = arguments != null ? arguments.getString(EXTRA_RECOVERY_TOKEN) : null;
 		if (recoveryToken != null) recovery = new ViewModelProvider(requireActivity()).get(SoyjakReadRecovery.class);
+		siteReadToken = arguments != null ? arguments.getString(EXTRA_SITE_READ) : null;
+		if (siteReadToken != null) siteRecovery = new ViewModelProvider(requireActivity()).get(SiteReadRecovery.class);
 		navigationDrawerLocker = "browser-" + UUID.randomUUID();
 		((FragmentHandler) requireActivity()).setNavigationAreaLocked(navigationDrawerLocker, true);
 
@@ -472,7 +545,9 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		finishReplyFileSelection(null);
 		documentRevision++;
 		readyDocument = null;
-		onechanCloseScheduled = false;
+		readRevision = -1;
+		loadingDocument = null;
+		mainFrameFailed = false;
 		fourchanCloseScheduled = false;
 
 		((FragmentHandler) requireActivity()).setNavigationAreaLocked(navigationDrawerLocker, false);
@@ -550,6 +625,12 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		if (isSoyjakSite()) {
 			menu.add(0, R.id.menu_soyjak_diagnostics, 0, R.string.soyjak_probe);
 		}
+		if (pendingRead() != null) {
+			menu.add(R.string.site_access_return_retry).setOnMenuItemClickListener(item -> {
+				if (webView != null) finishRead(pendingRead(), webView, documentRevision, null);
+				return true;
+			});
+		}
 		if (pendingRecovery() != null) {
 			menu.add(0, R.id.menu_soyjak_read_catalog, 0, R.string.soyjak_read_catalog);
 			menu.add(0, R.id.menu_soyjak_show_site, 0, R.string.soyjak_show_site);
@@ -594,7 +675,7 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 	@Override
 	public boolean onBackPressed() {
 		if (isSoyjakReply()) return false;
-		if (pendingRecovery() != null) {
+		if (pendingRecovery() != null || pendingRead() != null) {
 			cancelRecovery();
 			return false;
 		}
@@ -608,7 +689,8 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 
 	@Override
 	public boolean canHandleBack() {
-		return !isSoyjakReply() && pendingRecovery() == null && webView != null && webView.canGoBack();
+		return !isSoyjakReply() && pendingRecovery() == null && pendingRead() == null
+				&& webView != null && webView.canGoBack();
 	}
 
 	@Override
@@ -663,6 +745,8 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 				}
 				return true;
 			}
+			SiteReadRecovery.Request requestOwner = pendingRead();
+			if (requestOwner != null && readerOrigin(requestOwner, uri)) return false;
 			return handleUrlLoading(view, uri);
 		}
 
@@ -732,18 +816,6 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 			}
 		}
 
-		private void maybeCloseOnechanBrowser(WebView view, String url) {
-			if (onechanCloseScheduled || !OnechanBrowserSession.hasClearance()) return;
-			onechanCloseScheduled = true;
-			OnechanBrowserSession.log("webview_auto_close host=" + Uri.parse(url).getHost());
-			OnechanBrowserSession.requestRetryAfterBrowser();
-			// Let the last page resources and the cookie store settle before leaving.
-			view.postDelayed(() -> {
-				if (!isAdded() || webView != view) return;
-				((FragmentHandler) requireActivity()).removeFragment();
-			}, 900L);
-		}
-
 		private void storeFourchanAccess(WebView view, String url, boolean mayClose) {
 			if (!FourchanBrowserSession.isSite(Uri.parse(url))) return;
 			String pageTitle = view.getTitle();
@@ -773,10 +845,6 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 			boolean stored = FourchanBrowserSession.storeCookies(url);
 			if (stored) {
 				ClickableToast.show(R.string.fourchan_access_saved);
-				if (!isFourchanEmail() && !isFourchanVerify()) {
-					// The page behind the browser can retry as soon as the user comes back.
-					FourchanBrowserSession.requestRetryPage();
-				}
 			} else if (isFourchanVerify() && !isFourchanFirewall() && !isFourchanEmail()
 					&& !FourchanBrowserSession.hasClearance()) {
 				// CloudFlare trusted the browser and did not issue its clearance cookie.
@@ -872,6 +940,13 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 		public void onPageFinished(WebView view, String url) {
 			com.mishiranu.dashchan.util.NetworkActivityDiagnostics.event("event=webview_page_finish source=browser", true);
 			if (view != webView || !isAdded() || url == null) return;
+			if (siteReadToken != null) {
+				// Reject late finishes after Back, reset, another navigation or a failed main frame.
+				SiteReadRecovery.Request request = pendingRead();
+				if (request == null || mainFrameFailed || !url.equals(view.getUrl())
+						|| loadingDocument != null && !url.equals(loadingDocument)
+						|| !readerOrigin(request, Uri.parse(url))) return;
+			}
 			if (isFourchanEmail()) {
 				((FragmentHandler) requireActivity()).setTitleSubtitle(getString(R.string.fourchan_verify_email), null);
 				PostingFormDiagnostics.recordNetwork(PostingFormDiagnostics.captureId(),
@@ -901,9 +976,6 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 				boolean challengeTitle = OnechanBrowserSession.isChallengeTitle(pageTitle);
 				OnechanBrowserSession.log("webview_finished host=" + Uri.parse(url).getHost()
 						+ " challengeTitle=" + challengeTitle);
-				if (isOnechanSite() && !challengeTitle) {
-					maybeCloseOnechanBrowser(view, url);
-				}
 			}
 			if (isSoyjakSite()) {
 				SoyjakDiagnostics.event("webview_finished", "route=" + SoyjakDiagnostics.route(Uri.parse(url))
@@ -923,7 +995,8 @@ public class BrowserFragment extends ContentFragment implements DownloadListener
 
 		@Override
 		public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
-			if (isFourchanEmail() || Preferences.isVerifyCertificate()) {
+			if (isFourchanEmail() || pendingRead() != null || pendingRecovery() != null
+					|| Preferences.isVerifyCertificate()) {
 				ClickableToast.show(R.string.invalid_certificate);
 				super.onReceivedSslError(view, handler, error);
 			} else {

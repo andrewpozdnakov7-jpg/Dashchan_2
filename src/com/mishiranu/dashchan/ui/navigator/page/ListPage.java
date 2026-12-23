@@ -22,6 +22,7 @@ import com.mishiranu.dashchan.chan.soyjak.SoyjakReadRecovery;
 import com.mishiranu.dashchan.content.model.ErrorItem;
 import com.mishiranu.dashchan.content.model.PostNumber;
 import com.mishiranu.dashchan.ui.InstanceDialog;
+import com.mishiranu.dashchan.ui.SiteReadRecovery;
 import com.mishiranu.dashchan.ui.navigator.Page;
 import com.mishiranu.dashchan.ui.navigator.manager.UiManager;
 import com.mishiranu.dashchan.util.ResourceUtils;
@@ -49,13 +50,15 @@ public abstract class ListPage implements LifecycleOwner, PullableWrapper.PullCa
 		public final String threadTitle;
 		public final ErrorItem errorItem;
 		public final SoyjakReadRecovery.Result recovered;
+		public final SiteReadRecovery.Request verified;
 
 		public InitRequest(boolean shouldLoad, PostNumber postNumber, String threadTitle) {
-			this(shouldLoad, postNumber, threadTitle, false, null);
+			this(shouldLoad, postNumber, threadTitle, false, null, null);
 		}
 
 		private InitRequest(boolean shouldLoad, PostNumber postNumber, String threadTitle, boolean openCatalog,
-				SoyjakReadRecovery.Result recovered) {
+				SoyjakReadRecovery.Result recovered, SiteReadRecovery.Request verified) {
+			this.verified = verified;
 			this.shouldLoad = shouldLoad;
 			this.openCatalog = openCatalog;
 			this.postNumber = postNumber;
@@ -71,15 +74,23 @@ public abstract class ListPage implements LifecycleOwner, PullableWrapper.PullCa
 			threadTitle = null;
 			this.errorItem = errorItem;
 			recovered = null;
+			verified = null;
 		}
 
 		public static InitRequest recovered(SoyjakReadRecovery.Result result, InitRequest previous) {
 			return new InitRequest(false, previous != null ? previous.postNumber : null,
-					previous != null ? previous.threadTitle : null, false, result);
+					previous != null ? previous.threadTitle : null, false, result, null);
+		}
+
+		public static InitRequest verified(SiteReadRecovery.Request request, InitRequest previous) {
+			// PostsPage already knows how to refresh in place in both full and windowed mode.
+			return new InitRequest(request.page().content == Page.Content.POSTS,
+					previous != null ? previous.postNumber : null, previous != null ? previous.threadTitle : null,
+					false, null, request);
 		}
 
 		public static InitRequest catalog() {
-			return new InitRequest(true, null, null, true, null);
+			return new InitRequest(true, null, null, true, null, null);
 		}
 	}
 
