@@ -2,6 +2,7 @@ package com.mishiranu.dashchan.chan.arhivach;
 
 import android.net.Uri;
 import chan.content.ChanLocator;
+import java.util.List;
 import java.util.regex.Pattern;
 
 public class ArhivachChanLocator extends ChanLocator {
@@ -29,6 +30,16 @@ public class ArhivachChanLocator extends ChanLocator {
 	@Override public Uri createBoardUri(String boardName, int pageNumber) {
 		return pageNumber > 0 ? buildPath("index", Integer.toString(ArhivachChanPerformer.PAGE_SIZE * pageNumber))
 				: buildPath();
+	}
+
+	Uri createTagSuggestionsUri(String query) {
+		return buildQuery("ajax", "callback", "", "act", "tagcomplete", "q", query);
+	}
+
+	Uri createTaggedBoardUri(int pageNumber, List<String> tagIds) {
+		if (tagIds.isEmpty()) return createBoardUri(null, pageNumber);
+		return buildPath("index", Integer.toString(ArhivachChanPerformer.PAGE_SIZE * pageNumber))
+				.buildUpon().appendQueryParameter("tags", String.join(",", tagIds)).build();
 	}
 	Uri createAllImagesUri(String threadNumber) {
 		return buildPath("thread", threadNumber, "allimages/");
