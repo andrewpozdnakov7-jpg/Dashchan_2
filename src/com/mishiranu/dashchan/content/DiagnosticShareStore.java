@@ -52,11 +52,24 @@ public final class DiagnosticShareStore {
 	private record Source(File file, long modified, long length, long created, long profile) {}
 	private static File metadata(File share) { return new File(share.getParentFile(), share.getName() + ".meta"); }
 
+	/** These report producers delete their staging file immediately after invoking the chooser. */
+	private static boolean isTemporaryReport(File source) throws IOException {
+		File cache = MainApplication.getInstance().getCacheDir().getCanonicalFile();
+		return cache.equals(source.getParentFile()) && source.getName()
+				.matches("(soyjak|onechan|fourchan)-diagnostics-[0-9]{8}-[0-9]{6}\\.txt");
+	}
+
+	private static boolean sourceMatches(Source source) {
+		return DataRetention.isDiagnosticReadable(source.file) && source.file.lastModified() == source.modified
+				&& source.file.length() == source.length;
+	}
+
 	private static long deadline(Source source) throws IOException {
 		long now = System.currentTimeMillis();
 		if (source.created <= 0L || source.created > now || !isReport(source.file)
-				|| !DataRetention.isDiagnosticReadable(source.file) || source.file.lastModified() != source.modified
-				|| source.file.length() != source.length || PrivacyReset.requiresRecovery(MainApplication.getInstance())
+				|| source.modified <= 0L || source.modified > source.created || source.length <= 0L
+				|| (!isTemporaryReport(source.file) && !sourceMatches(source))
+				|| PrivacyReset.requiresRecovery(MainApplication.getInstance())
 				|| ProfileGeneration.current(MainApplication.getInstance()) != source.profile) return 0L;
 		DataRetention.Mode mode = DataRetention.get(DataRetention.Category.DIAGNOSTICS);
 		return boundedDeadline(mode, source.modified, source.created,
@@ -80,13 +93,15 @@ public final class DiagnosticShareStore {
 		if (isCrashReport(source) && source.length() > CrashReportPolicy.MAX_BYTES) throw new IOException("Report size limit");
 		Source info = new Source(source, source.lastModified(), source.length(), System.currentTimeMillis(),
 				ProfileGeneration.current(MainApplication.getInstance()));
-		if (deadline(info) <= info.created) throw new IOException("Diagnostic report expired");
+		if (!sourceMatches(info) || deadline(info) <= info.created) throw new IOException("Diagnostic report expired");
 		File root = directory();
 		if (!root.isDirectory() && !root.mkdirs()) throw new IOException("Diagnostic share storage unavailable");
 		File share = new File(root, "share-" + UUID.randomUUID().toString().replace("-", "") + ".txt");
 		boolean saved = false;
 		try {
-			if (!ShareFileCopy.copy(source, share)) throw new IOException("Report copy failed");
+			if (!ShareFileCopy.copy(source, share) || share.length() != info.length || !sourceMatches(info)) {
+				throw new IOException("Report copy failed");
+			}
 			try (DataOutputStream output = new DataOutputStream(new FileOutputStream(metadata(share)))) {
 				output.writeUTF(source.getPath());
 				output.writeLong(info.modified);
@@ -110,7 +125,8 @@ public final class DiagnosticShareStore {
 		if (!share.getCanonicalFile().equals(share.getAbsoluteFile())
 				|| !Files.isRegularFile(share.toPath(), LinkOption.NOFOLLOW_LINKS)) return null;
 		Source source = readSource(share);
-		return isCrashReport(source.file) == crashReport && deadline(source) > System.currentTimeMillis() ? share : null;
+		return share.length() == source.length && isCrashReport(source.file) == crashReport
+				&& deadline(source) > System.currentTimeMillis() ? share : null;
 	}
 
 	public static void refresh() { expiry.schedule(System.currentTimeMillis()); }

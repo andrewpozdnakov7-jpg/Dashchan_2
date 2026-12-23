@@ -5,6 +5,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.SystemClock;
+import com.mishiranu.dashchan.content.CacheManager;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.media.VideoDiagnostics;
 import com.mishiranu.dashchan.media.VideoPlayer;
@@ -81,12 +82,13 @@ final class NextVideoPreparation {
 	boolean isReady(Uri uri) {
 		if (uri == null || ready == null || readyIdentity == null || !readyIdentity.resource.equals(uri.toString())) return false;
 		File file = new File(readyIdentity.path);
-		return readyIdentity.matches(identity(uri, file)) && ready.isReady();
+		return unchanged(readyIdentity) && readyIdentity.matches(identity(uri, file)) && ready.isReady();
 	}
 
 	VideoPlayer.PreparedPlayback take(Uri uri, File file, boolean reload) {
 		VideoPlayer.PreparedPlayback result = null;
-		if (!reload && uri != null && file != null && ready != null && readyIdentity.matches(identity(uri, file))) {
+		if (!reload && uri != null && file != null && ready != null && unchanged(readyIdentity)
+				&& readyIdentity.matches(identity(uri, file))) {
 			VideoPlayer player = ready.getPlayer();
 			if (ready.isReady() && player != null && ready.position == VideoPreparationIdentity.startPosition(
 					VideoPositionMemory.requestedPosition(file), player.getDuration())) {
@@ -147,7 +149,8 @@ final class NextVideoPreparation {
 
 	private static boolean unchanged(VideoPreparationIdentity identity) {
 		File file = new File(identity.path);
-		return file.isFile() && file.length() == identity.length && file.lastModified() == identity.modified;
+		return CacheManager.getInstance().isMediaReadable(file)
+				&& file.length() == identity.length && file.lastModified() == identity.modified;
 	}
 
 	static void dispose(VideoPlayer.PreparedPlayback prepared) {
