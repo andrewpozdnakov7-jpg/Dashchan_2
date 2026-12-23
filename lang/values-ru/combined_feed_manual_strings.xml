@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="combined_feed_pull_to_load">Потяните вниз, чтобы загрузить треды</string>
+    <string name="combined_feed_no_active_sources">В ленте нет активных досок</string>
+    <string name="combined_feed_no_visible_threads">Нет тредов для отображения</string>
 </resources>

@@ -214,7 +214,7 @@ final class ContextDialogProvider extends DialogUnit.DialogProvider<ContextDialo
 					return gallery;
 				}, source.fragmentManager, source.stackInstance, null, p,
 				false, true, false, false, true, null).copyDisplayStateFrom(source);
-		result.contextCacheOnly = true;
+		result.restrictToLocalContext();
 		// Opening local context must not schedule translations or model downloads for newly read cards.
 		result.showTranslatedComments = false;
 		result.contextSelect = p::select;

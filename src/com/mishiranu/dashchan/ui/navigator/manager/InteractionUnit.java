@@ -206,7 +206,7 @@ public class InteractionUnit {
 				UiManager.ConfigurationSet configurationSet = holder.getConfigurationSet();
 				if ((!mayShowDialog || attachmentItems.size() == 1) && v instanceof AttachmentView thumbnail
 						&& configurationSet.stackInstance.consumeImageTap(attachmentItems.get(index), thumbnail,
-						Chan.get(configurationSet.chanName), configurationSet.contextCacheOnly)) return;
+						Chan.get(configurationSet.chanName), configurationSet.isAttachmentCacheOnly())) return;
 				GalleryItem.Set gallerySet = holder.getGallerySet();
 				int startImageIndex = gallerySet.findIndex(postItem);
 				if (mayShowDialog) {
