@@ -1,8 +1,6 @@
-# Experimental attachment compression
+# Video converter
 
-Source implementation, not yet compiled or verified on a phone. Enabled under
-Experimental features → Attachment compression; disabled by default. The settings
-screen uses the existing PreferenceFragment, checkboxes and standard dialogs.
+Open Settings → Media → Video converter. Enable the converter to compress videos automatically when attachment limits require it or convert an individual video manually. The converter and always-convert option are disabled by default. MP4 is the default output format. Select WebM in Format to change output and codec options.
 
 ## Conversion
 
@@ -14,13 +12,13 @@ screen uses the existing PreferenceFragment, checkboxes and standard dialogs.
   are available. Automatic HEVC initialization/export failure can retry with AVC.
 - The encoder selector excludes software video encoders. AAC audio may use the
   platform's software codec. Input decoding depends on Media3/device support.
-- Output is MP4 with AAC when audio exists, with HDR-to-SDR tone mapping. Source
+- MP4 output uses AVC or HEVC with AAC audio when audio exists. WebM uses VP8 or VP9 with supported WebM audio. Automatic WebM prefers VP9 and falls back to VP8; only supported explicit hardware choices are listed. HDR-to-SDR tone mapping is applied where needed. Source
   duration and audio are retained. Resolution may decrease proportionally without
   cropping or deliberate upscaling; original frame rate is not deliberately reduced.
 - There is no universal encoder for every format accepted by the FFmpeg player.
   Unsupported device codecs/HDR fail with originals preserved.
-- Optional **Always convert to H.264/H.265** is a separate default-off checkbox.
-  With it enabled, even fitting videos are prepared for the selected output codec.
+- Optional **Always convert videos** is a separate default-off checkbox.
+  With it enabled, even fitting videos are prepared for the selected output format and codec.
   The ordinary default remains compression only when a size limit is exceeded.
 - A **Convert** action in a video attachment's existing options dialog can request
   conversion of that video while the main compression feature is enabled, without
@@ -33,8 +31,8 @@ screen uses the existing PreferenceFragment, checkboxes and standard dialogs.
   within both caps. This is not a lossless guarantee when codecs differ.
 - Compatible SDR video can be transmuxed without re-encoding; default encoder
   settings, no video effects and KEEP_HDR avoid forcing a frame pipeline for SDR.
-  Compatible AAC can also be copied. If the original is already MP4 with the
-  chosen codec and compatible audio, it is reused unchanged. Result details label
+  Compatible AAC can also be copied. If the original is already compatible with the selected container,
+  chosen codec and audio, it is reused unchanged. Result details label
   unchanged files and copied video streams. HDR, codec changes and size reduction
   require the applicable encoding path; no software video encoder is introduced.
 - Large predicted quality/resolution reductions require confirmation. Confirmation
@@ -64,13 +62,12 @@ research; this observation is not stored as a default. Source references:
 Optional manual limits are decimal MB (1,000,000 bytes). A known board total caps
 them. With an explicit manual total, a failed lookup can use that value. Other
 boards currently require a manual total. No numerical defaults were invented.
-Numerical limits remain subject to the user's pending clarification.
+Limits depend on the forum and the optional manual settings.
 
 Non-video attachments remain unchanged and reserve their exact source-file bytes.
 Eligible videos first receive the per-file cap; when the total still does not
 fit, their byte budgets are reduced proportionally. If unchanged files exceed the
-limits, the app does not silently transform or discard them. Output MP4 must be
-advertised by the board. This implementation does not compress images, GIFs,
+limits, the app does not silently transform or discard them. The selected output format must be supported by the board. This implementation does not compress images, GIFs,
 archives or standalone audio.
 
 Explicitly converted videos can share unused total space up to their individual
@@ -142,7 +139,7 @@ by this probe. No such probe was run during source editing.
 9. Post the completed outputs; test posting failure/retry, unavailable cache files,
    insufficient disk space, process death and profile reset while converting.
 10. Validate foreground-service notification/quota behavior on Android 14/15+ and
-    OEMs. No device or emulator validation has been performed by the agent.
+    OEMs. Record device-specific results when testing.
 11. Use sample 01 below the limit: always-convert off → no conversion; enable it
     with HEVC selected → codec conversion if hardware supports it. Already-target
     AVC MP4 with AVC selected should be reused without another quality loss.
@@ -150,8 +147,9 @@ by this probe. No such probe was run during source editing.
     08 (AVC/PCM MOV) with AVC selected: video can be copied, audio converted to AAC.
     Verify rotation with sample 03, selection changes, repeated commands, cancel
     and restoration. Check copied-stream diagnostics, limits and output file sizes.
+13. Select WebM in the converter settings or an individual attachment dialog. Convert an MP4, verify playback and actual output container and codec, then attach it on a board accepting WebM. Exercise both supported WebM hardware codecs, unsupported output and cancellation.
 
-Seventeen unit regression cases were added for byte allocation, duration-weighted
+In the original implementation audit, seventeen unit regression cases were added for byte allocation, duration-weighted
 progress, limit parsing and manual MB parsing. Two additional Android
 instrumentation cases cover ICU-specific parser compatibility. The agent did not
 compile or execute these Java tests. A separate local native-ICU check reproduced

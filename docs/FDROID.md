@@ -46,8 +46,7 @@ with up to three explicit confirmations. Settings → Experimental features → 
 
 Predictive Back and local app security are available in both distributions through `distribution/features`.
 Predictive Back follows the system navigation mode unless the user has chosen a setting.
-Starting with 3.2.91, both distributions include local Media3 video conversion. Automatic compression
-remains opt-in. Firebase/GMS, Google/Gemini and application self-update remain excluded from F-Droid.
+Starting with 3.2.91, both distributions include local Media3 video conversion. It supports MP4 and WebM in the current source, subject to device codec support and board restrictions. Automatic compression remains opt-in. Firebase/GMS, Google/Gemini and application self-update remain excluded from F-Droid.
 See [the shared presentation contract](../distribution/material3/README.md). Source availability and reference
 publication do not establish that F-Droid has published a new catalogue version.
 

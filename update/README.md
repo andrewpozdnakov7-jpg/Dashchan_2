@@ -16,13 +16,14 @@ The `client` entry describes the current main APK:
 
 - `name` and `code` must match `versionName` and `versionCode`;
 - `length` is the exact APK byte length;
+- `sha256sum` is the SHA-256 digest of the signed APK;
 - `source` is the final GitHub release asset URL;
 - `fingerprint` is the lowercase SHA-256 signing-certificate fingerprint;
 - `minSdk` prevents incompatible Android versions from receiving the APK.
 
 The legacy `dvach` entry remains for compatibility with installations that still have the old separate extension. Current Dashchan_2 releases bundle Dvach into the main APK and do not require that extension.
 
-Update `data.json` only after the signed release asset is publicly downloadable. Download the asset again, compare its SHA-256 with the tested local APK, then publish the manifest in a separate commit.
+Update `data.json` only after the signed release asset is publicly downloadable. Download the asset again, compare its SHA-256 with the tested local APK, then publish the manifest in a separate pull request, merge after CI passes and verify the public manifest and APK again.
 
 ## Themes
 
