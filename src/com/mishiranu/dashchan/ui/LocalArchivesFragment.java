@@ -198,7 +198,7 @@ public class LocalArchivesFragment extends ContentFragment {
 		for (int i = 0; i < names.length; i++) {
 			names[i] = LocalArchiveManager.getTreeName(uriStrings.get(i));
 		}
-		MotionDialogBuilder.standard(requireContext()).setTitle(R.string.local_archive_manage_folders)
+		MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal().setTitle(R.string.local_archive_manage_folders)
 				.setMultiChoiceItems(names, checked, (dialog, which, value) -> checked[which] = value)
 				.setNegativeButton(android.R.string.cancel, null)
 				.setPositiveButton(R.string.local_archive_remove_folders, (dialog, which) -> {
@@ -315,7 +315,7 @@ public class LocalArchivesFragment extends ContentFragment {
 	}
 
 	private void confirmDeleteArchives(ActionMode actionMode, ArrayList<LocalArchiveManager.Item> items) {
-		MotionDialogBuilder.standard(requireContext(), true)
+		MotionDialogBuilder.standard(requireContext(), true).withPredictiveDismissal()
 				.setTitle(R.string.delete_local_archive)
 				.setMessage(getResources().getQuantityString(
 						R.plurals.local_archives_delete_selected_confirmation__format,

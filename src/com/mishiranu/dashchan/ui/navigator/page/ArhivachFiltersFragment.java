@@ -54,6 +54,7 @@ public final class ArhivachFiltersFragment extends ContentFragment {
 		InterfaceAppearance.standardPage(root);
 
 		ScrollView scroll = new ScrollView(context);
+		scroll.setId(android.R.id.list);
 		scroll.setFillViewport(true);
 		root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 		fields = new LinearLayout(context);
@@ -219,12 +220,33 @@ public final class ArhivachFiltersFragment extends ContentFragment {
 		Button button = action(requireContext(), from ? R.string.arhivach_period_from : R.string.arhivach_period_to, false);
 		LocalDate date = value != null ? LocalDate.parse(value) : LocalDate.now();
 		button.setText(button.getText() + " " + date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)));
-		button.setOnClickListener(v -> new DatePickerDialog(requireContext(), (picker, year, month, day) -> {
-			String result = LocalDate.of(year, month + 1, day).toString();
-			ArhivachQuery query = state.draft();
-			state.setDraft(query.withPeriod(query.period(), from ? result : query.from(), from ? query.to() : result));
-			bind();
-		}, date.getYear(), date.getMonthValue() - 1, date.getDayOfMonth()).show());
+		button.setOnClickListener(v -> {
+			if (getChildFragmentManager().findFragmentByTag("archive_date") != null) return;
+			DateDialog dialog = new DateDialog();
+			Bundle args = new Bundle();
+			args.putBoolean("from", from); args.putString("date", date.toString());
+			dialog.setArguments(args);
+			dialog.show(getChildFragmentManager(), "archive_date");
+		});
 		fields.addView(button, new LinearLayout.LayoutParams(-1, -2));
+	}
+
+	public static final class DateDialog extends androidx.fragment.app.DialogFragment {
+		@NonNull @Override public android.app.Dialog onCreateDialog(Bundle savedInstanceState) {
+			boolean from = requireArguments().getBoolean("from");
+			LocalDate date = LocalDate.parse(requireArguments().getString("date"));
+			DatePickerDialog picker = new DatePickerDialog(requireContext(), (view, year, month, day) -> {
+				ArhivachFiltersFragment owner = (ArhivachFiltersFragment) getParentFragment();
+				if (owner == null || owner.state == null) return;
+				String result = LocalDate.of(year, month + 1, day).toString();
+				ArhivachQuery query = owner.state.draft();
+				if (query.period() != ArhivachQuery.Period.CUSTOM) return;
+				owner.state.setDraft(query.withPeriod(query.period(), from ? result : query.from(), from ? query.to() : result));
+				owner.bind();
+			}, date.getYear(), date.getMonthValue() - 1, date.getDayOfMonth());
+			com.mishiranu.dashchan.content.security.AppSecurity.protectDialog(picker);
+			if (isCancelable()) com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(picker);
+			return picker;
+		}
 	}
 }

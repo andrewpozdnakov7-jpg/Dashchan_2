@@ -340,7 +340,7 @@ public final class FavoriteFolderUi {
 		new InstanceDialog(fm, null, p -> {
 			Folder folder = FavoritesStorage.getInstance().getFolders().get(id);
 			if (folder == null) return p.createDismissDialog();
-			return MotionDialogBuilder.standard(p.getContext(), true)
+			return MotionDialogBuilder.standard(p.getContext(), true).withPredictiveDismissal()
 					.setTitle(p.getContext().getString(R.string.favorite_folder_delete, folder.name))
 					.setMessage(R.string.favorite_folder_delete_summary)
 					.setNegativeButton(android.R.string.cancel, null)
@@ -378,7 +378,7 @@ public final class FavoriteFolderUi {
 				box.setPadding(pad, pad, pad, pad);
 			}
 			box.addView(input, MATCH_PARENT, WRAP_CONTENT);
-			AlertDialog dialog = MotionDialogBuilder.standard(context).setInputView(box)
+			AlertDialog dialog = MotionDialogBuilder.standard(context).withPredictiveDismissal().setInputView(box)
 					.setTitle(id == null ? R.string.favorite_folder_create : R.string.rename)
 					.setNegativeButton(android.R.string.cancel, null)
 					.setPositiveButton(id == null ? R.string.favorite_folder_create_action : R.string.save, null)

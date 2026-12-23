@@ -460,9 +460,7 @@ public class ThemesFragment extends BaseListFragment {
 							.deleteTheme(requireArguments().getString(EXTRA_NAME)));
 				});
 			}
-			AlertDialog dialog = dialogMenu.create();
-			if (isCancelable()) com.mishiranu.dashchan.widget.PredictiveBackMotion.installDialogDismissal(dialog);
-			return dialog;
+			return dialogMenu.create(isCancelable());
 		}
 	}
 
