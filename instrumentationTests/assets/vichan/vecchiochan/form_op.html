@@ -1,0 +1,20 @@
+<form name="post" onsubmit="return dopost(this);" enctype="multipart/form-data" action="/post.php" method="post">
+<input type="hidden" name="board" value="t">
+<input type="text" name="name" size="25" maxlength="35" autocomplete="off">
+<input type="text" name="email" size="25" maxlength="40" autocomplete="off">
+<input style="float:left;" type="text" name="subject" size="25" maxlength="100" autocomplete="off">
+<input accesskey="s" style="margin-left:2px;" type="submit" name="post" value="Nuovo Filo" />
+<input id="spoiler" name="spoiler" type="checkbox">
+<textarea name="body" id="body" rows="5" cols="35"></textarea>
+<input type="file" name="file" id="upload_file">
+<input type="text" name="password" value="" size="12" maxlength="18" autocomplete="off">
+</form>
+<form name="postcontrols" action="/post.php" method="post">
+<input type="hidden" name="board" value="t" />
+<input type="checkbox" class="delete" name="delete_70" id="delete_70" />
+<input title="Delete file only" type="checkbox" name="file" id="delete_file" />
+<input id="password" type="password" name="password" size="12" maxlength="18" />
+<input type="submit" name="delete" value="Elimina" />
+<input id="reason" type="text" name="reason" size="20" maxlength="30" />
+<input type="submit" name="report" value="Segnala" />
+</form>

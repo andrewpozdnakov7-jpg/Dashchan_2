@@ -822,6 +822,15 @@ public class PagesDatabase {
 		return getLastPostNumber(threadKey, false);
 	}
 
+	public int getExistingPostCount(@NonNull ThreadKey threadKey) {
+		Expression.Filter filter = filterReadablePosts(threadKey, null)
+				.raw("NOT (" + Schema.Posts.Columns.FLAGS + " & " + Schema.Posts.Flags.DELETED + ")").build();
+		try (Cursor cursor = database.query(Schema.Posts.TABLE_NAME, new String[] {"COUNT(*)"},
+				filter.value, filter.args, null, null, null)) {
+			return cursor.moveToFirst() ? cursor.getInt(0) : 0;
+		}
+	}
+
 	public PostNumber getLastKnownPostNumber(@NonNull ThreadKey threadKey) {
 		// Include deleted posts: restoring the cache must not announce them as newly received replies.
 		return getLastPostNumber(threadKey, true);

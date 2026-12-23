@@ -373,6 +373,7 @@ public abstract class AttachmentItem {
 		}
 		if (attachmentItems.size() > 0) {
 			boolean hideMedia = locator instanceof SoyjakChanLocator
+					|| locator instanceof com.mishiranu.dashchan.chan.vichan.ItalianChanLocator
 					|| locator instanceof com.mishiranu.dashchan.chan.fourchan.FourchanChanLocator;
 			if (hideMedia || locator instanceof com.mishiranu.dashchan.chan.onechan.OnechanCaLocator) {
 				java.util.HashMap<Uri, Integer> occurrences = new java.util.HashMap<>();

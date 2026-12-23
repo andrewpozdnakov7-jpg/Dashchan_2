@@ -1,0 +1,267 @@
+{
+  "note": "Synthetic, not server responses. Prior full thread diochan/14969.json is present in cache. Each case starts from the same cache. Do not lose cached posts on any reject/hold. Expected names are test descriptions only.",
+  "cases": [
+    {
+      "name": "preview-as-full",
+      "path": "/ck/0.json",
+      "status": 200,
+      "body": {
+        "posts": [
+          {
+            "no": 14969,
+            "resto": 0,
+            "time": 1797247533,
+            "omitted_posts": 2,
+            "omitted_images": 0,
+            "replies": 7
+          },
+          {
+            "no": 14972,
+            "resto": 14969,
+            "time": 1797252243
+          },
+          {
+            "no": 14973,
+            "resto": 14969,
+            "time": 1797269733
+          },
+          {
+            "no": 14974,
+            "resto": 14969,
+            "time": 1797286314
+          },
+          {
+            "no": 14976,
+            "resto": 14969,
+            "time": 1797500013
+          },
+          {
+            "no": 14977,
+            "resto": 14969,
+            "time": 1797536912
+          }
+        ]
+      },
+      "expected": "reject_as_full"
+    },
+    {
+      "name": "omitted-on-canonical",
+      "path": "/ck/res/14969.json",
+      "status": 200,
+      "body": {
+        "posts": [
+          {
+            "no": 14969,
+            "resto": 0,
+            "time": 1797247533,
+            "omitted_posts": 2
+          },
+          {
+            "no": 14972,
+            "resto": 14969,
+            "time": 1797252243
+          },
+          {
+            "no": 14973,
+            "resto": 14969,
+            "time": 1797269733
+          },
+          {
+            "no": 14974,
+            "resto": 14969,
+            "time": 1797286314
+          },
+          {
+            "no": 14976,
+            "resto": 14969,
+            "time": 1797500013
+          },
+          {
+            "no": 14977,
+            "resto": 14969,
+            "time": 1797536912
+          }
+        ]
+      },
+      "expected": "reject_as_full"
+    },
+    {
+      "name": "wrong-parent",
+      "path": "/ck/res/14969.json",
+      "status": 200,
+      "body": {
+        "posts": [
+          {
+            "no": 14969,
+            "resto": 0,
+            "time": 1797247533
+          },
+          {
+            "no": 14970,
+            "resto": 9999,
+            "time": 1797247812
+          }
+        ]
+      },
+      "expected": "reject_invalid"
+    },
+    {
+      "name": "duplicate",
+      "path": "/ck/res/14969.json",
+      "status": 200,
+      "body": {
+        "posts": [
+          {
+            "no": 14969,
+            "resto": 0,
+            "time": 1797247533
+          },
+          {
+            "no": 14970,
+            "resto": 14969,
+            "time": 1797247812
+          },
+          {
+            "no": 14970,
+            "resto": 14969,
+            "time": 1797247812
+          }
+        ]
+      },
+      "expected": "reject_invalid"
+    },
+    {
+      "name": "wrong-op",
+      "path": "/ck/res/14969.json",
+      "status": 200,
+      "body": {
+        "posts": [
+          {
+            "no": 9999,
+            "resto": 0,
+            "time": 1797247533
+          }
+        ]
+      },
+      "expected": "reject_invalid"
+    },
+    {
+      "name": "empty",
+      "path": "/ck/res/14969.json",
+      "status": 200,
+      "body": {
+        "posts": []
+      },
+      "expected": "reject_invalid"
+    },
+    {
+      "name": "reverse",
+      "path": "/ck/res/14969.json",
+      "status": 200,
+      "body": {
+        "posts": [
+          {
+            "no": 14969,
+            "resto": 0,
+            "time": 1797247533
+          },
+          {
+            "no": 14971,
+            "resto": 14969,
+            "time": 1797248154
+          },
+          {
+            "no": 14970,
+            "resto": 14969,
+            "time": 1797247812
+          }
+        ]
+      },
+      "expected": "reject_invalid"
+    },
+    {
+      "name": "suspicious-tail",
+      "path": "/ck/res/14969.json",
+      "status": 200,
+      "body": {
+        "posts": [
+          {
+            "no": 14969,
+            "resto": 0,
+            "time": 1797247533
+          },
+          {
+            "no": 14970,
+            "resto": 14969,
+            "time": 1797247812
+          }
+        ]
+      },
+      "expected": "hold_for_confirmation"
+    },
+    {
+      "name": "gap-valid",
+      "path": "/ck/res/14969.json",
+      "status": 200,
+      "body": {
+        "posts": [
+          {
+            "no": 14969,
+            "resto": 0,
+            "time": 1797247533
+          },
+          {
+            "no": 14970,
+            "resto": 14969,
+            "time": 1797247812
+          },
+          {
+            "no": 14971,
+            "resto": 14969,
+            "time": 1797248154
+          },
+          {
+            "no": 14972,
+            "resto": 14969,
+            "time": 1797252243
+          },
+          {
+            "no": 14973,
+            "resto": 14969,
+            "time": 1797269733
+          },
+          {
+            "no": 14974,
+            "resto": 14969,
+            "time": 1797286314
+          },
+          {
+            "no": 14976,
+            "resto": 14969,
+            "time": 1797500013
+          },
+          {
+            "no": 14977,
+            "resto": 14969,
+            "time": 1797536912
+          }
+        ]
+      },
+      "expected": "accept_full"
+    },
+    {
+      "name": "html-200",
+      "path": "/ck/res/14969.json",
+      "status": 200,
+      "body": "<html><title>Site verification</title></html>",
+      "expected": "reject_non_json"
+    },
+    {
+      "name": "not-modified",
+      "path": "/ck/res/14969.json",
+      "status": 304,
+      "body": null,
+      "expected": "reuse_valid_cache"
+    }
+  ]
+}

@@ -794,6 +794,7 @@
 	<string name="quote__verb">Цитировать</string>
 	<string name="rating">Рейтинг</string>
 	<string name="read_only">Только чтение</string>
+	<string name="italian_forum_experimental_summary">Чтение в экспериментальном режиме.</string>
 	<string name="soyjak_experimental_summary">Чтение и отправка постов в экспериментальном режиме.</string>
 	<string name="read_timeout_expired">Время ожидания приёма истекло</string>
 	<string name="reason">Причина</string>

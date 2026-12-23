@@ -775,6 +775,7 @@
 	<string name="quote__verb">Quote</string>
 	<string name="rating">Rating</string>
 	<string name="read_only">Read only</string>
+	<string name="italian_forum_experimental_summary">Experimental reading support.</string>
 	<string name="soyjak_experimental_summary">Experimental reading and posting.</string>
 	<string name="read_timeout_expired">Read timeout expired</string>
 	<string name="reason">Reason</string>
