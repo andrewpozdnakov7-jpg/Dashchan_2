@@ -478,6 +478,7 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 				postStateProvider, getFragmentManager(), this::formatSourceLabel);
 		RetainableExtra retainableExtra = getRetainableExtra(RetainableExtra.FACTORY);
 		adapter.getConfigurationSet().contextCacheOnly = true;
+		adapter.getConfigurationSet().setAttachmentNetworkActive(() -> pageActive);
 		ReadViewModel readViewModel = getViewModel(ReadViewModel.class);
 		readViewModel.bind(retainableExtra, feed);
 		if (retainableExtra.translationEnabled == null) {
@@ -573,6 +574,8 @@ public class CombinedThreadsPage extends ListPage implements ThreadsAdapter.Call
 		syncFeedSettings();
 		LoadResult current = getViewModel(ReadViewModel.class).result.getValue();
 		if (feed != null && current != null) render(current, false);
+		adapter.retryVisibleAttachmentPreviews(getRecyclerView());
+		getUiManager().dialog().retryVisibleAttachmentPreviews(adapter.getConfigurationSet().stackInstance);
 	}
 
 	@Override

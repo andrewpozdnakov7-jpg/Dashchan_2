@@ -386,7 +386,8 @@ public class ViewUnit {
 			AttachmentItem attachmentItem = attachmentItems.get(0);
 			boolean needShowMultipleIcon = attachmentItems.size() > 1;
 			configurationSet.stackInstance.bindAttachment(attachmentItem, holder.thumbnail, chan, needShowMultipleIcon,
-					false, configurationSet.contextCacheOnly);
+					false, configurationSet.isAttachmentCacheOnly());
+			holder.attachmentPreviewCacheOnly = configurationSet.isAttachmentCacheOnly();
 			holder.thumbnailClickListener.update(0, true, GalleryOverlay.NavigatePostMode.DISABLED);
 			holder.thumbnailLongClickListener.update(attachmentItem);
 			holder.thumbnail.setSfwMode(Preferences.isSfwMode());
@@ -459,7 +460,8 @@ public class ViewUnit {
 			AttachmentItem attachmentItem = attachmentItems.get(0);
 			boolean needShowMultipleIcon = attachmentItems.size() > 1;
 			configurationSet.stackInstance.bindAttachment(attachmentItem, holder.thumbnail, chan, needShowMultipleIcon,
-					false, configurationSet.contextCacheOnly);
+					false, configurationSet.isAttachmentCacheOnly());
+			holder.attachmentPreviewCacheOnly = configurationSet.isAttachmentCacheOnly();
 			holder.thumbnailClickListener.update(0, true, GalleryOverlay.NavigatePostMode.DISABLED);
 			holder.thumbnailLongClickListener.update(attachmentItem);
 			holder.thumbnail.setSfwMode(Preferences.isSfwMode());
@@ -515,9 +517,27 @@ public class ViewUnit {
 				attachmentItem.startLoad(holder.thumbnail, chan, true);
 			} else {
 				configurationSet.stackInstance.bindAttachment(attachmentItem, holder.thumbnail, chan,
-						attachmentItems.size() > 1, false, configurationSet.contextCacheOnly);
+						attachmentItems.size() > 1, false, configurationSet.isAttachmentCacheOnly());
 			}
 		}
+	}
+
+	/** Revisit visible feed cells that were bound while only the local cache was allowed. */
+	public void retryMissingThreadThumbnail(RecyclerView.ViewHolder viewHolder, boolean previouslyCacheOnly) {
+		if (!(viewHolder instanceof ThreadViewHolder holder) || holder.thumbnail.getVisibility() != View.VISIBLE
+				|| holder.thumbnail.hasImage() || previouslyCacheOnly && !holder.attachmentPreviewCacheOnly) return;
+		BasePostViewHolder binding = holder;
+		UiManager.ConfigurationSet configurationSet = binding.configurationSet != null ? binding.configurationSet.get() : null;
+		PostItem postItem = binding.postItem != null ? binding.postItem.get() : null;
+		if (configurationSet == null || !configurationSet.hasActiveAttachmentPreviews() || postItem == null
+				|| postItem.getHideState().hidden) return;
+		List<AttachmentItem> attachmentItems = postItem.getAttachmentItems();
+		if (attachmentItems == null || attachmentItems.isEmpty()) return;
+		AttachmentItem item = attachmentItems.get(0);
+		if (configurationSet.stackInstance.isImageConcealed(item) || ImageLoader.getInstance().hasRunningNetworkTask(holder.thumbnail)) return;
+		holder.attachmentPreviewCacheOnly = false;
+		configurationSet.stackInstance.bindAttachment(item, holder.thumbnail, Chan.get(configurationSet.chanName),
+				attachmentItems.size() > 1, false, false);
 	}
 
 	public void bindThreadHiddenView(RecyclerView.ViewHolder viewHolder,
@@ -779,7 +799,7 @@ public class ViewUnit {
 			} else {
 				configurationSet.stackInstance.bindAttachment(attachmentItem, attachmentView, chan,
 						!Preferences.isAllAttachments() && attachmentItems.size() > 1, false,
-						configurationSet.contextCacheOnly);
+						configurationSet.isAttachmentCacheOnly());
 			}
 		}
 	}
@@ -948,7 +968,7 @@ public class ViewUnit {
 						AttachmentItem attachmentItem = attachmentItems.get(attachmentIndex);
 						boolean group = !showAll && attachmentCount > 1;
 						configurationSet.stackInstance.bindAttachment(attachmentItem, attachmentHolder.thumbnail, chan,
-								group, false, configurationSet.contextCacheOnly);
+								group, false, configurationSet.isAttachmentCacheOnly());
 						attachmentHolder.thumbnailClickListener.update(attachmentIndex++, group, configurationSet.isDialog
 								? GalleryOverlay.NavigatePostMode.MANUALLY : GalleryOverlay.NavigatePostMode.ENABLED);
 						attachmentHolder.thumbnailLongClickListener.update(attachmentItem);
@@ -981,7 +1001,7 @@ public class ViewUnit {
 					holder.attachmentInfo.setSingleLine(true);
 					AttachmentItem attachmentItem = attachmentItems.get(0);
 					configurationSet.stackInstance.bindAttachment(attachmentItem, holder.thumbnail, chan,
-							attachmentCount > 1, false, configurationSet.contextCacheOnly);
+							attachmentCount > 1, false, configurationSet.isAttachmentCacheOnly());
 					holder.thumbnailClickListener.update(0, true, configurationSet.isDialog
 							? GalleryOverlay.NavigatePostMode.MANUALLY : GalleryOverlay.NavigatePostMode.ENABLED);
 					holder.thumbnailLongClickListener.update(attachmentItem);
@@ -1521,6 +1541,7 @@ public class ViewUnit {
 	}
 
 	private static class ThreadViewHolder extends BasePostViewHolder {
+		private boolean attachmentPreviewCacheOnly;
 		private final CardView cardView;
 		public final AttachmentView thumbnail;
 		public final TextView subject;

@@ -493,6 +493,13 @@ public class ImageLoader {
 		return false;
 	}
 
+	public boolean hasRunningNetworkTask(View view) {
+		WrapperTarget<?> target = getWrapperTarget(view, null);
+		LoaderTask task = target != null && target.currentKey != null
+				? loaderTasks.get(((Target) target).currentTaskKey) : null;
+		return task != null && !task.fromCacheOnly;
+	}
+
 	public void cancel(Target target) {
 		String key = target.currentTaskKey;
 		target.currentKey = null;

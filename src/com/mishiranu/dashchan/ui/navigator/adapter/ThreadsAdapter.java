@@ -208,6 +208,25 @@ public class ThreadsAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder
 		super.onViewRecycled(holder);
 	}
 
+	@Override public void onViewAttachedToWindow(@NonNull RecyclerView.ViewHolder holder) {
+		super.onViewAttachedToWindow(holder);
+		if (configurationSet.hasActiveAttachmentPreviews() && holder.getBindingAdapterPosition() != RecyclerView.NO_POSITION) {
+			uiManager.view().retryMissingThreadThumbnail(holder, true);
+		}
+	}
+
+	public void retryVisibleAttachmentPreviews(RecyclerView recyclerView) {
+		if (!configurationSet.hasActiveAttachmentPreviews()) return;
+		Rect visible = new Rect();
+		for (int i = 0; i < recyclerView.getChildCount(); i++) {
+			android.view.View child = recyclerView.getChildAt(i);
+			RecyclerView.ViewHolder holder = recyclerView.getChildViewHolder(child);
+			if (holder.getBindingAdapterPosition() != RecyclerView.NO_POSITION && child.isShown() && child.getGlobalVisibleRect(visible)) {
+				uiManager.view().retryMissingThreadThumbnail(holder, false);
+			}
+		}
+	}
+
 	private String sourceChanName(PostItem postItem) {
 		return sourceLabelProvider != null ? postItem.getChanName() : configurationSet.chanName;
 	}
