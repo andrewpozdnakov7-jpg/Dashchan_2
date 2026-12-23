@@ -1069,6 +1069,12 @@
 	<string name="arhivach_deleted_post">Deleted post</string>
 	<string name="arhivach_hidden_image">Image hidden</string>
 	<string name="arhivach_open_browser">Open in browser</string>
+	<string name="site_access_human_title">Human check required</string>
+	<string name="site_access_human_body">Complete the check on %1$s.\nSlooop will then refresh this page.</string>
+	<string name="site_access_retry_load">Retry loading</string>
+	<string name="site_access_request">%1$s requires verification</string>
+	<string name="site_access_reset_question">Reset session?</string>
+	<string name="site_access_reset_message">You may need to verify again on %1$s. Other sites, favorites and drafts will be kept.</string>
 	<string name="site_access_verify">Verify access</string>
 	<string name="site_access_return_retry">Return and retry</string>
 	<string name="site_access_reset">Reset site access</string>
