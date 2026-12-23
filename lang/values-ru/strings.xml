@@ -1089,6 +1089,12 @@
 	<string name="arhivach_deleted_post">Пост удалён</string>
 	<string name="arhivach_hidden_image">Изображение скрыто</string>
 	<string name="arhivach_open_browser">Открыть в браузере</string>
+	<string name="site_access_human_title">Тут нужен человек</string>
+	<string name="site_access_human_body">Пройдите проверку на %1$s.\nЗатем Slooop обновит страницу.</string>
+	<string name="site_access_retry_load">Повторить загрузку</string>
+	<string name="site_access_request">%1$s запрашивает проверку</string>
+	<string name="site_access_reset_question">Сбросить сессию?</string>
+	<string name="site_access_reset_message">Для %1$s может понадобиться повторная проверка. Другие форумы, избранное и черновики сохранятся.</string>
 	<string name="site_access_verify">Пройти проверку</string>
 	<string name="site_access_return_retry">Вернуться и повторить</string>
 	<string name="site_access_reset">Сбросить доступ к сайту</string>
