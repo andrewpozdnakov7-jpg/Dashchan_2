@@ -923,6 +923,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override protected void onPause() {
 		dismissArhivachImagesToast();
+		dismissArhivachEditedToast();
 		MyPostsStorage.getInstance().getObservable().unregister(trackedRepliesChanged);
 		stopTrackedReplyVisibility();
 		ConcurrentUtils.HANDLER.removeCallbacks(soyjakRetry);
@@ -1102,6 +1103,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 	@Override
 	protected void onDestroy() {
 		dismissArhivachImagesToast();
+		dismissArhivachEditedToast();
 		cancelArhivachTask();
 		stopTrackedReplyVisibility();
 		clearSoyjakRefresh();
@@ -2346,6 +2348,9 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		public boolean hasEdited;
 		public int replyCount;
 		public PostNumber postNumber;
+		com.mishiranu.dashchan.content.ArhivachDiffDiagnostics.Operation archiveExtraction;
+
+		boolean editedOnly() { return hasEdited && newCount == 0 && deletedCount == 0 && replyCount == 0; }
 
 		public boolean update(boolean toastVisible, int newCount, int deletedCount, boolean hasEdited, int replyCount) {
 			if (toastVisible) {
@@ -2364,6 +2369,17 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 	}
 
 	private final LastToast lastToast = new LastToast();
+
+	private void dismissArhivachEditedToast() {
+		if (!"arhivach".equals(getPage().chanName) || !lastToast.editedOnly()) return;
+		if (ClickableToast.isShowing(lastToast.id)) {
+			ClickableToast.cancel();
+			com.mishiranu.dashchan.content.ArhivachDiffDiagnostics.log(lastToast.archiveExtraction,
+					"stage=toast action=close active=false visible_before=true");
+		}
+		lastToast.id = null;
+		lastToast.archiveExtraction = null;
+	}
 
 	@Override
 	public void onExtractPostsComplete(ExtractPostsTask.Result result, boolean cancelled) {
@@ -2561,6 +2577,9 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 		boolean hasEdited = !result.editedPosts.isEmpty();
 		int replyCount = result.replyPosts.size();
 		boolean toastVisible = ClickableToast.isShowing(lastToast.id);
+		boolean archive = "arhivach".equals(getPage().chanName);
+		boolean active = getLifecycle().getCurrentState() == Lifecycle.State.RESUMED;
+		String toastAction = "skip_no_changes";
 		if (lastToast.update(toastVisible, newCount, deletedCount, hasEdited, replyCount)) {
 			application.updateAdapters = true;
 			String message;
@@ -2584,7 +2603,11 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 				message = getString(R.string.some_posts_have_been_edited);
 			}
 
-			if (!refreshController.hasGalleryRefresh() && lastToast.newCount > 0) {
+			boolean galleryRefresh = refreshController.hasGalleryRefresh();
+			boolean skipEdited = archive && lastToast.editedOnly() && !active;
+			if (galleryRefresh) toastAction = "skip_gallery";
+			else if (skipEdited) toastAction = "skip_inactive";
+			else if (lastToast.newCount > 0) {
 				PostNumber showPostNumber;
 				if (toastVisible && lastToast.postNumber != null) {
 					showPostNumber = lastToast.postNumber;
@@ -2602,9 +2625,12 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 								}
 							}
 						}));
-			} else if (!refreshController.hasGalleryRefresh()) {
+				toastAction = lastToast.id != null ? toastVisible ? "update" : "show" : "unavailable";
+			} else {
 				lastToast.id = ClickableToast.show(message, lastToast.id, null);
+				toastAction = lastToast.id != null ? toastVisible ? "update" : "show" : "unavailable";
 			}
+			if (!galleryRefresh && !skipEdited && lastToast.id != null) lastToast.archiveExtraction = result.archiveExtraction;
 
 			if (deletedCount > 0 || hasEdited) {
 				HashSet<PostNumber> editedPostNumbers = toastVisible
@@ -2621,6 +2647,12 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 			}
 			retainableExtra.errorItem = null;
 		}
+		if (result.archiveExtraction != null) com.mishiranu.dashchan.content.ArhivachDiffDiagnostics.log(result.archiveExtraction,
+				"stage=toast action=" + toastAction + " active=" + active + " visible_before=" + toastVisible
+						+ " new=" + newCount + " deleted=" + deletedCount + " edited=" + result.editedPosts.size()
+						+ " replies=" + replyCount + " accumulated_new=" + lastToast.newCount
+						+ " accumulated_deleted=" + lastToast.deletedCount + " accumulated_edited=" + lastToast.hasEdited
+						+ " accumulated_replies=" + lastToast.replyCount);
 	}
 
 	private void finishExtractApplication(ExtractPostsTask.Result result, ExtractApplication application,

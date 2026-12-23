@@ -12,6 +12,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.LinkedHashSet;
+import java.util.Objects;
+import java.util.Set;
 
 public final class Post implements Comparable<Post> {
 	public interface Attachment {
@@ -319,6 +322,80 @@ public final class Post implements Comparable<Post> {
 			serialize(writer, false, chanName);
 			another.serialize(anotherWriter, false, chanName);
 			return Arrays.equals(writer.build(), anotherWriter.build());
+		}
+	}
+
+	/** Diagnostic categories only; callers invoke this after content comparison, during an archive capture. */
+	public Set<String> arhivachDifferenceCategories(Post old) {
+		Set<String> changed = new LinkedHashSet<>();
+		if (!Objects.equals(comment, old.comment)) {
+			changed.add("comment_html");
+			if (!Objects.equals(StringUtils.clearHtml(comment), StringUtils.clearHtml(old.comment))) changed.add("visible_text");
+		}
+		if (!Objects.equals(commentMarkup, old.commentMarkup)) changed.add("comment_markup");
+		if (!Objects.equals(subject, old.subject)) changed.add("subject");
+		if (timestamp != old.timestamp) changed.add("timestamp");
+		if (isArhivachDeleted() != old.isArhivachDeleted()) changed.add("archive_deleted");
+		if (hasArhivachHiddenMedia() != old.hasArhivachHiddenMedia()) changed.add("archive_hidden_media");
+		int ordinaryFlags = ~(Flags.DELETABLE | Flags.ARHIVACH_DELETED | Flags.ARHIVACH_HIDDEN_MEDIA);
+		if ((flags & ordinaryFlags) != (old.flags & ordinaryFlags)) changed.add("flags");
+		if (!Objects.equals(name, old.name) || !Objects.equals(identifier, old.identifier)
+				|| !Objects.equals(tripcode, old.tripcode) || !Objects.equals(capcode, old.capcode)
+				|| !Objects.equals(email, old.email)) changed.add("author_fields");
+		if (!Objects.equals(e444Data, old.e444Data) || !soyjakPendingMediaPositions.equals(old.soyjakPendingMediaPositions)) {
+			changed.add("other_fields");
+		}
+		if (icons.size() != old.icons.size()) changed.add("icons");
+		for (int i = 0; i < Math.min(icons.size(), old.icons.size()); i++) {
+			Icon a = icons.get(i), b = old.icons.get(i);
+			if (!Objects.equals(a.uri, b.uri) || !Objects.equals(a.title, b.title)) changed.add("icons");
+		}
+		if (attachments.size() != old.attachments.size()) changed.add("attachment_count");
+		if (attachments.size() == old.attachments.size() && attachments.size() > 1) {
+			ArrayList<Uri> a = attachmentIdentities(attachments), b = attachmentIdentities(old.attachments);
+			if (!a.equals(b)) {
+				HashMap<Uri, Integer> counts = new HashMap<>();
+				for (Uri uri : a) counts.merge(uri, 1, Integer::sum);
+				for (Uri uri : b) counts.merge(uri, -1, Integer::sum);
+				if (counts.values().stream().allMatch(count -> count == 0)) changed.add("attachment_order");
+			}
+		}
+		for (int i = 0; i < Math.min(attachments.size(), old.attachments.size()); i++) {
+			Attachment a = attachments.get(i), b = old.attachments.get(i);
+			if (a instanceof Attachment.File f && b instanceof Attachment.File g) {
+				compareDiagnosticUri(changed, "file", f.fileUri, g.fileUri);
+				compareDiagnosticUri(changed, "thumbnail", f.thumbnailUri, g.thumbnailUri);
+				if (f.size != g.size || f.width != g.width || f.height != g.height || f.spoiler != g.spoiler
+						|| !Objects.equals(f.originalName, g.originalName)) changed.add("attachment_properties");
+			} else if (a instanceof Attachment.Embedded f && b instanceof Attachment.Embedded g) {
+				compareDiagnosticUri(changed, "file", f.fileUri, g.fileUri);
+				compareDiagnosticUri(changed, "thumbnail", f.thumbnailUri, g.thumbnailUri);
+				if (!Objects.equals(f.embeddedType, g.embeddedType) || f.contentType != g.contentType
+						|| f.canDownload != g.canDownload || !Objects.equals(f.forcedName, g.forcedName)) changed.add("attachment_properties");
+			} else changed.add("attachment_type");
+		}
+		if (changed.isEmpty()) changed.add("unclassified");
+		return changed;
+	}
+
+	private static ArrayList<Uri> attachmentIdentities(List<Attachment> attachments) {
+		ArrayList<Uri> uris = new ArrayList<>(attachments.size());
+		for (Attachment attachment : attachments) {
+			if (attachment instanceof Attachment.File file) uris.add(file.fileUri != null ? file.fileUri : file.thumbnailUri);
+			else if (attachment instanceof Attachment.Embedded embedded) uris.add(embedded.fileUri);
+		}
+		return uris;
+	}
+
+	private static void compareDiagnosticUri(Set<String> changed, String kind, Uri a, Uri b) {
+		if (Objects.equals(a, b)) return;
+		if (a == null || b == null || !Objects.equals(a.getScheme(), b.getScheme())
+				|| !Objects.equals(a.getEncodedAuthority(), b.getEncodedAuthority())
+				|| !Objects.equals(a.getEncodedPath(), b.getEncodedPath())) changed.add(kind + "_path");
+		if (a != null && b != null) {
+			if (!Objects.equals(a.getEncodedQuery(), b.getEncodedQuery())) changed.add(kind + "_query");
+			if (!Objects.equals(a.getEncodedFragment(), b.getEncodedFragment())) changed.add(kind + "_fragment");
+			if (a.isOpaque() || b.isOpaque()) changed.add(kind + "_uri");
 		}
 	}
 
