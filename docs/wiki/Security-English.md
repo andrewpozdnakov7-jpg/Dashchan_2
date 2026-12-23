@@ -8,7 +8,7 @@
 - This is an application lock, **not database encryption or a guarantee of forensic erasure**.
 
 Protection remains experimental. Test the additional PIN and file deletion only
-with disposable data. This guide describes GitHub version **3.2.88**. Security
+with disposable data. This guide describes GitHub version **3.2.108**. Security
 settings are also included in F-Droid builds starting with **3.2.85**. See the
 [F-Droid listing](https://f-droid.org/packages/io.dashchan2/) for available builds.
 Setting names and behavior may differ in earlier versions.
@@ -63,7 +63,7 @@ does not receive the built-in player's exception and may close with protection o
 
 ## Notifications
 
-In GitHub 3.2.88, **Hide reply and notification text in background** also applies to service notifications. It is on by default when app protection is enabled.
+In GitHub 3.2.108, **Hide reply and notification text in background** also applies to service notifications. It is on by default when app protection is enabled.
 One checkbox controls replies, downloads, posting, player, conversion and updates. Contents are visible in an unlocked
 foreground app and hidden in the background or while locked. Disabling the option requires fresh approval; Android's
 notification/lock-screen settings still apply. The previous checkbox value is preserved.
@@ -96,6 +96,12 @@ the **same folder** and retry. Continuing without external deletion requires fre
 primary-method approval and leaves an incomplete-cleanup warning. Interrupted
 internal cleanup keeps ordinary profile access closed and must resume; external
 cleanup is tracked separately and may remain incomplete after the local reset.
+
+## Data retention (experimental)
+
+Open **Settings → Security → Data retention**. Choose separate policies for media, media thumbnails, attachment gallery thumbnails, thread cache, translation cache, browsing history and diagnostic reports. Depending on the category, the available modes include the default policy, expiration after 5 or 15 minutes, 1 or 24 hours, memory-only storage or no saving. Old on-disk cache may still remain when changing policies unless you choose to clear it. Expiration is applied during use and startup. Open media and threads needed for active viewing or monitoring may be retained until safe cleanup.
+
+The **Allow saving** switches control adding new favorites, creating new local archives and downloading new files. Existing saved items remain accessible. These options reduce retained data and do not provide secure erasure. Data retention settings are still being tested.
 
 ## Screenshots and recordings
 

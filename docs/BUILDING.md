@@ -50,7 +50,7 @@ The F-Droid distribution uses the same application ID and source tree but remove
 ```
 
 See [FDROID.md](FDROID.md) for the pre-provided native-source variables required by a network-free F-Droid recipe.
-The experimental offline translator is also disabled in this flavor and its prebuilt WebAssembly runtime is absent.
+F-Droid includes the source-built Mozilla Bergamot offline translator. Its runtime must be built from the pinned source inputs or supplied from a verified source-built output matching the committed lock, as described in [FDROID.md](FDROID.md). The prebuilt GitHub runtime and Google ML Kit/Gemini features are excluded.
 
 ## Unit Tests And Static Checks
 

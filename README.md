@@ -12,7 +12,16 @@
 
 ## Русский
 
-Slooop - пользовательское название неофициальной ветки Dashchan_2 для Android 11 и новее. Приложение устанавливается рядом с оригинальным Dashchan, использует пакет `io.dashchan2` и содержит встроенную поддержку Двача, «Кекабу» (Pikabu), d3.ru, Ежчана, ECH (ech.bz), Апачана, Архивача, Zchan и Endchan, экспериментальные режимы 4chan, Soyjak.party и Reddit и собственный видеоплеер на FFmpeg.
+Slooop — неофициальный клиент имиджборд и тематических форумов на базе Dashchan для Android 11 и новее. Он устанавливается рядом с оригинальным Dashchan под именем пакета `io.dashchan2` и объединяет чтение тредов, постинг на поддерживаемых сайтах, локальные архивы, перевод и встроенный FFmpeg-видеоплеер.
+
+### Поддерживаемые сайты
+
+- Двач, Ежчан, ECH (ech.bz), Апачан, Альфачан, Доброчан, Zchan, Endchan, Kohlchan.
+- Aoba, Anchorchan, 014chan, 1chan.ink и 1chan.ca.
+- «Кекабу» (Pikabu), d3.ru и Архивач.
+- Экспериментальная поддержка 4chan, Soyjak.party, DioChan, Vecchiochan и Reddit.
+
+Включите нужные сайты в «Настройки → Форумы». DioChan и Vecchiochan добавлены в 3.2.108 и поддерживают чтение, каталоги, поиск и просмотр вложений. Постинг для этих двух сайтов пока недоступен. Полный список возможностей и условий доступности находится в [справке по форумам](https://github.com/andrewpozdnakov7-jpg/Dashchan_2/wiki/Boards).
 
 ### Скачать
 
@@ -33,12 +42,15 @@ GitHub-версия содержит встроенную проверку об�
 
 ### Возможности
 
-- Доски и треды, избранное, свои ленты «Мои доски» и уведомления об ответах.
+- Доски и треды, избранное, объединённые ленты «Мои доски», предпросмотр ответов и уведомления.
+- Экспериментальное адаптивное обновление тредов с учётом их активности. По умолчанию выключено.
+- Архивач с поиском тегов, сортировкой по дате, просмотрам, закладкам и количеству постов, выбором периода и просмотром изображений удалённых постов.
 - Офлайн-перевод постов и локальные архивы тредов с обновлением сохранённой копии.
-- Галерея, фоторедактор и поиск по картинке.
-- Видеоплеер с PiP и конвертер видео для вложений.
+- Галерея тредов, собственная галерея вложений с выбором альбома, экспериментальный просмотр кэша медиа, фоторедактор и поиск по картинке.
+- Видеоплеер с PiP, временным изменением скорости при удержании и конвертером вложений в MP4 или WebM.
 - Темы, шрифты, масштаб текста, Predictive Back и настройка бокового меню и ярлыка.
-- Защита приложения с PIN и биометрией.
+- Защита PIN и биометрией, экспериментальные настройки сроков хранения данных и разрешений сохранения.
+- Управление проверкой доступа к поддерживаемым сайтам и диагностика приложения и сетевой активности.
 
 ### Ограничения
 
@@ -82,6 +94,7 @@ APK появится в `build/outputs/apk`. Первая сборка скач�
 2. **[kamik-hub](https://github.com/kamik-hub)** (Самсунг-кун) — тестирование сборок, отчёты о падениях и идеи по развитию интерфейса и видеоконвертера.
 3. **squad wow** (fsdfdsfsd575756@gmail.com) — независимая проверка воспроизводимости сборок F-Droid, поиск багов в работе с расширениями, идеи по навигации в тредах и приватности уведомлений.
 4. **Max Relax** (анонимный участник) — тестирование приложения и помощь в улучшении формы ответа, работы клавиатуры и функции «Поделиться».
+5. **[piguet](https://github.com/piguet)** — вклад в интеграцию DioChan и Vecchiochan, итальянское сообщество Slooop.
 
 ### Происхождение и авторы
 
@@ -95,7 +108,16 @@ Dashchan_2 основан на исходном коде Dashchan. Отдель�
 
 ## English
 
-Slooop is the user-facing name of the unofficial Dashchan_2 branch for Android 11 and newer. It installs alongside the original Dashchan under the `io.dashchan2` package and bundles support for Dvach, Kekabu (Pikabu), d3.ru, Ejchan, ECH (ech.bz), Apachan, Arhivach, Zchan, Endchan, experimental 4chan, Soyjak.party, and Reddit modes, and an FFmpeg-based video player.
+Slooop is an unofficial Dashchan-based client for imageboards and forums on Android 11 and newer. It installs alongside the original Dashchan as `io.dashchan2` and combines thread browsing, posting on supported sites, local archives, translation and an integrated FFmpeg video player.
+
+### Supported sites
+
+- Dvach, Ejchan, ECH (ech.bz), Apachan, Alphachan, Dobrochan, Zchan, Endchan and Kohlchan.
+- Aoba, Anchorchan, 014chan, 1chan.ink and 1chan.ca.
+- Kekabu (Pikabu), d3.ru and Arhivach.
+- Experimental 4chan, Soyjak.party, DioChan, Vecchiochan and Reddit support.
+
+Enable the desired sites under Settings → Forums. DioChan and Vecchiochan were introduced in 3.2.108 with reading, catalogs, search and attachment viewing. Posting on these two sites is not available yet. The [Boards guide](https://github.com/andrewpozdnakov7-jpg/Dashchan_2/wiki/Boards) describes site-specific capabilities and limitations.
 
 ### Download
 
@@ -116,12 +138,15 @@ F-Droid delivers updates through its repository. Local background reply checks r
 
 ### Highlights
 
-- Boards and threads, favorites, custom My Boards feeds, and reply notifications.
+- Boards and threads, favorites, combined My Boards feeds, reply previews and reply notifications.
+- Experimental adaptive thread updates based on activity, disabled by default.
+- Arhivach tag search, sorting by date, views, bookmarks or post count, date ranges and images from deleted posts.
 - Offline post translation and local thread archives that can be updated.
-- Gallery, photo editor, and reverse image search.
-- Video player with picture-in-picture and a video converter for attachments.
+- Thread gallery, built-in attachment picker with album selection, experimental cached-media browsing, photo editor and reverse image search.
+- Video player with picture-in-picture, temporary hold-to-change speed and MP4/WebM attachment conversion.
 - Themes, fonts, text scaling, Predictive Back, and a customizable side menu and launcher shortcut.
-- App protection with a PIN and biometrics.
+- App protection with a PIN and biometrics, experimental data-retention and saving controls.
+- Site verification recovery on supported sites and app and network diagnostics.
 
 ### Limitations
 
@@ -148,6 +173,7 @@ See [docs/BUILDING.md](docs/BUILDING.md), [docs/TESTING.md](docs/TESTING.md), an
 2. **[kamik-hub](https://github.com/kamik-hub)** (Самсунг-кун) — testing builds, reporting crashes, and suggesting improvements to the interface and video converter.
 3. **squad wow** (fsdfdsfsd575756@gmail.com) — independently verifying reproducible F-Droid builds, finding bugs in extension handling, and suggesting improvements to thread navigation and notification privacy.
 4. **Max Relax** (anonymous contributor) — testing the app and helping improve the reply form, keyboard behavior, and sharing.
+5. **[piguet](https://github.com/piguet)** — contribution to DioChan and Vecchiochan integration and the Italian Slooop community.
 
 ### Feedback, Credits, and License
 
@@ -156,3 +182,11 @@ Use [GitHub Issues](https://github.com/andrewpozdnakov7-jpg/Dashchan_2/issues) f
 Dashchan_2 is based on Dashchan. Ideas and code paths were studied and adapted from [TrixiEther/DashchanFork](https://github.com/TrixiEther/DashchanFork), and themes were imported from [TrixiEther/Dashchan-Meta](https://github.com/TrixiEther/Dashchan-Meta). OpenAI Codex and Anthropic Claude assisted with development and verification; final responsibility remains with the maintainer.
 
 Licensed under the [GNU General Public License, version 3 or later](COPYING).
+
+---
+
+## Italiano 🇮🇹
+
+Benvenuti! Slooop è un client per imageboard e forum basato su Dashchan per Android 11 e versioni successive. Dalla versione 3.2.108, DioChan e Vecchiochan sono disponibili in modalità sperimentale di lettura, con cataloghi, ricerca e visualizzazione degli allegati. Attivate le board in Impostazioni → Forum. La pubblicazione dei messaggi su queste due board non è ancora disponibile.
+
+Scaricate l'APK universale firmato dall'[ultima versione GitHub](https://github.com/andrewpozdnakov7-jpg/Dashchan_2/releases/latest). Per segnalare problemi o suggerimenti, usate [GitHub Issues](https://github.com/andrewpozdnakov7-jpg/Dashchan_2/issues). Grazie a tutti coloro che contribuiscono allo sviluppo e al testing! 🐾

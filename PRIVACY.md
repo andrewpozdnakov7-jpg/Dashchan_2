@@ -8,7 +8,7 @@
 
 ## English version
 
-**Effective and last updated: October 6, 2026.**
+**Effective: October 6, 2026. Last updated: December 23, 2026.**
 
 ### 1. Scope
 
@@ -84,6 +84,8 @@ Depending on the features used, the app may store:
 
 Cache and temporary files are periodically limited or removed by the app and Android. Other data remains until the user deletes it, clears app data, signs out of the relevant account, removes the feature, or uninstalls the app. Files exported to Downloads or another selected folder must be deleted separately.
 
+Experimental data retention settings under Security let users choose separate policies for media, thumbnails, cached threads and translations, history and diagnostic reports, including shorter retention or memory-only storage where supported. Separate controls restrict new favorites, local archives and downloads. Previously saved files and records remain until removed using the corresponding controls.
+
 ### 8. Android backup and manual export
 
 Automatic Android backup is disabled. Explicit rules also exclude the app's private files, settings, databases, app-specific external files, and device-protected storage from cloud backup and Android device-to-device transfer in both GitHub and F-Droid builds. This includes website sessions, proxy credentials, drafts, reply history, and push identifiers. Ordinary settings and favorites are not automatically restored on another device either; use the app's manual export for data you want to transfer. These rules do not delete copies already made by older versions or files exported outside the app's storage, and cannot control independent root or manufacturer tools.
@@ -92,7 +94,7 @@ At the user's request, Slooop can still create a ZIP backup in Downloads. It may
 
 ### 9. Diagnostics
 
-Slooop does not upload diagnostic reports automatically. Crashes may create a local file containing the stack trace and technical information. A user may also manually enable Logcat or video-player diagnostics and then choose to send the resulting file to the developer.
+Slooop does not upload diagnostic reports automatically. Crashes may create a local file containing the stack trace and technical information. A user may also manually enable general, network activity or video-player diagnostics and then choose to send the resulting file to the developer.
 
 Such reports may include the app and Android versions, device manufacturer and model, supported ABIs and decoders, timestamps, UI state, stack traces, and technical messages. Depending on the failure, general Logcat may contain URLs or other contextual data. Users should review a report before publishing it. Logs voluntarily received by the developer are used for troubleshooting and are not sold, but a file attached to a public issue becomes available to visitors of that platform.
 
@@ -131,7 +133,7 @@ Privacy questions may be submitted through [GitHub Issues](https://github.com/an
 
 ## Русская версия
 
-**Дата вступления в силу и последнего обновления: 6 октября 2026 г.**
+**Дата вступления в силу: 6 октября 2026 г. Последнее обновление: 23 декабря 2026 г.**
 
 ### 1. Область действия
 
@@ -207,6 +209,8 @@ Slooop не отправляет эти данные на сервер Slooop д
 
 Кэш и временные файлы периодически ограничиваются или очищаются приложением и Android. Остальные данные сохраняются до удаления пользователем, очистки данных приложения, выхода из соответствующей учётной записи, удаления функции или деинсталляции. Файлы, экспортированные в Downloads или другую выбранную папку, нужно удалять отдельно.
 
+Экспериментальные настройки хранения данных в разделе безопасности позволяют отдельно выбирать политики для медиа, миниатюр, кэша тредов и переводов, истории и диагностических журналов, включая сокращённые сроки либо хранение в оперативной памяти там, где это поддерживается. Отдельные переключатели ограничивают новое сохранение избранного, локальных архивов и загрузок. Ранее сохранённые файлы и записи остаются до удаления соответствующими средствами.
+
 ### 8. Резервные копии Android и ручной экспорт
 
 Автоматическое резервное копирование Android отключено. Явные правила также исключают приватные файлы приложения, настройки, базы данных, внешние файлы в каталоге приложения и хранилище с защитой устройства из облачного бэкапа и системного переноса между Android-устройствами в сборках GitHub и F-Droid. Это включает сессии сайтов, данные авторизации прокси, черновики, историю ответов и push-идентификаторы. Обычные настройки и избранное тоже не восстанавливаются автоматически на другом устройстве; для переноса нужных данных используйте ручной экспорт приложения. Правила не удаляют копии, созданные прежними версиями, и файлы, экспортированные за пределы хранилища приложения, и не управляют независимыми root-инструментами или утилитами производителя.
@@ -215,7 +219,7 @@ Slooop не отправляет эти данные на сервер Slooop д
 
 ### 9. Диагностика
 
-Slooop не загружает диагностические отчёты автоматически. Сбои могут создавать локальный файл со стеком ошибки и техническими сведениями; пользователь также может вручную включить запись Logcat или диагностику видеоплеера и затем самостоятельно отправить файл разработчику.
+Slooop не загружает диагностические отчёты автоматически. Сбои могут создавать локальный файл со стеком ошибки и техническими сведениями; пользователь также может вручную включить общую диагностику, диагностику сетевой активности или видеоплеера и затем самостоятельно отправить файл разработчику.
 
 Такие отчёты могут содержать версию приложения и Android, производителя и модель устройства, поддерживаемые ABI и декодеры, временные отметки, состояние интерфейса, стек ошибки и технические сообщения. Обычный Logcat в зависимости от причины сбоя может содержать URL или другие контекстные данные. Перед публикацией отчёт следует просмотреть. Полученные от пользователя логи используются для диагностики и не продаются, но публично приложенный к issue файл становится доступен посетителям соответствующей площадки.
 

@@ -6,7 +6,7 @@ Offline translation is an experimental feature and is disabled by default. When 
 or English as the native language. The corresponding English-to-Russian or Russian-to-English package can then be
 downloaded or deleted from the same settings screen. Automatic translation is enabled by default inside the feature.
 
-- Russian native language: translation controls are shown on 4chan, not on 2ch.
+- Russian native language: translation controls are shown on 4chan, Endchan and Soyjak.party.
 - English native language: translation controls are shown on 2ch, not on 4chan.
 - The toolbar action switches between translated subjects/comments and the untouched original posts.
 - Only posts bound to visible list items are submitted to the engine. Newly visible posts are translated lazily.
@@ -57,8 +57,8 @@ clarification.
 ## Distribution-specific runtime builds
 
 Both flavours enable the Mozilla backend at build time. Translation itself is still opt-in and the user's saved
-choice is preserved. The F-Droid settings expose Mozilla only: Google translation and Gemini Nano stay disabled,
-as do the separate experimental Material interface and application protection.
+choice is preserved. The F-Droid settings expose Mozilla only: Google translation and Gemini Nano stay disabled.
+The Material interface and application protection are also available in F-Droid.
 
 The GitHub flavour keeps the pinned ready-made Mozilla JS/WASM files listed above. It does not compile Bergamot
 or change its existing runtime loader. The F-Droid flavour never downloads those binaries, including as a fallback.
@@ -92,6 +92,4 @@ The models remain optional data downloads, not files bundled in the APK. Mozilla
 are also MPL-2.0 in the linked licensing clarification. Model redistribution/scanning and the final application
 recipe remain subject to F-Droid packager review.
 
-This implementation is in a draft PR/MR and is not yet published in the F-Droid catalogue. Keep publication on
-hold until the source-build, APK, upstream reproducibility and device-validation results are recorded. A green
-source/Node test must not be presented as a completed upstream APK comparison or a successful device test.
+For each new F-Droid reference release, record source-build, APK, upstream reproducibility and device-validation results separately. A green source/Node test does not establish a successful upstream APK comparison or device test.
