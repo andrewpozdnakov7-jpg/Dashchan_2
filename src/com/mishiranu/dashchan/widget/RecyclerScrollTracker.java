@@ -96,7 +96,7 @@ public class RecyclerScrollTracker {
 		return isThreadAtStart(view, new Rect());
 	}
 
-	private static boolean isThreadAtStart(RecyclerView view, Rect bounds) {
+	static boolean isThreadAtStart(RecyclerView view, Rect bounds) {
 		if (!(view.getLayoutManager() instanceof LinearLayoutManager) || view.hasPendingAdapterUpdates()
 				|| view.getAdapter() == null || view.getHeight() <= 0 || view.getChildCount() == 0) return false;
 		LinearLayoutManager manager = (LinearLayoutManager) view.getLayoutManager();
@@ -120,6 +120,9 @@ public class RecyclerScrollTracker {
 		@Override void reset() { scrollingDown = scrollHandled = false; firstPosition = -1; firstTop = totalDelta = 0; }
 		@Override public void onScrolled(@NonNull RecyclerView view, int dx, int dy) {
 			track(dx, dy); scrollHandled = true;
+		}
+		@Override public void onScrollStateChanged(@NonNull RecyclerView view, int newState) {
+			if (newState == RecyclerView.SCROLL_STATE_IDLE) listener.onListScrollIdle(view);
 		}
 		void track(int dx, int dy) {
 			if (slopDelta == -1) slopDelta = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
@@ -156,5 +159,6 @@ public class RecyclerScrollTracker {
 	public interface OnScrollListener {
 		void onScroll(ViewGroup view, boolean scrollingDown, int totalItemCount, boolean first, boolean last);
 		default void onThreadScroll(RecyclerView view, ExpandedThreadScrollState.Decision decision) {}
+		default void onListScrollIdle(RecyclerView view) {}
 	}
 }

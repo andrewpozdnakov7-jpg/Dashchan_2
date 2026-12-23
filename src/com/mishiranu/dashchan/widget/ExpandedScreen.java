@@ -10,6 +10,7 @@ import android.content.res.TypedArray;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
@@ -90,6 +91,7 @@ public class ExpandedScreen implements RecyclerScrollTracker.OnScrollListener {
 
 	private final int lastItemLimit;
 	private final int minItemsCount;
+	private final Rect listStartBounds = new Rect();
 
 	public interface Layout {
 		default boolean isExpandedThread() { return false; }
@@ -513,6 +515,7 @@ public class ExpandedScreen implements RecyclerScrollTracker.OnScrollListener {
 		if (fullScreenLayoutEnabled) {
 			boolean showing = isActionBarShowing();
 			ValueAnimator foregroundAnimator = ExpandedScreen.this.foregroundAnimator;
+			float start = foregroundAnimator != null ? (float) foregroundAnimator.getAnimatedValue() : showing ? 1f : 0f;
 			if (foregroundAnimator != null) {
 				foregroundAnimator.cancel();
 			}
@@ -520,7 +523,7 @@ public class ExpandedScreen implements RecyclerScrollTracker.OnScrollListener {
 				if (toolbarView != null) {
 					actionBar.show();
 				}
-				foregroundAnimator = ValueAnimator.ofFloat(show ? 0f : 1f, show ? 1f : 0f);
+				foregroundAnimator = ValueAnimator.ofFloat(start, show ? 1f : 0f);
 				ForegroundAnimatorListener listener = new ForegroundAnimatorListener(show);
 				foregroundAnimator.setInterpolator(AnimationUtils.ACCELERATE_DECELERATE_INTERPOLATOR);
 				foregroundAnimator.setDuration(ACTION_BAR_ANIMATION_TIME);
@@ -544,14 +547,14 @@ public class ExpandedScreen implements RecyclerScrollTracker.OnScrollListener {
 		if (chromeAnimator != null) return chromeTarget;
 		// Native ActionMode can show its container while our regular toolbar is still at
 		// the hidden endpoint. A forced show must restore that endpoint, not become a no-op.
-		if (threadScrollOwner && modernChromeOwned && !chromeTarget) return false;
+		if (modernChromeOwned && !chromeTarget) return false;
 		if (!activity.getActionBar().isShowing()) {
 			return false;
 		}
 		if (toolbarView != null && foregroundAnimator != null) {
 			return foregroundAnimatorShow;
 		}
-		return true;
+		return !expandingEnabled || toolbarView == null || toolbarView.getAlpha() > 0f;
 	}
 
 	private boolean enqueuedShowState = true;
@@ -561,6 +564,11 @@ public class ExpandedScreen implements RecyclerScrollTracker.OnScrollListener {
 		if (disposed) return;
 		if (enqueuedShowState != isActionBarShowing()) {
 			boolean show = enqueuedShowState;
+			if (com.mishiranu.dashchan.media.VideoDiagnostics.isExtendedRecording()) {
+				com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("expanded_toolbar transition show=" + show
+						+ " thread=" + threadScrollOwner + " since_previous_ms="
+						+ (lastShowStateChanged != 0 ? SystemClock.elapsedRealtime() - lastShowStateChanged : -1));
+			}
 			setState(State.SHOW, show);
 			applyShowActionBar(show);
 			lastShowStateChanged = SystemClock.elapsedRealtime();
@@ -595,8 +603,9 @@ public class ExpandedScreen implements RecyclerScrollTracker.OnScrollListener {
 			show = checkState(State.LOCKED) || checkState(State.ACTION_MODE) &&
 					!activity.getWindow().hasFeature(Window.FEATURE_ACTION_MODE_OVERLAY);
 		}
-		if (threadScrollOwner) {
-			// The thread tracker already consumed the distance threshold. No legacy queue/debounce.
+		if (threadScrollOwner || expandingEnabled && (show || !delayed)) {
+			// A confirmed reverse scroll or a locker must preempt even an already queued show.
+			// Keep the legacy delay only for hiding; the thread tracker owns its own threshold.
 			ConcurrentUtils.HANDLER.removeCallbacks(showStateRunnable);
 			enqueuedShowState = show;
 			showStateRunnable.run();
@@ -664,6 +673,10 @@ public class ExpandedScreen implements RecyclerScrollTracker.OnScrollListener {
 			applyForegroundAlpha(255); activity.getActionBar().show(); setState(State.SHOW, true);
 		}
 		enqueuedShowState = isActionBarShowing();
+		if (expandingEnabled && view != null && !threadScrollOwner && !wasThread) {
+			// A new legacy list must not inherit an unfinished hide from the previous owner.
+			setShowActionBar(true, false);
+		}
 	}
 
 	public void setDrawerOverToolbarEnabled(boolean drawerOverToolbarEnabled) {
@@ -728,6 +741,7 @@ public class ExpandedScreen implements RecyclerScrollTracker.OnScrollListener {
 	@Override
 	public void onScroll(ViewGroup view, boolean scrollingDown, int totalItemCount, boolean first, boolean last) {
 		if (disposed || view != scrollOwnerList) return;
+		if (ensureToolbarAtListStart(scrollOwnerList)) return;
 		boolean show = true;
 		if (scrollingDown) {
 			int childCount = view.getChildCount();
@@ -746,6 +760,24 @@ public class ExpandedScreen implements RecyclerScrollTracker.OnScrollListener {
 			}
 		}
 		setShowActionBar(show, true);
+	}
+
+	/** The first card has reached its actual padded top. Settle chrome, not list geometry. */
+	private boolean ensureToolbarAtListStart(RecyclerView view) {
+		if (!expandingEnabled || threadScrollOwner || view == null
+				|| !RecyclerScrollTracker.isThreadAtStart(view, listStartBounds)) return false;
+		recyclerScrollTracker.reset(view);
+		setShowActionBar(true, false);
+		boolean settling = chromeAnimator != null && chromeTarget || foregroundAnimator != null && foregroundAnimatorShow;
+		if (settling && com.mishiranu.dashchan.media.VideoDiagnostics.isExtendedRecording())
+			com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("expanded_toolbar settled_at_list_start");
+		if (chromeAnimator != null && chromeTarget) finishMotion();
+		if (foregroundAnimator != null && foregroundAnimatorShow) foregroundAnimator.end();
+		return true;
+	}
+
+	@Override public void onListScrollIdle(RecyclerView view) {
+		if (!disposed && view == scrollOwnerList) ensureToolbarAtListStart(view);
 	}
 
 	@Override

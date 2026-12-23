@@ -2,14 +2,22 @@ package com.mishiranu.dashchan.widget;
 
 import static org.junit.Assert.*;
 import static com.mishiranu.dashchan.widget.ExpandedThreadScrollState.Decision.*;
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.os.SystemClock;
+import android.widget.FrameLayout;
+import android.widget.Toolbar;
 import android.view.View;
 import android.view.ViewGroup;
 import androidx.annotation.NonNull;
+import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.test.core.app.ActivityScenario;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.util.ConcurrentUtils;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -85,6 +93,87 @@ public class RecyclerThreadScrollTrackerTest {
 				for (ExpandedThreadScrollState.Decision event : listener.events.get(view)) assertNotEquals(SHOW, event);
 			} finally { tracker.detach(view); }
 		});
+	}
+
+	private static Object field(ExpandedScreen screen, String name) {
+		try {
+			var field = ExpandedScreen.class.getDeclaredField(name);
+			field.setAccessible(true); return field.get(screen);
+		} catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+	}
+
+	private static void hideImmediately(ExpandedScreen screen, int elapsed) {
+		try {
+			var method = ExpandedScreen.class.getDeclaredMethod("setShowActionBar", boolean.class, boolean.class);
+			method.setAccessible(true); method.invoke(screen, false, false);
+			var changed = ExpandedScreen.class.getDeclaredField("lastShowStateChanged");
+			changed.setAccessible(true); changed.setLong(screen, SystemClock.elapsedRealtime() - elapsed);
+		} catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+	}
+
+	private static boolean showing(ExpandedScreen screen) {
+		try {
+			var method = ExpandedScreen.class.getDeclaredMethod("isActionBarShowing");
+			method.setAccessible(true); return (boolean) method.invoke(screen);
+		} catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+	}
+
+	@Test public void legacyListReturnShowsImmediatelyAndSettlesAtActualTop() {
+		for (boolean modern : new boolean[]{true, false}) {
+			try (ActivityScenario<StandardContentTestActivity> scenario = ActivityScenario.launch(StandardContentTestActivity.class)) {
+				scenario.onActivity(activity -> {
+					String key = Preferences.KEY_NEW_INTERFACE_MOTION;
+					boolean hadValue = Preferences.PREFERENCES.contains(key);
+					boolean old = Preferences.PREFERENCES.getBoolean(key, false);
+					ExpandedScreen screen = null;
+					try {
+						Preferences.PREFERENCES.edit().put(key, modern).close();
+						FrameLayout root = new FrameLayout(activity);
+						ExpandedLayout owner = new ExpandedLayout(activity, false);
+						RecyclerView list = new RecyclerView(activity);
+						list.setLayoutManager(modern ? new GridLayoutManager(activity, 2) : new LinearLayoutManager(activity));
+						list.setItemAnimator(null); list.setAdapter(new Rows(60, 100));
+						owner.setRecyclerView(list); owner.addView(list, -1, -1); root.addView(owner, -1, -1);
+						Toolbar toolbar = new Toolbar(activity); toolbar.setId(com.mishiranu.dashchan.R.id.toolbar);
+						root.addView(toolbar, -1, 80); activity.setContentView(root); activity.setActionBar(toolbar);
+						screen = new ExpandedScreen(new ExpandedScreen.PreThemeInit(activity, true).initAfterTheme(),
+								root, toolbar, null, null, null, null, android.graphics.Color.BLACK);
+						screen.addContentView(owner); layout(list);
+						assertTrue(RecyclerScrollTracker.isThreadAtStart(list));
+						for (int elapsed : new int[]{100, 300, 440, 500}) {
+							list.scrollBy(0, 300); assertFalse(RecyclerScrollTracker.isThreadAtStart(list));
+							hideImmediately(screen, elapsed); assertFalse(showing(screen));
+							ValueAnimator hide = (ValueAnimator) field(screen, "chromeAnimator");
+							if (hide == null) hide = (ValueAnimator) field(screen, "foregroundAnimator");
+							if (hide != null) hide.setCurrentPlayTime(Math.min(90, hide.getDuration()));
+							// Consumed reverse motion beyond the touch-slop must change the target in this call.
+							int reverse = android.view.ViewConfiguration.get(activity).getScaledTouchSlop() * 2 + 1;
+							list.scrollBy(0, -reverse);
+							assertFalse(RecyclerScrollTracker.isThreadAtStart(list));
+							assertTrue("Show delayed after " + elapsed + " ms", showing(screen));
+							Runnable pending = (Runnable) field(screen, "showStateRunnable");
+							assertFalse(ConcurrentUtils.HANDLER.hasCallbacks(pending));
+							// A delayed hide queued before we reach the edge must also be cancelled.
+							screen.onScroll(list, true, 60, false, false);
+							int padding = list.getPaddingTop();
+							list.scrollBy(0, -100000);
+							assertTrue(RecyclerScrollTracker.isThreadAtStart(list));
+							int top = list.getLayoutManager().findViewByPosition(0).getTop();
+							screen.onListScrollIdle(list);
+							assertFalse(ConcurrentUtils.HANDLER.hasCallbacks(pending));
+							assertTrue(showing(screen)); assertEquals(1f, toolbar.getAlpha(), 0f);
+							assertEquals(0f, toolbar.getTranslationY(), 0f);
+							assertEquals(padding, list.getPaddingTop());
+							assertEquals(top, list.getLayoutManager().findViewByPosition(0).getTop());
+						}
+					} finally {
+						if (screen != null) screen.dispose();
+						if (hadValue) Preferences.PREFERENCES.edit().put(key, old).close();
+						else Preferences.PREFERENCES.edit().remove(key).close();
+					}
+				});
+			}
+		}
 	}
 
 	@Test public void registeredListsKeepIndependentDebtAndDetachRemovesCallbacks() {
