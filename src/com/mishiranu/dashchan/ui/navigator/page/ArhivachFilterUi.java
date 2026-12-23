@@ -219,7 +219,7 @@ final class ArhivachFilterUi {
 		String rest = titles.size() > 1 ? " " + host.getString(R.string.arhivach_more_selected, titles.size() - 1) : "";
 		String tail = options.isEmpty() ? "" : " · " + options;
 		String single = first + rest + tail;
-		TextView label = new TextView(host) {
+		TextView label = new androidx.appcompat.widget.AppCompatTextView(host) {
 			@Override protected void onMeasure(int widthSpec, int heightSpec) {
 				int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
 				String line = options;
