@@ -16,8 +16,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 public class ArhivachChanPerformer extends ChanPerformer {
 	public static final int PAGE_SIZE = 25;
@@ -26,15 +31,84 @@ public class ArhivachChanPerformer extends ChanPerformer {
 	public ReadThreadsResult onReadThreads(ReadThreadsData data) throws HttpException, InvalidResponseException {
 		ArhivachChanLocator locator = ArhivachChanLocator.get(this);
 		Uri uri = locator.createBoardUri(null, data.pageNumber);
-		HttpResponse response = perform(uri, data, data.validator);
+		return readThreadList(uri, data, data.validator, true, null).result();
+	}
+
+	public record FilteredThreads(ReadThreadsResult result, int pagesCount) {}
+
+	private FilteredThreads readThreadList(Uri uri, HttpRequest.Preset preset, HttpValidator validator,
+			boolean updateBoardPagesCount, ArhivachQuery expectedQuery) throws HttpException, InvalidResponseException {
+		HttpResponse response = perform(uri, preset, validator);
 		try (InputStream input = response.open()) {
-			return new ReadThreadsResult(new ArhivachThreadsParser(this, true).convertThreads(input))
-					.setValidator(response.getValidator());
-		} catch (ParseException e) {
+			ArhivachThreadsParser parser = new ArhivachThreadsParser(this, updateBoardPagesCount);
+			ReadThreadsResult result = new ReadThreadsResult(expectedQuery != null
+					? parser.convertFilteredThreads(input, expectedQuery) : parser.convertThreads(input)).setValidator(response.getValidator());
+			return new FilteredThreads(result, parser.getPagesCount());
+		} catch (ParseException | RuntimeException e) {
 			throw new InvalidResponseException(e);
 		} catch (IOException e) {
 			throw response.fail(e);
 		}
+	}
+
+	public record Tag(String id, String title) {}
+	public record TagSuggestion(Tag tag, String hint, String count) {}
+	public record TagSuggestions(List<TagSuggestion> suggestions, boolean hasMore) {}
+
+	/** Legacy Arhivach tag completion, returning all choices for explicit selection in the UI. */
+	public TagSuggestions readTagSuggestions(String query, int page, HttpHolder holder)
+			throws HttpException, InvalidResponseException {
+		String text = query != null ? query.trim() : "";
+		ArhivachChanLocator locator = ArhivachChanLocator.get(this);
+		Uri uri = locator.createTagSuggestionsUri(text, page);
+		return parseTagSuggestions(perform(uri, () -> holder, null).readString());
+	}
+
+	static TagSuggestions parseTagSuggestions(String response) throws InvalidResponseException {
+		String json = response != null ? response.trim() : "";
+		if (json.endsWith(";")) json = json.substring(0, json.length() - 1).trim();
+		if (json.startsWith("slooop_tags(")) json = json.substring("slooop_tags".length());
+		if (json.startsWith("(") && json.endsWith(")")) {
+			json = json.substring(1, json.length() - 1).trim();
+		}
+		try {
+			JSONObject object = new JSONObject(json);
+			JSONArray tags = object.getJSONArray("tags");
+			LinkedHashMap<String, TagSuggestion> results = new LinkedHashMap<>();
+			for (int i = 0; i < tags.length(); i++) {
+				JSONObject item = tags.getJSONObject(i);
+				String id = item.getString("id").trim(), title = item.getString("title").trim();
+				if (id.isEmpty() || id.contains(",") || title.isEmpty() || item.isNull("id")
+						|| item.isNull("title")) throw new JSONException("Invalid tag");
+				String hint = item.isNull("hint") ? "" : item.optString("hint", "").trim();
+				if ("false".equalsIgnoreCase(hint)) hint = "";
+				if (id.matches("[0-9]+")) results.putIfAbsent(id, new TagSuggestion(new Tag(id, title), hint,
+						item.isNull("count") ? "" : item.optString("count", "")));
+			}
+			int limit = object.optInt("limit", 0);
+			return new TagSuggestions(List.copyOf(results.values()), limit > 0 && tags.length() >= limit);
+		} catch (JSONException e) {
+			throw new InvalidResponseException(e);
+		}
+	}
+
+	/** Load the page for exactly the selected tags; keep global board pagination independent. */
+	public FilteredThreads readFilteredThreads(ArhivachQuery query, int pageNumber, HttpHolder holder,
+			HttpValidator validator) throws HttpException, InvalidResponseException {
+		if (pageNumber < 0 || pageNumber > Integer.MAX_VALUE / PAGE_SIZE || query.tags().size() > 5) {
+			throw new InvalidResponseException(new IllegalArgumentException("Invalid archive query"));
+		}
+		LinkedHashSet<String> ids = new LinkedHashSet<>();
+		for (Tag tag : query.tags()) {
+			if (tag.id == null || !tag.id.matches("[0-9]+") || !ids.add(tag.id)) {
+				throw new InvalidResponseException(new IllegalArgumentException("Invalid tag identifier"));
+			}
+		}
+		ArhivachChanLocator locator = ArhivachChanLocator.get(this);
+		Uri uri;
+		try { uri = locator.createFilteredBoardUri(pageNumber, query); }
+		catch (java.time.DateTimeException | IllegalArgumentException e) { throw new InvalidResponseException(e); }
+		return readThreadList(uri, () -> holder, validator, query.isDefault(), query);
 	}
 
 	@Override

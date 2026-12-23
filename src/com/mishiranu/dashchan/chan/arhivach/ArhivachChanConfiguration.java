@@ -5,6 +5,7 @@ import chan.content.ChanConfiguration;
 public class ArhivachChanConfiguration extends ChanConfiguration {
 	public ArhivachChanConfiguration() {
 		request(OPTION_SINGLE_BOARD_MODE);
+		request(OPTION_BOARD_TITLE_ONLY);
 		setSingleBoardName(null);
 		setBoardTitle(null, "Архивач");
 		setDefaultName("Аноним");

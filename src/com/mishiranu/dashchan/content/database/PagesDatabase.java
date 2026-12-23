@@ -294,10 +294,16 @@ public class PagesDatabase {
 		public static class State {
 			private final UUID id;
 			private boolean newThread;
+			public final com.mishiranu.dashchan.content.ArhivachDiffDiagnostics.Operation archiveComparison;
 
 			private State(UUID id, boolean newThread) {
+				this(id, newThread, null);
+			}
+			private State(UUID id, boolean newThread,
+					com.mishiranu.dashchan.content.ArhivachDiffDiagnostics.Operation archiveComparison) {
 				this.id = id;
 				this.newThread = newThread;
+				this.archiveComparison = archiveComparison;
 			}
 
 			private boolean isNewThreadOnce() {
@@ -1252,6 +1258,7 @@ public class PagesDatabase {
 			synchronized (cacheStates) {
 				cacheStates.put(threadKey, result.cacheState);
 			}
+			com.mishiranu.dashchan.content.ArhivachDiffDiagnostics.log(result.cacheState.archiveComparison, "stage=commit");
 			return result;
 		});
 	}
@@ -1261,6 +1268,9 @@ public class PagesDatabase {
 			HashMap<PostNumber, Serialized> serializedMap, Set<PostNumber> userPosts,
 			PostNumber lastKnownPostNumber, boolean preserveExisting, boolean collectStatistics,
 			boolean confirmedNewIds) throws IOException {
+		var archiveOperation = com.mishiranu.dashchan.content.ArhivachDiffDiagnostics.begin(threadKey.chanName);
+		var archiveDiff = archiveOperation != null ? new com.mishiranu.dashchan.content.ArhivachDiffDiagnostics.Comparison(
+				archiveOperation, serializedMap.size()) : null;
 		LongSparseArray<Void> deleted = null;
 		LongSparseArray<Void> restored = null;
 		int newCount = 0;
@@ -1305,6 +1315,7 @@ public class PagesDatabase {
 				Serialized serialized;
 				if (preserveExisting) {
 					Serialized incoming = serializedMap.remove(postNumber);
+					if (archiveDiff != null && incoming != null) archiveDiff.matched++;
 					if (recoveredMedia != null && incoming != null && !FlagUtils.get(flags, Schema.Posts.Flags.DELETED)) {
 						byte[] merged = mergeRecoveredSoyjakMedia(cursor.getBlob(dataColumn), incoming.post);
 						if (merged != null) recoveredMedia.put(id, merged);
@@ -1314,27 +1325,47 @@ public class PagesDatabase {
 					serialized = serializedMap.get(postNumber);
 				}
 				if (serialized != null) {
+					boolean previouslyEdited = FlagUtils.get(flags, Schema.Posts.Flags.MARK_EDITED);
+					if (archiveDiff != null) {
+						archiveDiff.matched++;
+						if (previouslyEdited) archiveDiff.alreadyMarked++;
+					}
 					if (Arrays.equals(serialized.hash, hash)) {
+						if (archiveDiff != null) archiveDiff.identical++;
 						serializedMap.remove(postNumber);
 						serialized = null;
 						if (FlagUtils.get(flags, Schema.Posts.Flags.DELETED)) {
+							if (archiveDiff != null) {
+								archiveDiff.restored++;
+								if (!previouslyEdited) archiveDiff.marked++;
+							}
 							if (restored == null) {
 								restored = new LongSparseArray<>();
 							}
 							restored.put(id, null);
 						}
 					} else {
+						if (archiveDiff != null && FlagUtils.get(flags, Schema.Posts.Flags.DELETED)) archiveDiff.restored++;
 						flags = FlagUtils.set(flags, Schema.Posts.Flags.DELETED |
 								Schema.Posts.Flags.MARK_DELETED, false);
 						boolean contentChanged = true;
+						Post diagnosticOldPost = null;
 						byte[] oldData = getPostData(id);
 						if (oldData != null) {
 							try (JsonSerial.Reader reader = JsonSerial.reader(oldData)) {
 								Post oldPost = Post.deserialize(postNumber, false, reader);
 								contentChanged = !serialized.post.isContentEqual(oldPost, threadKey.chanName);
+								if (archiveDiff != null) diagnosticOldPost = oldPost;
 							} catch (IOException | ParseException e) {
+								if (archiveDiff != null) archiveDiff.corruptOld++;
 								// Preserve the previous behavior if an old cached post cannot be decoded.
 							}
+						} else if (archiveDiff != null) archiveDiff.missingOld++;
+						if (archiveDiff != null) {
+							if (contentChanged) {
+								archiveDiff.contentChanged(serialized.post, diagnosticOldPost);
+								if (!previouslyEdited) archiveDiff.marked++;
+							} else archiveDiff.serializationOnly++;
 						}
 						if (contentChanged) {
 							flags = FlagUtils.set(flags, Schema.Posts.Flags.MARK_EDITED, true);
@@ -1342,6 +1373,7 @@ public class PagesDatabase {
 						serialized.flags = flags;
 					}
 				} else if (!partial && !preserveExisting && !FlagUtils.get(flags, Schema.Posts.Flags.DELETED)) {
+					if (archiveDiff != null) archiveDiff.removed++;
 					if (deleted == null) {
 						deleted = new LongSparseArray<>();
 					}
@@ -1433,7 +1465,8 @@ public class PagesDatabase {
 					});
 		}
 
-		Cache.State state = new Cache.State(UUID.randomUUID(), newThread);
+		if (archiveDiff != null) archiveDiff.finish(preserveExisting);
+		Cache.State state = new Cache.State(UUID.randomUUID(), newThread, archiveOperation);
 		return new InsertResult(state, replies, newCount, newPosts);
 	}
 

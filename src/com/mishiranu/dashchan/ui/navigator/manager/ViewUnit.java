@@ -339,6 +339,38 @@ public class ViewUnit {
 
 	public void bindThreadView(RecyclerView.ViewHolder viewHolder,
 			PostItem postItem, UiManager.ConfigurationSet configurationSet, String sourceLabel) {
+		bindThreadView(viewHolder, postItem, configurationSet, sourceLabel, null);
+	}
+
+	// Use only the already rendered preview. Never recover hidden text from raw markup.
+	private static CharSequence archiveMatch(CharSequence value, String query) {
+		if (StringUtils.isEmpty(value) || StringUtils.isEmpty(query) || query.trim().isEmpty()) return value;
+		if (value instanceof android.text.Spanned && ((android.text.Spanned) value)
+				.getSpans(0, value.length(), Object.class).length > 0) return value;
+		java.util.Locale locale = java.util.Locale.getDefault();
+		String normalized = value.toString().toLowerCase(locale);
+		String needle = query.toLowerCase(locale);
+		if (normalized.length() != value.length() || needle.length() != query.length()) return value;
+		int hit = normalized.indexOf(needle);
+		if (hit < 0) return value;
+		int start = 0;
+		if (hit > 36) {
+			java.text.BreakIterator words = java.text.BreakIterator.getWordInstance(locale);
+			words.setText(value.toString());
+			int boundary = words.following(hit - 24);
+			start = boundary > 0 && boundary <= hit ? boundary : hit;
+		}
+		SpannableStringBuilder result = new SpannableStringBuilder();
+		if (start > 0) result.append("… ");
+		int first = result.length() + hit - start;
+		result.append(value, start, value.length());
+		result.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+				first, first + query.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+		return result;
+	}
+
+	public void bindThreadView(RecyclerView.ViewHolder viewHolder, PostItem postItem,
+			UiManager.ConfigurationSet configurationSet, String sourceLabel, String archivePreviewQuery) {
 		Context context = uiManager.getContext();
 		ColorScheme colorScheme = ThemeEngine.getColorScheme(context);
 		ThreadViewHolder holder = (ThreadViewHolder) viewHolder;
@@ -355,9 +387,10 @@ public class ViewUnit {
 		boolean translated = configurationSet.showTranslatedComments &&
 				postItem.hasTranslatedComment(configurationSet.translationKey);
 		String subject = postItem.getSubject(translated);
+		if (translated || !"arhivach".equals(configurationSet.chanName)) archivePreviewQuery = null;
 		if (!StringUtils.isEmpty(subject)) {
 			holder.subject.setVisibility(View.VISIBLE);
-			holder.subject.setText(subject);
+			holder.subject.setText(archiveMatch(subject, archivePreviewQuery));
 		} else {
 			holder.subject.setVisibility(View.GONE);
 		}
@@ -366,10 +399,19 @@ public class ViewUnit {
 		CharSequence comment = postItem.getThreadCommentShort(parentWidth, holder.comment.getTextSize(), 8,
 				translated);
 		colorScheme.apply(postItem.getThreadCommentShortSpans(translated));
+		// Only the list/card preview. Do not remove similar prefixes, markup,
+		// the original comment used for search, or translated text.
+		if (!translated && "arhivach".equals(configurationSet.chanName)
+				&& !StringUtils.isEmpty(subject) && comment != null && subject.contentEquals(comment)
+				&& (!(comment instanceof android.text.Spanned) || ((android.text.Spanned) comment)
+						.getSpans(0, comment.length(), Object.class).length == 0)) {
+			comment = "";
+		}
 		if (StringUtils.isEmpty(subject) && StringUtils.isEmpty(comment)) {
 			// Avoid 0 height
 			comment = " ";
 		}
+		comment = archiveMatch(comment, archivePreviewQuery);
 		InlineSmileys.setText(holder.comment, comment, configurationSet.contextCacheOnly);
 		holder.comment.setVisibility(holder.comment.getText().length() > 0 ? View.VISIBLE : View.GONE);
 		holder.description.clear();

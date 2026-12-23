@@ -18,6 +18,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import com.mishiranu.dashchan.content.ArhivachDiffDiagnostics;
 
 public class ExtractPostsTask extends ExecutorTask<Void, ExtractPostsTask.Result> {
 	public interface Callback {
@@ -41,11 +42,21 @@ public class ExtractPostsTask extends ExecutorTask<Void, ExtractPostsTask.Result
 
 		public final Uri archivedThreadUri;
 		public final int uniquePosters;
+		public final ArhivachDiffDiagnostics.Operation archiveExtraction;
 
 		public Result(Set<PostNumber> newPosts, Set<PostNumber> deletedPosts, Set<PostNumber> editedPosts,
 				Set<PostNumber> replyPosts, PagesDatabase.Cache cache, boolean cacheChanged,
 				Map<PostNumber, PostItem> postItems, Collection<PostNumber> removedPosts, PostsDatabase.Flags flags,
 				ThreadsDatabase.StateExtra stateExtra, Uri archivedThreadUri, int uniquePosters, long contextEpoch) {
+			this(newPosts, deletedPosts, editedPosts, replyPosts, cache, cacheChanged, postItems, removedPosts, flags,
+					stateExtra, archivedThreadUri, uniquePosters, contextEpoch, null);
+		}
+
+		public Result(Set<PostNumber> newPosts, Set<PostNumber> deletedPosts, Set<PostNumber> editedPosts,
+				Set<PostNumber> replyPosts, PagesDatabase.Cache cache, boolean cacheChanged,
+				Map<PostNumber, PostItem> postItems, Collection<PostNumber> removedPosts, PostsDatabase.Flags flags,
+				ThreadsDatabase.StateExtra stateExtra, Uri archivedThreadUri, int uniquePosters, long contextEpoch,
+				ArhivachDiffDiagnostics.Operation archiveExtraction) {
 			this.newPosts = newPosts;
 			this.deletedPosts = deletedPosts;
 			this.editedPosts = editedPosts;
@@ -59,6 +70,7 @@ public class ExtractPostsTask extends ExecutorTask<Void, ExtractPostsTask.Result
 			this.stateExtra = stateExtra;
 			this.archivedThreadUri = archivedThreadUri;
 			this.uniquePosters = uniquePosters;
+			this.archiveExtraction = archiveExtraction;
 		}
 	}
 
@@ -84,15 +96,18 @@ public class ExtractPostsTask extends ExecutorTask<Void, ExtractPostsTask.Result
 
 	@Override
 	protected Result run() {
+		var archiveExtraction = ArhivachDiffDiagnostics.begin(chan.name);
 		long contextEpoch = PagesDatabase.getInstance().getContextEpoch();
 		PagesDatabase.Diff diff;
 		PagesDatabase.ThreadKey threadKey = new PagesDatabase.ThreadKey(chan.name, boardName, threadNumber);
 		try {
 			diff = PagesDatabase.getInstance().collectDiffPosts(threadKey, cache, cleanup, signal);
 		} catch (ParseException e) {
+			ArhivachDiffDiagnostics.log(archiveExtraction, "stage=extract action=parse_failed");
 			e.printStackTrace();
 			return null;
 		} catch (OperationCanceledException e) {
+			ArhivachDiffDiagnostics.log(archiveExtraction, "stage=extract action=cancelled");
 			return null;
 		}
 		PagesDatabase.Meta meta = null;
@@ -118,9 +133,19 @@ public class ExtractPostsTask extends ExecutorTask<Void, ExtractPostsTask.Result
 						boardName, threadNumber, originalPostNumber));
 			}
 		}
+		if (archiveExtraction != null) {
+			var comparison = diff.cache.state.archiveComparison;
+			boolean stableState = diff.cache.state.equals(PagesDatabase.getInstance().getCacheState(threadKey));
+			int snapshotOp = stableState && comparison != null && comparison.capture() == archiveExtraction.capture()
+					? comparison.id() : 0;
+			ArhivachDiffDiagnostics.log(archiveExtraction, "stage=extract snapshot_op=" + snapshotOp
+					+ " association=state_only stable_state=" + stableState + " new=" + diff.newPosts.size()
+					+ " deleted=" + diff.deletedPosts.size() + " edited=" + diff.editedPosts.size()
+					+ " replies=" + diff.replyPosts.size() + " cancelled=" + isCancelled());
+		}
 		return new Result(diff.newPosts, diff.deletedPosts, diff.editedPosts, diff.replyPosts,
 				diff.cache, cacheChanged, postItems, removedPosts, flags, stateExtra,
-				meta != null ? meta.archivedThreadUri : null, meta != null ? meta.uniquePosters : 0, contextEpoch);
+				meta != null ? meta.archivedThreadUri : null, meta != null ? meta.uniquePosters : 0, contextEpoch, archiveExtraction);
 	}
 
 	@Override

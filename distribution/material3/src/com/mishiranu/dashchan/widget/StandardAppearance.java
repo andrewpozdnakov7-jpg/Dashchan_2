@@ -1056,6 +1056,18 @@ final class StandardAppearance {
 				TextView text = (TextView) view; InterfaceAppearance.standardRole(text, InterfaceAppearance.Role.SEARCH_TEXT);
 				text.setTextColor(InterfaceAppearance.contrasting(c.onSurface, c.surfaceContainer, 4.5));
 				text.setHintTextColor(InterfaceAppearance.contrasting(c.onSurfaceVariant, c.surfaceContainer, 4.5));
+				// Some framework SearchViews decorate the hint with an ImageSpan. That
+				// drawable is not a child ImageView and ignores both tint paths below.
+				CharSequence hint = text.getHint();
+				if (hint instanceof android.text.Spanned) {
+					android.text.Spanned spans = (android.text.Spanned) hint;
+					for (android.text.style.ImageSpan span : spans.getSpans(0, spans.length(),
+							android.text.style.ImageSpan.class)) {
+						android.graphics.drawable.Drawable icon = span.getDrawable();
+						if (icon != null) icon.mutate().setTint(text.getCurrentHintTextColor());
+					}
+					text.invalidate();
+				}
 				TextInputAppearance.apply((EditText) view, c.primary, c.surfaceContainer);
 				text.setMinimumHeight(dp(root, AppearanceShapes.STANDARD_SEARCH_MIN_HEIGHT));
 			} else if (view instanceof ImageView) {

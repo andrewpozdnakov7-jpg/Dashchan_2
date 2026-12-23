@@ -10,6 +10,8 @@ import chan.http.HttpException;
 import chan.http.HttpHolder;
 import chan.http.HttpValidator;
 import chan.util.CommonUtils;
+import com.mishiranu.dashchan.chan.arhivach.ArhivachChanPerformer;
+import com.mishiranu.dashchan.chan.arhivach.ArhivachQuery;
 import com.mishiranu.dashchan.content.database.CommonDatabase;
 import com.mishiranu.dashchan.content.model.ErrorItem;
 import com.mishiranu.dashchan.content.model.PostItem;
@@ -32,6 +34,8 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 	private int boardSpeed = 0;
 	private HttpValidator resultValidator;
 	private PostItem.HideState.Map<String> hiddenThreads;
+	private ArhivachQuery arhivachQuery;
+	private int arhivachPagesCount;
 
 	private RedirectException.Target target;
 	private boolean combinedFeed;
@@ -47,6 +51,11 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 		void onReadThreadsSuccess(List<PostItem> postItems, int pageNumber,
 				int boardSpeed, boolean append, boolean checkModified, HttpValidator validator,
 				PostItem.HideState.Map<String> hiddenThreads);
+		default void onReadArhivachThreadsSuccess(List<PostItem> postItems, int pageNumber,
+				int boardSpeed, boolean append, boolean checkModified, HttpValidator validator,
+				PostItem.HideState.Map<String> hiddenThreads, int pagesCount) {
+			onReadThreadsSuccess(postItems, pageNumber, boardSpeed, append, checkModified, validator, hiddenThreads);
+		}
 		void onReadThreadsRedirect(RedirectException.Target target);
 		void onReadThreadsFail(ErrorItem errorItem, int pageNumber);
 	}
@@ -72,6 +81,11 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 		combinedFeed = true;
 		expectedFeedAccess = expectedAccess;
 		feedOperation = operation;
+		return this;
+	}
+
+	public ReadThreadsTask forArhivachQuery(ArhivachQuery query) {
+		arhivachQuery = query.isDefault() ? null : query;
 		return this;
 	}
 
@@ -110,8 +124,14 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 		try {
 			ChanPerformer.ReadThreadsResult result;
 			try {
-				result = recovered != null ? recovered : chan.performer.safe().onReadThreads(new ChanPerformer.ReadThreadsData(boardName,
-						pageNumber, holder, requestValidator));
+				if (arhivachQuery != null && chan.performer instanceof ArhivachChanPerformer performer) {
+					var filtered = performer.readFilteredThreads(arhivachQuery, pageNumber, holder, requestValidator);
+					result = filtered.result();
+					arhivachPagesCount = filtered.pagesCount();
+				} else {
+					result = recovered != null ? recovered : chan.performer.safe().onReadThreads(new ChanPerformer.ReadThreadsData(boardName,
+							pageNumber, holder, requestValidator));
+				}
 			} catch (RedirectException e) {
 				RedirectException.Target target = e.obtainTarget(chan.name);
 				if (target == null) {
@@ -187,6 +207,9 @@ public class ReadThreadsTask extends HttpHolderTask<Void, Boolean> {
 		if (success) {
 			if (target != null) {
 				callback.onReadThreadsRedirect(target);
+			} else if (arhivachQuery != null) {
+				callback.onReadArhivachThreadsSuccess(postItems, pageNumber, boardSpeed, append,
+						validator != null, resultValidator, hiddenThreads, arhivachPagesCount);
 			} else {
 				callback.onReadThreadsSuccess(postItems, pageNumber, boardSpeed, append,
 						validator != null, resultValidator, hiddenThreads);
