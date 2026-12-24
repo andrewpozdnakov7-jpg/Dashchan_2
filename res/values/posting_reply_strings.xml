@@ -7,4 +7,7 @@
 	<string name="posting_secure_view_unavailable">This WebView cannot verify the page source. Open the thread on the site. Your draft is saved.</string>
 	<string name="posting_reply_uncertain">Could not confirm the post. Check the thread before sending again. Your draft is saved.</string>
 	<string name="posting_replies_only">You can reply to existing threads.</string>
+	<string name="italian_attachment_duration">This board accepts videos up to %1$d seconds long.</string>
+	<string name="italian_posting_outcome_unknown">Publication could not be confirmed. Check the thread or board before sending again.</string>
+	<string name="italian_deletion_outcome_unknown">Deletion could not be confirmed. Refresh the thread before trying again.</string>
 </resources>
