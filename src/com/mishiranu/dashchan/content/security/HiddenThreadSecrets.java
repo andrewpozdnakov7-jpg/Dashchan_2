@@ -69,7 +69,10 @@ public final class HiddenThreadSecrets {
 	private static JSONObject read(Context context) throws Exception {
 		requireUnlocked(context);
 		AtomicFile file = file(context);
-		if (!file.exists()) return new JSONObject();
+		File baseFile = file.getBaseFile();
+		if (!baseFile.exists() && !new File(baseFile.getPath() + ".bak").exists()) {
+			return new JSONObject();
+		}
 		byte[] encrypted = SecurityStateCodec.read(file, MAX_FILE_BYTES);
 		if (encrypted.length <= IV_BYTES || encrypted.length > MAX_FILE_BYTES) {
 			throw new IOException("Invalid secret file");
