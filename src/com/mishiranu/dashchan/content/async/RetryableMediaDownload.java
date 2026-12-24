@@ -31,6 +31,7 @@ final class RetryableMediaDownload {
 	interface Callback {
 		boolean isCancelled();
 		default void onInit(long total) {}
+		default void beforeWrite(int count) throws IOException {}
 		default void onBytes(byte[] buffer, int count) {}
 		default void onProgress(long position, long total) {}
 		default void onRestart() {}
@@ -199,6 +200,7 @@ final class RetryableMediaDownload {
 							if (expectedEnd >= 0L && position + count > expectedEnd) {
 								throw new InvalidResponseException();
 							}
+							callback.beforeWrite(count);
 							output.write(buffer, 0, count);
 							position += count;
 							callback.onBytes(buffer, count);

@@ -61,6 +61,7 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 	private final byte[] checkSha256;
 	private final ChanManager.Fingerprints checkFingerprints;
 
+	private java.util.function.IntPredicate mediaBudget;
 	private ErrorItem errorItem;
 
 	private boolean loadingStarted;
@@ -76,6 +77,14 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 			Uri fromUri, File cachedMediaFile) {
 		DataFile toFile = DataFile.obtainCacheFile(cachedMediaFile);
 		return new ReadFileTask(callback, chan, fromUri, toFile, null, true, null, null);
+	}
+
+	public static ReadFileTask createBoundedCachedMediaFile(FileCallback callback, Chan chan,
+			Uri uri, File file, java.util.function.IntPredicate mediaBudget) {
+		ReadFileTask task = new ReadFileTask(callback, chan, uri, DataFile.obtainCacheFile(file),
+				null, false, null, null);
+		task.mediaBudget = mediaBudget;
+		return task;
 	}
 
 	public static ReadFileTask createShared(Callback callback, Chan chan, Uri fromUri, DataFile toFile,
@@ -127,7 +136,12 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 		CacheManager cacheManager = CacheManager.getInstance();
 		File outputFile = toFile.getTarget() == DataFile.Target.CACHE ? toFile.getFileOrUri().first : null;
 		File cacheDestination = cacheManager.isOwnedMedia(outputFile) ? outputFile : null;
-		if (cacheDestination != null && !cacheManager.beginMediaWrite(cacheDestination)) {
+		if (mediaBudget != null && (cacheDestination == null || !mediaBudget.test(0))) {
+			errorItem = new ErrorItem(ErrorItem.Type.DOWNLOAD);
+			return false;
+		}
+		if (mediaBudget != null && cacheManager.isMediaReadable(cacheDestination)) return true;
+		if (cacheDestination != null && !cacheManager.beginMediaWrite(cacheDestination, mediaBudget != null)) {
 			errorItem = new ErrorItem(R.string.cache_is_unavailable);
 			return false;
 		}
@@ -207,6 +221,13 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 									@Override
 									public void onInit(long total) {
 										progressHandler.setInputProgressMax(total);
+									}
+
+									@Override
+									public void beforeWrite(int count) throws IOException {
+										if (mediaBudget != null && !mediaBudget.test(count)) {
+											throw new java.io.InterruptedIOException("Media prefetch budget exhausted");
+										}
 									}
 
 									@Override

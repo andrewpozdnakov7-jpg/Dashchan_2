@@ -380,6 +380,7 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 	}
 
 	private void protectAll() {
+		com.mishiranu.dashchan.content.HiddenThreadMedia.invalidate();
 		if (!enabled()) return;
 		refreshPrivateWindows(application, true);
 		application.stopService(new Intent(application, com.mishiranu.dashchan.content.service.AudioPlayerService.class));

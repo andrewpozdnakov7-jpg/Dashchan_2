@@ -24,6 +24,22 @@ public final class AnimatedPhoto implements AutoCloseable {
 		this.png = png;
 	}
 
+	public static boolean isAnimated(File file, FileHolder holder) throws IOException {
+		if (holder.getImageType() == FileHolder.ImageType.IMAGE_PNG) {
+			PngData data = holder.getPngData();
+			return data != null && data.animated;
+		}
+		if (holder.getImageType() != FileHolder.ImageType.IMAGE_WEBP) return false;
+		boolean[] animated = {false};
+		try {
+			ImageDecoder.decodeDrawable(ImageDecoder.createSource(file), (decoder, info, source) -> {
+				animated[0] = info.isAnimated();
+				throw new StillImage();
+			});
+		} catch (StillImage ignored) {}
+		return animated[0];
+	}
+
 	public static AnimatedPhoto open(File file, FileHolder holder, int maxSide) throws IOException {
 		switch (holder.getImageType()) {
 			case IMAGE_PNG: {

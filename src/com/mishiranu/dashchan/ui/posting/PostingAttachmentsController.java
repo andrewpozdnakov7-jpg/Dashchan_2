@@ -42,6 +42,9 @@ import com.mishiranu.dashchan.content.security.ProfileGeneration;
 import com.mishiranu.dashchan.widget.MotionDialogBuilder;
 import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.HiddenThreadMedia;
+import com.mishiranu.dashchan.content.HiddenThreadSettings;
+import com.mishiranu.dashchan.ui.HiddenThreadUi;
 import com.mishiranu.dashchan.content.MainApplication;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.CachedMedia;
@@ -123,6 +126,7 @@ public final class PostingAttachmentsController {
 	private TextView compressionStatus;
 	private PostingAttachmentSummaryView attachmentSummary;
 	private PostingLimitsModel limitsModel;
+	private boolean hiddenThreadWriteInProgress;
 	private final java.util.IdentityHashMap<AttachmentHolder, VideoConversionBadge> conversionBadges = new java.util.IdentityHashMap<>();
 	private android.app.AlertDialog compressionDialog;
 	private String compressionChan, compressionBoard;
@@ -213,7 +217,7 @@ public final class PostingAttachmentsController {
 	}
 
 	public boolean isImportInProgress() {
-		return attachmentImportInProgress || isCompressionInProgress();
+		return attachmentImportInProgress || isCompressionInProgress() || hiddenThreadWriteInProgress;
 	}
 
 	public boolean isAttachmentImportInProgress() {
@@ -676,7 +680,8 @@ public final class PostingAttachmentsController {
 						holder.optionUniqueHash, holder.optionRemoveMetadata, holder.optionRemoveFileName,
 						holder.optionSpoiler, holder.reencoding, forced, conversion,
                         holder.photoOptions != null ? holder.photoOptions.withFlags(holder.optionUniqueHash,holder.optionRemoveMetadata,holder.optionRemoveFileName,holder.optionSpoiler) : null,
-                        holder.attachmentId, holder.photoEditorRequest, holder.videoSourceMime, holder.videoOutputFormat));
+                        holder.attachmentId, holder.photoEditorRequest, holder.videoSourceMime, holder.videoOutputFormat,
+						holder.hiddenThread));
 			}
 		}
 		return attachmentDrafts;
@@ -690,6 +695,7 @@ public final class PostingAttachmentsController {
 						attachmentDraft.optionRemoveFileName, attachmentDraft.optionSpoiler,
 						attachmentDraft.reencoding, attachmentDraft.attachmentId);
                 holder.photoEditorRequest = attachmentDraft.photoEditorRequest;
+				holder.hiddenThread = attachmentDraft.hiddenThread;
                 holder.photoOptions = attachmentDraft.photoOptions;
                 holder.reencoding = attachmentDraft.reencoding;
                 holder.forceVideoConversion = attachmentDraft.forceVideoConversion;
@@ -749,6 +755,7 @@ public final class PostingAttachmentsController {
 
 	// A single snapshot keeps the payload and successful-file hashes in exactly the same order.
 	public SendAttachments createSendAttachments() {
+		if (hiddenThreadWriteInProgress) throw new AttachmentSelectionException(R.string.hidden_thread_busy);
 		if (attachments.size() > postingConfiguration.attachmentCount) {
 			throw new AttachmentSelectionException(R.string.posting_selection_over_limit);
 		}
@@ -778,6 +785,8 @@ public final class PostingAttachmentsController {
 			if (fileHolder == null) {
 				throw new AttachmentSelectionException(R.string.posting_selection_missing);
 			}
+			if (data.hiddenThread && !AttachmentGalleryMedia.allows(postingConfiguration.attachmentMimeTypes,
+					"image/png", false)) throw new AttachmentSelectionException(R.string.hidden_thread_png_unsupported);
 			VideoCompressionJob.Result converted = compressed(data);
 			String outputMime = converted != null ? CompressionSettings.videoMime(converted.name) : videoMime(data);
 			if ((outputMime != null && !CompressionSettings.allowsVideo(postingConfiguration.attachmentMimeTypes, outputMime))
@@ -789,8 +798,10 @@ public final class PostingAttachmentsController {
 			if (fileHolder == null) throw new CompressionUnavailableException();
 			attachmentHashes.add(converted != null ? converted.hash : data.hash);
 			array.add(new ChanPerformer.SendPostData.Attachment(fileHolder, converted != null ? converted.name : data.name, rating,
-					data.optionUniqueHash, data.optionRemoveMetadata, data.optionRemoveFileName,
-					postingConfiguration.attachmentSpoiler && data.optionSpoiler, data.photoOptions != null ? data.photoOptions.pending(data.hash) : data.reencoding));
+					!data.hiddenThread && data.optionUniqueHash, !data.hiddenThread && data.optionRemoveMetadata,
+					data.optionRemoveFileName, postingConfiguration.attachmentSpoiler
+					&& data.optionSpoiler, data.hiddenThread ? null
+					: data.photoOptions != null ? data.photoOptions.pending(data.hash) : data.reencoding));
 		}
 		ChanPerformer.SendPostData.Attachment[] attachments = null;
 		if (array.size() > 0) {
@@ -1386,6 +1397,7 @@ public final class PostingAttachmentsController {
 								|| (encoded ? !options.isApplied(hash) : !holder.hash.equals(hash) || !holder.name.equals(name))) break;
 						changes.add(() -> {
 							if (compressionModel != null) compressionModel.forcedVideos.remove(holder.hash);
+							if (!holder.hash.equals(hash)) holder.hiddenThread = false;
 							holder.hash = hash;
 							holder.name = name;
 							holder.forceVideoConversion = false;
@@ -1489,10 +1501,126 @@ public final class PostingAttachmentsController {
 						file.getImageWidth(), file.getImageHeight(), ExperimentalImageEditorActivity.prefersPng(file));
 	}
 
+	boolean canWriteHiddenThread(int index) {
+		if (isImportInProgress() || !HiddenThreadSettings.enabled() || postingConfiguration == null
+				|| !AttachmentGalleryMedia.allows(postingConfiguration.attachmentMimeTypes, "image/png", false)) {
+			return false;
+		}
+		AttachmentHolder holder = getAttachmentHolder(index);
+		if (holder == null || holder.video || holder.hiddenThread || holder.photoEditorRequest != null) return false;
+		FileHolder file = resolveAttachmentFile(holder.hash);
+		return file != null && HiddenThreadMedia.supports(file);
+	}
+
+	void writeHiddenThread(Activity activity, int index, String hash, String name) {
+		AttachmentHolder holder = getAttachmentHolder(index);
+		if (!canWriteHiddenThread(index) || !HiddenThreadMedia.available(activity)
+				|| !holder.hash.equals(hash) || !holder.name.equals(name)) return;
+		var fields = HiddenThreadUi.fields(activity);
+		var message = HiddenThreadUi.input(fields, R.string.hidden_thread_message, false, true);
+		var password = HiddenThreadUi.input(fields, R.string.hidden_thread_password, true, false);
+		var recipient = HiddenThreadUi.input(fields, R.string.hidden_thread_recipient, false, false);
+		var dialog = HiddenThreadUi.dialog(activity).setTitle(R.string.hidden_thread_write)
+				.setMessage(R.string.hidden_thread_write_summary).setView(fields)
+				.setNegativeButton(android.R.string.cancel, null)
+				.setPositiveButton(android.R.string.ok, null).create();
+		HiddenThreadUi.protect(dialog);
+		dialog.setOnShowListener(d -> dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+				.setOnClickListener(v -> {
+					String text = message.getText().toString();
+					String secret = password.getText().toString();
+					String publicKey = recipient.getText().toString().trim();
+					if (StringUtils.isEmptyOrWhitespace(text)) {
+						message.setError(activity.getString(R.string.hidden_thread_message_required));
+						return;
+					}
+					if (!secret.isEmpty() && !publicKey.isEmpty()) {
+						recipient.setError(activity.getString(R.string.hidden_thread_one_secret));
+						return;
+					}
+					if (!stageHiddenThread(activity, holder, hash, name, text, secret, publicKey)) return;
+					message.getText().clear();
+					password.getText().clear();
+					recipient.getText().clear();
+					dialog.dismiss();
+				}));
+		dialog.show();
+	}
+
+	private boolean stageHiddenThread(Activity activity, AttachmentHolder holder, String hash, String name,
+			String text, String password, String recipient) {
+		File source = DraftsStorage.getInstance().getAttachmentDraftFile(hash);
+		FileHolder original = resolveAttachmentFile(hash);
+		if (source == null || original == null) {
+			ClickableToast.show(R.string.image_editor_attachment_changed);
+			return false;
+		}
+		String id = holder.attachmentId;
+		var expectedHost = host;
+		long generation = HiddenThreadMedia.generation();
+		if (!HiddenThreadMedia.run(() -> {
+			String stored = null;
+			File temp = null;
+			try {
+				if (generation == HiddenThreadMedia.generation() && HiddenThreadMedia.available(activity)) {
+					temp = File.createTempFile("hidden-thread-", ".png", activity.getCacheDir());
+					HiddenThreadMedia.encode(source, original, temp, text, password, recipient);
+					if (generation == HiddenThreadMedia.generation() && HiddenThreadMedia.available(activity)) {
+						stored = DraftsStorage.getInstance().store(FileHolder.obtain(temp));
+					}
+				}
+			} catch (Exception | OutOfMemoryError e) {
+				// Input, provider and disk failures share a user-facing error without logging message data.
+			} finally {
+				if (temp != null) temp.delete();
+			}
+			String result = stored;
+			ConcurrentUtils.HANDLER.post(() -> {
+				hiddenThreadWriteInProgress = false;
+				if (host != null) host.invalidateOptionsMenu();
+				if (host == null || host != expectedHost || generation != HiddenThreadMedia.generation()
+						|| !HiddenThreadMedia.available(activity) || activity.isFinishing() || activity.isDestroyed()) return;
+				if (result == null) {
+					ClickableToast.show(R.string.hidden_thread_write_error);
+					return;
+				}
+				AttachmentHolder current = findEditorAttachment(id);
+				if (current != holder || holder.photoEditorRequest != null
+						|| !AttachmentResultGuard.matches(hash, name, holder.hash, holder.name)) {
+					ClickableToast.show(R.string.image_editor_attachment_changed);
+					return;
+				}
+				FileHolder resultFile = resolveAttachmentFile(result);
+				if (resultFile == null) {
+					ClickableToast.show(R.string.hidden_thread_write_error);
+					return;
+				}
+				holder.hash = result;
+				int extension = name.lastIndexOf('.');
+				holder.name = (extension > 0 ? name.substring(0, extension) : name) + ".png";
+				holder.hiddenThread = true;
+				holder.photoOptions = null;
+				holder.reencoding = null;
+				holder.optionUniqueHash = false;
+				holder.optionRemoveMetadata = false;
+				bindAttachmentFile(holder, resultFile);
+				attachmentsChanged();
+				host.saveDraftAfterAttachmentChange();
+				ClickableToast.show(R.string.hidden_thread_written);
+			});
+		})) {
+			ClickableToast.show(R.string.hidden_thread_busy);
+			return false;
+		}
+		hiddenThreadWriteInProgress = true;
+		host.invalidateOptionsMenu();
+		return true;
+	}
+
 	PhotoFileOptionsSheet createDraftPhotoOptions(Activity activity, String key, Runnable closed) {
 		AttachmentHolder holder = findDraftPhoto(key);
 		FileHolder file = holder != null ? resolveAttachmentFile(holder.hash) : null;
-		if (file == null || postingConfiguration == null) return null;
+		if (file == null || postingConfiguration == null || holder.hiddenThread) return null;
 		return PhotoFileOptionsSheet.forDraft(activity, photoOptions(holder, file),
 				file.getImageWidth(), file.getImageHeight(), GraphicsUtils.canRemoveMetadata(file),
 				GraphicsUtils.canReencode(file), postingConfiguration.attachmentSpoiler, options -> {
@@ -1578,7 +1706,7 @@ public final class PostingAttachmentsController {
 		int attachmentIndex = attachments.indexOf(holder);
         if (host == null || attachmentIndex < 0 || openingPhotoEditor || openingAttachmentDialog) return;
         FileHolder file = resolveAttachmentFile(holder.hash);
-        if (file == null || !Preferences.isImageEditorEnabled() || !isEditableImage(file,holder.name)) {
+        if (holder.hiddenThread || file == null || !Preferences.isImageEditorEnabled() || !isEditableImage(file,holder.name)) {
             attachmentOptionsListener.onClick(v); return;
         }
 		String request = java.util.UUID.randomUUID().toString();
@@ -1588,7 +1716,7 @@ public final class PostingAttachmentsController {
 			AttachmentHolder item = attachments.get(i);
 			if (item.video) continue;
 			FileHolder original = item == holder ? file : resolveAttachmentFile(item.hash);
-			if (original == null || !isEditableImage(original, item.name)) continue;
+			if (item.hiddenThread || original == null || !isEditableImage(original, item.name)) continue;
 			Intent page = PhotoEditorContract.input(ExperimentalImageEditorActivity.createIntent(requireContext(),
 					item.hash, item.name, i), photoOptions(item, original), item.attachmentId, request,
 					postingConfiguration.attachmentSpoiler, GraphicsUtils.canRemoveMetadata(original));

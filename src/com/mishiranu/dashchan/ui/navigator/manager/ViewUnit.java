@@ -37,6 +37,9 @@ import chan.content.Chan;
 import chan.content.ChanConfiguration;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.HiddenThreadMedia;
+import com.mishiranu.dashchan.content.HiddenThreadSettings;
+import com.mishiranu.dashchan.ui.HiddenThreadUi;
 import com.mishiranu.dashchan.chan.onechan.OnechanChanConfiguration;
 import com.mishiranu.dashchan.chan.dvach.DvachChanConfiguration;
 import com.mishiranu.dashchan.content.CacheManager;
@@ -784,6 +787,7 @@ public class ViewUnit {
 		holder.bottomBarExpand.setVisibility(View.GONE);
 		holder.invalidateBottomBar();
 
+		holder.bindHiddenThread(chan, postItem, configurationSet);
 		holder.e444.bind(uiManager, postItem, configurationSet.chanName);
 		bindPostViewSelection(viewHolder, postItem, configurationSet, demandSet.selection);
 	}
@@ -1837,6 +1841,8 @@ public class ViewUnit {
 		public final View textSelectionPadding;
 		public final View textBarPadding;
 		public final com.mishiranu.dashchan.chan.e444.E444PostView e444;
+		private final TextView hiddenThreadPreview;
+		private Object hiddenThreadBinding;
 		public final View bottomBar;
 		public final TextView bottomBarReplies;
 		public final TextView bottomBarExpand;
@@ -1858,6 +1864,47 @@ public class ViewUnit {
 		public NewPostAnimation newPostAnimation;
 		public long lastCommentClick;
 
+		private void bindHiddenThread(Chan chan, PostItem item, UiManager.ConfigurationSet configuration) {
+			Object binding = new Object();
+			hiddenThreadBinding = binding;
+			HiddenThreadUi.bindPreview(hiddenThreadPreview, null, null);
+			if (Preferences.isSfwMode() || !HiddenThreadSettings.autoRead(chan.name, item.getBoardName())) return;
+			var attachments = configuration.attachmentsFor(item);
+			if (attachments == null) return;
+			var results = new java.util.TreeMap<Integer, HiddenThreadMedia.Result>();
+			int index = 0;
+			for (AttachmentItem attachment : attachments) {
+				if (!attachment.hasOriginalFile() || attachment.isMarkedSpoiler()
+						|| !HiddenThreadMedia.pngName(attachment.getFileName(chan))) continue;
+				var file = HiddenThreadMedia.cached(attachment.getFileUri(chan));
+				if (file == null || !file.isFile()) continue;
+				int position = index++;
+				HiddenThreadMedia.scan(itemView.getContext(), file, null, false, scan -> {
+					if (hiddenThreadBinding != binding || scan.result() == null || Preferences.isSfwMode()
+							|| !HiddenThreadSettings.autoRead(chan.name, item.getBoardName())) return;
+					results.put(position, scan.result());
+					HiddenThreadMedia.Result first = results.firstEntry().getValue();
+					HiddenThreadUi.bindPreview(hiddenThreadPreview, first, () -> {
+						if (hiddenThreadBinding != binding) return;
+						var activity = HiddenThreadUi.activity(itemView.getContext());
+						if (activity == null) return;
+						if (results.size() == 1) HiddenThreadUi.show(activity, first);
+						else {
+							var values = new ArrayList<>(results.values());
+							String[] rows = new String[values.size()];
+							for (int i = 0; i < rows.length; i++) {
+								String text = HiddenThreadUi.text(activity, values.get(i));
+								rows[i] = text.length() <= 80 ? text : text.substring(0, 80) + "…";
+							}
+							HiddenThreadUi.protect(HiddenThreadUi.dialog(activity).setTitle(R.string.hidden_thread)
+									.setItems(rows, (d, which) -> HiddenThreadUi.show(activity, values.get(which)))
+									.create()).show();
+						}
+					});
+				});
+			}
+		}
+
 		public PostViewHolder(ViewGroup parent, UiManager uiManager, Lazy<Dimensions> dimensions) {
 			super(LayoutInflater.from(parent.getContext()).inflate(R.layout.list_item_post, parent, false));
 
@@ -1877,6 +1924,7 @@ public class ViewUnit {
 			votingRow = new VotingRow(itemView.findViewById(R.id.voting), this, uiManager, false);
 			textSelectionPadding = itemView.findViewById(R.id.text_selection_padding);
 			textBarPadding = itemView.findViewById(R.id.text_bar_padding);
+			hiddenThreadPreview = itemView.findViewById(R.id.hidden_thread_preview);
 			e444 = new com.mishiranu.dashchan.chan.e444.E444PostView(parent.getContext());
 			layout.addView(e444, layout.indexOfChild(textBarPadding), new android.widget.LinearLayout.LayoutParams(
 					ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));

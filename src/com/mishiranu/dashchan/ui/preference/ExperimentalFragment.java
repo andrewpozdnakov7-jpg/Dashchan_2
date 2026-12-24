@@ -39,6 +39,9 @@ public class ExperimentalFragment extends PreferenceFragment {
 						.pushFragment(new AttachmentGallerySettingsFragment()));
 		addCheck(true, Preferences.KEY_S24_ULTRA_ONEUI9_TOOLBAR_FIX, Preferences.DEFAULT_S24_ULTRA_ONEUI9_TOOLBAR_FIX,
 				R.string.s24_ultra_oneui9_toolbar_fix, R.string.s24_ultra_oneui9_toolbar_fix_summary);
+		addButton(R.string.hidden_thread, R.string.hidden_thread_summary)
+				.setOnClickListener(p -> ((FragmentHandler) requireActivity())
+						.pushFragment(new HiddenThreadFragment()));
 		addExperimentalToggle(ExperimentalPreferenceDescriptors.lenovoTb375fcBackFix());
 		addExperimentalToggle(ExperimentalPreferenceDescriptors.onePlusLe2101BackFix());
 		addExperimentalToggle(ExperimentalPreferenceDescriptors.adaptiveWatcher());

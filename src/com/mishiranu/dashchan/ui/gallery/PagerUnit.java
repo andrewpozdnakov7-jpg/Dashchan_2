@@ -37,6 +37,8 @@ import androidx.lifecycle.ViewModelProvider;
 import chan.content.Chan;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.HiddenThreadMedia;
+import com.mishiranu.dashchan.ui.HiddenThreadUi;
 import com.mishiranu.dashchan.content.CacheManager;
 import com.mishiranu.dashchan.content.ImageLoader;
 import com.mishiranu.dashchan.content.NetworkObserver;
@@ -1473,6 +1475,7 @@ public class PagerUnit implements PagerInstance.Callback {
 					.inflate(R.layout.list_item_gallery, parent, false);
 			PagerInstance.ViewHolder holder = new PagerInstance.ViewHolder();
 			holder.photoView = view.findViewById(R.id.photo_view);
+			holder.hiddenThreadPreview = view.findViewById(R.id.hidden_thread_preview);
 			holder.surfaceParent = view.findViewById(R.id.surface_parent);
 			holder.errorHolder = ViewFactory.createErrorLayout(view);
 			holder.progressBar = view.findViewById(android.R.id.progress);
@@ -1790,6 +1793,17 @@ public class PagerUnit implements PagerInstance.Callback {
 				if (capabilities.refresh) {
 					addPopupAction(dialogMenu, galleryItem, R.string.refresh, this::refreshCurrent);
 				}
+			}
+			if (HiddenThreadMedia.available(context) && !Preferences.isSfwMode()
+					&& HiddenThreadMedia.pngName(galleryItem.getFileName(chan))) {
+				addPopupAction(dialogMenu, galleryItem, R.string.hidden_thread_read, () -> {
+					var activity = HiddenThreadUi.activity(context);
+					if (activity != null) HiddenThreadUi.read(activity,
+							HiddenThreadMedia.cached(galleryItem.getFileUri(chan)),
+							() -> !finished && pagerInstance.currentHolder != null
+									&& pagerInstance.currentHolder.galleryItem == galleryItem
+									&& !galleryInstance.callback.isGalleryMode());
+				});
 			}
 			if (capabilities.viewMetadata) {
 				addPopupAction(dialogMenu, galleryItem, R.string.metadata, () -> {

@@ -41,6 +41,8 @@ import chan.text.ParseException;
 import chan.util.CommonUtils;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.HiddenThreadPrefetch;
+import com.mishiranu.dashchan.content.HiddenThreadSettings;
 import com.mishiranu.dashchan.chan.arhivach.ArhivachChanPerformer;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakChanConfiguration;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakReaderPage;
@@ -886,6 +888,8 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	protected void onResume() {
+		hiddenThreadPrefetch.resume();
+		scheduleHiddenThreadPrefetch();
 		if (arhivachMode != null && arhivachMode.enabled && arhivachMode.media == null && arhivachTask == null) {
 			requestArhivachImages();
 		}
@@ -922,6 +926,8 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 	}
 
 	@Override protected void onPause() {
+		hiddenThreadPrefetch.pause();
+		ConcurrentUtils.HANDLER.removeCallbacks(hiddenThreadPrefetchPass);
 		dismissArhivachImagesToast();
 		dismissArhivachEditedToast();
 		MyPostsStorage.getInstance().getObservable().unregister(trackedRepliesChanged);
@@ -1102,6 +1108,8 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	protected void onDestroy() {
+		hiddenThreadPrefetch.pause();
+		ConcurrentUtils.HANDLER.removeCallbacks(hiddenThreadPrefetchPass);
 		dismissArhivachImagesToast();
 		dismissArhivachEditedToast();
 		cancelArhivachTask();
@@ -2185,9 +2193,42 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 				page.chanName, page.boardName, page.threadNumber, true, state, false, null);
 	};
 
+	private final HiddenThreadPrefetch hiddenThreadPrefetch = new HiddenThreadPrefetch();
+	private final Runnable hiddenThreadPrefetchPass = this::offerHiddenThreadPrefetch;
+
+	private void scheduleHiddenThreadPrefetch() {
+		if (!HiddenThreadSettings.prefetch()) return;
+		ConcurrentUtils.HANDLER.removeCallbacks(hiddenThreadPrefetchPass);
+		ConcurrentUtils.HANDLER.postDelayed(hiddenThreadPrefetchPass, 350L);
+	}
+
+	private void offerHiddenThreadPrefetch() {
+		if (!isRunning() || !HiddenThreadSettings.prefetch()
+				|| !HiddenThreadSettings.autoRead(getChan().name, getPage().boardName)) return;
+		var recycler = getRecyclerView();
+		if (!(recycler.getLayoutManager() instanceof LinearLayoutManager layout)
+				|| recycler.getScrollState() != RecyclerView.SCROLL_STATE_IDLE) return;
+		int first = layout.findFirstVisibleItemPosition();
+		int last = layout.findLastVisibleItemPosition();
+		if (first < 0 || last < first) return;
+		var adapter = getAdapter();
+		var visible = new ArrayList<com.mishiranu.dashchan.content.model.AttachmentItem>();
+		for (int index = first; index <= last && index < adapter.getItemCount(); index++) {
+			PostItem post = adapter.getItem(index);
+			if (post == null || postStateProvider.isHiddenResolve(post)) continue;
+			var attachments = adapter.getConfigurationSet().attachmentsFor(post);
+			if (attachments != null) visible.addAll(attachments);
+		}
+		hiddenThreadPrefetch.offer(recycler.getContext(), getChan(), getPage().boardName, visible, item -> {
+			int position = adapter.positionOfPostNumber(item.getPostNumber());
+			if (position >= 0) adapter.notifyItemChanged(position);
+		});
+	}
+
 	private final RecyclerView.OnScrollListener scrollListener = new RecyclerView.OnScrollListener() {
 		@Override
 		public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
+			scheduleHiddenThreadPrefetch();
 			ConcurrentUtils.HANDLER.removeCallbacks(storePositionRunnable);
 			ConcurrentUtils.HANDLER.postDelayed(storePositionRunnable, 2000L);
 			if (windowedMode && dy != 0) {
@@ -2811,6 +2852,7 @@ public class PostsPage extends ListPage implements PostsAdapter.Callback, Favori
 
 	@Override
 	public void onReadPostsSuccess(PagesDatabase.Cache.State cacheState, ConsumeReplies consumeReplies) {
+		scheduleHiddenThreadPrefetch();
 		checkSoyjakRefreshResult();
 		clearBrowserChallenge();
 		ReadViewModel readViewModel = getViewModel(ReadViewModel.class);

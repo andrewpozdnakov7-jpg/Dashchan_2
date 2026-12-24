@@ -1849,6 +1849,14 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 	public AttachmentHolder getAttachmentHolder(int index) {
 		return attachmentController.getAttachmentHolder(index);
 	}
+
+	@Override public boolean canWriteHiddenThread(int index) {
+		return attachmentController.canWriteHiddenThread(index);
+	}
+
+	@Override public void writeHiddenThread(int index, String sourceHash, String sourceName) {
+		attachmentController.writeHiddenThread(requireActivity(), index, sourceHash, sourceName);
+	}
 	@Override public boolean canConvertVideoAttachment(int index) { return attachmentController.canConvertVideoAttachment(index); }
 	@Override public boolean hasVideoConversionDetails(int index) { return attachmentController.hasVideoConversionDetails(index); }
 	@Override public void showVideoConversionDetails(int index, String sourceHash) { attachmentController.showVideoConversionDetails(index, sourceHash); }

@@ -307,9 +307,13 @@ public class CacheManager implements Runnable {
 	}
 
 	public boolean beginMediaWrite(File file) {
+		return beginMediaWrite(file, false);
+	}
+
+	public boolean beginMediaWrite(File file, boolean skipReadable) {
 		if (file == null) return false;
 		synchronized (mediaCache) {
-			if (!mediaWrites.add(file)) return false;
+			if ((skipReadable && isMediaReadable(file)) || !mediaWrites.add(file)) return false;
 			try {
 				File marker = incompleteMarker(file);
 				if (!marker.isFile() && !marker.createNewFile()) throw new IOException("Cache write marker unavailable");
