@@ -78,9 +78,14 @@ public class FileProvider extends ContentProvider {
 		return builder.build();
 	}
 
+	static File shareRoot() {
+		return com.mishiranu.dashchan.content.security.ProfileVault.enabled()
+				? new File(com.mishiranu.dashchan.content.security.ProfileVault.directory(), "share")
+				: MainApplication.getInstance().getExternalCacheDir();
+	}
 	public static Uri convertShareFile(File directory, File file, String type) {
 		try {
-			File root = MainApplication.getInstance().getExternalCacheDir();
+			File root = shareRoot();
 			if (root != null && directory != null && root.getCanonicalFile().equals(directory.getCanonicalFile())) {
 				String path = ProviderFileResolver.relativePath(root, file);
 				if (isShareFileName(path)) {
@@ -94,6 +99,7 @@ public class FileProvider extends ContentProvider {
 	}
 
 	static File getSharedAttachmentDirectory() {
+		if (com.mishiranu.dashchan.content.security.ProfileVault.enabled()) return new File(com.mishiranu.dashchan.content.security.ProfileVault.directory(), "shared-attachments");
 		File cache = MainApplication.getInstance().getCacheDir();
 		return cache != null ? new File(cache, "shared-attachments") : null;
 	}
@@ -156,7 +162,7 @@ public class FileProvider extends ContentProvider {
 				}
 				case PATH_SHARE: {
 					return segments.size() == 2 && isShareFileName(path)
-							? ProviderFileResolver.resolve(MainApplication.getInstance().getExternalCacheDir(), path) : null;
+							? ProviderFileResolver.resolve(shareRoot(), path) : null;
 				}
 				case PATH_SHARED_ATTACHMENT: {
 					return segments.size() == 2 && isShareFileName(path)
@@ -194,7 +200,11 @@ public class FileProvider extends ContentProvider {
 		if (file == null) {
 			throw new FileNotFoundException("Provider file is unavailable");
 		}
-		return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+		try {
+			if (com.mishiranu.dashchan.content.security.VaultStreams.protectedFile(file)
+					&& System.currentTimeMillis() - file.lastModified() >= 3600000L) throw new FileNotFoundException();
+			return com.mishiranu.dashchan.content.security.VaultStreams.descriptor(file);
+		} catch (IOException e) { throw new FileNotFoundException("File unavailable"); }
 	}
 
 	private static final String[] PROJECTION = {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
@@ -218,7 +228,7 @@ public class FileProvider extends ContentProvider {
 				}
 				case OpenableColumns.SIZE: {
 					columns[columnCount] = OpenableColumns.SIZE;
-					values[columnCount++] = file != null ? file.length() : null;
+					values[columnCount++] = file != null ? com.mishiranu.dashchan.content.security.VaultStreams.size(file) : null;
 					break;
 				}
 			}

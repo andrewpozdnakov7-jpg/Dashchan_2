@@ -18,6 +18,20 @@ public final class PinCredential {
 		return true;
 	}
 
+	static boolean password(char[] value) {
+		if (value == null || value.length < 12 || value.length > 64) return false;
+		boolean letter = false;
+		for (int i = 0; i < value.length; i++) {
+			char c = value[i];
+			if (Character.isISOControl(c) || Character.isLowSurrogate(c)) return false;
+			if (Character.isHighSurrogate(c)) {
+				if (++i == value.length || !Character.isLowSurrogate(value[i])) return false;
+				letter |= Character.isLetter(Character.toCodePoint(c, value[i]));
+			} else letter |= Character.isLetter(c);
+		}
+		return letter;
+	}
+
 	public static byte[] salt() {
 		byte[] salt = new byte[32];
 		new SecureRandom().nextBytes(salt);
@@ -25,7 +39,7 @@ public final class PinCredential {
 	}
 
 	public static byte[] derive(char[] pin, byte[] salt) throws GeneralSecurityException {
-		if (!isValid(pin) || salt.length != 32) throw new GeneralSecurityException("Invalid credential");
+		if ((!isValid(pin) && !password(pin)) || salt.length != 32) throw new GeneralSecurityException("Invalid credential");
 		PBEKeySpec spec = new PBEKeySpec(pin, salt, ITERATIONS, 256);
 		try {
 			return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();

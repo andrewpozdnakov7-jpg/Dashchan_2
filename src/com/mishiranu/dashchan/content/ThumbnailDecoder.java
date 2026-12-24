@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.content;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -101,6 +103,10 @@ public final class ThumbnailDecoder {
 	}
 
 	static Bitmap decode(File file, int targetSize, ReadTiming timing) {
+		if (VaultStreams.protectedFile(file)) {
+			try (InputStream input = VaultStreams.read(file)) { return decode(input, targetSize); }
+			catch (IOException e) { return null; }
+		}
 		long length = file.length();
 		if (length <= 0 || length > MAX_INPUT_BYTES) return null;
 		if (timing != null) timing.fileBytes = length;
@@ -131,7 +137,7 @@ public final class ThumbnailDecoder {
 			case IMAGE_JPEG: case IMAGE_BMP: case IMAGE_TIFF: break;
 			case IMAGE_HEIF: case IMAGE_AVIF: {
 				// ImageDecoder recognizes sequences and applies container orientation itself.
-				return android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(file),
+				return android.graphics.ImageDecoder.decodeBitmap(VaultStreams.image(file),
 						(decoder, info, source) -> {
 							if (info.isAnimated()) throw new IllegalArgumentException("Animated media");
 							int w = info.getSize().getWidth(), h = info.getSize().getHeight();

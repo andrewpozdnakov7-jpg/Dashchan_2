@@ -1,0 +1,43 @@
+<resources>
+	<string name="vault_title">Data encryption</string>
+	<string name="vault_summary">Preview for cached media, thread text and local archives</string>
+	<string name="vault_needs_pin">Set a primary PIN first. You can also allow biometrics alongside your PIN.</string>
+	<string name="vault_next">Continue</string>
+	<string name="vault_enable">Encrypt</string>
+	<string name="vault_active">Protection is on · Storage details</string>
+	<string name="vault_migrating">Protecting your data. Keep the app open…</string>
+	<string name="vault_failed">Transfer interrupted. Check free space and access to your download folder, then unlock again.</string>
+	<string name="vault_reset">The additional PIN permanently destroys the profile keys, including access to all protected local archives. They cannot be recovered.</string>
+	<string name="vault_warning">Use test data only. Disabling encryption and changing sign-in modes are not supported yet. Uninstalling the app will erase the protected archives.</string>
+	<string name="vault_details">Cached media, previews, posts and internal archives are protected. Screen off and inactivity end access. Immediately locks on leaving the app.</string>
+	<string name="vault_mode_fixed">You can change your main PIN. Switching sign-in methods or disabling the lock is not yet supported.</string>
+	<string name="vault_password">Slooop password</string>
+	<string name="vault_set_password">Set or change password</string>
+	<string name="vault_password_info">Replaces the main app PIN</string>
+	<string name="vault_new_password">Create a password</string>
+	<string name="vault_confirm_password">Confirm your password</string>
+	<string name="vault_enter_password">Enter your password</string>
+	<string name="vault_password_hint">Use 12 to 64 characters including a letter</string>
+	<string name="vault_password_wrong">Incorrect password</string>
+	<string name="vault_password_mismatch">Passwords do not match</string>
+	<string name="vault_password_bio">Password or biometrics</string>
+	<string name="vault_password_use">Use password</string>
+	<string name="vault_set_pin">Replace password with PIN</string>
+	<string name="vault_scope">Copying Archive requires free space. Existing external originals remain readable. Other linked folders will be hidden. History, favorites, drafts, downloads and exports are not covered.</string>
+	<string name="vault_pending">Migration incomplete</string>
+	<string name="vault_pending_sql">Step 1 of 3. Thread verification or cleanup of old pages is pending. Check free space.</string>
+	<string name="vault_pending_media">Step 2 of 3. Thread data is ready. Media and archive checks are pending. Check storage and free space.</string>
+	<string name="vault_pending_archive">Step 3 of 3. Threads and media are ready. Check free space and access to the original archive tree.</string>
+	<string name="vault_restricted">Limited access enables verified stages only. Archives remain hidden. Old data may remain readable. Resume migration at your next sign-in.</string>
+	<string name="vault_retry">Resume</string>
+	<string name="vault_defer">Limited access</string>
+	<string name="vault_more">Next</string>
+	<string name="vault_report">Migration report</string>
+	<string name="vault_counts">+ Copied %1$d · = Verified %2$d · − Skipped %3$d</string>
+	<string name="vault_import_wait">Archive import has not started yet.</string>
+	<string name="vault_tree_none">No downloads folder selected. External archives were not imported.</string>
+	<string name="vault_tree_missing">Downloads scanned. No Archive folder was found.</string>
+	<string name="vault_tree_empty">Archive scanned. No eligible files found.</string>
+	<string name="vault_tree_finished">Migration complete. External originals remain readable. Additional SAF trees were not imported.</string>
+	<string name="vault_tree_error">Cannot verify the archive import. Check the original folder and its permissions. Originals are preserved.</string>
+</resources>

@@ -70,6 +70,9 @@ public final class PrivacyReset {
 				FileLock lock = mutex.getChannel().lock()) {
 			if (!SecurityStore.pending(context)) return;
 			stopOtherProcesses(context);
+			// The reset record is already durable. Destroy the only device wrapper before
+			// touching any cache or archive, even when a removable volume is unavailable.
+			ProfileVault.reset(context);
 			if (!bootstrap) {
 				ActivityManager manager = context.getSystemService(ActivityManager.class);
 				if (manager == null) throw new IOException("Cannot clear application tasks");

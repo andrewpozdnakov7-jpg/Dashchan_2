@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.media;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ImageDecoder;
@@ -51,7 +53,7 @@ public final class AnimatedPhoto implements AutoCloseable {
 			case IMAGE_WEBP:
 			case IMAGE_GIF: {
 				try {
-					Drawable drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file), (decoder, info, source) -> {
+					Drawable drawable = ImageDecoder.decodeDrawable(VaultStreams.image(file), (decoder, info, source) -> {
 						if (!info.isAnimated()) throw new StillImage();
 						if (maxSide > 0) decoder.setTargetSampleSize(FileHolder.calculateInSampleSize(maxSide,
 								info.getSize().getWidth(), info.getSize().getHeight()));

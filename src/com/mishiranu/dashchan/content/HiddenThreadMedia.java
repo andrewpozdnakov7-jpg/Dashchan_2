@@ -13,7 +13,8 @@ import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.ht.HiddenThread;
 import com.mishiranu.dashchan.util.ht.HiddenThreadImage;
 import java.io.File;
-import java.io.FileInputStream;
+import com.mishiranu.dashchan.content.security.VaultStreams;
+import java.io.InputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -86,7 +87,7 @@ public final class HiddenThreadMedia {
 	}
 
 	private static boolean isPng(File file) throws IOException {
-		try (FileInputStream input = new FileInputStream(file)) {
+		try (InputStream input = VaultStreams.read(file)) {
 			byte[] header = new byte[PNG_HEADER.length];
 			new java.io.DataInputStream(input).readFully(header);
 			return Arrays.equals(header, PNG_HEADER);
@@ -148,8 +149,9 @@ public final class HiddenThreadMedia {
 	}
 
 	private static Scan scanFile(Context context, ScanKey key, String password, boolean remember) {
-		if (key.generation != generation() || !available(context) || key.size <= 0
-				|| key.size > MAX_FILE_BYTES) return new Scan(Status.UNAVAILABLE, null);
+		if (key.generation != generation() || !available(context)) return new Scan(Status.UNAVAILABLE, null);
+		long logicalBytes = VaultStreams.size(key.file);
+		if (logicalBytes <= 0 || logicalBytes > MAX_FILE_BYTES) return new Scan(Status.UNAVAILABLE, null);
 		Bitmap bitmap = null;
 		try (HiddenThreadSecrets.Credentials credentials = HiddenThreadSecrets.load(context)) {
 			if (!isPng(key.file)) return new Scan(Status.NOT_FOUND, null);

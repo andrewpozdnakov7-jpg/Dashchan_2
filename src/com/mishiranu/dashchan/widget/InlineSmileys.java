@@ -129,7 +129,7 @@ public final class InlineSmileys {
 				@Override protected Drawable run() {
 					if (file.length() <= 0 || file.length() > MAX_BYTES) return null;
 					try {
-						return ImageDecoder.decodeDrawable(ImageDecoder.createSource(file), (decoder, info, source) -> {
+						return ImageDecoder.decodeDrawable(com.mishiranu.dashchan.content.security.VaultStreams.image(file), (decoder, info, source) -> {
 							int side = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
 							decoder.setTargetSampleSize(Math.max(1, 1 + (side - 1) / MAX_DECODE_SIDE));
 						});

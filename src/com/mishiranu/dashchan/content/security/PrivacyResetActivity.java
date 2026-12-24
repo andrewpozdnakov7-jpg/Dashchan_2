@@ -150,7 +150,10 @@ public final class PrivacyResetActivity extends ComponentActivity {
 			SecurityPresentation.addControl(layout, restore);
 			boolean biometricOnly = SecurityStore.authenticationMode(this) == AuthenticationPolicy.Mode.BIOMETRIC_ONLY;
 			EditText pin = new EditText(this); pin.setHint(R.string.security_current_pin);
-			AppLockActivity.configurePinInput(pin);
+			if (SecurityStore.usesPassword(this)) {
+				AppLockActivity.configurePasswordInput(pin);
+				pin.setHint(R.string.vault_enter_password);
+			} else AppLockActivity.configurePinInput(pin);
 			SecurityPresentation.field(pin);
 			if (!biometricOnly) SecurityPresentation.addControl(layout, pin);
 			Button skip = new Button(this); skip.setText(R.string.security_skip_downloads);

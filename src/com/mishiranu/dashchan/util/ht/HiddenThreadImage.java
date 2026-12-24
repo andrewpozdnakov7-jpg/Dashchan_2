@@ -102,7 +102,9 @@ public final class HiddenThreadImage {
 	public static Bitmap decodeExact(File file) throws Exception {
 		BitmapFactory.Options options = new BitmapFactory.Options();
 		options.inJustDecodeBounds = true;
-		BitmapFactory.decodeFile(file.getPath(), options);
+		try (java.io.InputStream input = com.mishiranu.dashchan.content.security.VaultStreams.read(file)) {
+			BitmapFactory.decodeStream(input, null, options);
+		}
 		if (options.outWidth <= 0 || options.outHeight <= 0
 				|| (long) options.outWidth * options.outHeight > pixelBudget()) {
 			throw new java.io.IOException("Image cannot be decoded within the pixel limit");
@@ -110,7 +112,10 @@ public final class HiddenThreadImage {
 		options.inJustDecodeBounds = false;
 		options.inPreferredConfig = Bitmap.Config.ARGB_8888;
 		options.inPreferredColorSpace = android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB);
-		Bitmap bitmap = BitmapFactory.decodeFile(file.getPath(), options);
+		Bitmap bitmap;
+		try (java.io.InputStream input = com.mishiranu.dashchan.content.security.VaultStreams.read(file)) {
+			bitmap = BitmapFactory.decodeStream(input, null, options);
+		}
 		if (bitmap == null)
 			throw new IllegalStateException("Cannot decode image");
 		if ((long) bitmap.getWidth() * bitmap.getHeight() > pixelBudget()) {

@@ -124,6 +124,10 @@ public final class CachedMediaThumbnailIndex {
 	}
 
 	private static void save() {
+		if (com.mishiranu.dashchan.content.security.ProfileVault.enabled()) {
+			synchronized (LOCK) { saveScheduled = false; }
+			return;
+		}
 		synchronized (IO_LOCK) {
 			if (DataRetention.get(DataRetention.Category.MEDIA_THUMBNAILS) != DataRetention.Mode.DEFAULT) {
 				synchronized (LOCK) { saveScheduled = false; }

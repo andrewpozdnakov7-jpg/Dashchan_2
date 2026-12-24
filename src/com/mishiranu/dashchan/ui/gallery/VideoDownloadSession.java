@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.ui.gallery;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import android.net.Uri;
 import chan.content.Chan;
 import com.mishiranu.dashchan.R;
@@ -89,7 +91,7 @@ final class VideoDownloadSession implements ReadVideoTask.Callback, VideoPlayer.
 			boolean success;
 			try {
 				// The completed download may already have renamed the partial file.
-				player.init(partialFile.isFile() ? partialFile : sourceFile, this);
+				player.init(partialFile.isFile() ? partialFile : sourceFile, VaultStreams.protectedFile(sourceFile) ? null : this);
 				success = true;
 			} catch (IOException e) {
 				success = false;
@@ -139,7 +141,8 @@ final class VideoDownloadSession implements ReadVideoTask.Callback, VideoPlayer.
 		} else {
 			downloadTask = null;
 			complete = true;
-			progress = total = file.length();
+			progress = total = VaultStreams.size(file);
+			if (VaultStreams.protectedFile(file)) { allowRangeRequests = false; onReadVideoInit(file); }
 			if (rangeTask != null) {
 				rangeTask.cancel();
 				rangeTask = null;

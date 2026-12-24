@@ -386,6 +386,7 @@ android {
 					'version declarations for ' + releaseVersionCode + ' ' + versionName)
 		}
 
+		buildConfigField 'boolean', 'VAULT_PREVIEW', (project.findProperty('slooopVaultPreview') == 'true').toString()
 		buildConfigField 'String', 'VERSION_DATE', '"' + versions[0].date + '"'
 		buildConfigField 'String', 'URI_THEMES', '"//raw.githubusercontent.com/' +
 				'andrewpozdnakov7-jpg/Dashchan_2/master/update/themes.json"'
@@ -719,6 +720,7 @@ dependencies {
 	githubImplementation platform('com.google.firebase:firebase-bom:34.19.0')
 	githubImplementation 'com.google.firebase:firebase-messaging'
 	// Shared open-source Material 3 widgets, LoadingIndicator and locally themed launch dialog.
+	implementation 'com.google.crypto.tink:tink-android:1.24.0'
 	implementation 'com.google.android.material:material:1.14.0'
 	githubImplementation 'com.google.mlkit:genai-prompt:1.0.0-beta4'
 	// beta4 calls coroutine APIs missing in 1.10.x. Align core, Guava and reactive

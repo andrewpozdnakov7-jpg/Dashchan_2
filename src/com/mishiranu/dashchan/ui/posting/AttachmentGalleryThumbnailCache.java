@@ -191,7 +191,7 @@ public final class AttachmentGalleryThumbnailCache {
 
 	void rememberHotSet(String album, String folder, List<Source> sources) {
 		if (!isStartupAlbum(album, folder)) return;
-		boolean persistent = DataRetention.get(DataRetention.Category.ATTACHMENT_THUMBNAILS) == DataRetention.Mode.DEFAULT;
+		boolean persistent = !com.mishiranu.dashchan.content.security.ProfileVault.enabled() && DataRetention.get(DataRetention.Category.ATTACHMENT_THUMBNAILS) == DataRetention.Mode.DEFAULT;
 		JSONArray entries = persistent ? new JSONArray() : null;
 		hot.clear();
 		for (Source source : sources) {

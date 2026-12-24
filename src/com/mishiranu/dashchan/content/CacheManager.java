@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.content;
 
+import com.mishiranu.dashchan.content.security.ProfileVault;
+import com.mishiranu.dashchan.content.security.VaultStreams;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Bitmap;
@@ -202,6 +204,7 @@ public class CacheManager implements Runnable {
 			scanned = true;
 			for (File file : files) {
 				if (type == CacheItem.Type.MEDIA) {
+					if (ProfileVault.enabled() && file.getName().endsWith(".part")) continue;
 					if (file.getName().endsWith(".incomplete")) {
 						String name = file.getName();
 						File destination = new File(file.getParentFile(), name.substring(0, name.length() - ".incomplete".length()));
@@ -221,6 +224,44 @@ public class CacheManager implements Runnable {
 		for (CacheItem cacheItem : cacheItemsList) {
 			cacheItems.put(cacheItem.key, cacheItem);
 		}
+	}
+
+	/** Offline conversion. Never touch the public download tree here. */
+	public void protectCache() throws IOException {
+		if (!ProfileVault.enabled() || !ProfileVault.migrating()) throw new IOException("No migration in progress");
+		synchronized (directoryLocker) { mediaWriteDirectory = null; thumbnailsWriteDirectory = null; }
+		synchronized (mediaCache) { if (!mediaWrites.isEmpty()) throw new IOException("Pending downloads"); }
+		for (CacheItem.Type type : CacheItem.Type.values()) {
+			File dest = getWritableCacheDirectory(type);
+			if (dest == null) throw new IOException("No protected storage");
+			for (File root : new File[] {getInternalCacheDirectory(), getExternalCacheDirectory()}) {
+				if (root == null) continue;
+				File dir = new File(root, type.directoryName);
+				if (!dir.exists()) continue;
+				File[] files = dir.listFiles();
+				if (files == null) throw new IOException("Unavailable old cache");
+				for (File source : files) {
+					ProfileVault.migrationId();
+					if (!source.isFile() || Files.isSymbolicLink(source.toPath())) continue;
+					if (source.getName().endsWith(".incomplete")) {
+						String n = source.getName();
+						File partial = new File(dir, n.substring(0, n.length() - ".incomplete".length()));
+						if (partial.isFile() && !partial.delete()) throw new IOException("Incomplete download");
+					}
+					if (source.getName().endsWith(".part") || source.getName().endsWith(".incomplete")
+							|| type == CacheItem.Type.MEDIA && incompleteMarker(source).exists()) {
+						if (!source.delete() && source.exists()) throw new IOException("Incomplete cache file");
+						continue;
+					}
+					VaultStreams.migrateMedia(source, new File(dest, source.getName()));
+				}
+			}
+		}
+		if (!CachedMediaThumbnailIndex.clear()
+				|| !com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnailCache.clearSavedWarmup())
+			throw new IOException("Thumbnail index unavailable");
+		com.mishiranu.dashchan.ui.gallery.GalleryRestoreStore.clearBeforeProtection();
+		syncCache();
 	}
 
 	private void syncCache() {
@@ -311,7 +352,8 @@ public class CacheManager implements Runnable {
 	}
 
 	public boolean beginMediaWrite(File file, boolean skipReadable) {
-		if (file == null) return false;
+		if (file == null || ProfileVault.enabled() && (!VaultStreams.protectedFile(file)
+				|| !ProfileVault.available() || ProfileVault.mediaBlocked())) return false;
 		synchronized (mediaCache) {
 			if ((skipReadable && isMediaReadable(file)) || !mediaWrites.add(file)) return false;
 			try {
@@ -343,13 +385,21 @@ public class CacheManager implements Runnable {
 	}
 
 	public boolean isOwnedMedia(File file) {
-		return file != null && getCacheDirectories(CacheItem.Type.MEDIA).contains(file.getParentFile());
+		if (file == null) return false;
+		if (ProfileVault.enabled() && !VaultStreams.protectedFile(file)) {
+			File parent = file.getParentFile();
+			return parent != null && (parent.equals(CacheDirectory.child(getInternalCacheDirectory(), "media"))
+					|| parent.equals(CacheDirectory.child(getExternalCacheDirectory(), "media")));
+		}
+		return getCacheDirectories(CacheItem.Type.MEDIA).contains(file.getParentFile());
 	}
 
 	/** Read eligibility independent of the deferred cache sweep and writable destination. */
 	public boolean isMediaReadable(File file) {
 		if (file == null || !file.isFile()) return false;
+		if (ProfileVault.enabled() && (!ProfileVault.available() || ProfileVault.mediaBlocked())) return false;
 		if (!isOwnedMedia(file)) return true;
+		if (ProfileVault.enabled() && !VaultStreams.protectedFile(file)) return false;
 		synchronized (mediaCache) {
 			return isMediaReadableAt(file, DataRetention.get(DataRetention.Category.MEDIA), System.currentTimeMillis());
 		}
@@ -357,7 +407,9 @@ public class CacheManager implements Runnable {
 
 	boolean isMediaReadableAt(File file, DataRetention.Mode mode, long now) {
 		if (file == null || !file.isFile()) return false;
+		if (ProfileVault.enabled() && (!ProfileVault.available() || ProfileVault.mediaBlocked())) return false;
 		if (!isOwnedMedia(file)) return true;
+		if (ProfileVault.enabled() && !VaultStreams.protectedFile(file)) return false;
 		synchronized (mediaCache) {
 			if (mediaWrites.contains(file) || incompleteMarker(file).exists()
 					|| file.getName().endsWith(".part") || file.getName().endsWith(".incomplete")) return false;
@@ -741,6 +793,7 @@ public class CacheManager implements Runnable {
 	}
 
 	private File getCacheDirectory(CacheItem.Type type, boolean internal) {
+		if (ProfileVault.enabled()) return internal ? new File(ProfileVault.directory(), type.directoryName) : null;
 		File root = internal ? getInternalCacheDirectory() : getExternalCacheDirectory();
 		return CacheDirectory.child(root, type.directoryName);
 	}
@@ -758,7 +811,8 @@ public class CacheManager implements Runnable {
 		synchronized (directoryLocker) {
 			boolean media = type == CacheItem.Type.MEDIA;
 			File current = media ? mediaWriteDirectory : thumbnailsWriteDirectory;
-			if (current != null && current.isDirectory() && current.canWrite()) return current;
+			if (current != null && (!ProfileVault.enabled() || VaultStreams.protectedFile(new File(current, "test")))
+					&& current.isDirectory() && current.canWrite()) return current;
 			File external = Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState())
 					? getCacheDirectory(type, false) : null;
 			File internal = getCacheDirectory(type, true);
@@ -1071,6 +1125,7 @@ public class CacheManager implements Runnable {
 	public Bitmap loadThumbnailExternal(String thumbnailKey, int targetSize, ThumbnailDecoder.ReadTiming timing,
 			java.util.function.LongConsumer savedAt) {
 		long started = timing != null ? SystemClock.elapsedRealtimeNanos() : 0;
+		if (ProfileVault.enabled() && (!ProfileVault.available() || ProfileVault.mediaBlocked())) return null;
 		File file = getThumbnailFile(thumbnailKey);
 		boolean cached = file != null && isFileExistsInCache(file, CacheItem.Type.THUMBNAILS);
 		if (timing != null) timing.lookupNanos = SystemClock.elapsedRealtimeNanos() - started;
@@ -1080,7 +1135,7 @@ public class CacheManager implements Runnable {
 		try {
 			bitmap = ThumbnailDecoder.decode(file, targetSize, timing);
 			if (bitmap == null) {
-				if (!Thread.currentThread().isInterrupted()) {
+				if (!VaultStreams.protectedFile(file) && !Thread.currentThread().isInterrupted()) {
 					file.delete();
 					validateNewCachedFile(file, CacheItem.Type.THUMBNAILS, false);
 				}
@@ -1120,6 +1175,7 @@ public class CacheManager implements Runnable {
 	}
 
 	public boolean storeThumbnailExternal(String thumbnailKey, Bitmap data, long generation, long savedAt) {
+		if (ProfileVault.enabled() && (ProfileVault.mediaBlocked() || !ProfileVault.available())) return false;
 		if (!canStoreThumbnailExternal(thumbnailKey)) return false;
 		boolean saved = writeThumbnailExternal(thumbnailKey, data, generation, savedAt);
 		if (thumbnailKey.startsWith(ATTACHMENT_THUMBNAIL_PREFIX)) {
@@ -1139,10 +1195,11 @@ public class CacheManager implements Runnable {
 		try {
 			// Keep partial writes out of the thumbnail directory and its index.
 			temporary = File.createTempFile("thumbnail-", ".tmp", directory.getParentFile());
-			try (FileOutputStream output = new FileOutputStream(temporary)) {
+			try (java.io.OutputStream output = VaultStreams.writeFor(temporary, file)) {
 				if (!data.compress(Bitmap.CompressFormat.PNG, 100, output)) return false;
 			}
 			synchronized (thumbnailsCache) {
+				if (ProfileVault.enabled() && (!VaultStreams.protectedFile(file) || !ProfileVault.available())) return false;
 				DataRetention.Mode mode = thumbnailRetention(thumbnailKey);
 				if (generation != getThumbnailWriteGeneration(thumbnailKey) || !mode.usesDisk()
 						|| mode.isExpired(savedAt, System.currentTimeMillis())) return false;
@@ -1189,6 +1246,7 @@ public class CacheManager implements Runnable {
 	}
 
 	private File getExternalTempDirectory() {
+		if (ProfileVault.enabled()) return FileProvider.shareRoot();
 		if (externalTempDirectory == null) {
 			synchronized (directoryLocker) {
 				if (externalTempDirectory == null) {
@@ -1249,9 +1307,7 @@ public class CacheManager implements Runnable {
 	}
 
 	private Pair<Uri, String> prepareFileForShare(File file, String fileName, File tempDirectory, boolean attachment) {
-		if (tempDirectory == null) {
-			return null;
-		}
+		if (tempDirectory == null || !CacheDirectory.prepare(tempDirectory)) return null;
 		String extension = StringUtils.getFileExtension(fileName);
 		String mimeType = MimeTypes.forExtension(extension);
 		if (mimeType == null) {

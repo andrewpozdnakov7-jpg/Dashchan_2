@@ -27,6 +27,9 @@ import chan.content.Chan;
 import chan.content.ChanManager;
 import chan.util.CommonUtils;
 import chan.util.DataFile;
+import com.mishiranu.dashchan.content.security.VaultArchive;
+import com.mishiranu.dashchan.content.security.ArchiveWrite;
+import com.mishiranu.dashchan.content.security.ProfileVault;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.ui.MainNavigationIntent;
 import com.mishiranu.dashchan.C;
@@ -105,7 +108,7 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 	private TaskData activePreparingTask;
 	private Future<?> activePreparingFuture;
 	private DataFile activeTaskDataFile;
-	private TaskData activeInputTask;
+	private volatile TaskData activeInputTask;
 	private Future<?> activeInputFuture;
 	private DataFile lastSuccessTaskDataFile;
 
@@ -157,7 +160,10 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 			file.delete();
 			Parcel parcel = Parcel.obtain();
 			try (FileOutputStream output = new FileOutputStream(file)) {
-				parcel.writeTypedList(new ArrayList<>(errorTasks.values()));
+				// This legacy parcel format cannot preserve a protected root or its session.
+				ArrayList<TaskData> retries = new ArrayList<>(errorTasks.values());
+				retries.removeIf(task -> task.archiveRoot instanceof VaultArchive);
+				parcel.writeTypedList(retries);
 				byte[] data = parcel.marshall();
 				IOUtils.copyStream(new ByteArrayInputStream(data), output);
 			} catch (Exception e) {
@@ -243,7 +249,11 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 	}
 
 	private DataFile getDataFile(TaskData taskData) {
-		if (taskData.archiveRoot != null) return taskData.archiveRoot.getChild(taskData.path).getChild(taskData.name);
+		if (taskData.archiveRoot != null) {
+			if (!com.mishiranu.dashchan.content.security.VaultArchive.isCurrentRoot(taskData.archiveRoot))
+				throw new IllegalStateException("Local archive destination changed");
+			return taskData.archiveRoot.getChild(taskData.path).getChild(taskData.name);
+		}
 		String key = getTargetPathKey(taskData.target, StringUtils.emptyIfNull(taskData.path));
 		DataFile file = cachedDirectories.get(key);
 		if (file == null) {
@@ -259,7 +269,8 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 		boolean external = primaryRequest != null || !storageWaiters.isEmpty();
 		if (!external) {
 			for (DirectRequest directRequest : directRequests) {
-				if (directRequest.target.isExternal()) {
+				if (directRequest.target.isExternal()
+						&& !(directRequest.archiveRoot instanceof com.mishiranu.dashchan.content.security.VaultArchive)) {
 					external = true;
 					break;
 				}
@@ -282,6 +293,7 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 				activeInputFuture = SINGLE_THREAD_EXECUTOR.submit(() -> {
 					boolean success = false;
 					DataFile taskDataFile = null;
+					ArchiveWrite write = null;
 					try {
 						try (InputStream input = taskData.input) {
 							taskDataFile = getDataFile(taskData);
@@ -289,14 +301,19 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 									&& taskDataFile.exists()) {
 								throw new IOException("Archive snapshot already exists");
 							}
-							try (OutputStream output = taskDataFile.openOutputStream()) {
+							if (taskDataFile instanceof VaultArchive) write = VaultArchive.begin(taskDataFile, false);
+							try (OutputStream output = write != null ? write.output() : taskDataFile.openOutputStream()) {
 								IOUtils.copyStream(input, output);
 							}
+						}
+						if (write != null) {
+							if (write.bytes() == 0 && !".nomedia".equals(taskData.name)) throw new IOException("Empty archive input");
+							write.commit(() -> activeInputTask == taskData);
 						}
 						success = true;
 					} catch (IOException | RuntimeException e) {
 						e.printStackTrace();
-					}
+					} finally { if (write != null) write.close(); }
 					boolean finalSuccess = success;
 					DataFile finalTaskDataFile = taskDataFile;
 					ConcurrentUtils.HANDLER.post(() -> finishInputTask(taskData,
@@ -360,8 +377,9 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 
 	private void cancelActiveInputTask() {
 		if (activeInputTask != null) {
-			IOUtils.close(activeInputTask.input);
+			TaskData cancelled = activeInputTask;
 			activeInputTask = null;
+			IOUtils.close(cancelled.input);
 		}
 		if (activeInputFuture != null) {
 			activeInputFuture.cancel(true);
@@ -775,7 +793,12 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 							byte[] data = output.toByteArray();
 							parcel.unmarshall(data, 0, data.length);
 							parcel.setDataPosition(0);
-							errorTasks.addAll(parcel.createTypedArrayList(TaskData.CREATOR));
+							for (TaskData restored : parcel.createTypedArrayList(TaskData.CREATOR)) {
+								if (ProfileVault.enabled() && restored.target == DataFile.Target.DOWNLOADS
+										&& restored.path != null && (restored.path.equals("Archive") || restored.path.startsWith("Archive/")))
+									continue; // A legacy retry cannot prove it belongs to a protected session.
+								errorTasks.add(restored);
+							}
 						} catch (Exception e) {
 							// Ignore
 						} finally {

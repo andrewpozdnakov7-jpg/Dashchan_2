@@ -1,0 +1,43 @@
+<resources>
+	<string name="vault_title">Шифрование данных</string>
+	<string name="vault_summary">Пробный режим для кэша, текстов тредов и локальных архивов</string>
+	<string name="vault_needs_pin">Сначала задайте основной PIN-код. Можно включить вход по биометрии вместе с PIN-кодом.</string>
+	<string name="vault_next">Продолжить</string>
+	<string name="vault_enable">Зашифровать</string>
+	<string name="vault_active">Защита включена · Подробнее о хранении</string>
+	<string name="vault_migrating">Защищаем данные. Оставьте приложение открытым…</string>
+	<string name="vault_failed">Перенос прерван. Проверьте свободное место и доступ к папке загрузок. Повторите вход.</string>
+	<string name="vault_reset">Дополнительный PIN безвозвратно уничтожит ключи профиля, включая ключи защищённых локальных архивов. Восстановить их будет нельзя.</string>
+	<string name="vault_warning">Только для тестовых данных. Отключить шифрование или сменить способ входа пока нельзя. При удалении приложения защищённые архивы будут потеряны.</string>
+	<string name="vault_details">Защищены кэш медиа, миниатюры, тексты постов и внутренние архивы. Доступ закрывается при выключении экрана или по таймеру неактивности. Режим «Сразу» блокирует при сворачивании.</string>
+	<string name="vault_mode_fixed">После шифрования можно изменить основной PIN. Смена способа входа и отключение блокировки пока недоступны.</string>
+	<string name="vault_password">Пароль Slooop</string>
+	<string name="vault_set_password">Задать или изменить пароль</string>
+	<string name="vault_password_info">Заменяет основной PIN-код приложения</string>
+	<string name="vault_new_password">Придумайте пароль</string>
+	<string name="vault_confirm_password">Повторите пароль</string>
+	<string name="vault_enter_password">Введите пароль</string>
+	<string name="vault_password_hint">От 12 до 64 символов, включая букву</string>
+	<string name="vault_password_wrong">Неверный пароль</string>
+	<string name="vault_password_mismatch">Пароли не совпадают</string>
+	<string name="vault_password_bio">Пароль или биометрия</string>
+	<string name="vault_password_use">Ввести пароль</string>
+	<string name="vault_set_pin">Заменить пароль на PIN-код</string>
+	<string name="vault_scope">Для копии папки Archive нужна свободная память. Внешние оригиналы останутся открытыми. Другие подключённые папки скроются. Защита не охватывает историю, избранное, черновики, загрузки и экспорт.</string>
+	<string name="vault_pending">Перенос не завершён</string>
+	<string name="vault_pending_sql">Этап 1 из 3. Проверка базы тредов и очистка старых страниц ещё не завершены. Проверьте свободное место.</string>
+	<string name="vault_pending_media">Этап 2 из 3. База тредов перенесена. Осталось проверить кэш медиа и локальные архивы. Проверьте память и доступ к носителям.</string>
+	<string name="vault_pending_archive">Этап 3 из 3. Треды и кэш медиа перенесены. Проверьте доступ к исходной папке архивов и свободное место.</string>
+	<string name="vault_restricted">Можно войти с ограничениями. Будут доступны только завершённые этапы. Архивы останутся скрытыми. Старые данные могут остаться открытыми. Продолжить перенос можно при следующем входе.</string>
+	<string name="vault_retry">Продолжить</string>
+	<string name="vault_defer">Ограниченный вход</string>
+	<string name="vault_more">Далее</string>
+	<string name="vault_report">Результат переноса</string>
+	<string name="vault_counts">+ Скопировано %1$d · = Сверено %2$d · − Пропущено %3$d</string>
+	<string name="vault_import_wait">Импорт архивов ещё не начат.</string>
+	<string name="vault_tree_none">Папка загрузок не выбрана. Внешние архивы не импортированы.</string>
+	<string name="vault_tree_missing">Папка загрузок прочитана. Каталога Archive в ней нет.</string>
+	<string name="vault_tree_empty">Папка Archive прочитана. Подходящих файлов нет.</string>
+	<string name="vault_tree_finished">Перенос завершён. Оригиналы во внешней папке остаются открытыми. Дополнительные папки SAF не переносились.</string>
+	<string name="vault_tree_error">Не удалось подтвердить перенос архивов. Проверьте подключение и доступ к прежней папке. Оригиналы сохранены.</string>
+</resources>

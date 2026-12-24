@@ -136,7 +136,8 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 				Activity owner = windowActivity(window.getContext());
 				// One paused window must not cover another resumed window (e.g. the PiP host).
 				boolean backgroundCover = owner != null && instance != null ? !instance.resumed.contains(owner) : cover;
-				boolean windowCover = PipProtectionPolicy.cover(protect, locked, visiblePip(owner), hidePip, backgroundCover);
+				boolean windowCover = !migrationPrompt(window) &&
+						PipProtectionPolicy.cover(protect, locked, visiblePip(owner), hidePip, backgroundCover);
 				applyCaptureFlag(window, windowCover);
 				if (window.getCallback() instanceof SecurityWindowCallback) ((SecurityWindowCallback) window.getCallback()).setProtected(protect);
 				ViewGroup decor = (ViewGroup) window.peekDecorView();
@@ -175,6 +176,33 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 	}
 	private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
 	private final Runnable checkForeground = this::checkForeground;
+	static void watchIdle() {
+		if (instance == null || !ProfileVault.enabled()) return;
+		instance.handler.removeCallbacks(instance.idle);
+		long delay = ProfileVault.remaining();
+		if (delay != Long.MAX_VALUE) instance.handler.postDelayed(instance.idle, Math.min(10_000L, Math.max(0L, delay)));
+	}
+	private final Runnable idle = this::expireIdle;
+	private void expireIdle() {
+		if (!ProfileVault.enabled()) return;
+		if (ProfileVault.remaining() > 0) {
+			boolean visible = !resumed.isEmpty();
+			if (!visible) for (Activity activity : started) {
+				if (visiblePip(activity) && !activity.isFinishing()) { visible = true; break; }
+			}
+			if (visible && ProfileVault.available()) com.mishiranu.dashchan.media.VideoPlayer.samplePlayingPosition();
+			watchIdle(); return;
+		}
+		try { SecurityStore.lock(application); } catch (IOException ignored) { ProfileVault.close(); }
+		protectAll();
+		for (Activity top : resumed.toArray(new Activity[0])) {
+			if (!exempt(top) && !top.isFinishing() && !openingLock && !top.isInPictureInPictureMode()) {
+				openingLock = true;
+				top.startActivity(new Intent(top, AppLockActivity.class));
+				break;
+			}
+		}
+	}
 	private void checkForeground() {
 		boolean active = false;
 		for (Activity activity : resumed) if (!activity.isFinishing() && !activity.isInPictureInPictureMode()) active = true;
@@ -195,7 +223,9 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 		IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
 		application.registerReceiver(new BroadcastReceiver() {
 			@Override public void onReceive(Context context, Intent intent) {
-				SecurityStore.suspend(context);
+				if (ProfileVault.enabled()) {
+					try { SecurityStore.lock(context); } catch (IOException ignored) { ProfileVault.close(); }
+				} else SecurityStore.suspend(context);
 				SecuritySessionProvider.setNotificationForeground(application, false);
 				instance.notificationForeground = false;
 				if (instance.notificationPrivacyEnabled()) refreshNotificationContents(application);
@@ -226,6 +256,10 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 			context = base;
 		}
 		return null;
+	}
+	static boolean migrationPrompt(android.view.Window window) {
+		Activity owner = windowActivity(window.getContext());
+		return owner instanceof AppLockActivity lock && lock.ownsMigrationWindow(window);
 	}
 	private static boolean authenticationContext(Context context) {
 		Activity activity = windowActivity(context);
@@ -449,6 +483,7 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 		// Screen-off can pause without a new onStart. Restore only a bounded recent
 		// authentication before deciding whether an unlock Activity is needed.
 		try { SecurityStore.foreground(activity, true); } catch (IOException ignored) {}
+		watchIdle();
 		if (exempt(activity)) { openingLock = false; return; }
 		updateNotificationForeground();
 		if (SecurityStore.locked(activity)) {

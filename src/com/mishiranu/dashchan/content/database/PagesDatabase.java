@@ -761,7 +761,7 @@ public class PagesDatabase {
 				int flags = cursor.getInt(0);
 				boolean deleted = FlagUtils.get(flags, Schema.Meta.Flags.DELETED);
 				boolean error = FlagUtils.get(flags, Schema.Meta.Flags.ERROR);
-				try (JsonSerial.Reader reader = JsonSerial.reader(cursor.getBlob(1))) {
+				try (JsonSerial.Reader reader = JsonSerial.reader(ProtectedPosts.read(threadKey, null, cursor.getBlob(1)))) {
 					meta = Meta.deserialize(reader, deleted, error);
 				} catch (IOException | ParseException e) {
 					e.printStackTrace();
@@ -873,10 +873,10 @@ public class PagesDatabase {
 				filter.value, filter.args, null, null, orderByPostNumber(false), "1")) {
 			if (cursor.moveToFirst()) {
 				PostNumber postNumber = new PostNumber(cursor.getInt(0), cursor.getInt(1));
-				try (JsonSerial.Reader reader = JsonSerial.reader(cursor.getBlob(2))) {
+				try (JsonSerial.Reader reader = JsonSerial.reader(ProtectedPosts.read(threadKey, postNumber, cursor.getBlob(2)))) {
 					return Post.deserialize(postNumber, false, reader);
 				} catch (IOException e) {
-					throw new RuntimeException(e);
+					return null;
 				} catch (ParseException e) {
 					// Ignore
 				}
@@ -896,10 +896,10 @@ public class PagesDatabase {
 				filter.value, filter.args, null, null, orderByPostNumber(true), "1")) {
 			if (cursor.moveToFirst()) {
 				PostNumber postNumber = new PostNumber(cursor.getInt(0), cursor.getInt(1));
-				try (JsonSerial.Reader reader = JsonSerial.reader(cursor.getBlob(2))) {
+				try (JsonSerial.Reader reader = JsonSerial.reader(ProtectedPosts.read(threadKey, postNumber, cursor.getBlob(2)))) {
 					return Post.deserialize(postNumber, false, reader);
 				} catch (IOException e) {
-					throw new RuntimeException(e);
+					return null;
 				} catch (ParseException e) {
 					// Ignore malformed cached data and keep the thread on the frequent schedule.
 				}
@@ -944,7 +944,7 @@ public class PagesDatabase {
 				if (loaded.contains(last)) continue;
 				if (cursor.isNull(3)) { skipped = true; continue; }
 				byte[] blob = cursor.getBlob(3); bytes += blob.length;
-				try (JsonSerial.Reader reader = JsonSerial.reader(blob)) {
+				try (JsonSerial.Reader reader = JsonSerial.reader(ProtectedPosts.read(key, last, blob))) {
 					posts.add(Post.deserialize(last, FlagUtils.get(cursor.getInt(2), Schema.Posts.Flags.DELETED), reader));
 				} catch (IOException | ParseException e) { skipped = true; }
 			}
@@ -1000,7 +1000,7 @@ public class PagesDatabase {
 				metaFilter.value, metaFilter.args, null, null, null)) {
 			if (!cursor.moveToFirst()) return null;
 			int flags = cursor.getInt(0);
-			try (JsonSerial.Reader reader = JsonSerial.reader(cursor.getBlob(1))) {
+			try (JsonSerial.Reader reader = JsonSerial.reader(ProtectedPosts.read(key, null, cursor.getBlob(1)))) {
 				meta = Meta.deserialize(reader, FlagUtils.get(flags, Schema.Meta.Flags.DELETED),
 						FlagUtils.get(flags, Schema.Meta.Flags.ERROR));
 			} catch (IOException | ParseException e) { return null; }
@@ -1107,7 +1107,7 @@ public class PagesDatabase {
 			while (cursor.moveToNext()) {
 				PostNumber postNumber = new PostNumber(cursor.getInt(0), cursor.getInt(1));
 				boolean deleted = FlagUtils.get(cursor.getInt(2), Schema.Posts.Flags.DELETED);
-				byte[] data = cursor.getBlob(3);
+				byte[] data = ProtectedPosts.readWindow(threadKey, postNumber, cursor.getBlob(3));
 				try (JsonSerial.Reader reader = JsonSerial.reader(data)) {
 					posts.add(Post.deserialize(postNumber, deleted, reader));
 				} catch (IOException e) {
@@ -1185,6 +1185,11 @@ public class PagesDatabase {
 				Schema.Posts.Columns.FLAGS + " = " + Schema.Posts.Columns.FLAGS + " " + transform, filter);
 	}
 
+	public void protectCache() throws IOException {
+		ProtectedPosts.migrate(database);
+		invalidateContextSnapshots();
+	}
+
 	private void upsertMeta(ThreadKey threadKey, long time, Meta meta) throws IOException {
 		if (!database.inTransaction()) {
 			throw new IllegalStateException();
@@ -1197,7 +1202,7 @@ public class PagesDatabase {
 		values.put(Schema.Meta.Columns.FLAGS, flags);
 		try (JsonSerial.Writer writer = JsonSerial.writer()) {
 			meta.serialize(writer);
-			values.put(Schema.Meta.Columns.DATA, writer.build());
+			values.put(Schema.Meta.Columns.DATA, ProtectedPosts.write(threadKey, null, writer.build()));
 		}
 		if (database.update(Schema.Meta.TABLE_NAME, values, filter.value, filter.args) <= 0) {
 			values.put(Schema.Meta.Columns.CHAN_NAME, threadKey.chanName);
@@ -1255,6 +1260,7 @@ public class PagesDatabase {
 			InsertResult result;
 			database.beginTransaction();
 			try {
+				if (com.mishiranu.dashchan.content.security.ProfileVault.pagesBlocked()) throw new IOException("Protected page migration");
 				if (pikabuSnapshot != null && (!partial || !pikabuSnapshot.same(getPikabuCacheSnapshotLocked(threadKey)))) {
 					throw new PikabuCacheChangedException();
 				}
@@ -1284,6 +1290,7 @@ public class PagesDatabase {
 		LongSparseArray<Void> restored = null;
 		int newCount = 0;
 		int newPosts = 0;
+		LongSparseArray<PostNumber> recoveredNumbers = new LongSparseArray<>();
 		LongSparseArray<byte[]> recoveredMedia = preserveExisting && "soyjak".equals(threadKey.chanName)
 				? new LongSparseArray<>() : null;
 		String[] projection = {"rowid", Schema.Posts.Columns.POST_NUMBER_MAJOR,
@@ -1326,8 +1333,8 @@ public class PagesDatabase {
 					Serialized incoming = serializedMap.remove(postNumber);
 					if (archiveDiff != null && incoming != null) archiveDiff.matched++;
 					if (recoveredMedia != null && incoming != null && !FlagUtils.get(flags, Schema.Posts.Flags.DELETED)) {
-						byte[] merged = mergeRecoveredSoyjakMedia(cursor.getBlob(dataColumn), incoming.post);
-						if (merged != null) recoveredMedia.put(id, merged);
+						byte[] merged = mergeRecoveredSoyjakMedia(ProtectedPosts.read(threadKey, postNumber, cursor.getBlob(dataColumn)), incoming.post);
+						if (merged != null) { recoveredMedia.put(id, merged); recoveredNumbers.put(id, postNumber); }
 					}
 					serialized = null;
 				} else {
@@ -1359,7 +1366,7 @@ public class PagesDatabase {
 								Schema.Posts.Flags.MARK_DELETED, false);
 						boolean contentChanged = true;
 						Post diagnosticOldPost = null;
-						byte[] oldData = getPostData(id);
+						byte[] oldData = ProtectedPosts.read(threadKey, postNumber, getPostData(id));
 						if (oldData != null) {
 							try (JsonSerial.Reader reader = JsonSerial.reader(oldData)) {
 								Post oldPost = Post.deserialize(postNumber, false, reader);
@@ -1404,7 +1411,7 @@ public class PagesDatabase {
 			Hasher hasher = Hasher.getInstanceSha256();
 			for (int i = 0; i < recoveredMedia.size(); i++) {
 				byte[] data = recoveredMedia.valueAt(i);
-				values.put(Schema.Posts.Columns.DATA, data);
+				values.put(Schema.Posts.Columns.DATA, ProtectedPosts.write(threadKey, recoveredNumbers.get(recoveredMedia.keyAt(i)), data));
 				values.put(Schema.Posts.Columns.HASH, hasher.calculate(data));
 				database.update(Schema.Posts.TABLE_NAME, values, "rowid = ?",
 						new String[] {Long.toString(recoveredMedia.keyAt(i))});
@@ -1469,7 +1476,7 @@ public class PagesDatabase {
 						statement.bindLong(start + 4, serialized.post.number.major);
 						statement.bindLong(start + 5, serialized.post.number.minor);
 						statement.bindLong(start + 6, flags);
-						statement.bindBlob(start + 7, serialized.data);
+						statement.bindBlob(start + 7, ProtectedPosts.bind(threadKey, serialized.post.number, serialized.data));
 						statement.bindBlob(start + 8, serialized.hash);
 					});
 		}
@@ -1635,7 +1642,7 @@ public class PagesDatabase {
 					if (newItems == null) {
 						newItems = new HashMap<>(oldItems);
 					}
-					extractedList.add(new Extracted(cursor.getBlob(4), postNumber, deleted));
+					extractedList.add(new Extracted(ProtectedPosts.readWindow(threadKey, postNumber, cursor.getBlob(4)), postNumber, deleted));
 					newItems.put(postNumber, new DiffItem(hash, deleted));
 				}
 			}
@@ -1846,6 +1853,9 @@ public class PagesDatabase {
 	private final HashMap<ThreadKey, Set<MigrationRequest>> migrated = new HashMap<>();
 
 	private boolean migratePosts(@NonNull ThreadKey threadKey, MigrationRequest request) {
+		if (com.mishiranu.dashchan.content.security.ProfileVault.enabled()
+				&& (!com.mishiranu.dashchan.content.security.ProfileVault.available()
+				|| com.mishiranu.dashchan.content.security.ProfileVault.pagesBlocked())) return false;
 		Objects.requireNonNull(threadKey);
 		synchronized (migrated) {
 			Set<MigrationRequest> requests = migrated.get(threadKey);
@@ -2096,7 +2106,7 @@ public class PagesDatabase {
 						statement.bindLong(start + 4, post.number.major);
 						statement.bindLong(start + 5, post.number.minor);
 						statement.bindLong(start + 6, post.deleted ? Schema.Posts.Flags.DELETED : 0);
-						statement.bindBlob(start + 7, data[i]);
+						statement.bindBlob(start + 7, ProtectedPosts.bind(threadKey, post.number, data[i]));
 						statement.bindBlob(start + 8, hasher.calculate(data[i]));
 						index[0]++;
 					});

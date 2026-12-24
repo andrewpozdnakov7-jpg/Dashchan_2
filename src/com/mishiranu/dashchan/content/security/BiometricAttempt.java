@@ -69,6 +69,21 @@ final class BiometricAttempt implements AutoCloseable {
 		byte[] proof = mac.doFinal(challenge);
 		Arrays.fill(proof, (byte) 0); verified = true;
 	}
+	// This separate verification consumes a fresh, per-use biometric operation.
+	byte[] vaultSecret(String id) throws Exception {
+		if (!verified || vaultKey == null || !id.equals(vaultId)) throw new IOException("Wrong biometric profile");
+		byte[] result = vaultKey;
+		vaultKey = null;
+		return result;
+	}
+	private byte[] vaultKey;
+	private String vaultId;
+	void verifyVault(BiometricPrompt.CryptoObject crypto, String id) throws Exception {
+		if (verified || crypto == null || crypto.getMac() != mac) throw new IOException("Wrong biometric operation");
+		vaultKey = mac.doFinal(VaultKeys.bytes("Slooop/v1/biometric/" + id));
+		vaultId = id;
+		verified = true;
+	}
 	String retainForCommit() throws IOException {
 		if (!verified) throw new IOException("Biometric proof required");
 		// A failed commit/readback may already have persisted the new alias. Never delete
@@ -83,6 +98,7 @@ final class BiometricAttempt implements AutoCloseable {
 		catch (Exception ignored) { /* An unreferenced Keystore key cannot grant application access. */ }
 	}
 	@Override public void close() {
+		if (vaultKey != null) Arrays.fill(vaultKey, (byte) 0);
 		Arrays.fill(challenge, (byte) 0);
 		if (created && !retain) delete(alias);
 	}

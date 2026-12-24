@@ -1,5 +1,7 @@
 package chan.util;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
@@ -209,13 +211,13 @@ public abstract class DataFile {
 
 		@Override
 		public InputStream openInputStream() throws IOException {
-			return new FileInputStream(file);
+			return VaultStreams.read(file);
 		}
 
 		@Override
 		public OutputStream openOutputStream() throws IOException {
 			file.getParentFile().mkdirs();
-			return new FileOutputStream(file);
+			return VaultStreams.write(file);
 		}
 	}
 

@@ -19,6 +19,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
+import com.mishiranu.dashchan.content.security.VaultArchive;
+import com.mishiranu.dashchan.content.security.ArchiveWrite;
+import com.mishiranu.dashchan.content.security.ProfileVault;
 import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -116,8 +119,8 @@ public class LocalArchiveManager {
 
 	public static List<Item> collect() {
 		ArrayList<Item> items = new ArrayList<>();
-		collectDefault(items, DataFile.obtain(DataFile.Target.DOWNLOADS, DIRECTORY_ARCHIVE));
-		for (String uriString : Preferences.getLocalArchiveUriTrees()) {
+		collectDefault(items, VaultArchive.directory());
+		if (!ProfileVault.enabled()) for (String uriString : Preferences.getLocalArchiveUriTrees()) {
 			try {
 				collectTree(items, Uri.parse(uriString));
 			} catch (RuntimeException e) {
@@ -193,7 +196,7 @@ public class LocalArchiveManager {
 		if (!safeDirectory(name)) {
 			return false;
 		}
-		DataFile directory = DataFile.obtain(DataFile.Target.DOWNLOADS, DIRECTORY_ARCHIVE);
+		DataFile directory = VaultArchive.directory();
 		String resources = resourceDirectory(defaultItem(name));
 		boolean success = delete(directory.getChild(name + ".html"))
 				& delete(directory.getChild(name + ".htm"))
@@ -203,7 +206,7 @@ public class LocalArchiveManager {
 	}
 
 	private static Item defaultItem(String name) {
-		return defaultItem(DataFile.obtain(DataFile.Target.DOWNLOADS, DIRECTORY_ARCHIVE), name);
+		return defaultItem(VaultArchive.directory(), name);
 	}
 
 	private static Item defaultItem(DataFile root, String name) {
@@ -245,7 +248,7 @@ public class LocalArchiveManager {
 		try {
 			java.util.HashSet<String> seen = new java.util.HashSet<>();
 			if (tree == null) {
-				List<DataFile> children = DataFile.obtain(DataFile.Target.DOWNLOADS, DIRECTORY_ARCHIVE).getChildren();
+				List<DataFile> children = VaultArchive.directory().getChildren();
 				if (children == null) return true;
 				for (DataFile child : children) if (!child.isDirectory() && familyFile(child.getName(), resources)) {
 					String name = snapshotName(child.getName());
@@ -534,9 +537,9 @@ public class LocalArchiveManager {
 	public static void writeDefaultManifest(DataFile directory, String archiveName, byte[] manifest) throws IOException {
 		if (!safeDirectory(archiveName)) throw new IOException("Invalid archive name");
 		DataFile file = directory.getChild(archiveName + ".json");
-		try (java.io.OutputStream output = file.openTruncatedOutputStream()) {
-			if (output == null) throw new IOException("Archive manifest output unavailable");
-			output.write(manifest);
+		try (ArchiveWrite write = VaultArchive.begin(file, true)) {
+			try (java.io.OutputStream output = write.output()) { output.write(manifest); }
+			write.commit(() -> true);
 		}
 	}
 
@@ -559,13 +562,18 @@ public class LocalArchiveManager {
 
 	public static boolean createZip(DataFile archiveDirectory, String archiveName, String resources,
 			List<String> files, List<String> thumbnails) {
-		if (!safeDirectory(archiveName) || !safeDirectory(resources) || !familyName(archiveName, resources)) return false;
+		return createZip(archiveDirectory, archiveName, resources, files, thumbnails, () -> true);
+	}
+
+	public static boolean createZip(DataFile archiveDirectory, String archiveName, String resources,
+			List<String> files, List<String> thumbnails, java.util.function.BooleanSupplier permitted) {
+		if (!permitted.getAsBoolean() || !safeDirectory(archiveName) || !safeDirectory(resources) || !familyName(archiveName, resources)) return false;
 		DataFile zipFile = archiveDirectory.getChild(archiveName + ".zip");
 		boolean success = false;
-		try {
+		try (ArchiveWrite write = VaultArchive.begin(zipFile, true)) {
 			java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
 			try (ZipOutputStream output = new ZipOutputStream(new java.security.DigestOutputStream(
-					zipFile.openTruncatedOutputStream(), digest))) {
+					write.output(), digest))) {
 				output.setLevel(Deflater.NO_COMPRESSION);
 				DataFile manifestFile = archiveDirectory.getChild(archiveName + ".json");
 				putFile(output, "manifest.json", manifestFile);
@@ -580,20 +588,21 @@ public class LocalArchiveManager {
 							archiveDirectory.getChild(resources + "/" + DIRECTORY_FILES + "/" + name));
 				}
 			}
-			validateZip(zipFile, archiveName, resources, files, thumbnails, digest);
+			validateZip(write, archiveName, resources, files, thumbnails, digest);
+			write.commit(permitted);
 			success = true;
 			return true;
 		} catch (IOException | java.security.NoSuchAlgorithmException | RuntimeException e) {
 			com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("archive_update stage=pack_io_failed type=" + e.getClass().getSimpleName());
 			return false;
 		} finally {
-			if (!success) {
+			if (!success && !(zipFile instanceof VaultArchive)) {
 				zipFile.delete();
 			}
 		}
 	}
 
-	private static void validateZip(DataFile zipFile, String archiveName, String resources,
+	private static void validateZip(ArchiveWrite write, String archiveName, String resources,
 			List<String> files, List<String> thumbnails, java.security.MessageDigest digest) throws IOException {
 		java.util.HashSet<String> expected = new java.util.HashSet<>();
 		expected.add("manifest.json");
@@ -602,7 +611,7 @@ public class LocalArchiveManager {
 		for (String name : thumbnails) expected.add(resources + "/" + DIRECTORY_THUMBNAILS + "/" + name);
 		byte[] buffer = new byte[8192];
 		byte[] writtenDigest = digest.digest();
-		try (java.security.DigestInputStream raw = new java.security.DigestInputStream(zipFile.openInputStream(), digest);
+		try (java.security.DigestInputStream raw = new java.security.DigestInputStream(write.staged(), digest);
 				ZipInputStream input = new ZipInputStream(raw)) {
 			ZipEntry entry;
 			while ((entry = input.getNextEntry()) != null) {
@@ -703,7 +712,7 @@ public class LocalArchiveManager {
 			return null;
 		}
 		if (item.htmlFile != null) {
-			DataFile file = DataFile.obtain(DataFile.Target.DOWNLOADS, DIRECTORY_ARCHIVE).getChild(path);
+			DataFile file = VaultArchive.directory().getChild(path);
 			if (file.exists() && !file.isDirectory()) {
 				return file.openInputStream();
 			}

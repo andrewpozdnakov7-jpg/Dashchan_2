@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.content.async;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import android.net.Uri;
 import chan.content.Chan;
 import chan.content.ExtensionException;
@@ -72,11 +74,11 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 		try {
 			if (localArchiveResource) {
 				try (InputStream input = LocalArchiveManager.openResource(uri);
-						FileOutputStream output = new FileOutputStream(partialFile)) {
+						java.io.OutputStream output = VaultStreams.write(partialFile)) {
 					if (input == null) {
 						throw new IOException("Local archive resource is missing");
 					}
-					ConcurrentUtils.mainGet(() -> {
+					if (!VaultStreams.protectedFile(file)) ConcurrentUtils.mainGet(() -> {
 						callback.onReadVideoInit(partialFile);
 						return null;
 					});
@@ -94,6 +96,7 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 						}
 					}
 				}
+				publish();
 				success = true;
 				return true;
 			}
@@ -108,7 +111,7 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 						public void onInit(long total) {
 							if (start <= 0) {
 								progressHandler.setInputProgressMax(total);
-								ConcurrentUtils.mainGet(() -> {
+								if (!VaultStreams.protectedFile(file)) ConcurrentUtils.mainGet(() -> {
 									callback.onReadVideoInit(partialFile);
 									return null;
 								});
@@ -134,6 +137,7 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 							}
 						}
 					});
+			if (start <= 0) publish();
 			success = true;
 			return true;
 		} catch (RetryableMediaDownload.RangeNotSupportedException e) {
@@ -150,12 +154,7 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 			return false;
 		} finally {
 			if (start <= 0 || localArchiveResource) {
-				file.delete();
-				if (success) {
-					partialFile.renameTo(file);
-				} else {
-					partialFile.delete();
-				}
+				if (!success) partialFile.delete();
 				CacheManager.getInstance().handleDownloadedFile(partialFile, false);
 				cacheManager.finishMediaWrite(file, success);
 				if (chan.name != null) {
@@ -163,6 +162,12 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 				}
 			}
 		}
+	}
+
+	private void publish() throws IOException {
+		if (isCancelled()) throw new java.io.InterruptedIOException();
+		java.nio.file.Files.move(partialFile.toPath(), file.toPath(),
+				java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
 	}
 
 	@Override

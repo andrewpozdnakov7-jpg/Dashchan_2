@@ -1582,8 +1582,9 @@ public final class AttachmentGalleryFragment extends DialogFragment implements G
 		if (trace != null) trace.stage(VideoStage.OPEN_FFMPEG_SOURCE);
 		File cached = "file".equals(uri.getScheme()) ? CachedMedia.attachmentFile(uri) : null;
 		if ("file".equals(uri.getScheme()) && cached == null) return null;
-		try (AssetFileDescriptor source = cached != null ? new AssetFileDescriptor(android.os.ParcelFileDescriptor.open(cached,
-				android.os.ParcelFileDescriptor.MODE_READ_ONLY), 0, cached.length())
+		try (AssetFileDescriptor source = cached != null ? new AssetFileDescriptor(
+				com.mishiranu.dashchan.content.security.VaultStreams.descriptor(cached), 0,
+				com.mishiranu.dashchan.content.security.VaultStreams.size(cached))
 				: context.getContentResolver().openAssetFileDescriptor(uri, "r", signal)) {
 			if (source != null) {
 				if (trace != null) trace.stage(VideoStage.EXTRACT_FFMPEG_FIRST_FRAME);

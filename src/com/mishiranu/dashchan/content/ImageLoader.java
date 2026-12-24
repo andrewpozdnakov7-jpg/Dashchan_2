@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.content;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import com.mishiranu.dashchan.util.AuditDiagnostics;
 import android.graphics.Bitmap;
 import android.content.res.AssetFileDescriptor;
@@ -171,16 +173,15 @@ public class ImageLoader {
 						File file = path != null ? new File(path) : null;
 						if (CacheManager.getInstance().isMediaReadable(file)) {
 							if (CachedMedia.isVideoThumbnail(uri)) {
-								if (enhancedCachedMedia) {
-									try (AssetFileDescriptor source = new AssetFileDescriptor(ParcelFileDescriptor.open(file,
-											ParcelFileDescriptor.MODE_READ_ONLY), 0, file.length())) {
+								if (enhancedCachedMedia || VaultStreams.protectedFile(file)) {
+									try (AssetFileDescriptor source = new AssetFileDescriptor(VaultStreams.descriptor(file), 0, VaultStreams.size(file))) {
 										bitmap = VideoPlayer.decodeVideoThumbnail(MainApplication.getInstance(), source,
 												targetSize, localThumbnailCancellation);
 									} catch (IOException | RuntimeException e) {
 										localThumbnailCancellation.throwIfCanceled();
 									}
 								}
-								if (bitmap == null) bitmap = ThumbnailUtils.createVideoThumbnail(file,
+								if (bitmap == null && !VaultStreams.protectedFile(file)) bitmap = ThumbnailUtils.createVideoThumbnail(file,
 										new Size(targetSize, targetSize), localThumbnailCancellation);
 							} else {
 								bitmap = ThumbnailDecoder.decode(file, targetSize);

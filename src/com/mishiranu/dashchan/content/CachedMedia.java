@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.content;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import android.net.Uri;
 import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.content.model.GalleryItem;
@@ -113,7 +115,7 @@ public final class CachedMedia {
 			long size = candidate.size(), modified = candidate.modified();
 			if (size <= 0 || !completed.test(file)) continue;
 			int length = 0;
-			try (FileInputStream input = new FileInputStream(file)) {
+			try (java.io.InputStream input = VaultStreams.read(file)) {
 				while (length < header.length) {
 					int count = input.read(header, length, header.length - length);
 					if (count <= 0) break;
@@ -126,6 +128,7 @@ public final class CachedMedia {
 			boolean video = C.VIDEO_EXTENSIONS.contains(extension);
 			Uri uri = Uri.fromFile(file);
 			Uri thumbnail = thumbnailUri(uri, modified, size, video, links.get(file.getName()));
+			size = VaultStreams.size(file);
 			result.add(GalleryItem.fromRestoreDescriptor(uri.toString(), thumbnail.toString(),
 					file.getName().substring(0, 12) + "." + extension, null, null, null, null,
 					0, 0, size <= Integer.MAX_VALUE ? (int) size : 0));

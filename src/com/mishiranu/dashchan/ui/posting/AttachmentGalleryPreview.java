@@ -89,7 +89,7 @@ final class AttachmentGalleryPreview {
 		else if ("file".equals(item.uri().getScheme())) {
 			File cached = CachedMedia.attachmentFile(item.uri());
 			if (cached == null) throw new IOException("Cached media unavailable");
-			hash = AttachmentGalleryStage.copy(context, session, new FileInputStream(cached));
+			hash = AttachmentGalleryStage.copy(context, session, com.mishiranu.dashchan.content.security.VaultStreams.read(cached));
 		} else hash = AttachmentGalleryStage.copy(context, session, context.getContentResolver().openInputStream(item.uri()));
 		File file = AttachmentGalleryStage.file(context, session, hash);
 		if (file == null) throw new IOException("Staged file unavailable");

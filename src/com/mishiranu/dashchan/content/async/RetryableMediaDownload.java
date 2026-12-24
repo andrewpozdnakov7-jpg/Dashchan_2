@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.content.async;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import android.net.Uri;
 import chan.content.Chan;
 import chan.content.ChanPerformer;
@@ -84,13 +86,37 @@ final class RetryableMediaDownload {
 	public static long download(Chan chan, Uri uri, HttpHolder holder, File destination,
 			long initialStart, int connectTimeout, int readTimeout, Callback callback)
 			throws ExtensionException, HttpException, InvalidResponseException, IOException {
+		if (VaultStreams.protectedFile(destination)) {
+			if (initialStart > 0) throw new RangeNotSupportedException();
+			try (ProtectedDownload vault = new ProtectedDownload(destination)) {
+				return downloadInternal(chan, uri, holder, destination, initialStart, connectTimeout, readTimeout, callback, vault);
+			}
+		}
+		return downloadInternal(chan, uri, holder, destination, initialStart, connectTimeout, readTimeout, callback, null);
+	}
+
+	// Keep one sequential authenticated stream across HTTP retries. Never seek into
+	// ciphertext. If the origin declines Range, start a new encrypted stream.
+	private static final class ProtectedDownload implements java.io.Closeable {
+		final File file;
+		java.io.OutputStream output;
+		ProtectedDownload(File file) { this.file = file; }
+		void restart() throws IOException { close(); output = VaultStreams.write(file); }
+		@Override public void close() throws IOException {
+			if (output != null) { java.io.OutputStream old = output; output = null; old.close(); }
+		}
+	}
+	private static long downloadInternal(Chan chan, Uri uri, HttpHolder holder, File destination,
+			long initialStart, int connectTimeout, int readTimeout, Callback callback, ProtectedDownload vault)
+			throws ExtensionException, HttpException, InvalidResponseException, IOException {
 		File parent = destination.getParentFile();
 		if (parent != null) {
 			parent.mkdirs();
 		}
 		long position = Math.max(initialStart, 0L);
 		if (initialStart <= 0L) {
-			try (RandomAccessFile output = new RandomAccessFile(destination, "rw")) {
+			if (vault != null) vault.restart();
+			else try (RandomAccessFile output = new RandomAccessFile(destination, "rw")) {
 				output.setLength(0L);
 			}
 		}
@@ -136,7 +162,8 @@ final class RetryableMediaDownload {
 						total = response.getLength();
 						expectedEnd = total;
 						restartedWithoutRange = true;
-						try (RandomAccessFile output = new RandomAccessFile(destination, "rw")) {
+						if (vault != null) vault.restart();
+						else try (RandomAccessFile output = new RandomAccessFile(destination, "rw")) {
 							output.setLength(0L);
 						}
 						callback.onRestart();
@@ -174,8 +201,8 @@ final class RetryableMediaDownload {
 					openException = e;
 				}
 				if (input != null) {
-					try (RandomAccessFile output = new RandomAccessFile(destination, "rw")) {
-						output.seek(position);
+					try (RandomAccessFile output = vault == null ? new RandomAccessFile(destination, "rw") : null) {
+						if (output != null) output.seek(position);
 						byte[] buffer = new byte[8192];
 						while (true) {
 							if (callback.isCancelled()) {
@@ -201,7 +228,8 @@ final class RetryableMediaDownload {
 								throw new InvalidResponseException();
 							}
 							callback.beforeWrite(count);
-							output.write(buffer, 0, count);
+							if (vault != null) vault.output.write(buffer, 0, count);
+							else output.write(buffer, 0, count);
 							position += count;
 							callback.onBytes(buffer, count);
 							callback.onProgress(position, total);

@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.ui.gallery;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import com.mishiranu.dashchan.widget.MotionDialogBuilder;
 import android.app.AlertDialog;
 import android.content.Context;
@@ -107,7 +109,7 @@ public class ImageUnit {
 			readFileTask = null;
 			readBitmapCallback = null;
 		}
-		if (holder.mediaSummary.updateSize(file.length())) {
+		if (holder.mediaSummary.updateSize(VaultStreams.size(file))) {
 			instance.galleryInstance.callback.updateTitle();
 		}
 		FileHolder fileHolder = FileHolder.obtain(file);
@@ -313,7 +315,7 @@ public class ImageUnit {
 				} catch (IOException e) {
 					// Ignore exception
 				}
-			} else if (fileHolder.getImageType() == FileHolder.ImageType.IMAGE_GIF) {
+			} else if (fileHolder.getImageType() == FileHolder.ImageType.IMAGE_GIF && !VaultStreams.protectedFile(file)) {
 				try {
 					gifDecoder = new GifDecoder(file);
 					return null;
@@ -323,7 +325,8 @@ public class ImageUnit {
 			}
 			try {
 				int maxSize = photoView.getMaximumImageSizeAsync();
-				if (fileHolder.getImageType() == FileHolder.ImageType.IMAGE_WEBP) {
+				if (fileHolder.getImageType() == FileHolder.ImageType.IMAGE_WEBP
+						|| fileHolder.getImageType() == FileHolder.ImageType.IMAGE_GIF && VaultStreams.protectedFile(file)) {
 					try {
 						animatedWebp = AnimatedPhoto.open(file, fileHolder, maxSize);
 					} catch (IOException ignored) {
