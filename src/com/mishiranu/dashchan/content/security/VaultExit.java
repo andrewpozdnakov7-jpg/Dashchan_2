@@ -109,7 +109,8 @@ final class VaultExit {
 	}
 
 	/** Returned only after read-back verification. Original media is never deleted here. */
-	private static void copy(InputStream input, File target, long modified, BooleanSupplier permitted)
+	private static void copy(InputStream input, File target, long modified, BooleanSupplier permitted,
+			VaultProgress progress)
 			throws IOException {
 		MessageDigest digest = VaultStreams.sha256();
 		directory(target.getParentFile());
@@ -119,6 +120,7 @@ final class VaultExit {
 				check(permitted);
 				digest.update(buffer, 0, n);
 				output.write(buffer, 0, n);
+				if (progress != null) progress.read(n);
 			}
 		} finally { Arrays.fill(buffer, (byte) 0); }
 		if (modified > 0 && !target.setLastModified(modified)) {
@@ -167,96 +169,205 @@ final class VaultExit {
 	}
 
 	private static void stageStream(Context context, File sealed, List<SealedEntry> entries,
-			String name, long modified, InputStream input, BooleanSupplier permitted) throws IOException {
+			String name, long modified, InputStream input, BooleanSupplier permitted, VaultProgress progress)
+			throws IOException {
 		stageCopy(context, sealed, entries, name, modified, output -> {
 			byte[] buffer = new byte[32 * 1024];
 			try {
 				for (int n; (n = input.read(buffer)) != -1;) {
 					check(permitted);
 					output.write(buffer, 0, n);
+					progress.read(n);
 				}
 			} finally { Arrays.fill(buffer, (byte) 0); }
 		}, permitted);
+		progress.file();
 	}
 
 	private static void stageArchive(Context context, DataFile source, File sealed, List<SealedEntry> entries,
-			String path, BooleanSupplier permitted, int depth) throws IOException {
+			String path, BooleanSupplier permitted, int depth, VaultProgress progress) throws IOException {
 		if (depth > 32) throw new IOException("Archive nesting too deep");
 		check(permitted);
 		if (source.isDirectory()) {
 			for (DataFile item : children(source)) {
-				stageArchive(context, item, sealed, entries, path + "/" + item.getName(), permitted, depth + 1);
+				stageArchive(context, item, sealed, entries, path + "/" + item.getName(), permitted, depth + 1, progress);
 			}
 		} else {
 			try (InputStream input = source.openInputStream()) {
-				stageStream(context, sealed, entries, path, source.getLastModified(), input, permitted);
+				stageStream(context, sealed, entries, path, source.getLastModified(), input, permitted, progress);
 			}
 		}
 	}
 
-	static void stage(Context context, VaultKeys.Session lease, BooleanSupplier permitted) throws IOException {
+	static final class MediaStageFailure extends IOException {
+		MediaStageFailure(IOException cause) { super("Cannot prepare the optional media cache", cause); }
+	}
+
+	// Leave room for the first publish, a retry and the growing inventory.
+	// Use a conservative allocation margin for the two staged streams and filesystem blocks.
+	static boolean canStageMedia(long available, long required, long inventory, long file) {
+		if (required < 0 || inventory < 0 || file < 0 || available < required) return false;
+		long remaining = available - required;
+		if (inventory > remaining || file > remaining - inventory) return false;
+		long bytes = inventory + file;
+		return remaining - bytes >= bytes / 128 + 64 * 1024L;
+	}
+
+	private static final class MediaBudget {
+		final long required;
+		long inventory = 1024; // Format, policy and entry count.
+		boolean copied;
+
+		MediaBudget(Context context, File sealed, List<SealedEntry> entries, BooleanSupplier permitted) throws IOException {
+			long immutable = 0, pages = 0, history = 0;
+			for (int i = 0; i < entries.size(); i++) {
+				check(permitted);
+				String name = entries.get(i).name();
+				accountForName(name);
+				if (disposable(name)) continue;
+				long size = Files.size(child(sealed, Integer.toString(i)).toPath());
+				if (name.equals("pages.db")) pages = size;
+				else if (name.equals("history.db")) history = size;
+				else immutable = Math.addExact(immutable, size);
+			}
+			required = sealedSpaceRequired(immutable, pages, history, context.getDatabasePath("common.db").length(), false);
+		}
+
+		private void accountForName(String name) {
+			// writeUTF length and modified UTF-8 bytes, timestamp, two 32-byte digests.
+			inventory = Math.addExact(inventory, 2 + 3L * name.length() + 8 + 64);
+		}
+
+		void beforeCopy(File sealed, String name, long size) throws IOException {
+			accountForName(name);
+			long available = sealed.getUsableSpace();
+			if (!copied && available < required) throw new SpaceRequired(required - available);
+			if (!canStageMedia(available, required, inventory, size)) {
+				throw new IOException("Media staging would consume the recovery reserve");
+			}
+			copied = true;
+		}
+
+		void checkRemaining(File sealed) throws IOException {
+			if (copied && !canStageMedia(sealed.getUsableSpace(), required, inventory, 0)) {
+				throw new IOException("Media staging exhausted the recovery reserve");
+			}
+		}
+	}
+
+	private static void stageCache(Context context, File sealed, List<SealedEntry> entries, String category,
+			VaultTransferPolicy policy, MediaBudget budget, BooleanSupplier permitted, VaultProgress progress)
+			throws IOException {
+		check(permitted);
+		File source = new File(ProfileVault.directory(), category);
+		File[] oldFiles = source.exists() ? source.listFiles() : new File[0];
+		if (oldFiles == null || Files.isSymbolicLink(source.toPath())) throw new IOException("Cannot list media");
+		java.util.LinkedHashMap<String, File> files = new java.util.LinkedHashMap<>();
+		for (File file : oldFiles) files.put(file.getName(), file);
+		for (File file : VaultCacheFiles.forExit(category)) files.put(file.getName(), file);
+		for (File file : files.values()) {
+			String name = file.getName();
+			check(permitted);
+			if (VaultCacheFiles.packed(file) && name.startsWith(".")
+					|| name.endsWith(".part") || name.endsWith(".incomplete") || name.endsWith(".tmp")
+					|| new File(source, name + ".incomplete").exists()) continue;
+			if (!file.isFile() || Files.isSymbolicLink(file.toPath())) throw new IOException("Invalid media file");
+			String path = "cache/" + category + "/" + name;
+			long modified = file.lastModified();
+			if (!allowsCachedCopy(policy, path, modified)) continue;
+			if (budget != null) budget.beforeCopy(sealed, path, file.length());
+			try (InputStream input = VaultCacheFiles.packed(file)
+					? VaultStreams.read(file) : VaultStreams.readUnpacked(file)) {
+				stageStream(context, sealed, entries, path, modified, input, permitted, progress);
+			}
+		}
+	}
+
+	static void stage(Context context, VaultKeys.Session lease, boolean includeMediaCache, BooleanSupplier permitted,
+			VaultProgress progress)
+			throws IOException {
+		VaultDiagnostics trace = new VaultDiagnostics(context, "exit_prepare");
+		trace.start("prepare_workspace");
+		try {
+			stageCopies(context, lease, includeMediaCache, permitted, progress, trace);
+		} catch (IOException | RuntimeException e) {
+			trace.failed(e);
+			throw e;
+		}
+	}
+
+	private static void stageCopies(Context context, VaultKeys.Session lease, boolean includeMediaCache,
+			BooleanSupplier permitted, VaultProgress progress, VaultDiagnostics trace) throws IOException {
 		if (pending(context)) throw new IOException("Transfer is already ready");
 		VaultTransferPolicy policy = DataRetention.captureVaultTransferPolicy();
 		discardAbandoned(context);
 		File work = directory(work(context));
 		File sealed = directory(child(work, "sealed"));
 		List<SealedEntry> entries = new ArrayList<>();
+		trace.finish("ok", "include_media_cache=" + includeMediaCache + " free_bytes=" + work.getUsableSpace());
 		try {
+			trace.start("snapshot_threads");
 			check(permitted);
 			// These SQLite snapshots still contain Vault-encrypted records. No clear
 			// history, posts, archives or media are written before authorization is persisted.
 			File snapshot = child(work, "protected-snapshot");
 			PagesDatabase.getInstance().snapshotForVaultExit(snapshot, policy.threads());
 			try (InputStream input = new FileInputStream(snapshot)) {
-				stageStream(context, sealed, entries, "pages.db", 0, input, permitted);
+				stageStream(context, sealed, entries, "pages.db", 0, input, permitted, progress);
 			}
 			removeEmptyRollbackJournal(snapshot.toPath().resolveSibling(snapshot.getName() + "-journal"));
 			Files.delete(snapshot.toPath());
+			trace.finish("ok", "");
+			trace.start("snapshot_history");
 			CommonDatabase.getInstance().getHistory().snapshotForVaultExit(snapshot);
 			try (InputStream input = new FileInputStream(snapshot)) {
-				stageStream(context, sealed, entries, "history.db", 0, input, permitted);
+				stageStream(context, sealed, entries, "history.db", 0, input, permitted, progress);
 			}
 			removeEmptyRollbackJournal(snapshot.toPath().resolveSibling(snapshot.getName() + "-journal"));
 			Files.delete(snapshot.toPath());
+			trace.finish("ok", "");
+			trace.start("copy_tracked_posts_and_tabs");
 			stageCopy(context, sealed, entries, "my-posts.json", 0,
 					MyPostsStorage.getInstance()::writeUnprotectedCopy, permitted);
 			PageSessionStore.copyUnprotectedState(context, (name, clear) ->
 					stageCopy(context, sealed, entries, "tabs/" + name, 0, out -> out.write(clear), permitted));
+			trace.finish("ok", "prepared_files=" + entries.size());
+			trace.start("copy_archives_and_legacy_pages");
+			progress.begin(VaultProgress.Phase.EXPORT);
 			for (DataFile archive : children(VaultArchive.root())) {
 				if (ARCHIVE_SETS.equals(archive.getName())) {
 					for (DataFile set : children(archive)) {
 						if (!set.isDirectory() || !groupId(set.getName())) throw new IOException("Invalid archive group");
-						stageArchive(context, set, sealed, entries, "archives/" + set.getName(), permitted, 0);
+						stageArchive(context, set, sealed, entries, "archives/" + set.getName(), permitted, 0, progress);
 					}
 				} else if (archive.isDirectory()) {
-					stageArchive(context, archive, sealed, entries, "archives/" + UUID.randomUUID(), permitted, 0);
+					stageArchive(context, archive, sealed, entries, "archives/" + UUID.randomUUID(), permitted, 0, progress);
 				} else {
 					throw new IOException("Unexpected file at archive root");
 				}
 			}
-			for (String category : List.of("media", "thumbnails", "legacy-pages")) {
-				File source = new File(ProfileVault.directory(), category);
-				File[] oldFiles = source.exists() ? source.listFiles() : new File[0];
-				if (oldFiles == null || Files.isSymbolicLink(source.toPath())) throw new IOException("Cannot list media");
-				java.util.LinkedHashMap<String, File> files = new java.util.LinkedHashMap<>();
-				for (File file : oldFiles) files.put(file.getName(), file);
-				for (File file : VaultCacheFiles.forExit(category)) files.put(file.getName(), file);
-				for (File file : files.values()) {
-					String name = file.getName();
+			progress.begin(VaultProgress.Phase.CACHE);
+			stageCache(context, sealed, entries, "legacy-pages", policy, null, permitted, progress);
+			trace.finish("ok", "prepared_files=" + entries.size());
+			if (includeMediaCache) {
+				trace.start("copy_media_and_thumbnails");
+				MediaBudget budget = new MediaBudget(context, sealed, entries, permitted);
+				try {
+					stageCache(context, sealed, entries, "media", policy, budget, permitted, progress);
+					stageCache(context, sealed, entries, "thumbnails", policy, budget, permitted, progress);
+					budget.checkRemaining(sealed);
+				} catch (InterruptedIOException | SpaceRequired e) {
+					throw e;
+				} catch (IOException e) {
 					check(permitted);
-					if (VaultCacheFiles.packed(file) && name.startsWith(".")
-							|| name.endsWith(".part") || name.endsWith(".incomplete") || name.endsWith(".tmp")
-							|| new File(source, name + ".incomplete").exists()) continue;
-					if (!file.isFile() || Files.isSymbolicLink(file.toPath())) throw new IOException("Invalid media file");
-					String path = "cache/" + category + "/" + name;
-					long modified = file.lastModified();
-					if (!allowsCachedCopy(policy, path, modified)) continue;
-					try (InputStream input = VaultCacheFiles.packed(file)
-							? VaultStreams.read(file) : VaultStreams.readUnpacked(file)) {
-						stageStream(context, sealed, entries, path, modified, input, permitted);
-					}
+					ProfileVault.require();
+					throw new MediaStageFailure(e);
+				} finally {
+					VaultCacheFiles.closeExitReaders();
 				}
+				trace.finish("ok", "prepared_files=" + entries.size());
 			}
+			trace.start("save_inventory");
 			File inventory = child(work, "sealed-inventory");
 			try (DataOutputStream output = new DataOutputStream(VaultStreams.write(inventory, "vault-exit-v2/inventory"))) {
 				output.writeInt(INVENTORY_WITH_POLICY);
@@ -283,6 +394,7 @@ final class VaultExit {
 				state.put(PENDING, lease.id).put(INVENTORY_HASH, SecurityStore.encode(inventoryHash)).put(SEALED, true);
 				return null;
 			});
+			trace.finish("ok", "prepared_files=" + entries.size() + " recovery_pending=true");
 		} catch (IOException | RuntimeException e) {
 			// A commit can reach disk before its verification fails. Never discard such a snapshot.
 			try { discardAbandoned(context); } catch (IOException cleanup) { e.addSuppressed(cleanup); }
@@ -334,6 +446,15 @@ final class VaultExit {
 
 	private static boolean disposable(String name) {
 		return name.equals("tabs/saved-pages") || name.startsWith("cache/");
+	}
+
+	static boolean isMediaCache(String name) {
+		return name.startsWith("cache/media/") || name.startsWith("cache/thumbnails/");
+	}
+
+	static boolean canRestoreCache(long available, long reserve, long size) {
+		return reserve >= 0 && size >= 0 && available >= reserve && available - reserve >= size
+				&& available - reserve - size >= 64 * 1024L;
 	}
 
 	private static boolean allowsCachedCopy(VaultTransferPolicy policy, String name, long modified) {
@@ -492,9 +613,10 @@ final class VaultExit {
 		}
 	}
 
-	private static File unpackSealed(File source, int index, SealedEntry entry, File destination) throws IOException {
+	private static File unpackSealed(File source, int index, SealedEntry entry, File destination,
+			VaultProgress progress) throws IOException {
 		try (InputStream input = VaultStreams.read(source, sealPurpose(index))) {
-			copy(input, destination, entry.modified(), VaultExit::transferAuthorized);
+			copy(input, destination, entry.modified(), VaultExit::transferAuthorized, progress);
 		}
 		return destination;
 	}
@@ -515,7 +637,7 @@ final class VaultExit {
 			String name = entry.name();
 			if (!name.equals("pages.db") && !name.equals("history.db")) continue;
 			try {
-				File copy = unpackSealed(child(sealed, Integer.toString(i)), i, entry, child(directory(workspace), name));
+				File copy = unpackSealed(child(sealed, Integer.toString(i)), i, entry, child(directory(workspace), name), null);
 				// The outer wrapper is removed here. Posts and visits are still protected records.
 				if (name.equals("pages.db")) PagesDatabase.validateVaultExitSnapshot(copy, policy.threads());
 				else HistoryDatabase.validateVaultExitSnapshot(copy, policy.history());
@@ -541,7 +663,9 @@ final class VaultExit {
 				key -> key.startsWith("data_retention_") || Preferences.KEY_REMEMBER_HISTORY.equals(key)));
 	}
 
-	private static void finishSealed(Context context, File root, String profile, byte[] inventoryHash) throws IOException {
+	private static void finishSealed(Context context, File root, String profile, byte[] inventoryHash,
+			VaultProgress progress, VaultDiagnostics trace) throws IOException {
+		trace.start("read_inventory");
 		if (!profile.equals(ProfileVault.require().id)) throw new IOException("Unexpected recovery key");
 		File manifest = child(root, "sealed-inventory");
 		verify(manifest, inventoryHash);
@@ -570,6 +694,8 @@ final class VaultExit {
 			}
 		}
 
+		trace.finish("ok", "inventory_entries=" + entries.size());
+		trace.start("verify_copies_and_space");
 		File sealed = child(root, "sealed");
 		File publishing = child(root, "publishing");
 		PrivacyResetFiles.delete(publishing);
@@ -579,29 +705,58 @@ final class VaultExit {
 		long historyBytes = 0;
 		ArrayList<Integer> required = new ArrayList<>();
 		ArrayList<Integer> optional = new ArrayList<>();
+		progress.totals(entries.size(), -1);
 		for (int i = 0; i < entries.size(); i++) {
 			SealedEntry entry = entries.get(i);
 			String name = entry.name();
-			boolean cache = disposable(name);
-			(cache ? optional : required).add(i);
-			if (!allowsCachedCopy(policy, name, entry.modified())) continue;
+			if (disposable(name)) {
+				optional.add(i);
+				continue;
+			}
+			required.add(i);
 			File source = child(sealed, Integer.toString(i));
 			verifyTransferEntry(source, entry.name(), entry.digest());
+			progress.file();
 			if (name.equals("history.db")) historyBytes = source.length();
 			else if (name.equals("pages.db")) pagesBytes = source.length();
-			else if (!cache && !installedFileMatches(target(context, name), entry)) {
+			else if (!installedFileMatches(target(context, name), entry)) {
 				immutableBytes = Math.addExact(immutableBytes, source.length());
 			}
 		}
 		File common = context.getDatabasePath("common.db");
 		requireSpace(root, sealedSpaceRequired(immutableBytes, pagesBytes, historyBytes, common.length(), applying));
+		// Check eligible media before the first publish, but do not read a cache
+		// entry we already know cannot be restored. All selected files are verified.
+		long retryReserve = sealedSpaceRequired(0, pagesBytes, historyBytes, common.length(), true);
+		for (int i : optional) {
+			check(VaultExit::transferAuthorized);
+			SealedEntry entry = entries.get(i);
+			String name = entry.name();
+			if (allowsCachedCopy(policy, name, entry.modified())) {
+				File source = child(sealed, Integer.toString(i));
+				if (isMediaCache(name) && !canRestoreCache(root.getUsableSpace(), retryReserve, source.length())) {
+					progress.file(); // Processed inventory item, not an installed copy.
+					continue;
+				}
+				verifyTransferEntry(source, name, entry.digest());
+			}
+			required.add(i);
+			progress.file();
+		}
 		if (!applying) {
+			progress.begin(VaultProgress.Phase.DATABASE_CHECK);
 			validateHistoryDestination(context);
 			validateSealedDatabases(sealed, publishing, entries, policy);
 		}
 
-		required.addAll(optional);
-		for (int i : required) {
+		trace.finish("ok", "required_entries=" + (entries.size() - optional.size())
+				+ " optional_entries=" + optional.size() + " resume_publishing=" + applying);
+		trace.start("publish_profile");
+		progress.begin(VaultProgress.Phase.INSTALL);
+		for (int processed = 0; processed < required.size(); processed++) {
+			// Each completed decision counts, including retained or skipped cache items.
+			progress.entries(processed, required.size());
+			int i = required.get(processed);
 			check(VaultExit::transferAuthorized);
 			SealedEntry entry = entries.get(i);
 			String name = entry.name();
@@ -613,8 +768,8 @@ final class VaultExit {
 			}
 			File source = child(sealed, Integer.toString(i));
 			if (disposable(name) && (Files.notExists(source.toPath(), LinkOption.NOFOLLOW_LINKS)
-					|| root.getUsableSpace() < Math.addExact(Math.addExact(source.length(), 64 * 1024L),
-							sealedSpaceRequired(0, pagesBytes, historyBytes, common.length(), true)))) continue;
+					|| !canRestoreCache(root.getUsableSpace(), sealedSpaceRequired(0, pagesBytes, historyBytes,
+							common.length(), true), source.length()))) continue;
 			// A matching destination is a durable per-file checkpoint. The authenticated
 			// inventory remains the source of truth even if the process stops after a rename.
 			if (applying && to != null && installedFileMatches(to, entry)) {
@@ -623,7 +778,7 @@ final class VaultExit {
 				continue;
 			}
 			try {
-				File ready = unpackSealed(source, i, entry, child(directory(publishing), "ready"));
+				File ready = unpackSealed(source, i, entry, child(directory(publishing), "ready"), progress);
 				if (name.equals("history.db")) {
 					File history = child(publishing, "history");
 					HistoryDatabase.materializeVaultExit(ready, history, policy.history());
@@ -645,6 +800,7 @@ final class VaultExit {
 				}
 			} finally { PrivacyResetFiles.delete(publishing); }
 		}
+		progress.entries(required.size(), required.size());
 		SecurityStore.authorizedUpdate(context, VaultExit::transferAuthorized, state -> {
 			if (!profile.equals(state.optString(PENDING))) throw new IOException("Transfer changed");
 			state.put(FINALIZING, true);
@@ -727,7 +883,7 @@ final class VaultExit {
 	}
 
 	private static void applyLegacyTransfer(Context context, File root, String profile, List<Entry> entries,
-			java.util.Set<String> names, VaultTransferPolicy policy) throws IOException {
+			java.util.Set<String> names, VaultTransferPolicy policy, VaultProgress progress) throws IOException {
 		File publishing = child(root, "publishing");
 		PrivacyResetFiles.delete(publishing);
 		File filteredPages = null;
@@ -746,12 +902,12 @@ final class VaultExit {
 				var retained = legacyRetainedThreads(context, root, names);
 				filteredPages = child(directory(publishing), "pages.db");
 				try (InputStream input = new FileInputStream(source)) {
-					copy(input, filteredPages, source.lastModified(), () -> true);
+					copy(input, filteredPages, source.lastModified(), () -> true, null);
 				}
 				if (!source.equals(staged)) {
 					File retainedSource = child(publishing, "original-pages.db");
 					try (InputStream input = new FileInputStream(source)) {
-						copy(input, retainedSource, source.lastModified(), () -> true);
+						copy(input, retainedSource, source.lastModified(), () -> true, null);
 					}
 					move(retainedSource, staged);
 				}
@@ -766,15 +922,19 @@ final class VaultExit {
 				state.put(APPLYING, true);
 				return null;
 			});
+			progress.begin(VaultProgress.Phase.INSTALL);
+			progress.totals(entries.size(), -1);
 			for (Entry entry : entries) {
 				if (filteredPages != null && entry.name().equals("pages.db")) {
 					installFile(root, new Entry(entry.name(), filteredDigest), filteredPages, target(context, entry.name()));
 				} else install(context, root, entry, policy);
+				progress.file();
 			}
 		} finally { PrivacyResetFiles.delete(publishing); }
 	}
 
-	private static void finishLegacy(Context context, File root, String profile, byte[] digest) throws IOException {
+	private static void finishLegacy(Context context, File root, String profile, byte[] digest,
+			VaultProgress progress) throws IOException {
 		VaultTransferPolicy policy = readLegacyPolicy(context);
 		File manifest = child(root, "inventory");
 		verify(manifest, digest);
@@ -795,6 +955,7 @@ final class VaultExit {
 		if (!names.containsAll(List.of("pages.db", "history.db", "my-posts.json"))) {
 			throw new IOException("Incomplete transfer inventory");
 		}
+		progress.totals(entries.size(), -1);
 		for (Entry entry : entries) {
 			File present = legacySource(context, root, entry.name());
 			verifyTransferEntry(present, entry.name(), entry.digest());
@@ -807,12 +968,15 @@ final class VaultExit {
 					}
 				} catch (RuntimeException e) { throw new IOException("Cannot verify legacy transfer database", e); }
 			}
+			progress.file();
 		}
 		validateHistoryDestination(context);
-		applyLegacyTransfer(context, root, profile, entries, names, policy);
+		applyLegacyTransfer(context, root, profile, entries, names, policy, progress);
 	}
 
-	static void finish(Context context) throws IOException {
+	static void finish(Context context, VaultProgress progress) throws IOException {
+		VaultDiagnostics trace = new VaultDiagnostics(context, "exit_finish");
+		trace.start("read_recovery_state");
 		File root = work(context);
 		File gate = new File(SecurityStore.directory(context), "vault-exit.lock");
 		try (RandomAccessFile file = new RandomAccessFile(gate, "rw"); FileLock lock = file.getChannel().lock()) {
@@ -821,15 +985,22 @@ final class VaultExit {
 				PrivacyReset.stopOtherProcesses(context);
 				boolean sealed = SecurityStore.update(context, state -> state.optBoolean(SEALED));
 				boolean finalizing = SecurityStore.update(context, state -> state.optBoolean(FINALIZING));
+				trace.finish("ok", "sealed=" + sealed + " resuming_finalization=" + finalizing);
 				if (!finalizing) {
+					trace.start("read_inventory_hash");
 					byte[] digest = SecurityStore.update(context,
 							state -> android.util.Base64.decode(state.getString(INVENTORY_HASH), android.util.Base64.NO_WRAP));
-					if (sealed) finishSealed(context, root, profile, digest);
+					trace.finish("ok", "");
+					if (sealed) finishSealed(context, root, profile, digest, progress, trace);
 					else {
-						finishLegacy(context, root, profile, digest);
+						trace.start("publish_legacy_profile");
+						finishLegacy(context, root, profile, digest, progress);
 						SecurityStore.update(context, state -> { state.put(FINALIZING, true); return null; });
 					}
+					trace.finish("ok", "");
 				}
+				progress.begin(VaultProgress.Phase.CLEANUP);
+				trace.start("finalize_profile");
 				SecurityStore.update(context, state -> {
 					if (state.optBoolean("reset_pending") || !profile.equals(state.optString(PENDING))
 							|| !profile.equals(state.getJSONObject(VaultKeys.FIELD).getString("id"))) {
@@ -847,8 +1018,13 @@ final class VaultExit {
 					state.put("profile_generation", state.optLong("profile_generation") + 1);
 					return null;
 				});
+				trace.finish("ok", "");
+			} else {
+				trace.finish("ok", "pending_profile=false");
 			}
+			trace.start("cleanup");
 			if (SecurityStore.update(context, state -> state.optBoolean(CLEANUP))) {
+				progress.begin(VaultProgress.Phase.CLEANUP);
 				for (File old : List.of(new File(context.getFilesDir(), "vault-archives-v1"),
 						new File(context.getCacheDir(), "vault-v1"),
 						new File(context.getNoBackupFilesDir(), "vault-import-inventory-v1"),
@@ -861,6 +1037,13 @@ final class VaultExit {
 				}
 				SecurityStore.update(context, state -> { state.remove(CLEANUP); return null; });
 			}
-		} catch (RuntimeException e) { throw new IOException("Vault transfer interrupted", e); }
+			trace.finish("ok", "recovery_complete=true");
+		} catch (IOException e) {
+			trace.failed(e);
+			throw e;
+		} catch (RuntimeException e) {
+			trace.failed(e);
+			throw new IOException("Vault transfer interrupted", e);
+		}
 	}
 }

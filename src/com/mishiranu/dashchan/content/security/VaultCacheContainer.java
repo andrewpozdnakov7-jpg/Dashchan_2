@@ -46,6 +46,7 @@ final class VaultCacheContainer implements java.io.Closeable {
 	private final String purpose;
 	private final int capacity;
 	private final long size;
+	private final boolean exitOnly;
 	private final BitSet occupied = new BitSet();
 	private final Map<Entry, Integer> readers = new HashMap<>();
 	private final ArrayList<Writer> writers = new ArrayList<>();
@@ -62,17 +63,35 @@ final class VaultCacheContainer implements java.io.Closeable {
 	interface LeaseCheck { void check() throws IOException; }
 
 	VaultCacheContainer(File file, long size, VaultKeys.Session session, LeaseCheck leaseCheck) throws IOException {
+		this(file, size, session, leaseCheck, false);
+	}
+
+	// An exit snapshot must not apply a new quota, create a file or repair the source journal.
+	static VaultCacheContainer openForExit(File file, VaultKeys.Session session, LeaseCheck check) throws IOException {
+		long storedSize = file.length();
+		if (!file.isFile() || storedSize < DATA + BLOCK
+				|| storedSize > com.mishiranu.dashchan.content.Preferences.MAX_CACHE_SIZE * 1_000_000L) {
+			throw new IOException("Unexpected source cache size");
+		}
+		return new VaultCacheContainer(file, storedSize, session, check, true);
+	}
+
+	private VaultCacheContainer(File file, long size, VaultKeys.Session session, LeaseCheck leaseCheck,
+			boolean exitOnly) throws IOException {
+		this.exitOnly = exitOnly;
 		this.session = session;
 		this.leaseCheck = leaseCheck;
 		this.size = size;
 		purpose = "cache-container-v1/" + file.getName();
 		capacity = Math.toIntExact((size - DATA) / BLOCK);
 		if (capacity <= 0 || Files.isSymbolicLink(file.toPath())) throw new IOException("Invalid cache container");
-		RandomAccessFile randomAccess = new RandomAccessFile(file, "rw");
+		RandomAccessFile randomAccess = new RandomAccessFile(file, exitOnly ? "r" : "rw");
 		descriptor = randomAccess.getFD();
 		channel = randomAccess.getChannel();
 		try {
-			if (channel.tryLock() == null) throw new IOException("Cache container already open");
+			if (channel.tryLock(0L, Long.MAX_VALUE, exitOnly) == null) {
+				throw new IOException("Cache container already open");
+			}
 			Index first = fileSize() == size ? readSlot(0) : null;
 			Index second = fileSize() == size ? readSlot(1) : null;
 			Index latest = first == null ? second : second == null || first.generation() > second.generation() ? first : second;
@@ -82,8 +101,13 @@ final class VaultCacheContainer implements java.io.Closeable {
 				// Dot entries are unpublished transfers. A downloaded object is visible after the move.
 				LinkedHashMap<String, Entry> recovered = new LinkedHashMap<>(entries);
 				if (recovered.keySet().removeIf(key -> key.contains("/.") || key.endsWith(".part")
-						|| key.endsWith(".incomplete") || recoveredIncomplete(key, entries))) commit(recovered);
+						|| key.endsWith(".incomplete") || recoveredIncomplete(key, entries))) {
+					if (exitOnly) entries = recovered;
+					else commit(recovered);
+				}
 			} else {
+				if (exitOnly) throw new IOException("No readable cache index for transfer");
+				check();
 				initialize();
 			}
 			rebuildAllocation();
@@ -194,6 +218,7 @@ final class VaultCacheContainer implements java.io.Closeable {
 	}
 
 	private void commit(LinkedHashMap<String, Entry> replacement) throws IOException {
+		if (exitOnly) throw new IOException("Read-only transfer cache");
 		check();
 		long sequence = generation + 1;
 		int slot = (int) (sequence & 1);
@@ -354,6 +379,7 @@ final class VaultCacheContainer implements java.io.Closeable {
 	synchronized OutputStream output(String name, long maximumCiphertext, boolean allowIncrementalEviction)
 			throws IOException {
 		check();
+		if (exitOnly) throw new IOException("Read-only transfer cache");
 		if (!allowIncrementalEviction && !entries.containsKey(name) && entries.size() >= MAX_ENTRIES) {
 			throw new VaultCacheFiles.CapacityException();
 		}

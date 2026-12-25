@@ -33,7 +33,7 @@ import com.mishiranu.dashchan.widget.ThemeEngine;
 import java.io.IOException;
 import java.util.ArrayList;
 
-/** Security settings are exposed only in the GitHub distribution while under development. */
+/** GitHub security screen with the opt-in Vault and storage settings. */
 public final class SecurityFragment extends PreferenceFragment {
 	static PreferenceFragment createStorageSettings() { return new DataRetentionFragment(); }
 
@@ -42,11 +42,8 @@ public final class SecurityFragment extends PreferenceFragment {
 	private final ArrayList<Preference<?>> items = new ArrayList<>();
 	private final ArrayList<Preference<?>> protectedItems = new ArrayList<>();
 	private CheckPreference downloadsToggle, screenshotsToggle, pipToggle, replyNotificationsToggle;
-	private AuthenticationPolicy.Mode displayedMode;
-	private Details displayedDetails;
-	private boolean displayedVault, displayedPassword;
+	private SecuritySettingsState.Layout displayedDetails;
 	private Preference<?> storage, hero;
-	private record Details(boolean additional, boolean incomplete) {}
 
 	@Override protected SharedPreferences getPreferences() { return Preferences.PREFERENCES; }
 	@Override protected boolean groupSettingsRows() { return true; }
@@ -59,16 +56,11 @@ public final class SecurityFragment extends PreferenceFragment {
 		refreshSecurityStatus();
 	}
 
-	private Details details() throws IOException {
-		return SecurityStore.update(requireContext(), s -> new Details(s.has("additional"), ExternalCleanupLedger.hasIncomplete(s)));
-	}
-
 	private void populateUnavailable() {
 		removeAllPreferences();
 		items.clear();
 		protectedItems.clear();
 		downloadsToggle = screenshotsToggle = pipToggle = replyNotificationsToggle = null;
-		displayedMode = null;
 		displayedDetails = null;
 		hero = iconButton(R.drawable.ic_lock, R.string.security_status_unknown,
 				p -> getString(R.string.security_status_unknown_summary));
@@ -76,21 +68,22 @@ public final class SecurityFragment extends PreferenceFragment {
 		addStorage();
 	}
 
-	private void populate(AuthenticationPolicy.Mode mode, Details details) {
+	private void populate(SecuritySettingsState.Layout details) {
+		AuthenticationPolicy.Mode mode = details.mode();
 		removeAllPreferences();
 		items.clear();
 		protectedItems.clear();
 		downloadsToggle = screenshotsToggle = pipToggle = replyNotificationsToggle = null;
-		displayedMode = mode;
 		displayedDetails = details;
-		displayedVault = ProfileVault.enabled();
-		displayedPassword = usesPassword();
+		boolean displayedVault = details.vault();
+		boolean displayedPassword = details.password();
 		SecurityStatusPreference status = new SecurityStatusPreference(requireContext(), mode != null,
-				getString(mode == null ? R.string.security_status_off_summary : displayedPassword
-						? mode.biometric ? R.string.vault_password_bio : R.string.vault_password : AppLockActivity.modeTitle(mode)));
+				getString(mode == null ? R.string.security_status_off_summary
+						: AppLockActivity.modeTitle(mode, displayedPassword)));
 		addPreference(status, false);
 		status.setOnClickListener(p -> open(AppLockActivity.AUTHENTICATION_MODE));
 		hero = status;
+		if (details.interrupted()) addTransferWarning(details.generation());
 		if (mode == null) {
 			addStorage();
 			addHeader(R.string.security_available_settings);
@@ -98,7 +91,7 @@ public final class SecurityFragment extends PreferenceFragment {
 					R.string.security_reentry_help);
 			helpRow(R.drawable.ic_pe_hide, R.string.security_privacy_section, R.string.security_privacy_summary,
 					R.string.security_privacy_help);
-			helpRow(R.drawable.ic_lock, R.string.security_additional_pin, R.string.security_additional_summary,
+			helpRow(R.drawable.ic_lock, R.string.security_additional_action, R.string.security_additional_summary,
 					R.string.security_delete_warning);
 			if (details.incomplete()) addCleanupStatus();
 			return;
@@ -142,7 +135,7 @@ public final class SecurityFragment extends PreferenceFragment {
 			else dialog.setPositiveButton(android.R.string.ok, null);
 			dialog.show();
 		});
-		if (displayedVault && !ProfileVault.migrating()) {
+		if (displayedVault && !details.migrating()) {
 			CheckPreference cacheContainers = addCheck(true, VaultCacheFiles.PREFERENCE, false,
 					R.string.vault_cache_containers, R.string.vault_cache_containers_summary)
 					.withIcon(R.drawable.ic_settings_home_media);
@@ -199,6 +192,12 @@ public final class SecurityFragment extends PreferenceFragment {
 		addPreference(row, false);
 		row.setOnClickListener(p -> MotionDialogBuilder.standard(requireContext()).withPredictiveDismissal().setTitle(title).setMessage(message)
 				.setPositiveButton(android.R.string.ok, null).show());
+	}
+
+	private void addTransferWarning(long generation) {
+		Preference<?> row = iconButton(R.drawable.ic_file_download, R.string.security_interrupted_transfers,
+				p -> getString(R.string.security_interrupted_transfers_summary));
+		SecuritySettingsState.bindTransferWarning(this, row, generation, this::refreshSecurityStatus);
 	}
 
 	private void addCleanupStatus() {
@@ -280,10 +279,6 @@ public final class SecurityFragment extends PreferenceFragment {
 		item.setOnClickListener(p -> open(action)); items.add(item);
 		if (!AppLockActivity.PRIMARY.equals(action)) protectedItems.add(item);
 	}
-	private boolean usesPassword() {
-		try { return SecurityStore.usesPassword(requireContext()); }
-		catch (IOException e) { return false; }
-	}
 	private void open(String action) {
 		startActivity(new Intent(requireContext(), AppLockActivity.class).putExtra("security_action", action));
 	}
@@ -294,35 +289,25 @@ public final class SecurityFragment extends PreferenceFragment {
 
 	private void refreshSecurityStatus() {
 		if (getView() == null) return;
-		boolean enabled;
-		try {
-			AuthenticationPolicy.Mode mode = SecurityStore.authenticationMode(requireContext());
-			Details details = details();
-			if (mode != displayedMode || !details.equals(displayedDetails) || displayedVault != ProfileVault.enabled()
-					|| displayedPassword != usesPassword()) populate(mode, details);
-			enabled = mode != null;
-		} catch (IOException e) {
-			populateUnavailable();
-			return;
-		}
+		SecuritySettingsState state;
+		try { state = SecuritySettingsState.read(requireContext()); }
+		catch (IOException e) { populateUnavailable(); return; }
+		SecuritySettingsState.Layout details = state.layout();
+		if (!details.equals(displayedDetails)) populate(details);
+		boolean enabled = details.mode() != null;
 		for (Preference<?> item : protectedItems) item.setEnabled(enabled);
-		try {
-			if (screenshotsToggle != null) screenshotsToggle.setValue(enabled && SecurityStore.update(requireContext(), s -> s.optBoolean(SecurityStore.ALLOW_SCREENSHOTS, false)));
-			if (pipToggle != null) pipToggle.setValue(enabled && SecurityStore.hidePipVideo(requireContext()));
-			if (replyNotificationsToggle != null) replyNotificationsToggle.setValue(enabled && SecurityStore.hideReplyTextInBackground(requireContext()));
-			if (downloadsToggle != null) {
-				downloadsToggle.setValue(SecurityStore.update(requireContext(), s -> s.has("delete_downloads_uri")));
-				downloadsToggle.setEnabled(enabled && SecurityStore.update(requireContext(), s -> s.has("additional")));
-			}
-		} catch (IOException e) {
-			populateUnavailable();
-			return;
+		if (screenshotsToggle != null) screenshotsToggle.setValue(enabled && state.screenshots());
+		if (pipToggle != null) pipToggle.setValue(enabled && state.hidePip());
+		if (replyNotificationsToggle != null) replyNotificationsToggle.setValue(enabled && state.hideReplies());
+		if (downloadsToggle != null) {
+			downloadsToggle.setValue(state.downloads());
+			downloadsToggle.setEnabled(enabled && details.additional());
 		}
 		for (Preference<?> item : items) item.invalidate();
 	}
 	@Override public void onDestroyView() {
 		items.clear(); protectedItems.clear(); downloadsToggle = null; screenshotsToggle = null; pipToggle = null;
-		replyNotificationsToggle = null; displayedMode = null; displayedDetails = null; storage = hero = null;
+		replyNotificationsToggle = null; displayedDetails = null; storage = hero = null;
 		super.onDestroyView();
 	}
 	@Override public void onViewStateRestored(Bundle state) {

@@ -71,6 +71,26 @@ public class ExternalCleanupLedgerTest {
 		assertFalse(ExternalCleanupLedger.hasIncomplete(state));
 	}
 
+	@Test public void transferNoticeDoesNotAuthorizeOrAcknowledgeFolderCleanup() throws Exception {
+		JSONObject state = new JSONObject().put("profile_generation", 4);
+		ExternalCleanupLedger.noteInterruptedTransfers(state);
+		assertFalse(state.has("reset_tree"));
+		assertFalse(ExternalCleanupLedger.hasIncomplete(state));
+		ExternalCleanupLedger.skipped(state, "tree-A");
+		ExternalCleanupLedger.cleared(state, "tree-B");
+		JSONObject restored = SecurityStateCodec.decode(SecurityStateCodec.encode(state));
+		assertTrue(ExternalCleanupLedger.hasInterruptedTransfers(restored));
+		ExternalCleanupLedger.acknowledgeTransfers(restored, 3);
+		assertTrue(ExternalCleanupLedger.hasInterruptedTransfers(restored));
+		restored.put("reset_pending", true);
+		ExternalCleanupLedger.acknowledgeTransfers(restored, 4);
+		assertTrue(ExternalCleanupLedger.hasInterruptedTransfers(restored));
+		restored.remove("reset_pending");
+		ExternalCleanupLedger.acknowledgeTransfers(restored, 4);
+		assertFalse(ExternalCleanupLedger.hasInterruptedTransfers(restored));
+		assertTrue(ExternalCleanupLedger.hasIncomplete(restored));
+	}
+
 	@Test public void receiptClassificationDoesNotInventAResetFromMissingState() throws Exception {
 		JSONObject state = new JSONObject();
 		assertEquals(PrivacyReset.RecoveryState.NORMAL_START, PrivacyReset.recoveryState(state, 3));

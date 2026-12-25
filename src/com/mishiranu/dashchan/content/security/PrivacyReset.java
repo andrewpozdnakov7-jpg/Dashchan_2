@@ -94,6 +94,15 @@ public final class PrivacyReset {
 			if (notifications != null) notifications.cancelAll();
 			preservePresentationPreferences(context);
 			File data = context.getDataDir().getCanonicalFile();
+			// Writers are stopped. Remember uncertainty before deleting the private journal.
+			// A temporary document outside the approved tree is never a reset deletion target.
+			if (hasInterruptedTransfers(new File(data, "shared_prefs"))) {
+				SecurityStore.update(context, s -> {
+					if (!s.optBoolean("reset_pending")) throw new IOException("Reset no longer pending");
+					ExternalCleanupLedger.noteInterruptedTransfers(s);
+					return null;
+				});
+			}
 			// Every target is inside app-owned storage. No URI traversal and no symlink following.
 			clearChildren(new File(data, "databases"), name -> false);
 			clearChildren(new File(data, "shared_prefs"), name -> "preferences.xml".equals(name) || "startup-notices.xml".equals(name));
@@ -221,6 +230,29 @@ public final class PrivacyReset {
 		}
 	}
 
+	static boolean hasInterruptedTransfers(File preferences) {
+		File journal = new File(preferences, chan.util.DataFile.TRANSFER_PREFERENCES + ".xml");
+		try {
+			// An unfinished preferences commit is ambiguous. Do not recover, rewrite or
+			// follow any of those files just to decide whether to display a warning.
+			if (java.nio.file.Files.isSymbolicLink(preferences.toPath())) return true;
+			for (String suffix : List.of(".bak", ".new")) {
+				if (!java.nio.file.Files.notExists(new File(journal.getPath() + suffix).toPath(),
+						java.nio.file.LinkOption.NOFOLLOW_LINKS)) return true;
+			}
+			if (java.nio.file.Files.notExists(journal.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return false;
+			if (!java.nio.file.Files.isRegularFile(journal.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return true;
+			boolean[] found = {false};
+			PresentationPreferencesFile.read(new android.util.AtomicFile(journal), key -> {
+				found[0] = true;
+				return false; // Do not collect names, URIs or preference values.
+			});
+			return found[0];
+		} catch (IOException | RuntimeException e) {
+			return true;
+		}
+	}
+
 	private static void preservePresentationPreferences(Context context) throws IOException {
 		// Called only after stopOtherProcesses: no normal preference writers remain.
 		// A live :security session provider may outlast several resets. Do not ask
@@ -231,8 +263,7 @@ public final class PrivacyReset {
 			forced.put(key, false);
 		}
 		forced.put("watcher_refresh_interval", 0);
-		PresentationPreferencesFile.retain(new File(directory, "preferences.xml"),
-				PrivacyResetPolicy::keepPreference, forced);
+		PresentationPreferencesFile.retainProfile(new File(directory, "preferences.xml"), forced);
 		if (BuildConfig.ENABLE_EXPERIMENTAL_INTERFACE_MOTION) {
 			// A lambda body becomes a synthetic method even when this branch is folded
 			// away for F-Droid. Bind a method reference instead, keeping notice keys

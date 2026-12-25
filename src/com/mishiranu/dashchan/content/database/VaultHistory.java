@@ -162,12 +162,15 @@ final class VaultHistory {
 	}
 
 	/** Replaying an interrupted migration preserves whichever visit is newer. */
-	static void transfer(SQLiteDatabase legacy, HistoryAccess access) throws IOException {
+	static void transfer(SQLiteDatabase legacy, HistoryAccess access,
+			java.util.function.BiConsumer<Integer, Integer> onRows) throws IOException {
 		try (SQLiteDatabase database = open()) {
 			database.beginTransaction();
 			try (Cursor rows = legacy.rawQuery("SELECT rowid, chan_name, board_name, thread_number, time, title" +
 					" FROM history", null)) {
 				int index = 0;
+				int total = rows.getCount();
+				onRows.accept(0, total);
 				while (rows.moveToNext()) {
 					if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
 					if ((index++ & 63) == 0) access.check();
@@ -183,6 +186,7 @@ final class VaultHistory {
 							throw new IOException("History migration verification failed");
 						}
 					}
+					if ((index & 31) == 0 || index == total) onRows.accept(index, total);
 				}
 				access.check();
 				database.setTransactionSuccessful();

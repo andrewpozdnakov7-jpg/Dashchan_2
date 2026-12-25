@@ -8,7 +8,6 @@ import androidx.annotation.NonNull;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.security.AppLockActivity;
-import com.mishiranu.dashchan.content.security.ProfileVault;
 import com.mishiranu.dashchan.content.security.SecurityStore;
 import com.mishiranu.dashchan.content.security.ReauthenticationPolicy;
 import com.mishiranu.dashchan.content.security.AuthenticationPolicy;
@@ -29,22 +28,37 @@ public final class SecurityFragment extends PreferenceFragment {
 	private final ArrayList<Preference<?>> items = new ArrayList<>();
 	private final ArrayList<Preference<?>> protectedItems = new ArrayList<>();
 	private CheckPreference downloadsToggle, screenshotsToggle, pipToggle, replyNotificationsToggle;
-	private AuthenticationPolicy.Mode displayedMode;
+	private SecuritySettingsState.Layout displayedDetails;
 	@Override protected SharedPreferences getPreferences() { return Preferences.PREFERENCES; }
 	@Override public void onViewCreated(@NonNull View view, Bundle state) {
 		super.onViewCreated(view, state);
-		AuthenticationPolicy.Mode mode = null;
-		try { mode = SecurityStore.authenticationMode(requireContext()); } catch (IOException ignored) {}
-		populate(mode);
+		refreshSecurityStatus();
 	}
-	private void populate(AuthenticationPolicy.Mode mode) {
-		removeAllPreferences(); items.clear(); protectedItems.clear(); displayedMode = mode;
-		Preference<?> authentication = addButton(getString(R.string.security_authentication_mode), p -> {
-			try { return getString(AppLockActivity.modeTitle(SecurityStore.authenticationMode(requireContext()))); }
-			catch (IOException e) { return getString(R.string.security_unavailable); }
-		});
+	private void populateUnavailable() {
+		removeAllPreferences();
+		items.clear(); protectedItems.clear();
+		downloadsToggle = screenshotsToggle = pipToggle = replyNotificationsToggle = null;
+		displayedDetails = null;
+		addButton(R.string.security_status_unknown, R.string.security_status_unknown_summary)
+				.setOnClickListener(p -> refreshSecurityStatus());
+	}
+	private void populate(SecuritySettingsState.Layout details) {
+		removeAllPreferences(); items.clear(); protectedItems.clear();
+		displayedDetails = details;
+		AuthenticationPolicy.Mode mode = details.mode();
+		int modeTitle = AppLockActivity.modeTitle(mode, details.password());
+		Preference<?> authentication = addButton(R.string.security_authentication_mode, modeTitle);
 		authentication.setOnClickListener(p -> open(AppLockActivity.AUTHENTICATION_MODE)); items.add(authentication);
-		if (mode != AuthenticationPolicy.Mode.BIOMETRIC_ONLY) button(R.string.security_primary_pin, AppLockActivity.PRIMARY, "primary");
+		if (details.interrupted()) {
+			Preference<?> notice = addButton(R.string.security_interrupted_transfers, R.string.security_interrupted_transfers_summary);
+			SecuritySettingsState.bindTransferWarning(this, notice, details.generation(), this::refreshSecurityStatus);
+		}
+		if (details.password()) {
+			Preference<?> replace = addButton(R.string.vault_set_pin, 0);
+			replace.setOnClickListener(p -> open(AppLockActivity.PRIMARY)); protectedItems.add(replace);
+		} else if (mode != AuthenticationPolicy.Mode.BIOMETRIC_ONLY) {
+			button(R.string.security_primary_pin, AppLockActivity.PRIMARY, "primary");
+		}
 		Preference<?> interval = addButton(getString(R.string.security_reauthentication), p -> {
 			try {
 				int minutes = SecurityStore.update(requireContext(), s -> ReauthenticationPolicy.normalize(
@@ -62,7 +76,7 @@ public final class SecurityFragment extends PreferenceFragment {
 		replyNotificationsToggle = addCheck(false, null, true, R.string.security_hide_reply_text, R.string.security_hide_reply_text_summary);
 		replyNotificationsToggle.setOnClickListener(p -> open(AppLockActivity.REPLY_NOTIFICATIONS)); protectedItems.add(replyNotificationsToggle);
 		// A profile already encrypted in a test install can still leave Vault.
-		if (ProfileVault.enabled() && !ProfileVault.migrating()) {
+		if (details.vault() && !details.migrating()) {
 			Preference<?> exit = addButton(R.string.vault_exit_action, 0);
 			exit.setOnClickListener(p -> open(AppLockActivity.VAULT_EXIT));
 			protectedItems.add(exit);
@@ -122,24 +136,28 @@ public final class SecurityFragment extends PreferenceFragment {
 	}
 	@Override public void onResume() {
 		super.onResume();
-		boolean enabled = false;
-		try {
-			AuthenticationPolicy.Mode mode = SecurityStore.authenticationMode(requireContext());
-			if (mode != displayedMode) populate(mode);
-			enabled = mode != null;
-		} catch (IOException ignored) {}
+		refreshSecurityStatus();
+	}
+	private void refreshSecurityStatus() {
+		if (getView() == null) return;
+		SecuritySettingsState state;
+		try { state = SecuritySettingsState.read(requireContext()); }
+		catch (IOException e) { populateUnavailable(); return; }
+		SecuritySettingsState.Layout details = state.layout();
+		if (!details.equals(displayedDetails)) populate(details);
+		boolean enabled = details.mode() != null;
 		for (Preference<?> item : protectedItems) item.setEnabled(enabled);
-		try {
-			screenshotsToggle.setValue(enabled && SecurityStore.update(requireContext(), s -> s.optBoolean(SecurityStore.ALLOW_SCREENSHOTS, false)));
-			pipToggle.setValue(enabled && SecurityStore.hidePipVideo(requireContext()));
-			replyNotificationsToggle.setValue(enabled && SecurityStore.hideReplyTextInBackground(requireContext()));
-			downloadsToggle.setValue(SecurityStore.update(requireContext(), s -> s.has("delete_downloads_uri")));
-			downloadsToggle.setEnabled(enabled && SecurityStore.update(requireContext(), s -> s.has("additional")));
-		} catch (IOException ignored) { downloadsToggle.setValue(false); screenshotsToggle.setValue(false); pipToggle.setValue(false); replyNotificationsToggle.setValue(true); }
+		if (screenshotsToggle != null) screenshotsToggle.setValue(enabled && state.screenshots());
+		if (pipToggle != null) pipToggle.setValue(enabled && state.hidePip());
+		if (replyNotificationsToggle != null) replyNotificationsToggle.setValue(enabled && state.hideReplies());
+		if (downloadsToggle != null) {
+			downloadsToggle.setValue(state.downloads());
+			downloadsToggle.setEnabled(enabled && details.additional());
+		}
 		for (Preference<?> item : items) item.invalidate();
 	}
 	@Override public void onDestroyView() {
-		items.clear(); protectedItems.clear(); downloadsToggle = null; screenshotsToggle = null; pipToggle = null; replyNotificationsToggle = null; displayedMode = null; super.onDestroyView();
+		items.clear(); protectedItems.clear(); downloadsToggle = null; screenshotsToggle = null; pipToggle = null; replyNotificationsToggle = null; displayedDetails = null; super.onDestroyView();
 	}
 	@Override public void onViewStateRestored(Bundle state) {
 		super.onViewStateRestored(state);

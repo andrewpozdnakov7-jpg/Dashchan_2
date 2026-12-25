@@ -1,5 +1,26 @@
 # Application lock and additional PIN — test plan
 
+## Additional PIN and Vault exit · 2026-12-25
+
+The following source expectations supersede the older distribution and reset notes.
+No device results are implied. Use isolated synthetic data for these cases.
+
+- In both distributions, turn off history recording and select the internal private
+  browser. After two additional-PIN resets, both decisions still apply, old visits
+  and browser data are gone, and background reply tracking stays off. An ordinary
+  new profile without these options keeps the original application defaults.
+- In GitHub, preserve explicit retention periods, memory-only modes and manual
+  saving restrictions. Clear old-cache markers, folder grants, selected paths
+  and the last album. F-Droid still uses its existing policy gates.
+- Select a wide player panel, a custom button order, a nondefault settings text
+  scale and compact dialogs. After reset and fresh startup, verify that the
+  appearance survives and first-run migrations do not overwrite existing choices.
+- During exit, inspect packed media with a changed cache limit and try an
+  unreadable test container separately. A cold read uses the stored length.
+  An unavailable index should produce the optional-cache decision. Cancellation
+  before publication should leave the source bytes unchanged. The ordinary
+  cache initialization and resize policy outside exit is independent.
+
 ## Current contract and historical verification notes (2026-11-11)
 
 This document includes historical patch notes. Their "not run" statements describe
@@ -167,7 +188,7 @@ Use only a disposable installation, synthetic backup and disposable folders.
 
 ## R05: retain player button placement (prepared; not device-verified)
 
-The presentation allowlist retains exactly `video_buttons_layout_v1`, containing
+The presentation allowlist retains the exact key `video_buttons_layout_v1`, containing
 only button identifiers and the column count. No `video_*` prefix rule is used;
 playback history, saved file positions and arbitrary future keys remain excluded.
 The policy regression test is prepared, not a recorded execution result.
@@ -349,8 +370,9 @@ Device checks still required, only on a disposable installation:
    still requires fresh primary-method authentication. Background/cancel prevents
    stale callbacks (main PIN in PIN-capable modes, strong biometrics in BIO-only).
 7. Interrupted/pending cleanup cannot resume via the timer or an old receipt.
-8. No settings entry or search route in F-Droid. Existing active locks are never
-   silently disabled by hiding settings.
+8. Security and reauthentication controls are searchable in both distributions.
+   Only GitHub exposes new Vault setup and the Data storage screen. F-Droid
+   can still recover an existing encrypted profile and leave Vault.
 
 No build, lint, tests, installation or device validation was performed. The live
 Wiki needs an interval-section update before release; no further publication is
@@ -358,8 +380,8 @@ authorized by the current source-edit request alone.
 
 ## Explicit unlock modes and automatic biometric prompt (source-only)
 
-GitHub Settings -> Security -> Unlock method offers PIN only, Biometrics only,
-or PIN and biometrics. The combined option means either method, not two-factor
+On an ordinary PIN profile in either distribution, Settings -> Security ->
+Unlock method offers PIN only, Biometrics only, or PIN and biometrics. The combined option means either method, not two-factor
 authentication. On ordinary entry both biometric-capable modes automatically
 request strong system biometrics once per Activity resume. Cancel/error leaves
 the main PIN available only in the combined mode; retry is explicit. There is

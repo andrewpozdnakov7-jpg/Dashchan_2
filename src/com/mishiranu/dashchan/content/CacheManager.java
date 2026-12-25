@@ -356,7 +356,9 @@ public class CacheManager implements Runnable {
 	}
 
 	/** Offline conversion. Never touch the public download tree here. */
-	public void protectCache() throws IOException {
+	public void protectCache() throws IOException { protectCache(bytes -> {}, () -> {}); }
+
+	public void protectCache(java.util.function.LongConsumer onBytes, Runnable onFile) throws IOException {
 		if (!ProfileVault.enabled() || !ProfileVault.migrating()) throw new IOException("No migration in progress");
 		synchronized (directoryLocker) { mediaWriteDirectory = null; thumbnailsWriteDirectory = null; }
 		synchronized (mediaCache) { if (!mediaWrites.isEmpty()) throw new IOException("Pending downloads"); }
@@ -383,7 +385,8 @@ public class CacheManager implements Runnable {
 						if (!source.delete() && source.exists()) throw new IOException("Incomplete cache file");
 						continue;
 					}
-					VaultStreams.migrateMedia(source, new File(dest, source.getName()));
+					VaultStreams.migrateMedia(source, new File(dest, source.getName()), onBytes);
+					onFile.run();
 				}
 			}
 		}

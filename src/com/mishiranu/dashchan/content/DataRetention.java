@@ -123,7 +123,9 @@ public final class DataRetention {
 
 	public static boolean allowManualSave(ManualSave category) {
 		if (isManualSaveEnabled(category)) return true;
-		ConcurrentUtils.HANDLER.post(() -> ClickableToast.show(category.message));
+		int message = BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS
+				? category.message : R.string.security_storage_previous_profile_blocked;
+		ConcurrentUtils.HANDLER.post(() -> ClickableToast.show(message));
 		return false;
 	}
 

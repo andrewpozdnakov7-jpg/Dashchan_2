@@ -14,6 +14,7 @@ public final class ExternalCleanupLedger {
 	private static final String HASHES = "external_cleanup_target_hashes";
 	private static final String UNKNOWN = "external_cleanup_unknown";
 	private static final String INCOMPLETE = "external_cleanup_incomplete";
+	private static final String INTERRUPTED_TRANSFERS = "interrupted_external_transfers";
 	private static final int MAX_TARGETS = 32;
 	private ExternalCleanupLedger() {}
 	private static boolean validIdentity(String value) {
@@ -86,6 +87,22 @@ public final class ExternalCleanupLedger {
 		state.put(HASHES, remaining);
 		if (state.optBoolean(UNKNOWN) || remaining.length() > 0) state.put(INCOMPLETE, true);
 		else state.remove(INCOMPLETE);
+	}
+
+	// Separate from the deletion ledger: a successful folder cleanup cannot settle
+	// an interrupted export to an unrelated folder, or vice versa.
+	static void noteInterruptedTransfers(JSONObject state) throws JSONException {
+		state.put(INTERRUPTED_TRANSFERS, true);
+	}
+
+	public static boolean hasInterruptedTransfers(JSONObject state) {
+		return state.optBoolean(INTERRUPTED_TRANSFERS);
+	}
+
+	public static void acknowledgeTransfers(JSONObject state, long generation) {
+		if (!state.optBoolean("reset_pending") && generation == state.optLong("profile_generation")) {
+			state.remove(INTERRUPTED_TRANSFERS);
+		}
 	}
 
 	public static boolean hasIncomplete(JSONObject state) {
