@@ -24,7 +24,12 @@ import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
 /** Private, disposable cache. A Bundle holds only its random key and current selection. */
-final class GalleryRestoreStore {
+public final class GalleryRestoreStore {
+	public static void clearBeforeProtection() throws IOException {
+		File[] old = directory().listFiles();
+		if (old == null) throw new IOException("Missing restore directory");
+		for (File f : old) if (f.isFile() && !f.delete() && f.exists()) throw new IOException("Old restore data");
+	}
 	private static final Executor WORKER = ConcurrentUtils.newSingleThreadPool(3000, "GalleryRestore", null);
 	private static final long MAX_TOTAL = 32L * 1024 * 1024, MAX_AGE = 7L * 24 * 60 * 60 * 1000;
 
@@ -65,7 +70,12 @@ final class GalleryRestoreStore {
 					file = new AtomicFile(new File(directory, token));
 					output = file.startWrite();
 					try (AuditDiagnostics.Scope encode = AuditDiagnostics.begin("Audit/Gallery/encode").count(items.size())) {
-						GalleryRestoreCodec.write(output, new GalleryRestoreCodec.Snapshot(chanName, descriptors));
+						var snapshot = new GalleryRestoreCodec.Snapshot(chanName, descriptors);
+						if (com.mishiranu.dashchan.content.security.ProfileVault.enabled()) {
+							java.io.ByteArrayOutputStream records = new java.io.ByteArrayOutputStream();
+							GalleryRestoreCodec.write(records, snapshot);
+							output.write(com.mishiranu.dashchan.content.security.ProfileVault.encode("restore/" + token, records.toByteArray()));
+						} else GalleryRestoreCodec.write(output, snapshot);
 						encode.result("ok");
 					}
 					try (AuditDiagnostics.Scope sync = AuditDiagnostics.begin("Audit/Gallery/finishWrite")) {
@@ -107,9 +117,12 @@ final class GalleryRestoreStore {
 					if (!GalleryRestoreCodec.validToken(token)) throw new IOException("Invalid snapshot key");
 					File file = new File(directory(), token);
 					if (!file.isFile()) { load.result("missing"); throw new IOException("Cache unavailable"); }
-					if (file.length() > GalleryRestoreCodec.MAX_BYTES) { load.result("oversize"); throw new IOException("Cache unavailable"); }
+					if (System.currentTimeMillis() - file.lastModified() > MAX_AGE || file.length() > GalleryRestoreCodec.MAX_BYTES + 28L) { load.result("oversize"); throw new IOException("Cache unavailable"); }
 					GalleryRestoreCodec.Snapshot snapshot;
-					try (FileInputStream input = new FileInputStream(file)) {
+					try (java.io.InputStream input = com.mishiranu.dashchan.content.security.ProfileVault.enabled()
+							? new java.io.ByteArrayInputStream(com.mishiranu.dashchan.content.security.ProfileVault.decode(
+									"restore/" + token, java.nio.file.Files.readAllBytes(file.toPath())))
+							: new FileInputStream(file)) {
 						snapshot = GalleryRestoreCodec.read(input, signal::isCanceled);
 					}
 					if (!Objects.equals(chanName, snapshot.chan())) throw new IOException("Wrong source");

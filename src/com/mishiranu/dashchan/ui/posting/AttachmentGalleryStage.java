@@ -9,7 +9,9 @@ import com.mishiranu.dashchan.content.storage.DraftsStorage;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions;
 import com.mishiranu.dashchan.ui.posting.photo.PhotoEditorContract;
 import java.io.File;
-import java.io.FileOutputStream;
+import com.mishiranu.dashchan.content.security.ProfileVault;
+import com.mishiranu.dashchan.content.security.VaultStreams;
+import java.io.OutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
@@ -34,7 +36,9 @@ final class AttachmentGalleryStage {
 		catch (IllegalArgumentException ignored) { return false; }
 	}
 
-	private static File root(Context context) { return new File(context.getCacheDir(), "attachment-picker-v1"); }
+	private static File root(Context context) {
+		return new File(ProfileVault.enabled() ? ProfileVault.directory() : context.getCacheDir(), "attachment-picker-v1");
+	}
 	private static File dir(Context context, String id) {
 		if (!validId(id)) throw new IllegalArgumentException("Invalid gallery session");
 		return new File(root(context), id);
@@ -51,7 +55,8 @@ final class AttachmentGalleryStage {
 			if (dirs == null) return;
 			for (File candidate : dirs) synchronized (AttachmentGalleryStage.class) {
 				if (validId(candidate.getName()) && !active.contains(candidate.getName()) &&
-						candidate.lastModified() < System.currentTimeMillis() - MAX_AGE) erase(candidate);
+						(VaultStreams.protectedFile(new File(candidate, "probe")) ||
+						candidate.lastModified() < System.currentTimeMillis() - MAX_AGE)) erase(candidate);
 			}
 		});
 	}
@@ -89,7 +94,7 @@ final class AttachmentGalleryStage {
 				MessageDigest digest;
 				try { digest = MessageDigest.getInstance("SHA-256"); }
 				catch (NoSuchAlgorithmException e) { throw new AssertionError(e); }
-				try (FileOutputStream out = new FileOutputStream(temp)) {
+				try (OutputStream out = VaultStreams.writeWorkspace(temp)) {
 					byte[] bytes = new byte[64 * 1024];
 					int n;
 					while ((n = in.read(bytes)) != -1) {

@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.ui.gallery;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import com.mishiranu.dashchan.widget.MotionDialogBuilder;
 import android.app.AlertDialog;
 import android.content.Context;
@@ -12,6 +14,9 @@ import android.util.Pair;
 import androidx.fragment.app.FragmentManager;
 import chan.content.Chan;
 import com.mishiranu.dashchan.R;
+import com.mishiranu.dashchan.content.HiddenThreadMedia;
+import com.mishiranu.dashchan.content.HiddenThreadSettings;
+import com.mishiranu.dashchan.ui.HiddenThreadUi;
 import com.mishiranu.dashchan.content.CacheManager;
 import com.mishiranu.dashchan.content.async.ExecutorTask;
 import com.mishiranu.dashchan.content.async.ReadFileTask;
@@ -104,7 +109,7 @@ public class ImageUnit {
 			readFileTask = null;
 			readBitmapCallback = null;
 		}
-		if (holder.mediaSummary.updateSize(file.length())) {
+		if (holder.mediaSummary.updateSize(VaultStreams.size(file))) {
 			instance.galleryInstance.callback.updateTitle();
 		}
 		FileHolder fileHolder = FileHolder.obtain(file);
@@ -115,6 +120,28 @@ public class ImageUnit {
 		DecodeBitmapTask decodeBitmapTask = new DecodeBitmapTask(file, fileHolder);
 		decodeBitmapTask.execute(EXECUTOR);
 		holder.decodeBitmapTask = decodeBitmapTask;
+		bindHiddenThread(holder, file, fileHolder);
+	}
+
+	private void bindHiddenThread(PagerInstance.ViewHolder holder, File file, FileHolder fileHolder) {
+		HiddenThreadUi.bindPreview(holder.hiddenThreadPreview, null, null);
+		var item = holder.galleryItem;
+		String forum = instance.galleryInstance.chanName;
+		Context context = instance.galleryInstance.context;
+		if (item == null || attachmentPhotoPreview
+				|| com.mishiranu.dashchan.content.Preferences.isSfwMode()
+				|| !HiddenThreadSettings.autoRead(forum, item.boardName)
+				|| fileHolder.getImageType() != FileHolder.ImageType.IMAGE_PNG) return;
+		HiddenThreadMedia.scan(context, file, null, false, scan -> {
+			if (holder.galleryItem != item || scan.result() == null
+					|| com.mishiranu.dashchan.content.Preferences.isSfwMode()
+					|| !HiddenThreadSettings.autoRead(forum, item.boardName)) return;
+			HiddenThreadUi.bindPreview(holder.hiddenThreadPreview, scan.result(), () -> {
+				if (instance.currentHolder == holder && holder.galleryItem == item) {
+					HiddenThreadUi.show(HiddenThreadUi.activity(context), scan.result());
+				}
+			});
+		});
 	}
 
 	private void loadImage(Uri uri, File cachedFile, PagerInstance.ViewHolder holder) {
@@ -288,7 +315,7 @@ public class ImageUnit {
 				} catch (IOException e) {
 					// Ignore exception
 				}
-			} else if (fileHolder.getImageType() == FileHolder.ImageType.IMAGE_GIF) {
+			} else if (fileHolder.getImageType() == FileHolder.ImageType.IMAGE_GIF && !VaultStreams.protectedFile(file)) {
 				try {
 					gifDecoder = new GifDecoder(file);
 					return null;
@@ -298,7 +325,8 @@ public class ImageUnit {
 			}
 			try {
 				int maxSize = photoView.getMaximumImageSizeAsync();
-				if (fileHolder.getImageType() == FileHolder.ImageType.IMAGE_WEBP) {
+				if (fileHolder.getImageType() == FileHolder.ImageType.IMAGE_WEBP
+						|| fileHolder.getImageType() == FileHolder.ImageType.IMAGE_GIF && VaultStreams.protectedFile(file)) {
 					try {
 						animatedWebp = AnimatedPhoto.open(file, fileHolder, maxSize);
 					} catch (IOException ignored) {

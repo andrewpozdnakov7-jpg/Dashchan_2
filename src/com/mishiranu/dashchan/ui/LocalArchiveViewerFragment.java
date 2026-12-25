@@ -3,6 +3,13 @@ package com.mishiranu.dashchan.ui;
 import com.mishiranu.dashchan.widget.MotionDialogBuilder;
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import com.mishiranu.dashchan.content.security.ProfileGeneration;
+import com.mishiranu.dashchan.content.security.ProtectedActivityResults;
+import com.mishiranu.dashchan.content.security.SecurityStore;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.LayoutInflater;
@@ -58,6 +65,24 @@ public class LocalArchiveViewerFragment extends ContentFragment implements Posts
 	private static final String LOCAL_HOST = "local.archive";
 	private static final String LOCAL_BASE_URL = "https://" + LOCAL_HOST + "/";
 	private static final int MENU_VIEW_MODE = 0x6100;
+	private static final int MENU_EXPORT = 0x6101;
+	private static final String EXPORT_ARCHIVE = "pendingExportArchive";
+	private static final String EXPORT_GENERATION = "pendingExportGeneration";
+	private String pendingExportArchive;
+	private long pendingExportGeneration = -1;
+	private final ActivityResultLauncher<Intent> archiveExportFolder =
+			ProtectedActivityResults.register(this, "archive-export-folder",
+					new ActivityResultContracts.StartActivityForResult(), result -> {
+						String id = pendingExportArchive;
+						long generation = pendingExportGeneration;
+						pendingExportArchive = null;
+						pendingExportGeneration = -1;
+						if (id != null && generation >= 0 && result.getResultCode() == android.app.Activity.RESULT_OK
+								&& result.getData() != null && result.getData().getData() != null) {
+							exportArchive(result.getData().getData(), id, generation);
+						}
+					});
+	private boolean exporting;
 	private static final int VIEW_ORIGINAL = 0;
 	private static final int VIEW_ADAPTIVE = 1;
 	private static final int VIEW_NATIVE = 2;
@@ -81,6 +106,15 @@ public class LocalArchiveViewerFragment extends ContentFragment implements Posts
 		Bundle args = new Bundle();
 		args.putString(EXTRA_ID, id);
 		setArguments(args);
+	}
+
+	@Override
+	public void onCreate(Bundle state) {
+		super.onCreate(state);
+		if (state != null) {
+			pendingExportArchive = state.getString(EXPORT_ARCHIVE);
+			pendingExportGeneration = state.getLong(EXPORT_GENERATION, -1);
+		}
 	}
 
 	@Override
@@ -137,6 +171,10 @@ public class LocalArchiveViewerFragment extends ContentFragment implements Posts
 	@Override
 	public void onSaveInstanceState(@NonNull Bundle outState) {
 		super.onSaveInstanceState(outState);
+		if (pendingExportArchive != null) {
+			outState.putString(EXPORT_ARCHIVE, pendingExportArchive);
+			outState.putLong(EXPORT_GENERATION, pendingExportGeneration);
+		}
 		if (viewModeInitialized) {
 			outState.putInt(EXTRA_VIEW_MODE, viewMode);
 		}
@@ -145,6 +183,7 @@ public class LocalArchiveViewerFragment extends ContentFragment implements Posts
 	@Override
 	public void onCreateOptionsMenu(Menu menu, boolean primary) {
 		menu.add(0, MENU_VIEW_MODE, 0, R.string.local_archive_view_mode);
+		menu.add(0, MENU_EXPORT, 1, R.string.vault_archive_export);
 		updateViewModeMenu(menu);
 	}
 
@@ -159,10 +198,82 @@ public class LocalArchiveViewerFragment extends ContentFragment implements Posts
 			showViewModeDialog();
 			return true;
 		}
+		if (item.getItemId() == MENU_EXPORT && archiveItem != null && !exporting) {
+			try {
+				pendingExportGeneration = ProfileGeneration.current(requireContext());
+				pendingExportArchive = archiveItem.id;
+				archiveExportFolder.launch(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+						.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+			} catch (IOException | RuntimeException e) {
+				pendingExportArchive = null;
+				pendingExportGeneration = -1;
+				ClickableToast.show(R.string.vault_archive_export_failed);
+			}
+			return true;
+		}
 		return false;
 	}
 
+	private void exportArchive(Uri tree, String id, long generation) {
+		if (exporting || !id.equals(requireArguments().getString(EXTRA_ID))) return;
+		Context context = requireContext().getApplicationContext();
+		exporting = true;
+		invalidateOptionsMenu();
+		ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> {
+			boolean recording = com.mishiranu.dashchan.media.VideoDiagnostics.isRecording();
+			long started = android.os.SystemClock.elapsedRealtime();
+			long[] checks = {0, 0, 0};
+			java.util.function.BooleanSupplier permitted = () -> {
+				if (!recording) return SecurityStore.canExportArchive(context, generation);
+				long at = android.os.SystemClock.elapsedRealtime();
+				boolean allowed = SecurityStore.canExportArchive(context, generation);
+				checks[0]++;
+				checks[1] += android.os.SystemClock.elapsedRealtime() - at;
+				if (!allowed) checks[2]++;
+				return allowed;
+			};
+			int status = R.string.vault_archive_export_failed;
+			String outcome = "io_error";
+			long archiveStarted = started;
+			try {
+				if (!permitted.getAsBoolean()) throw new IOException("Archive profile changed");
+				// Choosing the same folder can restore permission to clean a previous interrupted export.
+				chan.util.DataFile.recoverStagedDownloads(context);
+				LocalArchiveManager.Item archive = LocalArchiveManager.findById(id);
+				if (archive == null) throw new IOException("Archive missing");
+				archiveStarted = android.os.SystemClock.elapsedRealtime();
+				LocalArchiveManager.exportZip(archive, tree, permitted);
+				status = R.string.vault_archive_export_saved;
+				outcome = "saved";
+			} catch (LocalArchiveManager.IncompleteArchivePostsException e) {
+				status = R.string.vault_archive_export_posts_incomplete;
+				outcome = "incomplete_posts";
+			} catch (LocalArchiveManager.IncompleteArchiveException e) {
+				status = R.string.vault_archive_export_incomplete;
+				outcome = "incomplete_media";
+			} catch (java.io.InterruptedIOException e) {
+				outcome = "cancelled";
+			} catch (IOException | RuntimeException e) { /* The staged export owns its partial destination. */ }
+			if (recording) {
+				com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("archive_export result=" + outcome
+						+ " total_ms=" + (android.os.SystemClock.elapsedRealtime() - started)
+						+ " preparation_ms=" + (archiveStarted - started) + " authorization_checks=" + checks[0]
+						+ " authorization_ms=" + checks[1] + " refused_checks=" + checks[2]);
+			}
+			int result = status;
+			ConcurrentUtils.HANDLER.post(() -> {
+				exporting = false;
+				if (isAdded()) {
+					invalidateOptionsMenu();
+					ClickableToast.show(result);
+				}
+			});
+		});
+	}
+
 	private void updateViewModeMenu(Menu menu) {
+		MenuItem export = menu.findItem(MENU_EXPORT);
+		if (export != null) export.setEnabled(archiveItem != null && !exporting);
 		MenuItem item = menu.findItem(MENU_VIEW_MODE);
 		if (item != null) {
 			item.setTitle(getString(R.string.local_archive_view_mode) + ": " + getViewModeTitle(viewMode));

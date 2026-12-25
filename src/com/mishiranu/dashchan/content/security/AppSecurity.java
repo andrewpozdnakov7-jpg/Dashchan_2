@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inspector.WindowInspector;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.IdentityHashMap;
@@ -135,8 +136,10 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 				if (window == null) { iterator.remove(); continue; }
 				Activity owner = windowActivity(window.getContext());
 				// One paused window must not cover another resumed window (e.g. the PiP host).
-				boolean backgroundCover = owner != null && instance != null ? !instance.resumed.contains(owner) : cover;
-				boolean windowCover = PipProtectionPolicy.cover(protect, locked, visiblePip(owner), hidePip, backgroundCover);
+				boolean backgroundCover = owner != null && instance != null
+						? !instance.resumed.contains(owner) || instance.pendingDeparture == owner : cover;
+				boolean windowCover = !migrationPrompt(window) &&
+						PipProtectionPolicy.cover(protect, locked, visiblePip(owner), hidePip, backgroundCover);
 				applyCaptureFlag(window, windowCover);
 				if (window.getCallback() instanceof SecurityWindowCallback) ((SecurityWindowCallback) window.getCallback()).setProtected(protect);
 				ViewGroup decor = (ViewGroup) window.peekDecorView();
@@ -175,6 +178,38 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 	}
 	private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
 	private final Runnable checkForeground = this::checkForeground;
+	private static final long ACTIVITY_HANDOFF_MS = 500L;
+	private Activity pendingDeparture;
+	private final Runnable settleDeparture = this::settleDeparture;
+	private Activity pendingWindowFocusDeparture;
+	private final Runnable settleWindowFocusDeparture = this::settleWindowFocusDeparture;
+	static void watchIdle() {
+		if (instance == null || !ProfileVault.enabled()) return;
+		instance.handler.removeCallbacks(instance.idle);
+		long delay = ProfileVault.remaining();
+		if (delay != Long.MAX_VALUE) instance.handler.postDelayed(instance.idle, Math.min(10_000L, Math.max(0L, delay)));
+	}
+	private final Runnable idle = this::expireIdle;
+	private void expireIdle() {
+		if (!ProfileVault.enabled()) return;
+		if (ProfileVault.remaining() > 0) {
+			boolean visible = !resumed.isEmpty();
+			if (!visible) for (Activity activity : started) {
+				if (visiblePip(activity) && !activity.isFinishing()) { visible = true; break; }
+			}
+			if (visible && ProfileVault.available()) com.mishiranu.dashchan.media.VideoPlayer.samplePlayingPosition();
+			watchIdle(); return;
+		}
+		try { SecurityStore.lock(application); } catch (IOException ignored) { ProfileVault.close(); }
+		protectAll();
+		for (Activity top : resumed.toArray(new Activity[0])) {
+			if (!exempt(top) && !top.isFinishing() && !openingLock && !top.isInPictureInPictureMode()) {
+				openingLock = true;
+				top.startActivity(new Intent(top, AppLockActivity.class));
+				break;
+			}
+		}
+	}
 	private void checkForeground() {
 		boolean active = false;
 		for (Activity activity : resumed) if (!activity.isFinishing() && !activity.isInPictureInPictureMode()) active = true;
@@ -183,6 +218,119 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 		try { SecurityStore.foreground(application, active); } catch (IOException ignored) {}
 		if (SecurityStore.locked(application)) protectAll();
 	}
+	private boolean anyVisiblePip() {
+		for (Activity activity : started) {
+			if (visiblePip(activity) && !activity.isFinishing()) return true;
+		}
+		return false;
+	}
+
+	private boolean canBeginDeparture(Activity activity) {
+		if (!ProfileVault.reauthenticatesImmediately() || !ProfileVault.available() || exempt(activity)
+				|| activity.isFinishing() || activity.isDestroyed() || activity.isChangingConfigurations()
+				|| activity.isInPictureInPictureMode() || anyVisiblePip()) return false;
+		for (Activity other : resumed) {
+			if (other != activity && !other.isFinishing()) return false;
+		}
+		return true;
+	}
+
+	private void beginDeparture(Activity activity) {
+		if (pendingDeparture == activity || !canBeginDeparture(activity)) return;
+		if (pendingWindowFocusDeparture == activity) clearWindowFocusDeparture();
+		pendingDeparture = activity;
+		shield(activity);
+		applyCaptureFlag(activity.getWindow(), true);
+		refreshPrivateWindows(activity, true);
+		handler.removeCallbacks(settleDeparture);
+		handler.postDelayed(settleDeparture, ACTIVITY_HANDOFF_MS);
+	}
+
+	private void clearDeparture() {
+		pendingDeparture = null;
+		handler.removeCallbacks(settleDeparture);
+	}
+
+	private void settleDeparture() {
+		Activity departed = pendingDeparture;
+		clearDeparture();
+		if (departed == null || !ProfileVault.reauthenticatesImmediately()
+				|| departed.isChangingConfigurations() || anyVisiblePip()) return;
+		lockAfterDeparture(departed, "departure_locked");
+	}
+
+	private void lockAfterDeparture(Activity departed, String event) {
+		if (ProfileVault.available()) {
+			try { SecurityStore.lock(application); }
+			catch (IOException ignored) { ProfileVault.close(); }
+			traceForeground(departed, event);
+		}
+		protectAll();
+	}
+
+	private void finishTopActivityHandoff(Activity activity) {
+		if (pendingDeparture == activity) settleDeparture();
+		else if (pendingDeparture != null) clearDeparture();
+	}
+
+	public static void topResumedActivityChanged(Activity activity, boolean isTopResumed) {
+		AppSecurity security = instance;
+		if (security == null || !ProfileVault.enabled() || exempt(activity)) return;
+		traceForeground(activity, isTopResumed ? "top_resumed" : "top_lost");
+		if (isTopResumed) {
+			security.finishTopActivityHandoff(activity);
+			if (SecurityStore.locked(activity)) security.showLock(activity);
+			else if (security.resumed.contains(activity)) {
+				security.unshield(activity);
+				refreshPrivateWindows(activity, false);
+				applyCaptureFlag(activity.getWindow(), false);
+			}
+		} else security.beginDeparture(activity);
+	}
+
+	static boolean windowAwaitingForeground(Window window) {
+		Activity owner = windowActivity(window.getContext());
+		return owner != null && instance != null && instance.pendingDeparture == owner;
+	}
+
+	static void windowFocusChanged(Window window, boolean focused) {
+		AppSecurity security = instance;
+		Activity owner = windowActivity(window.getContext());
+		if (security == null || owner == null || !ProfileVault.enabled() || exempt(owner)) return;
+		String event = focused ? "focus_gained" : "focus_lost";
+		traceForeground(owner, owner.getWindow() == window ? event : "dialog_" + event);
+		if (!focused && security.resumed.contains(owner) && security.pendingDeparture == null
+				&& security.pendingWindowFocusDeparture != owner && security.canBeginDeparture(owner)) {
+			security.clearWindowFocusDeparture();
+			security.pendingWindowFocusDeparture = owner;
+			security.handler.postDelayed(security.settleWindowFocusDeparture, ACTIVITY_HANDOFF_MS);
+		}
+	}
+
+	private void clearWindowFocusDeparture() {
+		pendingWindowFocusDeparture = null;
+		handler.removeCallbacks(settleWindowFocusDeparture);
+	}
+
+	private void settleWindowFocusDeparture() {
+		Activity owner = pendingWindowFocusDeparture;
+		clearWindowFocusDeparture();
+		if (owner == null || !resumed.contains(owner) || !canBeginDeparture(owner)) return;
+		// Recents can take focus without pausing the Activity. In-process dialogs and popups also take focus.
+		for (View root : WindowInspector.getGlobalWindowViews()) {
+			if (root.hasWindowFocus()) {
+				traceForeground(owner, "focus_check_in_app");
+				return;
+			}
+		}
+		lockAfterDeparture(owner, "focus_departure_locked");
+	}
+
+	private static void traceForeground(Activity activity, String event) {
+		if (ProfileVault.enabled()) com.mishiranu.dashchan.media.VideoDiagnostics.recordUi(
+				"app_security event=" + event + " activity=" + activity.getClass().getSimpleName());
+	}
+
 	private boolean openingLock;
 	private AppSecurity(Application application) { this.application = application; }
 
@@ -195,7 +343,9 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 		IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
 		application.registerReceiver(new BroadcastReceiver() {
 			@Override public void onReceive(Context context, Intent intent) {
-				SecurityStore.suspend(context);
+				if (ProfileVault.enabled()) {
+					try { SecurityStore.lock(context); } catch (IOException ignored) { ProfileVault.close(); }
+				} else SecurityStore.suspend(context);
 				SecuritySessionProvider.setNotificationForeground(application, false);
 				instance.notificationForeground = false;
 				if (instance.notificationPrivacyEnabled()) refreshNotificationContents(application);
@@ -203,7 +353,10 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 			}
 		}, filter);
 		androidx.core.content.ContextCompat.registerReceiver(application, new BroadcastReceiver() {
-			@Override public void onReceive(Context context, Intent intent) { refresh(); }
+			@Override public void onReceive(Context context, Intent intent) {
+				ProfileVault.reconcileAuthorization(context);
+				refresh();
+			}
 		}, new IntentFilter(application.getPackageName() + ".security.STATE_CHANGED"),
 				androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
 	}
@@ -227,6 +380,10 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 		}
 		return null;
 	}
+	static boolean migrationPrompt(android.view.Window window) {
+		Activity owner = windowActivity(window.getContext());
+		return owner instanceof AppLockActivity lock && lock.ownsMigrationWindow(window);
+	}
 	private static boolean authenticationContext(Context context) {
 		Activity activity = windowActivity(context);
 		return activity != null && exempt(activity);
@@ -247,6 +404,7 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 	/** Reconcile both shields after the platform confirms entry/exit (callback order varies). */
 	public static void pictureInPictureModeChanged(Activity activity) {
 		if (instance == null) return;
+		if (visiblePip(activity)) instance.clearDeparture();
 		instance.checkForeground();
 		boolean cover = coverActivity(activity, !instance.resumed.contains(activity));
 		if (cover) instance.shield(activity); else instance.unshield(activity);
@@ -262,7 +420,8 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 		Activity activity = windowActivity(context);
 		// A still-valid RAM lease during a short Activity handoff is not permission to capture
 		// a paused window. This also covers delayed dialog/popup updates in the background.
-		return activity != null && instance != null && !instance.resumed.contains(activity)
+		return activity != null && instance != null
+				&& (!instance.resumed.contains(activity) || instance.pendingDeparture == activity)
 				&& !visiblePip(activity) && isProtected(context);
 	}
 
@@ -380,6 +539,7 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 	}
 
 	private void protectAll() {
+		com.mishiranu.dashchan.content.HiddenThreadMedia.invalidate();
 		if (!enabled()) return;
 		refreshPrivateWindows(application, true);
 		application.stopService(new Intent(application, com.mishiranu.dashchan.content.service.AudioPlayerService.class));
@@ -395,7 +555,7 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 		refreshPrivateWindows(instance.application, locked);
 		if (locked) instance.protectAll();
 		else for (Activity activity : instance.started) {
-			if (coverActivity(activity, false)) instance.shield(activity);
+			if (coverActivity(activity, instance.pendingDeparture == activity)) instance.shield(activity);
 			else instance.unshield(activity);
 		}
 		for (Activity activity : instance.started) {
@@ -443,19 +603,26 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 		consumeEmptyProfileToken(activity);
 	}
 
+	private void showLock(Activity activity) {
+		shield(activity);
+		if (!openingLock && !activity.isFinishing() && !activity.isInPictureInPictureMode()) {
+			openingLock = true;
+			activity.startActivity(new Intent(activity, AppLockActivity.class));
+		}
+	}
+
 	@Override public void onActivityPreResumed(Activity activity) {
+		traceForeground(activity, "pre_resume");
+		finishTopActivityHandoff(activity);
 		resumed.add(activity);
 		// Screen-off can pause without a new onStart. Restore only a bounded recent
 		// authentication before deciding whether an unlock Activity is needed.
 		try { SecurityStore.foreground(activity, true); } catch (IOException ignored) {}
+		watchIdle();
 		if (exempt(activity)) { openingLock = false; return; }
 		updateNotificationForeground();
 		if (SecurityStore.locked(activity)) {
-			shield(activity);
-			if (!openingLock && !activity.isFinishing()) {
-				openingLock = true;
-				activity.startActivity(new Intent(activity, AppLockActivity.class));
-			}
+			showLock(activity);
 		} else {
 			// The unlock Activity belongs to the main process. A private-browser
 			// client must re-arm its own launch gate after observing the shared unlock.
@@ -467,6 +634,8 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 	}
 
 	@Override public void onActivityPrePaused(Activity activity) {
+		traceForeground(activity, "pre_pause");
+		beginDeparture(activity);
 		resumed.remove(activity);
 		updateNotificationForeground();
 		if (enabled()) {
@@ -479,6 +648,7 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 	}
 
 	@Override public void onActivityStopped(Activity activity) {
+		traceForeground(activity, "stop");
 		started.remove(activity);
 		if (activity.isChangingConfigurations()) return;
 		boolean foreground = false;
@@ -489,6 +659,8 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 
 	@Override public void onActivityDestroyed(Activity activity) {
 		if (exempt(activity)) openingLock = false;
+		if (pendingDeparture == activity) clearDeparture();
+		if (pendingWindowFocusDeparture == activity) clearWindowFocusDeparture();
 		started.remove(activity); resumed.remove(activity); shields.remove(activity); updateNotificationForeground();
 	}
 	@Override public void onActivityCreated(Activity activity, Bundle state) {}
@@ -502,7 +674,7 @@ public final class AppSecurity implements Application.ActivityLifecycleCallbacks
 	@Override public void onActivityPaused(Activity activity) {
 		resumed.remove(activity);
 		handler.removeCallbacks(checkForeground);
-		if (!activity.isChangingConfigurations()) handler.postDelayed(checkForeground, 500);
+		if (!activity.isChangingConfigurations()) handler.postDelayed(checkForeground, ACTIVITY_HANDOFF_MS);
 	}
 	@Override public void onActivitySaveInstanceState(Activity activity, Bundle state) {}
 }

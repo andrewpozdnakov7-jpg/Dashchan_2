@@ -42,9 +42,14 @@ public class PhotoEditorIntegrationContractTest {
         String activity = source("src/com/mishiranu/dashchan/ui/posting/ExperimentalImageEditorActivity.java");
         String persist = activity.substring(activity.indexOf("private void persist()"),
                 activity.indexOf("@Override protected void onSaveInstanceState"));
-        assertTrue(persist.contains("sessionBuilder(document.copy()).build()"));
-        assertTrue(persist.indexOf("worker.execute(") < persist.indexOf("file.startWrite()"));
-        assertTrue(persist.contains("request != sessionGeneration"));
+        int snapshot = persist.indexOf("sessionBuilder(document.copy()).build()");
+        int worker = persist.indexOf("worker.execute(");
+        int encode = persist.indexOf("EditorSessionCodec.encode(snapshot)");
+        int stale = persist.indexOf("if (request != sessionGeneration) return;", encode);
+        int write = persist.indexOf("VaultStreams.writeAtomic(file, stream -> stream.write(bytes))");
+        assertTrue(snapshot >= 0 && snapshot < worker);
+        assertTrue(worker < encode && encode < stale && stale < write);
+        assertFalse(persist.contains("file.startWrite()"));
         assertFalse(persist.contains("document.toJson()"));
     }
 

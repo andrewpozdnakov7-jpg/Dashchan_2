@@ -45,7 +45,7 @@ final class PlayerSpeedMenu {
 
 	static PlayerSpeedMenu create(View anchor, View controlsPanel, int[] speeds, int current,
 			boolean custom, IntConsumer select) {
-		return Preferences.isNewVideoPlayerEnabled()
+		return Preferences.usesVideoPanelControls()
 				? new PlayerSpeedMenu(anchor, controlsPanel, speeds, current, custom, select) : null;
 	}
 

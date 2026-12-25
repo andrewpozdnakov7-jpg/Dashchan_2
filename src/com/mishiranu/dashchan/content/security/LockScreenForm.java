@@ -18,6 +18,7 @@ abstract class LockScreenForm {
 	final Button submit, biometric, additional, usePin;
 	View root;
 	Runnable inputChanged;
+	boolean passwordMode;
 	LockScreenForm(Context activity) {
 		input = new EditText(activity);
 		com.mishiranu.dashchan.widget.TextInputAppearance.preserve(input);
@@ -45,7 +46,7 @@ abstract class LockScreenForm {
 			boolean extra, boolean welcome, boolean pinFallback);
 	void available(boolean enabled) {
 		input.setEnabled(enabled);
-		submit.setEnabled(enabled && input.length() >= 6 && input.length() <= 12);
+		submit.setEnabled(enabled && input.length() >= 6 && input.length() <= (passwordMode ? 64 : 12));
 		biometric.setEnabled(enabled); additional.setEnabled(enabled); usePin.setEnabled(enabled);
 	}
 	boolean transitioning() { return false; }

@@ -45,6 +45,7 @@ public final class SoyjakPostScenesNotice extends DialogFragment {
 	@Override
 	public void onCreate(Bundle state) {
 		super.onCreate(state);
+		StartupNotices.claimLaunch();
 		// A restored dialog is the same invitation in this process.
 		startupHandled = true;
 	}

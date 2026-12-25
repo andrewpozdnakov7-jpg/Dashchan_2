@@ -1,5 +1,10 @@
 package com.mishiranu.dashchan.content.async;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+import com.mishiranu.dashchan.content.security.VaultCacheFiles;
+import com.mishiranu.dashchan.content.security.VaultArchive;
+import com.mishiranu.dashchan.content.security.ArchiveWrite;
+
 import android.net.Uri;
 import android.util.Log;
 import chan.content.Chan;
@@ -61,9 +66,30 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 	private final byte[] checkSha256;
 	private final ChanManager.Fingerprints checkFingerprints;
 
+	private java.util.function.IntPredicate mediaBudget;
+	private boolean archive;
 	private ErrorItem errorItem;
 
-	private boolean loadingStarted;
+	private volatile boolean loadingStarted, destinationOpened;
+	private ArchiveWrite archiveWrite;
+	private File stagedCacheFile;
+	private OutputStream openDestination() throws IOException {
+		if (stagedCacheFile != null) {
+			destinationOpened = true;
+			return VaultStreams.write(stagedCacheFile);
+		}
+		if (toFile instanceof VaultArchive) {
+			archiveWrite = VaultArchive.begin(toFile, false);
+			return archiveWrite.output();
+		}
+		if (toFile.getTarget().isExternal()) {
+			archiveWrite = ArchiveWrite.beginDocument(toFile, !archive);
+			return archiveWrite.output();
+		}
+		OutputStream result = toFile.openOutputStream();
+		destinationOpened = true;
+		return result;
+	}
 
 	private final TimedProgressHandler progressHandler = new TimedProgressHandler() {
 		@Override
@@ -78,15 +104,25 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 		return new ReadFileTask(callback, chan, fromUri, toFile, null, true, null, null);
 	}
 
+	public static ReadFileTask createBoundedCachedMediaFile(FileCallback callback, Chan chan,
+			Uri uri, File file, java.util.function.IntPredicate mediaBudget) {
+		ReadFileTask task = new ReadFileTask(callback, chan, uri, DataFile.obtainCacheFile(file),
+				null, false, null, null);
+		task.mediaBudget = mediaBudget;
+		return task;
+	}
+
 	public static ReadFileTask createShared(Callback callback, Chan chan, Uri fromUri, DataFile toFile,
-			boolean overwrite, byte[] checkSha256, ChanManager.Fingerprints checkFingerprints) {
+			boolean overwrite, byte[] checkSha256, ChanManager.Fingerprints checkFingerprints, boolean archive) {
 		File cachedMediaFile = CacheManager.getInstance().getMediaFile(fromUri, true);
 		if (cachedMediaFile == null || !cachedMediaFile.exists() ||
 				!"file".equals(fromUri.getScheme()) && CacheManager.getInstance().cancelCachedMediaBusy(cachedMediaFile)) {
 			cachedMediaFile = null;
 		}
-		return new ReadFileTask(callback, chan, fromUri, toFile, cachedMediaFile,
+		ReadFileTask task = new ReadFileTask(callback, chan, fromUri, toFile, cachedMediaFile,
 				overwrite, checkSha256, checkFingerprints);
+		task.archive = archive;
+		return task;
 	}
 
 	private ReadFileTask(Callback callback, Chan chan, Uri fromUri, DataFile toFile, File cachedMediaFile,
@@ -127,9 +163,17 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 		CacheManager cacheManager = CacheManager.getInstance();
 		File outputFile = toFile.getTarget() == DataFile.Target.CACHE ? toFile.getFileOrUri().first : null;
 		File cacheDestination = cacheManager.isOwnedMedia(outputFile) ? outputFile : null;
-		if (cacheDestination != null && !cacheManager.beginMediaWrite(cacheDestination)) {
+		if (mediaBudget != null && (cacheDestination == null || !mediaBudget.test(0))) {
+			errorItem = new ErrorItem(ErrorItem.Type.DOWNLOAD);
+			return false;
+		}
+		if (mediaBudget != null && cacheManager.isMediaReadable(cacheDestination)) return true;
+		if (cacheDestination != null && !cacheManager.beginMediaWrite(cacheDestination, mediaBudget != null)) {
 			errorItem = new ErrorItem(R.string.cache_is_unavailable);
 			return false;
+		}
+		if (VaultCacheFiles.packed(cacheDestination)) {
+			stagedCacheFile = VaultCacheFiles.sibling(cacheDestination, cacheDestination.getName() + ".part");
 		}
 		File cachedMediaFile = this.cachedMediaFile;
 		if (cachedMediaFile != null && !cacheManager.isMediaReadable(cachedMediaFile)) cachedMediaFile = null;
@@ -154,9 +198,9 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 			if (!overwrite && toFile.exists()) {
 				// Do nothing
 			} else if (cachedMediaFile != null) {
-				progressHandler.setInputProgressMax(cachedMediaFile.length());
-				try (FileInputStream input = new FileInputStream(cachedMediaFile);
-						OutputStream output = toFile.openOutputStream()) {
+				progressHandler.setInputProgressMax(VaultStreams.size(cachedMediaFile));
+				try (InputStream input = VaultStreams.read(cachedMediaFile);
+						OutputStream output = openDestination()) {
 					copyStream(input, output, progressHandler, digest);
 				} catch (IOException e) {
 					ErrorItem.Type type = getErrorTypeFromExceptionAndHandle(e);
@@ -168,19 +212,20 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 				errorItem = new ErrorItem(ErrorItem.Type.DOWNLOAD);
 				return false;
 			} else if (LocalArchiveManager.RESOURCE_SCHEME.equals(fromUri.getScheme())) {
-				try (InputStream input = LocalArchiveManager.openResource(fromUri);
-						OutputStream output = toFile.openOutputStream()) {
+				try (InputStream input = LocalArchiveManager.openResource(fromUri)) {
 					if (input == null) {
 						throw new FileNotFoundException("Local archive resource is missing");
 					}
-					copyStream(input, output, progressHandler, digest);
+					try (OutputStream output = openDestination()) {
+						copyStream(input, output, progressHandler, digest);
+					}
 				} catch (IOException e) {
 					ErrorItem.Type type = getErrorTypeFromExceptionAndHandle(e);
 					errorItem = new ErrorItem(type != null ? type : ErrorItem.Type.UNKNOWN);
 					return false;
 				}
 			} else if (ChanConfiguration.SCHEME_CHAN.equals(fromUri.getScheme())) {
-				try (OutputStream output = toFile.openOutputStream()) {
+				try (OutputStream output = openDestination()) {
 					Chan resourceChan = ChanResourceAccess.resolveResourceChan(chan, fromUri);
 					if (!resourceChan.configuration.readResourceUri(fromUri, output)) {
 						throw HttpException.createNotFoundException();
@@ -197,7 +242,11 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 					try {
 						int readTimeout = toFile.getTarget() == DataFile.Target.UPDATES
 								? UPDATE_READ_TIMEOUT : READ_TIMEOUT;
-						RetryableMediaDownload.download(chan, fromUri, holder, regularFile, 0L,
+						if (VaultStreams.protectedFile(regularFile) && !com.mishiranu.dashchan.content.security.ProfileVault.available())
+							throw new IOException("Cache locked");
+						destinationOpened = true;
+						RetryableMediaDownload.download(chan, fromUri, holder,
+								stagedCacheFile != null ? stagedCacheFile : regularFile, 0L,
 								CONNECT_TIMEOUT, readTimeout, new RetryableMediaDownload.Callback() {
 									@Override
 									public boolean isCancelled() {
@@ -207,6 +256,13 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 									@Override
 									public void onInit(long total) {
 										progressHandler.setInputProgressMax(total);
+									}
+
+									@Override
+									public void beforeWrite(int count) throws IOException {
+										if (mediaBudget != null && !mediaBudget.test(count)) {
+											throw new java.io.InterruptedIOException("Media prefetch budget exhausted");
+										}
 									}
 
 									@Override
@@ -254,8 +310,10 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 					}
 					progressHandler.setInputProgressMax(response.getLength());
 					try (InputStream input = response.open();
-							OutputStream output = toFile.openOutputStream()) {
+							OutputStream output = openDestination()) {
 						copyStream(input, output, progressHandler, digest);
+						if (archiveWrite != null && archive && (archiveWrite.bytes() == 0 || response.getLength() > 0
+								&& response.getLength() != archiveWrite.bytes())) throw new java.io.EOFException("Short archive media");
 					} catch (IOException e) {
 						ErrorItem.Type errorType = getErrorTypeFromExceptionAndHandle(e);
 						if (errorType != null) {
@@ -307,13 +365,26 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 					return false;
 				}
 			}
+			if (archiveWrite != null) {
+				try { archiveWrite.commit(() -> !isCancelled()); }
+				catch (IOException e) { errorItem = new ErrorItem(ErrorItem.Type.DOWNLOAD); return false; }
+			}
+			if (stagedCacheFile != null && destinationOpened) {
+				try {
+					if (isCancelled()) throw new java.io.InterruptedIOException();
+					VaultCacheFiles.move(stagedCacheFile, cacheDestination);
+				} catch (IOException e) { errorItem = new ErrorItem(ErrorItem.Type.DOWNLOAD); return false; }
+			}
 			success = true;
 			return true;
 		} catch (ExtensionException | HttpException | InvalidResponseException e) {
 			errorItem = e.getErrorItemAndHandle();
 			return false;
 		} finally {
-			if (!success) {
+			if (archiveWrite != null) archiveWrite.close();
+			if (stagedCacheFile != null) {
+				if (!success && destinationOpened) stagedCacheFile.delete();
+			} else if (!success && destinationOpened) {
 				toFile.delete();
 			}
 			File file = toFile.getFileOrUri().first;
@@ -361,7 +432,7 @@ public class ReadFileTask extends HttpHolderTask<long[], Boolean> {
 	public void cancel() {
 		super.cancel();
 
-		if (loadingStarted) {
+		if (loadingStarted && destinationOpened) {
 			toFile.delete();
 			File file = toFile.getFileOrUri().first;
 			if (file != null) {

@@ -8,6 +8,8 @@ public interface PostingDialogCallback {
 	AttachmentHolder getAttachmentHolder(int index);
 	List<Pair<String, String>> getAttachmentRatingItems();
 	ChanConfiguration.Posting getPostingConfiguration();
+	default boolean canWriteHiddenThread(int index) { return false; }
+	default void writeHiddenThread(int index, String sourceHash, String sourceName) {}
 	default boolean canConvertVideoAttachment(int index) { return false; }
 	default void convertVideoAttachment(int index, String sourceHash, String sourceName) {}
 	default void convertVideoAttachment(int index, String sourceHash, String sourceName,

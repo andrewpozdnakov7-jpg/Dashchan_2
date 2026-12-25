@@ -1,5 +1,8 @@
 package com.mishiranu.dashchan.content;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+import com.mishiranu.dashchan.content.security.VaultCacheFiles;
+
 import android.net.Uri;
 import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.content.model.GalleryItem;
@@ -38,9 +41,15 @@ public final class CachedMedia {
 	public static File attachmentFile(Uri uri) {
 		if (uri == null || !"file".equals(uri.getScheme()) || uri.getAuthority() != null && !uri.getAuthority().isEmpty()
 				|| uri.getFragment() != null || uri.getQuery() != null || uri.getPath() == null) return null;
-		File file = new File(uri.getPath());
-		return CACHE_NAME.matcher(file.getName()).matches() && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)
+		File path = new File(uri.getPath());
+		if (!CACHE_NAME.matcher(path.getName()).matches()) return null;
+		File file = VaultCacheFiles.wrap(path);
+		return isCacheFile(file)
 				&& CacheManager.getInstance().isCompletedMediaFile(file, file.length(), file.lastModified()) ? file : null;
+	}
+
+	private static boolean isCacheFile(File file) {
+		return VaultCacheFiles.packed(file) ? file.isFile() : Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS);
 	}
 
 	public static GalleryItem describeAttachment(Uri uri) throws IOException {
@@ -97,8 +106,7 @@ public final class CachedMedia {
 		ArrayList<MediaFile> candidates = new ArrayList<>(files.size());
 		for (File file : files) {
 			if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new InterruptedException();
-			if (CACHE_NAME.matcher(file.getName()).matches()
-					&& Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+			if (CACHE_NAME.matcher(file.getName()).matches() && isCacheFile(file)) {
 				candidates.add(new MediaFile(file, file.length(), file.lastModified()));
 			}
 		}
@@ -113,7 +121,7 @@ public final class CachedMedia {
 			long size = candidate.size(), modified = candidate.modified();
 			if (size <= 0 || !completed.test(file)) continue;
 			int length = 0;
-			try (FileInputStream input = new FileInputStream(file)) {
+			try (java.io.InputStream input = VaultStreams.read(file)) {
 				while (length < header.length) {
 					int count = input.read(header, length, header.length - length);
 					if (count <= 0) break;
@@ -126,6 +134,7 @@ public final class CachedMedia {
 			boolean video = C.VIDEO_EXTENSIONS.contains(extension);
 			Uri uri = Uri.fromFile(file);
 			Uri thumbnail = thumbnailUri(uri, modified, size, video, links.get(file.getName()));
+			size = VaultStreams.size(file);
 			result.add(GalleryItem.fromRestoreDescriptor(uri.toString(), thumbnail.toString(),
 					file.getName().substring(0, 12) + "." + extension, null, null, null, null,
 					0, 0, size <= Integer.MAX_VALUE ? (int) size : 0));

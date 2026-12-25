@@ -29,6 +29,7 @@ public class AttachmentHolder {
 	public GraphicsUtils.Reencoding reencoding;
 	public String attachmentId = java.util.UUID.randomUUID().toString();
 	public String photoEditorRequest;
+	public boolean hiddenThread;
 	public com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions photoOptions;
 	// Restored detached state; a live compression model becomes authoritative after binding.
 	public boolean forceVideoConversion;

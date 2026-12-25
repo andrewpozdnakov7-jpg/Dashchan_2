@@ -51,7 +51,7 @@ public class SavedPageItem implements Parcelable {
 			stackItem.writeToParcel(dest, flags);
 		}
 		dest.writeLong(createdRealtime);
-		dest.writeString(threadTitle);
+		dest.writeString(com.mishiranu.dashchan.content.security.ProfileVault.enabled() ? null : threadTitle);
 		dest.writeByte((byte) (allowReturn ? 1 : 0));
 	}
 

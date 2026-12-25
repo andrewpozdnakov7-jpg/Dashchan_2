@@ -353,8 +353,8 @@ android {
 
 	defaultConfig {
 		applicationId = 'io.dashchan2'
-		versionCode = 11880
-		versionName = '3.2.108'
+		versionCode = 11890
+		versionName = '3.2.109'
 		def releaseVersionCode = versionCode
 		def packageVersionCodeProperty = project.findProperty('packageVersionCode')
 		if (packageVersionCodeProperty != null) {
@@ -417,6 +417,7 @@ android {
 			buildConfigField 'boolean', 'ENABLE_VIDEO_COMPRESSION', 'true'
 			dimension = 'distribution'
 			buildConfigField 'boolean', 'ENABLE_APP_SECURITY_SETTINGS', 'true'
+			buildConfigField 'boolean', 'ENABLE_EXPERIMENTAL_SECURITY_SETTINGS', 'true'
 			buildConfigField 'String', 'SLOOOP_PUSH_BASE_URL',
 					'"https://slooop-push-er3p3rs4cq-ew.a.run.app"'
 			buildConfigField 'boolean', 'ENABLE_LOCAL_TRANSLATION', 'true'
@@ -450,6 +451,7 @@ android {
 			buildConfigField 'boolean', 'ENABLE_VIDEO_COMPRESSION', 'true'
 			dimension = 'distribution'
 			buildConfigField 'boolean', 'ENABLE_APP_SECURITY_SETTINGS', 'true'
+			buildConfigField 'boolean', 'ENABLE_EXPERIMENTAL_SECURITY_SETTINGS', 'false'
 			buildConfigField 'boolean', 'ENABLE_LOCAL_TRANSLATION', 'true'
 			buildConfigField 'boolean', 'ENABLE_EXPERIMENTAL_INTERFACE_MOTION', 'true'
 			buildConfigField 'boolean', 'ENABLE_PREDICTIVE_BACK', 'true'
@@ -719,6 +721,7 @@ dependencies {
 	githubImplementation platform('com.google.firebase:firebase-bom:34.19.0')
 	githubImplementation 'com.google.firebase:firebase-messaging'
 	// Shared open-source Material 3 widgets, LoadingIndicator and locally themed launch dialog.
+	implementation 'com.google.crypto.tink:tink-android:1.24.0'
 	implementation 'com.google.android.material:material:1.14.0'
 	githubImplementation 'com.google.mlkit:genai-prompt:1.0.0-beta4'
 	// beta4 calls coroutine APIs missing in 1.10.x. Align core, Guava and reactive

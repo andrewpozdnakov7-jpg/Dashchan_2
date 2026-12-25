@@ -31,7 +31,7 @@ public class PackLocalArchiveTask extends ExecutorTask<Void, Boolean> {
 	protected Boolean run() {
 		CrashReports.record(CrashReports.Event.LOCAL_ARCHIVE_WRITE);
 		try {
-			return LocalArchiveManager.createZip(archiveDirectory, archiveName, resourceDirectory, files, thumbnails);
+			return LocalArchiveManager.createZip(archiveDirectory, archiveName, resourceDirectory, files, thumbnails, () -> !isCancelled());
 		} catch (RuntimeException e) {
 			// Revoked storage access must complete the operation and release its update lease.
 			com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("archive_update stage=pack_runtime_failed type=" + e.getClass().getSimpleName());

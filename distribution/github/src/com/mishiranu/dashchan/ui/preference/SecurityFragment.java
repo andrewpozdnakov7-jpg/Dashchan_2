@@ -16,6 +16,8 @@ import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.security.AppLockActivity;
 import com.mishiranu.dashchan.content.security.SecurityStore;
 import com.mishiranu.dashchan.content.security.ReauthenticationPolicy;
+import com.mishiranu.dashchan.content.security.ProfileVault;
+import com.mishiranu.dashchan.content.security.VaultCacheFiles;
 import com.mishiranu.dashchan.content.security.AuthenticationPolicy;
 import com.mishiranu.dashchan.content.security.ExternalCleanupLedger;
 import com.mishiranu.dashchan.ui.FragmentHandler;
@@ -33,6 +35,8 @@ import java.util.ArrayList;
 
 /** Security settings are exposed only in the GitHub distribution while under development. */
 public final class SecurityFragment extends PreferenceFragment {
+	static PreferenceFragment createStorageSettings() { return new DataRetentionFragment(); }
+
 	private static final String GUIDE_URL = "https://github.com/andrewpozdnakov7-jpg/Dashchan_2/wiki/Security";
 	private static final int MENU_HELP = 0x6202, MENU_GUIDE = 0x6203;
 	private final ArrayList<Preference<?>> items = new ArrayList<>();
@@ -40,6 +44,7 @@ public final class SecurityFragment extends PreferenceFragment {
 	private CheckPreference downloadsToggle, screenshotsToggle, pipToggle, replyNotificationsToggle;
 	private AuthenticationPolicy.Mode displayedMode;
 	private Details displayedDetails;
+	private boolean displayedVault, displayedPassword;
 	private Preference<?> storage, hero;
 	private record Details(boolean additional, boolean incomplete) {}
 
@@ -78,8 +83,11 @@ public final class SecurityFragment extends PreferenceFragment {
 		downloadsToggle = screenshotsToggle = pipToggle = replyNotificationsToggle = null;
 		displayedMode = mode;
 		displayedDetails = details;
+		displayedVault = ProfileVault.enabled();
+		displayedPassword = usesPassword();
 		SecurityStatusPreference status = new SecurityStatusPreference(requireContext(), mode != null,
-				getString(mode != null ? AppLockActivity.modeTitle(mode) : R.string.security_status_off_summary));
+				getString(mode == null ? R.string.security_status_off_summary : displayedPassword
+						? mode.biometric ? R.string.vault_password_bio : R.string.vault_password : AppLockActivity.modeTitle(mode)));
 		addPreference(status, false);
 		status.setOnClickListener(p -> open(AppLockActivity.AUTHENTICATION_MODE));
 		hero = status;
@@ -97,7 +105,12 @@ public final class SecurityFragment extends PreferenceFragment {
 		}
 		addHeader(R.string.security_login_section);
 		if (mode != AuthenticationPolicy.Mode.BIOMETRIC_ONLY) {
-			button(R.drawable.ic_lock, R.string.security_change_pin, AppLockActivity.PRIMARY, "primary");
+			button(R.drawable.ic_lock, displayedPassword ? R.string.vault_set_pin : R.string.security_change_pin, AppLockActivity.PRIMARY, "primary");
+			if (displayedVault || displayedPassword) {
+				Preference<?> password = iconButton(R.drawable.ic_lock, R.string.vault_set_password, p -> getString(R.string.vault_password_info));
+				password.setOnClickListener(p -> open(AppLockActivity.PASSWORD));
+				items.add(password); protectedItems.add(password);
+			}
 		}
 		Preference<?> interval = iconButton(R.drawable.ic_history, R.string.security_reentry, p -> {
 			try {
@@ -109,6 +122,32 @@ public final class SecurityFragment extends PreferenceFragment {
 		});
 		interval.setOnClickListener(p -> open(AppLockActivity.REAUTHENTICATION));
 		items.add(interval); protectedItems.add(interval);
+		Preference<?> row = iconButton(R.drawable.ic_lock, R.string.vault_title, p ->
+				getString(ProfileVault.enabled() ? ProfileVault.migrating() ? R.string.vault_failed : R.string.vault_active
+						: mode.pin ? R.string.vault_summary : R.string.vault_needs_pin));
+		items.add(row);
+		row.setOnClickListener(p -> {
+			boolean start = mode.pin && !ProfileVault.enabled();
+			boolean transfer = ProfileVault.enabled() && !ProfileVault.migrating();
+			var dialog = MotionDialogBuilder.standard(requireContext(), start || transfer).withPredictiveDismissal()
+					.setTitle(R.string.vault_title)
+					.setMessage(!mode.pin ? getString(R.string.vault_needs_pin)
+							: getString(start ? R.string.vault_warning : ProfileVault.migrating() ? R.string.vault_restricted : R.string.vault_details)
+							+ "\n\n" + getString(R.string.vault_reset) + "\n\n" + getString(R.string.vault_scope)
+						+ "\n\n" + getString(R.string.vault_scope_metadata));
+			if (start) dialog.setNegativeButton(android.R.string.cancel, null)
+					.setPositiveButton(R.string.vault_next, (d, w) -> open(AppLockActivity.VAULT));
+			else if (transfer) dialog.setNegativeButton(android.R.string.cancel, null)
+					.setPositiveButton(R.string.vault_exit_action, (d, w) -> open(AppLockActivity.VAULT_EXIT));
+			else dialog.setPositiveButton(android.R.string.ok, null);
+			dialog.show();
+		});
+		if (displayedVault && !ProfileVault.migrating()) {
+			CheckPreference cacheContainers = addCheck(true, VaultCacheFiles.PREFERENCE, false,
+					R.string.vault_cache_containers, R.string.vault_cache_containers_summary)
+					.withIcon(R.drawable.ic_settings_home_media);
+			protectedItems.add(cacheContainers);
+		}
 		addHeader(R.string.security_privacy_section);
 		screenshotsToggle = addCheck(false, null, false, R.string.security_allow_screenshots, 0)
 				.withIcon(R.drawable.ic_fullscreen);
@@ -241,6 +280,10 @@ public final class SecurityFragment extends PreferenceFragment {
 		item.setOnClickListener(p -> open(action)); items.add(item);
 		if (!AppLockActivity.PRIMARY.equals(action)) protectedItems.add(item);
 	}
+	private boolean usesPassword() {
+		try { return SecurityStore.usesPassword(requireContext()); }
+		catch (IOException e) { return false; }
+	}
 	private void open(String action) {
 		startActivity(new Intent(requireContext(), AppLockActivity.class).putExtra("security_action", action));
 	}
@@ -255,7 +298,8 @@ public final class SecurityFragment extends PreferenceFragment {
 		try {
 			AuthenticationPolicy.Mode mode = SecurityStore.authenticationMode(requireContext());
 			Details details = details();
-			if (mode != displayedMode || !details.equals(displayedDetails)) populate(mode, details);
+			if (mode != displayedMode || !details.equals(displayedDetails) || displayedVault != ProfileVault.enabled()
+					|| displayedPassword != usesPassword()) populate(mode, details);
 			enabled = mode != null;
 		} catch (IOException e) {
 			populateUnavailable();

@@ -1,5 +1,8 @@
 package com.mishiranu.dashchan.content.async;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+import com.mishiranu.dashchan.content.security.VaultCacheFiles;
+
 import android.net.Uri;
 import chan.content.Chan;
 import chan.content.ChanPerformer;
@@ -59,8 +62,8 @@ public final class PreloadMediaTask extends HttpHolderTask<Void, File> {
 			long length = response.getLength();
 			// Check actual response headers before opening/reading the body, not just post metadata.
 			if (length <= 0 || length > maxBytes || !allowed()) return null;
-			temporary = File.createTempFile("media-preload-", ".part", destination.getParentFile());
-			try (InputStream input = response.open(); FileOutputStream output = new FileOutputStream(temporary)) {
+			temporary = VaultCacheFiles.temporary(destination);
+			try (InputStream input = response.open(); java.io.OutputStream output = VaultStreams.writeMedia(temporary, destination, length)) {
 				byte[] buffer = new byte[8192];
 				long received = 0;
 				// The gallery's network callback interrupts this holder on a disallowed network.
@@ -76,6 +79,20 @@ public final class PreloadMediaTask extends HttpHolderTask<Void, File> {
 					received += count;
 				}
 			}
+			if (VaultCacheFiles.packed(temporary)) {
+				boolean ready = complete;
+				complete = false;  // All packed I/O, including cleanup, belongs to this worker.
+				if (ready && allowed() && cache.beginMediaWrite(destination, true)) {
+					boolean published = false;
+					try {
+						if (allowed() && cache.isCacheAvailable() && !destination.exists()) {
+							VaultCacheFiles.move(temporary, destination);
+							published = true;
+						}
+					} finally { cache.finishMediaWrite(destination, published); }
+				}
+				return null;
+			}
 			return complete ? temporary : null;
 		} catch (IOException | HttpException | ExtensionException | InvalidResponseException e) {
 			// Best effort only: no retries, notifications, or media/session URLs in logs.
@@ -83,7 +100,11 @@ public final class PreloadMediaTask extends HttpHolderTask<Void, File> {
 			return null;
 		} finally {
 			if (response != null) response.cleanupAndDisconnect();
-			if (!complete && temporary != null) temporary.delete();
+			if (!complete && temporary != null) {
+				if (VaultCacheFiles.packed(temporary) && Thread.currentThread().isInterrupted()) {
+					VaultCacheFiles.discardPreload(temporary);
+				} else temporary.delete();
+			}
 		}
 	}
 
@@ -95,6 +116,7 @@ public final class PreloadMediaTask extends HttpHolderTask<Void, File> {
 			File destination = cache.getMediaFile(uri, false);
 			if (destination == null) destination = cache.getMediaFileForWrite(uri);
 			if (allowed() && cache.isCacheAvailable() && destination != null && !destination.exists()
+					&& VaultStreams.protectedFile(temporary) == VaultStreams.protectedFile(destination)
 					&& temporary.renameTo(destination)) {
 				cache.handleDownloadedFile(destination, true);
 			}

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="video_panel_title">Вид панели</string>
+	<string name="video_panel_standard">Стандартная</string>
+	<string name="video_panel_wide">С длинной шкалой</string>
+	<string name="video_panel_seek">Перемотка видео</string>
+	<string name="video_panel_try">Потяните ползунок в любом примере, чтобы сравнить перемотку.</string>
+	<string name="video_panel_notice_title">Новая панель плеера</string>
+	<string name="video_panel_notice_message">Теперь полосу перемотки можно вынести над кнопками. Так проще попасть в нужный момент.</string>
+	<string name="video_panel_notice_count">Напоминание %1$d из %2$d</string>
+	<string name="video_panel_notice_open">Открыть настройки</string>
+</resources>

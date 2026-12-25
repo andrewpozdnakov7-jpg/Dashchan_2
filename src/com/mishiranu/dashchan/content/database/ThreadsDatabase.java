@@ -67,6 +67,14 @@ public class ThreadsDatabase implements CommonDatabase.Instance {
 				Schema.Threads.Columns.THREAD_NUMBER + "))");
 	}
 
+	/** Keep manual visibility choices and local filters without backing up reading positions. */
+	static void copySettingsForVaultBackup(SQLiteDatabase database, String fromPrefix, String toPrefix) {
+		database.execSQL("INSERT INTO " + toPrefix + Schema.Threads.TABLE_NAME
+				+ " (chan_name, board_name, thread_number, time, flags, extra)"
+				+ " SELECT chan_name, board_name, thread_number, time, flags, extra FROM "
+				+ fromPrefix + Schema.Threads.TABLE_NAME + " WHERE flags != 0 OR extra IS NOT NULL");
+	}
+
 	@Override
 	public void upgrade(SQLiteDatabase database, CommonDatabase.Migration migration) {
 		switch (migration) {

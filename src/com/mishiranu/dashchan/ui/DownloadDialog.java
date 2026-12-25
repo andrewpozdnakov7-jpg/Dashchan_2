@@ -319,8 +319,11 @@ public class DownloadDialog {
 
 		RadioGroup radioGroup = new RadioGroup(context);
 		radioGroup.setOrientation(RadioGroup.VERTICAL);
-		int[] options = {R.string.replace, R.string.keep_all, R.string.skip};
-		int[] ids = {android.R.id.button1, android.R.id.button2, android.R.id.button3};
+		boolean copies = replaceRequest.savesCopies();
+		int[] options = copies ? new int[] {R.string.download_save_copy, R.string.skip}
+				: new int[] {R.string.replace, R.string.keep_all, R.string.skip};
+		int[] ids = copies ? new int[] {android.R.id.button2, android.R.id.button3}
+				: new int[] {android.R.id.button1, android.R.id.button2, android.R.id.button3};
 		for (int i = 0; i < options.length; i++) {
 			RadioButton radioButton = new RadioButton(context);
 			ThemeEngine.applyStyle(radioButton);
@@ -328,7 +331,7 @@ public class DownloadDialog {
 			radioButton.setId(ids[i]);
 			radioGroup.addView(radioButton);
 		}
-		if (state.selectedId == 0) {
+		if (state.selectedId == 0 || copies && state.selectedId == android.R.id.button1) {
 			state.selectedId = ids[0];
 		}
 		radioGroup.check(state.selectedId);

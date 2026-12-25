@@ -202,8 +202,9 @@ public class PostingFlowContractTest {
 				"if (!found)", "rating = null", "attachmentRatingItems.get(0).first", "if (fileHolder == null)",
 				"attachmentHashes.add(converted != null ? converted.hash : data.hash)",
 				"fileHolder, converted != null ? converted.name : data.name, rating",
-				"data.optionUniqueHash, data.optionRemoveMetadata, data.optionRemoveFileName",
-				"postingConfiguration.attachmentSpoiler && data.optionSpoiler, data.photoOptions != null ? data.photoOptions.pending(data.hash) : data.reencoding",
+				"!data.hiddenThread && data.optionUniqueHash, !data.hiddenThread && data.optionRemoveMetadata, data.optionRemoveFileName",
+				"postingConfiguration.attachmentSpoiler && data.optionSpoiler",
+				"data.hiddenThread ? null : data.photoOptions != null ? data.photoOptions.pending(data.hash) : data.reencoding",
 				"return new SendAttachments(attachments, attachmentHashes)");
 		containsAll(attachment("compressed"), "CompressionSettings.enabled()", "compressionSignature().equals(compressionModel.signature)",
 				"job.phase == VideoCompressionJob.Phase.DONE ? job.results.get(holder.attachmentId) : null");

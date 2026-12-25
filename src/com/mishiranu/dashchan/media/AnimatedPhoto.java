@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.media;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.ImageDecoder;
@@ -24,6 +26,22 @@ public final class AnimatedPhoto implements AutoCloseable {
 		this.png = png;
 	}
 
+	public static boolean isAnimated(File file, FileHolder holder) throws IOException {
+		if (holder.getImageType() == FileHolder.ImageType.IMAGE_PNG) {
+			PngData data = holder.getPngData();
+			return data != null && data.animated;
+		}
+		if (holder.getImageType() != FileHolder.ImageType.IMAGE_WEBP) return false;
+		boolean[] animated = {false};
+		try {
+			ImageDecoder.decodeDrawable(ImageDecoder.createSource(file), (decoder, info, source) -> {
+				animated[0] = info.isAnimated();
+				throw new StillImage();
+			});
+		} catch (StillImage ignored) {}
+		return animated[0];
+	}
+
 	public static AnimatedPhoto open(File file, FileHolder holder, int maxSide) throws IOException {
 		switch (holder.getImageType()) {
 			case IMAGE_PNG: {
@@ -35,7 +53,7 @@ public final class AnimatedPhoto implements AutoCloseable {
 			case IMAGE_WEBP:
 			case IMAGE_GIF: {
 				try {
-					Drawable drawable = ImageDecoder.decodeDrawable(ImageDecoder.createSource(file), (decoder, info, source) -> {
+					Drawable drawable = ImageDecoder.decodeDrawable(VaultStreams.image(file), (decoder, info, source) -> {
 						if (!info.isAnimated()) throw new StillImage();
 						if (maxSide > 0) decoder.setTargetSampleSize(FileHolder.calculateInSampleSize(maxSide,
 								info.getSize().getWidth(), info.getSize().getHeight()));

@@ -17,6 +17,7 @@ import com.mishiranu.dashchan.BuildConfig;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.media.PlaybackSpeed;
 import com.mishiranu.dashchan.media.PlayerButtonsLayout;
+import com.mishiranu.dashchan.media.VideoPanelStyle;
 import com.mishiranu.dashchan.content.translation.TranslationEngine;
 import com.mishiranu.dashchan.util.SharedPreferences;
 import com.mishiranu.dashchan.util.SystemNavigationMode;
@@ -2907,6 +2908,21 @@ public class Preferences {
 	public static boolean isNewVideoPlayerEnabled() {
 		return isNewInterfaceMotionEnabled()
 				&& PREFERENCES.getBoolean(KEY_NEW_VIDEO_PLAYER, DEFAULT_NEW_VIDEO_PLAYER);
+	}
+
+	public static final String KEY_VIDEO_PANEL_STYLE = "video_panel_style_v1";
+
+	public static VideoPanelStyle getVideoPanelStyle() {
+		return VideoPanelStyle.decode(PREFERENCES.getString(KEY_VIDEO_PANEL_STYLE, null));
+	}
+
+	public static void setVideoPanelStyle(VideoPanelStyle style) {
+		PREFERENCES.edit().put(KEY_VIDEO_PANEL_STYLE, style.id).close();
+	}
+
+	/** Explicitly choosing Wide enables just the player controls, without writing any Material switches. */
+	public static boolean usesVideoPanelControls() {
+		return isNewVideoPlayerEnabled() || getVideoPanelStyle() == VideoPanelStyle.WIDE;
 	}
 
 	public static final String KEY_VIDEO_BUTTONS_LAYOUT = "video_buttons_layout_v1";

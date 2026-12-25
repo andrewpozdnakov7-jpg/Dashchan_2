@@ -101,7 +101,11 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 	}
 
 	public Page getPage() {
-		return AndroidUtils.getParcelable(requireArguments(), EXTRA_PAGE, Page.class);
+		return readPage(requireArguments());
+	}
+
+	public static Page readPage(Bundle arguments) {
+		return AndroidUtils.getParcelable(arguments, EXTRA_PAGE, Page.class);
 	}
 
 	public String getRetainId() {
@@ -269,6 +273,20 @@ public final class PageFragment extends ContentFragment implements FragmentHandl
 	@Override public long getBackActionRevision() { return searchBackRevision; }
 
 	public boolean isThreadPage() { return getPage().content == Page.Content.POSTS; }
+
+	public boolean isThreadScrollTouch(float screenX, float screenY) {
+		if (!isThreadPage() || recyclerView == null || !recyclerView.isShown()) return false;
+		android.graphics.Rect visible = new android.graphics.Rect();
+		if (!recyclerView.getGlobalVisibleRect(visible)) return false;
+		int[] origin = new int[2];
+		recyclerView.getRootView().getLocationOnScreen(origin);
+		visible.offset(origin[0], origin[1]);
+		return visible.contains((int) screenX, (int) screenY);
+	}
+
+	public void recordThreadBackStart(long backId, int edge, float touchX, float touchY) {
+		if (recyclerView != null && isThreadPage()) recyclerView.recordThreadBackStart(backId, edge, touchX, touchY);
+	}
 
 	public void onThreadPredictiveBack(String stage, boolean repair) {
 		if (recyclerView == null || !isThreadPage()) return;

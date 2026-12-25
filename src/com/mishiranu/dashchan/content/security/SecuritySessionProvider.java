@@ -27,11 +27,14 @@ public final class SecuritySessionProvider extends ContentProvider {
 	private final Map<String, HashSet<IBinder>> notificationForeground = new HashMap<>();
 	private final Map<IBinder, IBinder.DeathRecipient> clients = new HashMap<>();
 	private final Map<String, Long> generations = new HashMap<>();
+	private final Map<String, Long> vaultEpochs = new HashMap<>();
 	private final Map<String, IBinder> authenticationOwners = new HashMap<>();
 	private final long initialGeneration = new java.security.SecureRandom().nextLong() & 0x3fff_ffff_ffff_ffffL;
 	@Override public boolean onCreate() { return true; }
 	private long generation(String key) { return generations.getOrDefault(key, initialGeneration); }
+	private long vaultEpoch(String key) { return vaultEpochs.getOrDefault(key, initialGeneration); }
 	private void revoke(String key) {
+		vaultEpochs.put(key, vaultEpoch(key) + 1);
 		authenticationOwners.remove(key);
 		suspend(key);
 	}
@@ -115,6 +118,7 @@ public final class SecuritySessionProvider extends ContentProvider {
 		} else if (!"query".equals(method) && !"background-grant".equals(method)) throw new IllegalArgumentException("Unknown session operation");
 		Bundle result = new Bundle();
 		result.putBoolean("unlocked", unlocked.contains(key)); result.putLong("generation", generation(key));
+		result.putLong("vault_epoch", vaultEpoch(key));
 		result.putBoolean("notification_foreground", !notificationActive.isEmpty());
 		if (backgroundAt != null) result.putLong("background_at", backgroundAt);
 		if ("background-grant".equals(method)) {
@@ -175,6 +179,10 @@ public final class SecuritySessionProvider extends ContentProvider {
 	}
 	static long generation(Context context) {
 		try { Bundle state = request(context, "query", null); return state != null ? state.getLong("generation", -1) : -1; }
+		catch (RuntimeException e) { return -1; }
+	}
+	static long vaultEpoch(Context context) {
+		try { Bundle state = request(context, "query", null); return state != null ? state.getLong("vault_epoch", -1) : -1; }
 		catch (RuntimeException e) { return -1; }
 	}
 	static void grant(Context context, long generation) throws IOException {

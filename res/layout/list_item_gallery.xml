@@ -26,4 +26,17 @@
 		android:layout_height="72dp"
 		android:layout_gravity="center" />
 
+	<TextView
+		android:id="@+id/hidden_thread_preview"
+		android:layout_width="wrap_content"
+		android:layout_height="wrap_content"
+		android:layout_gravity="bottom|center_horizontal"
+		android:layout_marginHorizontal="24dp"
+		android:layout_marginBottom="64dp"
+		android:background="?android:attr/colorBackground"
+		android:padding="12dp"
+		android:saveEnabled="false"
+		android:textAppearance="?android:attr/textAppearanceSmall"
+		android:visibility="gone" />
+
 </FrameLayout>

@@ -80,6 +80,7 @@ public final class PageCleanupNotice {
 			@Override public void onWindowFocusChanged(boolean focused) { if (focused) schedule(); }
 			@Override public void run() {
 				if (closed) return;
+				if (StartupNotices.launchClaimed()) { close(); return; }
 				FragmentManager manager = activity.getSupportFragmentManager();
 				if (!PageCleanupNoticePolicy.eligible(preferences.getInt(KEY_COUNT, 0),
 						preferences.getBoolean(KEY_ACK, false), Preferences.isPageCleanupEnabled(), launch.claimed())) {
@@ -111,6 +112,7 @@ public final class PageCleanupNotice {
 		private boolean counted, acknowledged;
 		@Override public void onCreate(Bundle state) {
 			super.onCreate(state);
+			StartupNotices.claimLaunch();
 			counted = state != null && state.getBoolean("counted", false);
 			setCancelable(true);
 			new ViewModelProvider(requireActivity()).get(LaunchState.class).claim();

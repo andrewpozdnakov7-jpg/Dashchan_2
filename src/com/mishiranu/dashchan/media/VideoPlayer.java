@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.media;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
@@ -274,7 +276,7 @@ public class VideoPlayer implements AutoCloseable {
 	private volatile boolean consumed = false;
 	private volatile boolean closing;
 	private final ReentrantReadWriteLock nativeReadAccess = new ReentrantReadWriteLock();
-	private boolean playing = false;
+	private volatile boolean playing = false;
 	private int playbackSpeed = 1000;
 	private long nextSurfaceGeneration;
 	private long latestSurfaceGeneration;
@@ -403,14 +405,13 @@ public class VideoPlayer implements AutoCloseable {
 					recordSurfaceEvent(VideoSurfaceEvent.DECODER_OPEN, 0,
 							(audioEnabled && hardware ? 1 : 0) | (foreground ? 2 : 0) | (useFreshPreparedSurface ? 4 : 0));
 					long initPointer;
-					try (ParcelFileDescriptor descriptor = ParcelFileDescriptor
-							.open(file, ParcelFileDescriptor.MODE_READ_ONLY)) {
+					try (ParcelFileDescriptor descriptor = VaultStreams.descriptor(file)) {
 						int fd = descriptor.detachFd();
 						initPointer = holder.preInit(fd);
 					}
 					if (initPointer == 0L) throw new IOException("Cannot allocate native video player");
 					if (rangeCallback == null) {
-						long length = file.length();
+						long length = VaultStreams.size(file);
 						holder.setRange(initPointer, 0, length, length);
 					}
 					initData = new SessionData(initPointer, rangeCallback);
@@ -711,12 +712,23 @@ public class VideoPlayer implements AutoCloseable {
 		finally { nativeReadAccess.readLock().unlock(); }
 	}
 
+	private static volatile java.lang.ref.WeakReference<VideoPlayer> vaultPlayback = new java.lang.ref.WeakReference<>(null);
+	public static void samplePlayingPosition() {
+		VideoPlayer player = vaultPlayback.get();
+		if (player != null && player.playing) player.getPosition();
+	}
+	private volatile long vaultLastPosition;
 	public long getPosition() {
 		if (!nativeReadAccess.readLock().tryLock()) return 0L;
 		try {
 			SeekToPosition seekToPosition = this.seekToPosition;
-			return isInitialized() ? seekToPosition != null ? seekToPosition.position
+			long position = isInitialized() ? seekToPosition != null ? seekToPosition.position
 					: holder.getPosition(sessionData.pointer) : 0L;
+			if (playing && position > vaultLastPosition) {
+				com.mishiranu.dashchan.content.security.ProfileVault.videoProgress();
+			}
+			vaultLastPosition = position;
+			return position;
 		} finally { nativeReadAccess.readLock().unlock(); }
 	}
 
@@ -1463,6 +1475,8 @@ public class VideoPlayer implements AutoCloseable {
 				VideoDiagnostics.recordUi("playback_intent playing=" + playing
 						+ " seek_pending=" + (seekToPosition != null) + " request=" + nextSeekRequestId);
 				this.playing = playing;
+				if (playing && com.mishiranu.dashchan.content.security.ProfileVault.enabled())
+					vaultPlayback = new java.lang.ref.WeakReference<>(this);
 				holder.setPlaying(sessionData.pointer, networkBuffering.shouldPlay(playing));
 				if (!playing && seekToPosition != null) {
 					// Reissue a seek cancelled by the playback-state transition. When pausing,

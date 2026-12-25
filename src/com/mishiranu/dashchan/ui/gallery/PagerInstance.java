@@ -73,6 +73,7 @@ public class PagerInstance {
 		public FrameLayout surfaceParent;
 		public CircularProgressBar progressBar;
 		public View playButton;
+		public android.widget.TextView hiddenThreadPreview;
 		public ViewFactory.ErrorHolder errorHolder;
 
 		public SimpleBitmapDrawable simpleBitmapDrawable;
@@ -89,6 +90,7 @@ public class PagerInstance {
 		public Object decodeBitmapTask;
 
 		public void recyclePhotoView() {
+			com.mishiranu.dashchan.ui.HiddenThreadUi.bindPreview(hiddenThreadPreview, null, null);
 			photoView.recycle();
 			if (simpleBitmapDrawable != null) {
 				simpleBitmapDrawable.recycle();

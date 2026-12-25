@@ -44,7 +44,10 @@ open-source Material dependency. The interface, posting form and player default 
 opt-outs remain effective. A locally themed Material launch dialog explains the setting and offers either design,
 with up to three explicit confirmations. Settings → Experimental features → New Material 3 interface controls it.
 
-Predictive Back and local app security are available in both distributions through `distribution/features`.
+Both distributions share Predictive Back and local app protection. F-Droid keeps the security screen
+shipped in 3.2.105, including PIN, biometrics and privacy controls. The redesigned security screen,
+Data storage settings and new Vault setup are available in the GitHub flavor for opt-in testing.
+The shared recovery code can still open or transfer an already encrypted test profile.
 Predictive Back follows the system navigation mode unless the user has chosen a setting.
 Starting with 3.2.91, both distributions include local Media3 video conversion. It supports MP4 and WebM in the current source, subject to device codec support and board restrictions. Automatic compression remains opt-in. Firebase/GMS, Google/Gemini and application self-update remain excluded from F-Droid.
 See [the shared presentation contract](../distribution/material3/README.md). Source availability and reference

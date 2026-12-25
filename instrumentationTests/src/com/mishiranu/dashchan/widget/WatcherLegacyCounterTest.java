@@ -2,7 +2,7 @@ package com.mishiranu.dashchan.widget;
 
 import static org.junit.Assert.*;
 import android.content.Context;
-import android.content.SharedPreferences;
+import com.mishiranu.dashchan.util.SharedPreferences;
 import android.graphics.RectF;
 import android.view.View;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -21,7 +21,7 @@ public class WatcherLegacyCounterTest {
 
 	private static void setDrawerTextScale(int percent) {
 		try (SharedPreferences.Editor editor = Preferences.PREFERENCES.edit()) {
-			editor.putInt(Preferences.KEY_DRAWER_TEXT_SCALE, percent);
+			editor.put(Preferences.KEY_DRAWER_TEXT_SCALE, percent);
 		}
 	}
 

@@ -1376,6 +1376,11 @@ public class VideoPipActivity extends Activity implements VideoPlayer.Listener {
 		}
 	}
 
+	@Override public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
+		super.onTopResumedActivityChanged(isTopResumedActivity);
+		com.mishiranu.dashchan.content.security.AppSecurity.topResumedActivityChanged(this, isTopResumedActivity);
+	}
+
 	@Override
 	public void onWindowFocusChanged(boolean hasFocus) {
 		super.onWindowFocusChanged(hasFocus);

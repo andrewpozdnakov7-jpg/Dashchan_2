@@ -331,6 +331,7 @@ public class CategoriesFragment extends PreferenceFragment {
 	@Override
 	public void onResume() {
 		super.onResume();
+		com.mishiranu.dashchan.ui.PlayerPanelNotice.visited(requireContext());
 
 		searchIndex = SettingsSearchIndex.create(requireContext());
 		if (searchQuery != null) {

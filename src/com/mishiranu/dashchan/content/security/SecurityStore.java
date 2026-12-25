@@ -126,7 +126,23 @@ public final class SecurityStore {
 				String previousMode = state.optString(AuthenticationPolicy.KEY), previousBiometricAlias = state.optString("biometric_alias");
 				boolean previousBiometric = state.optBoolean("biometric");
 				long previousProfile = state.optLong("profile_generation");
+				boolean hadVault = state.has(VaultKeys.FIELD);
+				boolean wasTransferringVault = state.has(VaultExit.PENDING);
+				boolean wasResetting = state.optBoolean("reset_pending");
 				T result = change.apply(state);
+				boolean finishingTransfer = wasTransferringVault && state.optBoolean(VaultExit.CLEANUP)
+						&& !state.has(VaultExit.PENDING)
+						&& previousProfile + 1 == state.optLong("profile_generation");
+				if (hadVault && !state.has(VaultKeys.FIELD)
+						&& !(wasResetting && state.optBoolean("reset_pending")) && !finishingTransfer) {
+					throw new IOException("Protected key record cannot be removed");
+				}
+				if (hadVault && state.has(VaultKeys.FIELD) && (!previousMode.equals(state.optString(AuthenticationPolicy.KEY))
+						|| !previousBiometricAlias.equals(state.optString("biometric_alias"))
+						|| !previousPrimary.equals(state.optString("primary")) && !state.optBoolean("vault_rewrapped"))) {
+					throw new IOException("Protected credential change requires key rewrap");
+				}
+				state.remove("vault_rewrapped");
 				boolean revoke = !previousPrimary.equals(state.optString("primary")) || !previousAdditional.equals(state.optString("additional"))
 						|| previousInterval != state.optInt(ReauthenticationPolicy.KEY, 0)
 						|| !previousMode.equals(state.optString(AuthenticationPolicy.KEY))
@@ -165,6 +181,7 @@ public final class SecurityStore {
 	}
 
 	private static void revokeAfterFailure(Context context) {
+		ProfileVault.close();
 		SecuritySessionProvider.revoke(context);
 		try { RememberedAuthentication.revoke(context); }
 		catch (IOException ignored) { /* Authority remains locked; unreadable storage never authorizes. */ }
@@ -227,11 +244,23 @@ public final class SecurityStore {
 		AppSecurity.notifyChanged(context);
 	}
 
+	private static boolean locked(Context context, JSONObject state) {
+		return state.optBoolean("reset_pending") || state.has(VaultExit.PENDING) || state.has(VaultExit.CLEANUP)
+				|| authenticationMode(state) != null
+				&& (!SecuritySessionProvider.isUnlocked(context) || ProfileVault.uiKeyMissing());
+	}
+
 	public static boolean locked(Context context) {
 		if (!com.mishiranu.dashchan.BuildConfig.ENABLE_APP_SECURITY_SETTINGS) return false;
-		try { return update(context, s -> s.optBoolean("reset_pending")
-				|| authenticationMode(s) != null && !SecuritySessionProvider.isUnlocked(context)); }
+		try { return update(context, state -> locked(context, state)); }
 		catch (IOException e) { return true; }
+	}
+
+	public static boolean canExportArchive(Context context, long generation) {
+		if (!com.mishiranu.dashchan.BuildConfig.ENABLE_APP_SECURITY_SETTINGS) return generation == 0;
+		try {
+			return update(context, state -> generation == state.optLong("profile_generation") && !locked(context, state));
+		} catch (IOException e) { return false; }
 	}
 
 	static String pinAlias(Context context) throws GeneralSecurityException {
@@ -257,6 +286,10 @@ public final class SecurityStore {
 		Mac mac = Mac.getInstance("HmacSHA256");
 		mac.init((SecretKey) store.getKey(alias, null));
 		return mac;
+	}
+
+	public static boolean usesPassword(Context context) throws IOException {
+		return update(context, s -> s.optJSONObject("primary") != null && s.optJSONObject("primary").optBoolean("password"));
 	}
 
 	private static JSONObject credential(Context context, char[] pin) throws Exception {
@@ -285,7 +318,8 @@ public final class SecurityStore {
 		try {
 			// Expensive derivation must never hold a lock needed by main-thread lifecycle gates.
 			AuthenticationPolicy.Mode mode = authenticationMode(snapshot);
-			primary = mode != null && mode.pin && PinCredential.isValid(pin) && matches(context, snapshot.optJSONObject("primary"), pin);
+			primary = mode != null && mode.pin && (PinCredential.isValid(pin) || PinCredential.password(pin))
+					&& matches(context, snapshot.optJSONObject("primary"), pin);
 			additional = !primaryOnly && PinCredential.isValid(pin) && matches(context, snapshot.optJSONObject("additional"), pin);
 		} catch (Exception e) { throw new IOException("Credential verification unavailable"); }
 		return update(context, s -> {
@@ -339,17 +373,28 @@ public final class SecurityStore {
 	public static void setPin(Context context, char[] pin, boolean additional,
 			java.util.function.BooleanSupplier authorization) throws IOException {
 		JSONObject snapshot = authorizedUpdate(context, authorization, s -> {
-			if (!PinCredential.isValid(pin) || additional && authenticationMode(s) == null || s.optBoolean("reset_pending")) throw new IOException("Invalid PIN");
+			JSONObject primary = s.optJSONObject("primary");
+			boolean password = !additional && PinCredential.password(pin)
+					&& (s.has(VaultKeys.FIELD) || primary != null && primary.optBoolean("password"));
+			if (!password && !PinCredential.isValid(pin) || additional && authenticationMode(s) == null || s.optBoolean("reset_pending")) throw new IOException("Invalid PIN");
 			pinMac(context); // Serialize only initial Keystore key creation, never PBKDF2.
 			return new JSONObject(s.toString());
 		});
-		final JSONObject candidate;
+		final JSONObject candidate, replacement;
 		try {
 			if (matches(context, snapshot.optJSONObject(additional ? "primary" : "additional"), pin)) throw new IOException("PINs must differ");
 			candidate = credential(context, pin);
+			if (PinCredential.password(pin)) candidate.put("password", true);
+			replacement = !additional && snapshot.has(VaultKeys.FIELD) ? ProfileVault.rewrap(context, pin) : null;
 		} catch (Exception e) { throw new IOException("Credential setup unavailable"); }
 		authorizedUpdate(context, authorization, s -> {
 			if (!sameCredentials(snapshot, s) || s.optBoolean("reset_pending")) throw new IOException("Security settings changed");
+			if (replacement != null) {
+				JSONObject vault = s.getJSONObject(VaultKeys.FIELD);
+				if (!vault.getString("id").equals(replacement.getString("id"))) throw new IOException("Profile changed");
+				vault.put("salt", replacement.getString("salt")).put("pin", replacement.getString("pin"));
+				s.put("vault_rewrapped", true);
+			}
 			s.put(additional ? "additional" : "primary", candidate);
 			return null;
 		});
@@ -414,13 +459,20 @@ public final class SecurityStore {
 	private static void unlock(Context context, long generation, boolean authenticated, long authenticatedAt) throws IOException {
 		Integer minutes = authorizedUpdate(context, () -> generation >= 0 && generation == SecuritySessionProvider.generation(context), s -> {
 			if (s.optBoolean("reset_pending")) return null;
+			// A limited session must work after ENOSPC. Do not write a persistent unlock receipt.
+			if (authenticated && s.has(VaultKeys.FIELD) && ProfileVault.migrating())
+				return ReauthenticationPolicy.normalize(s.optInt(ReauthenticationPolicy.KEY, 0));
 			s.put("unlocked", true); s.remove("empty_launch");
-			if (authenticated) RememberedAuthentication.save(context, s, authenticatedAt);
+			if (authenticated && !ProfileVault.migrating()) RememberedAuthentication.save(context, s, authenticatedAt);
 			else { s.remove(RememberedAuthentication.KEY); RememberedAuthentication.revoke(context); }
 			return ReauthenticationPolicy.normalize(s.optInt(ReauthenticationPolicy.KEY, 0));
 		});
 		if (minutes != null) {
-			if (authenticated) SecuritySessionProvider.grantAuthenticated(context, generation, minutes, authenticatedAt);
+			if (authenticated) {
+				SecuritySessionProvider.grantAuthenticated(context, generation, minutes, authenticatedAt);
+				ProfileVault.interval(minutes);
+				AppSecurity.watchIdle();
+			}
 			else SecuritySessionProvider.grant(context, generation);
 		}
 	}
@@ -432,6 +484,7 @@ public final class SecurityStore {
 	}
 
 	public static void lock(Context context) throws IOException {
+		ProfileVault.close();
 		SecuritySessionProvider.revoke(context); // Revoke before disk I/O can fail.
 		update(context, s -> {
 			// Serialize against a concurrent fresh authentication as well.
@@ -446,8 +499,14 @@ public final class SecurityStore {
 	}
 	private static void rememberBackground(Context context, SecuritySessionProvider.BackgroundGrant grant) throws IOException {
 		if (grant == null) return; // Duplicate inactive callbacks must not slide the deadline.
+		long vaultDeadline = ProfileVault.backgroundDeadline();
 		authorizedUpdate(context, () -> SecuritySessionProvider.canRememberBackground(context, grant), s -> {
-			RememberedAuthentication.startBackgroundInterval(context, s, grant.at); return null;
+			if (s.has(VaultKeys.FIELD)) {
+				RememberedAuthentication.keepVaultDeadline(context, s, grant.at, vaultDeadline);
+			} else {
+				RememberedAuthentication.startBackgroundInterval(context, s, grant.at);
+			}
+			return null;
 		});
 	}
 
@@ -463,6 +522,8 @@ public final class SecurityStore {
 			if (power == null || !power.isInteractive()) return;
 		}
 		SecuritySessionProvider.BackgroundGrant background = SecuritySessionProvider.foreground(context, active);
+		if (ProfileVault.enabled() && com.mishiranu.dashchan.content.MainApplication.getInstance() != null
+				&& com.mishiranu.dashchan.content.MainApplication.getInstance().isMainProcess()) ProfileVault.visibility(active);
 		if (!active) rememberBackground(context, background);
 		if (active) {
 			long lease = SecuritySessionProvider.generation(context);
@@ -470,7 +531,7 @@ public final class SecurityStore {
 			RememberedAuthentication receipt = authorizedUpdate(context,
 					() -> lease >= 0 && lease == SecuritySessionProvider.generation(context),
 					s -> RememberedAuthentication.read(context, s));
-			if (receipt != null) SecuritySessionProvider.restore(context, lease, receipt.minutes, receipt.authenticatedAt);
+			if (receipt != null && !ProfileVault.uiKeyMissing()) SecuritySessionProvider.restore(context, lease, receipt.minutes, receipt.authenticatedAt);
 		}
 	}
 

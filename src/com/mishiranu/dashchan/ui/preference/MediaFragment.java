@@ -187,6 +187,7 @@ public class MediaFragment extends PreferenceFragment {
 				viewModel.attach(task);
 			}
 			viewModel.observe(this, result -> {
+				if (!result) com.mishiranu.dashchan.widget.ClickableToast.show(R.string.cache_clear_incomplete);
 				dismiss();
 				sendUpdateCacheSize();
 			});
@@ -203,9 +204,9 @@ public class MediaFragment extends PreferenceFragment {
 		}
 	}
 
-	public static class ClearCacheViewModel extends TaskViewModel<ClearCacheTask, Object> {}
+	public static class ClearCacheViewModel extends TaskViewModel<ClearCacheTask, Boolean> {}
 
-	private static class ClearCacheTask extends ExecutorTask<Void, Object> {
+	private static class ClearCacheTask extends ExecutorTask<Void, Boolean> {
 		private final ClearCacheViewModel viewModel;
 		private final boolean thumbnails;
 		private final boolean media;
@@ -217,22 +218,16 @@ public class MediaFragment extends PreferenceFragment {
 		}
 
 		@Override
-		protected Void run() throws InterruptedException {
-			if (thumbnails) {
-				CacheManager.getInstance().eraseThumbnailsCache();
-			}
-			if (isCancelled()) {
-				return null;
-			}
-			if (media) {
-				CacheManager.getInstance().eraseMediaCache();
-			}
-			return null;
+		protected Boolean run() throws InterruptedException {
+			boolean result = !thumbnails || CacheManager.getInstance().eraseThumbnailsCache();
+			if (isCancelled()) return false;
+			if (media && !CacheManager.getInstance().eraseMediaCache()) result = false;
+			return result;
 		}
 
 		@Override
-		protected void onComplete(Object result) {
-			viewModel.handleResult(this);
+		protected void onComplete(Boolean result) {
+			viewModel.handleResult(result);
 		}
 	}
 }

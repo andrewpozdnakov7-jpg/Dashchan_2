@@ -56,6 +56,25 @@ public class StorageFileTest {
 	}
 
 	@Test
+	public void failedValidationKeepsPreviousHistory() throws IOException {
+		File file = directory.newFile("history.json");
+		File backup = new File(directory.getRoot(), "history.backup");
+		write(file, "OLD");
+		try {
+			StorageFile.write(file, backup, output -> output.write('N'), input -> {
+				assertEquals('N', input.read());
+				throw new IOException("Incomplete read-back");
+			});
+			fail("Invalid snapshot must not be committed");
+		} catch (IOException expected) {
+			assertFalse(file.exists());
+			assertEquals("OLD", read(backup));
+		}
+		StorageFile.restore(backup, file);
+		assertEquals("OLD", read(file));
+	}
+
+	@Test
 	public void retryAfterFailedWriteCanCommitLatestState() throws IOException {
 		File file = new File(directory.getRoot(), "state.json");
 		File backup = directory.newFile("state.backup.json");

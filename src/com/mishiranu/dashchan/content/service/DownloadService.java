@@ -27,6 +27,9 @@ import chan.content.Chan;
 import chan.content.ChanManager;
 import chan.util.CommonUtils;
 import chan.util.DataFile;
+import com.mishiranu.dashchan.content.security.VaultArchive;
+import com.mishiranu.dashchan.content.security.ArchiveWrite;
+import com.mishiranu.dashchan.content.security.ProfileVault;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.ui.MainNavigationIntent;
 import com.mishiranu.dashchan.C;
@@ -49,11 +52,8 @@ import com.mishiranu.dashchan.util.MimeTypes;
 import com.mishiranu.dashchan.util.WeakObservable;
 import com.mishiranu.dashchan.widget.ClickableToast;
 import com.mishiranu.dashchan.widget.ThemeEngine;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -105,7 +105,7 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 	private TaskData activePreparingTask;
 	private Future<?> activePreparingFuture;
 	private DataFile activeTaskDataFile;
-	private TaskData activeInputTask;
+	private volatile TaskData activeInputTask;
 	private Future<?> activeInputFuture;
 	private DataFile lastSuccessTaskDataFile;
 
@@ -115,6 +115,7 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 	private int progressMax;
 	private long lastUpdate;
 
+	private static final int RETRY_QUEUE_V1 = 0x534c5201;
 	private static File getSavedDownloadRetryFile() {
 		return CacheManager.getInstance().getInternalCacheFile("saved-download-retry");
 	}
@@ -145,6 +146,7 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 				getPackageName() + ":DownloadServiceWakeLock");
 		wakeLock.setReferenceCounted(false);
 		addOnDestroyListener(ChanDatabase.getInstance().requireCookies());
+		SINGLE_THREAD_EXECUTOR.execute(() -> DataFile.recoverStagedDownloads(getApplicationContext()));
 	}
 
 	@Override
@@ -153,15 +155,22 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 
 		if (!errorTasks.isEmpty()) {
 			// Preserve existing error tasks for "retry" notification button
-			File file = getSavedDownloadRetryFile();
-			file.delete();
+			android.util.AtomicFile file = new android.util.AtomicFile(getSavedDownloadRetryFile());
+			ArrayList<TaskData> retries = new ArrayList<>(errorTasks.values());
+			retries.removeIf(task -> !task.canPersistRetry());
 			Parcel parcel = Parcel.obtain();
-			try (FileOutputStream output = new FileOutputStream(file)) {
-				parcel.writeTypedList(new ArrayList<>(errorTasks.values()));
-				byte[] data = parcel.marshall();
-				IOUtils.copyStream(new ByteArrayInputStream(data), output);
+			FileOutputStream output = null;
+			try {
+				if (retries.isEmpty()) file.delete();
+				else {
+					parcel.writeInt(RETRY_QUEUE_V1);
+					parcel.writeTypedList(retries);
+					output = file.startWrite();
+					output.write(parcel.marshall());
+					file.finishWrite(output);
+				}
 			} catch (Exception e) {
-				file.delete();
+				if (output != null) file.failWrite(output);
 			} finally {
 				parcel.recycle();
 			}
@@ -243,7 +252,11 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 	}
 
 	private DataFile getDataFile(TaskData taskData) {
-		if (taskData.archiveRoot != null) return taskData.archiveRoot.getChild(taskData.path).getChild(taskData.name);
+		if (taskData.archiveRoot != null) {
+			if (!com.mishiranu.dashchan.content.security.VaultArchive.isCurrentRoot(taskData.archiveRoot))
+				throw new IllegalStateException("Local archive destination changed");
+			return taskData.archiveRoot.getChild(taskData.path).getChild(taskData.name);
+		}
 		String key = getTargetPathKey(taskData.target, StringUtils.emptyIfNull(taskData.path));
 		DataFile file = cachedDirectories.get(key);
 		if (file == null) {
@@ -259,7 +272,8 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 		boolean external = primaryRequest != null || !storageWaiters.isEmpty();
 		if (!external) {
 			for (DirectRequest directRequest : directRequests) {
-				if (directRequest.target.isExternal()) {
+				if (directRequest.target.isExternal()
+						&& !(directRequest.archiveRoot instanceof com.mishiranu.dashchan.content.security.VaultArchive)) {
 					external = true;
 					break;
 				}
@@ -282,6 +296,7 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 				activeInputFuture = SINGLE_THREAD_EXECUTOR.submit(() -> {
 					boolean success = false;
 					DataFile taskDataFile = null;
+					ArchiveWrite write = null;
 					try {
 						try (InputStream input = taskData.input) {
 							taskDataFile = getDataFile(taskData);
@@ -289,14 +304,20 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 									&& taskDataFile.exists()) {
 								throw new IOException("Archive snapshot already exists");
 							}
-							try (OutputStream output = taskDataFile.openOutputStream()) {
+							if (taskDataFile instanceof VaultArchive) write = VaultArchive.begin(taskDataFile, false);
+							else if (taskDataFile.getTarget().isExternal()) write = ArchiveWrite.beginDocument(taskDataFile, taskData.localArchiveId == null);
+							try (OutputStream output = write != null ? write.output() : taskDataFile.openOutputStream()) {
 								IOUtils.copyStream(input, output);
 							}
+						}
+						if (write != null) {
+							if (taskData.localArchiveId != null && write.bytes() == 0 && !".nomedia".equals(taskData.name)) throw new IOException("Empty archive input");
+							write.commit(() -> activeInputTask == taskData);
 						}
 						success = true;
 					} catch (IOException | RuntimeException e) {
 						e.printStackTrace();
-					}
+					} finally { if (write != null) write.close(); }
 					boolean finalSuccess = success;
 					DataFile finalTaskDataFile = taskDataFile;
 					ConcurrentUtils.HANDLER.post(() -> finishInputTask(taskData,
@@ -333,7 +354,7 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 		Chan chan = Chan.getPreferred(taskData.chanName, taskData.uri);
 		ReadFileTask readFileTask = ReadFileTask.createShared(this, chan,
 				taskData.uri, taskDataFile, taskData.overwrite,
-				taskData.checkSha256, taskData.checkFingerprints);
+				taskData.checkSha256, taskData.checkFingerprints, taskData.localArchiveId != null);
 		activeTaskDataFile = taskDataFile;
 		activeTask = new Pair<>(taskData, readFileTask);
 		readFileTask.execute(SINGLE_THREAD_EXECUTOR);
@@ -355,13 +376,14 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 		activeInputFuture = null;
 		onFinishDownloadingInternal(success, new TaskData(taskData.chanName, taskData.overwrite,
 				null, taskData.target, taskData.path, taskData.name, taskData.allowWrite,
-				taskData.localArchiveId), taskDataFile);
+				taskData.localArchiveId).withArchiveRoot(taskData.archiveRoot).withSuccessHaptic(taskData.successHapticView), taskDataFile);
 	}
 
 	private void cancelActiveInputTask() {
 		if (activeInputTask != null) {
-			IOUtils.close(activeInputTask.input);
+			TaskData cancelled = activeInputTask;
 			activeInputTask = null;
+			IOUtils.close(cancelled.input);
 		}
 		if (activeInputFuture != null) {
 			activeInputFuture.cancel(true);
@@ -766,16 +788,21 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 				ArrayList<TaskData> errorTasks = new ArrayList<>(DownloadService.this.errorTasks.values());
 				DownloadService.this.errorTasks.clear();
 				if (errorTasks.isEmpty()) {
-					File file = getSavedDownloadRetryFile();
-					if (file.exists()) {
+					android.util.AtomicFile file = new android.util.AtomicFile(getSavedDownloadRetryFile());
+					if (file.getBaseFile().exists() || new File(file.getBaseFile().getPath() + ".bak").exists()) {
 						Parcel parcel = Parcel.obtain();
-						ByteArrayOutputStream output = new ByteArrayOutputStream();
-						try (FileInputStream input = new FileInputStream(file)) {
-							IOUtils.copyStream(input, output);
-							byte[] data = output.toByteArray();
+						try {
+							byte[] data = file.readFully();
 							parcel.unmarshall(data, 0, data.length);
 							parcel.setDataPosition(0);
-							errorTasks.addAll(parcel.createTypedArrayList(TaskData.CREATOR));
+							// Before the header was added, the first integer was the list size.
+							if (parcel.readInt() != RETRY_QUEUE_V1) parcel.setDataPosition(0);
+							ArrayList<TaskData> restored = parcel.createTypedArrayList(TaskData.CREATOR);
+							if (restored != null) {
+								for (TaskData retry : restored) {
+									if (retry != null && retry.canPersistRetry()) errorTasks.add(retry);
+								}
+							}
 						} catch (Exception e) {
 							// Ignore
 						} finally {
@@ -1082,6 +1109,12 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 			return getTargetPathKey(target, path, name);
 		}
 
+		boolean canPersistRetry() {
+			return uri != null && !(archiveRoot instanceof VaultArchive) && !(ProfileVault.enabled()
+					&& target == DataFile.Target.DOWNLOADS && path != null
+					&& (path.equals("Archive") || path.startsWith("Archive/")));
+		}
+
 		@Override
 		public int describeContents() {
 			return 0;
@@ -1109,11 +1142,11 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 			public TaskData createFromParcel(Parcel source) {
 				String chanName = source.readString();
 				boolean finishedFromCache = source.readByte() != 0;
+				ChanManager.Fingerprints checkFingerprints = source.readByte() != 0
+						? ChanManager.Fingerprints.CREATOR.createFromParcel(source) : null;
 				boolean overwrite = source.readByte() != 0;
 				Uri uri = AndroidUtils.readParcelable(source, getClass().getClassLoader(), Uri.class);
 				byte[] checkSha256 = source.createByteArray();
-				ChanManager.Fingerprints checkFingerprints = source.readByte() != 0
-						? ChanManager.Fingerprints.CREATOR.createFromParcel(source) : null;
 				DataFile.Target target = DataFile.Target.valueOf(source.readString());
 				String path = source.readString();
 				String name = source.readString();
@@ -1409,7 +1442,8 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 			}
 		}
 		for (Callback callback : callbacks) {
-			callback.onFinishDownloading(success, taskData.target, taskData.path, taskData.name);
+			String name = success && taskDataFile != null && taskData.target.isExternal() ? taskDataFile.getName() : taskData.name;
+			callback.onFinishDownloading(success, taskData.target, taskData.path, name);
 		}
 		if (success) {
 			lastSuccessTaskDataFile = taskDataFile;
@@ -1576,6 +1610,10 @@ public class DownloadService extends BaseService implements ReadFileTask.Callbac
 		public final int exists;
 
 		public Object state;
+
+		public boolean savesCopies() {
+			return directRequest.target.isExternal() && directRequest.localArchiveId == null;
+		}
 
 		private ReplaceRequest(DirectRequest directRequest, List<DownloadItem> availableItems,
 				DataFile lastExistingFile, int queued, int exists) {

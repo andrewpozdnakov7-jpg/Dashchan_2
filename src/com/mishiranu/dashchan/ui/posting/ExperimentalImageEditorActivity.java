@@ -67,7 +67,9 @@ import com.mishiranu.dashchan.widget.ThemeEngine;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.io.File;
-import java.io.FileOutputStream;
+import com.mishiranu.dashchan.content.security.ProfileVault;
+import com.mishiranu.dashchan.content.security.VaultStreams;
+import java.io.OutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -185,7 +187,7 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
         savedFileSheet=saved!=null?saved.getString("photoFileSheet"):null;
         String id = saved == null ? null : saved.getString(SESSION);
         if (id == null || !id.matches("[a-f0-9]{32}")) id = UUID.randomUUID().toString().replace("-", "");
-        pages = new DraftEditorPages(getIntent(), new File(getCacheDir(), "photo-editor"), id, saved);
+        pages = new DraftEditorPages(getIntent(), new File(ProfileVault.enabled() ? ProfileVault.directory() : getCacheDir(), "photo-editor"), id, saved);
         worker = pages.acquireWorker();
         selectPage(pages.current());
         if (sourceHash == null || sourceName == null || attachmentIndex < 0) { finish(); return; }
@@ -253,6 +255,11 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
     }
 
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    @Override public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
+        super.onTopResumedActivityChanged(isTopResumedActivity);
+        com.mishiranu.dashchan.content.security.AppSecurity.topResumedActivityChanged(this, isTopResumedActivity);
+    }
+
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (editorBack != null) editorBack.handleOnBackCancelled();
@@ -511,16 +518,9 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
         byte[] bytes = EditorSessionCodec.encode(snapshot).toString().getBytes(StandardCharsets.UTF_8);
         if (bytes.length > 16 * 1024 * 1024) throw new IOException("Oversized session");
         AtomicFile file = new AtomicFile(new File(directory, "session.json"));
-        FileOutputStream stream = file.startWrite();
-        try {
-            stream.write(bytes);
-            file.finishWrite(stream);
-        } catch (IOException | RuntimeException | OutOfMemoryError e) {
-            file.failWrite(stream);
-            throw e;
-        }
+        VaultStreams.writeAtomic(file, stream -> stream.write(bytes));
         // Some Android implementations only log a failed final rename.
-        if (!java.util.Arrays.equals(bytes, file.readFully())) throw new IOException("Session write failed");
+        if (!java.util.Arrays.equals(bytes, VaultStreams.readAtomic(file))) throw new IOException("Session write failed");
     }
 
     private void loadPage(int target, EditorSessionSnapshot outgoing) {
@@ -707,8 +707,8 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
         AtomicFile session = new AtomicFile(new File(directory, "session.json"));
         if (session.getBaseFile().isFile() || page.saved || page.dirty) {
             try {
-                if (session.getBaseFile().length() > 16 * 1024 * 1024) throw new IOException("Oversized session");
-                JSONObject json = new JSONObject(new String(session.readFully(), StandardCharsets.UTF_8));
+                if (VaultStreams.size(session.getBaseFile()) > 16 * 1024 * 1024) throw new IOException("Oversized session");
+                JSONObject json = new JSONObject(new String(VaultStreams.readAtomic(session), StandardCharsets.UTF_8));
                 EditorSessionCodec.restore(json, restored);
             } catch (IOException | JSONException | IllegalArgumentException e) {
                 if (!allowFallback) throw e;
@@ -796,16 +796,14 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
         worker.execute(() -> {
             AtomicFile frozen = frameFile();
             Bitmap preview = null;
-            FileOutputStream stream = null;
             try {
                 float scale = Math.min(1f, 1536f / Math.max(frame.getWidth(), frame.getHeight()));
                 preview = Bitmap.createScaledBitmap(frame, Math.max(1, Math.round(frame.getWidth() * scale)),
                         Math.max(1, Math.round(frame.getHeight() * scale)), true);
-                stream = frozen.startWrite();
-                if (!frame.compress(Bitmap.CompressFormat.PNG, 100, stream)) throw new IOException("Frame encode failed");
-                frozen.finishWrite(stream);
+                VaultStreams.writeAtomic(frozen, stream -> {
+                    if (!frame.compress(Bitmap.CompressFormat.PNG, 100, stream)) throw new IOException("Frame encode failed");
+                });
             } catch (IOException | RuntimeException | OutOfMemoryError e) {
-                if (stream != null) frozen.failWrite(stream);
                 if (preview != null && preview != frame) preview.recycle();
                 preview = null;
             }
@@ -1559,7 +1557,7 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
             Bitmap bitmap = null; File file = new File(sessionDirectory, "asset-" + UUID.randomUUID() + ".png");
             try {
                 bitmap = holder.readImageBitmap(1024, false, false); if (bitmap == null) throw new IOException("Unsupported asset");
-                try (FileOutputStream stream = new FileOutputStream(file)) {
+                try (OutputStream stream = VaultStreams.writeWorkspace(file)) {
                     if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) throw new IOException("Asset encode failed");
                 }
                 Bitmap ready = bitmap;
@@ -1815,7 +1813,7 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
                 result = EditorRenderer.exportMutable(decoded, state, size[0], size[1], !options.png, request.assets);
                 // Geometry may need a second bitmap; release its source before compression/draft IO.
                 if (result != decoded) { decoded.recycle(); decoded = null; }
-                try (FileOutputStream stream = new FileOutputStream(output)) {
+                try (OutputStream stream = VaultStreams.writeWorkspace(output)) {
                     if (!result.compress(options.png ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG,
                             options.quality, stream)) {
                         throw new IOException("Encode failed");
@@ -1831,7 +1829,7 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
             int[] expectedSize = options.dimensions(expectedCrop.width(), expectedCrop.height());
             if (outWidth != expectedSize[0] || outHeight != expectedSize[1])
                 throw new IOException("Unexpected export dimensions");
-            long bytes = output.length();
+            long bytes = VaultStreams.size(output);
             String hash = request.attach ? AttachmentGalleryStage.editorOutput(this, page.input, resultHolder) : null;
             if (request.attach && hash == null) throw new IOException("Draft save failed");
             return new Encoded(hash, outWidth, outHeight, bytes);
@@ -1966,15 +1964,11 @@ public class ExperimentalImageEditorActivity extends ComponentActivity {
         worker.execute(() -> {
             if (request != sessionGeneration) return;
             AtomicFile file = new AtomicFile(new File(directory, "session.json"));
-            FileOutputStream stream = null;
             try {
                 byte[] bytes = EditorSessionCodec.encode(snapshot).toString().getBytes(StandardCharsets.UTF_8);
                 if (request != sessionGeneration) return;
-                stream = file.startWrite();
-                stream.write(bytes);
-                file.finishWrite(stream);
-            } catch (IOException | JSONException | OutOfMemoryError e) {
-                if (stream != null) file.failWrite(stream);
+                VaultStreams.writeAtomic(file, stream -> stream.write(bytes));
+            } catch (IOException | JSONException | RuntimeException | OutOfMemoryError e) {
                 handler.post(() -> {
                     if (!destroyed && request == sessionGeneration) failure(R.string.pe_session_failed);
                 });

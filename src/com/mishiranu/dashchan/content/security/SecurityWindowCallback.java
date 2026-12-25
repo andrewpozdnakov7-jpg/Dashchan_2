@@ -12,20 +12,28 @@ final class SecurityWindowCallback implements Window.Callback {
 	SecurityWindowCallback(Window window, Window.Callback delegate, boolean protect) { this.window = window; this.delegate = delegate; protectedWindow = protect; }
 	void setProtected(boolean value) { protectedWindow = value; }
 	private boolean blocked() {
-		if (!protectedWindow || SecuritySessionProvider.isUnlocked(window.getContext())) return false;
+		if (!protectedWindow || AppSecurity.migrationPrompt(window)) return false;
+		if (!AppSecurity.windowAwaitingForeground(window) && !ProfileVault.uiKeyMissing()
+				&& SecuritySessionProvider.isUnlocked(window.getContext())) return false;
 		AppSecurity.dialogWindowAttached(window);
 		return true;
 	}
 	private void protect() { if (protectedWindow) AppSecurity.dialogWindowAttached(window); }
-	@Override public boolean dispatchTouchEvent(MotionEvent e) { return blocked() || delegate.dispatchTouchEvent(e); }
-	@Override public boolean dispatchKeyEvent(KeyEvent e) { return blocked() || delegate.dispatchKeyEvent(e); }
+	@Override public boolean dispatchTouchEvent(MotionEvent e) {
+		if (blocked()) return true;
+		int action = e.getActionMasked();
+		if (action != MotionEvent.ACTION_CANCEL && action != MotionEvent.ACTION_OUTSIDE) ProfileVault.interact();
+		return delegate.dispatchTouchEvent(e);
+	}
+	@Override public boolean dispatchKeyEvent(KeyEvent e) { if (blocked()) return true; ProfileVault.interact(); return delegate.dispatchKeyEvent(e); }
 	@Override public boolean dispatchKeyShortcutEvent(KeyEvent e) { return blocked() || delegate.dispatchKeyShortcutEvent(e); }
 	@Override public boolean dispatchTrackballEvent(MotionEvent e) { return blocked() || delegate.dispatchTrackballEvent(e); }
-	@Override public boolean dispatchGenericMotionEvent(MotionEvent e) { return blocked() || delegate.dispatchGenericMotionEvent(e); }
+	@Override public boolean dispatchGenericMotionEvent(MotionEvent e) { if (blocked()) return true; if (e.getActionMasked() == MotionEvent.ACTION_SCROLL) ProfileVault.interact(); return delegate.dispatchGenericMotionEvent(e); }
 	@Override public boolean dispatchPopulateAccessibilityEvent(AccessibilityEvent e) { return !blocked() && delegate.dispatchPopulateAccessibilityEvent(e); }
 	@Override public void onAttachedToWindow() { delegate.onAttachedToWindow(); protect(); }
 	@Override public void onContentChanged() { delegate.onContentChanged(); protect(); }
 	@Override public void onWindowFocusChanged(boolean focus) {
+		AppSecurity.windowFocusChanged(window, focus);
 		if (!focus || !blocked()) delegate.onWindowFocusChanged(focus);
 		if (focus) protect();
 	}

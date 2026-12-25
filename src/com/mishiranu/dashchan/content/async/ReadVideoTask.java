@@ -1,5 +1,8 @@
 package com.mishiranu.dashchan.content.async;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+import com.mishiranu.dashchan.content.security.VaultCacheFiles;
+
 import android.net.Uri;
 import chan.content.Chan;
 import chan.content.ExtensionException;
@@ -54,7 +57,7 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 		this.start = start;
 		localArchiveResource = LocalArchiveManager.RESOURCE_SCHEME.equals(uri.getScheme());
 		this.file = file;
-		partialFile = file != null ? new File(file.getParentFile(), file.getName() + ".part") : null;
+		partialFile = file != null ? VaultCacheFiles.sibling(file, file.getName() + ".part") : null;
 	}
 
 	@Override
@@ -72,11 +75,11 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 		try {
 			if (localArchiveResource) {
 				try (InputStream input = LocalArchiveManager.openResource(uri);
-						FileOutputStream output = new FileOutputStream(partialFile)) {
+						java.io.OutputStream output = VaultStreams.writeMedia(partialFile, file, -1)) {
 					if (input == null) {
 						throw new IOException("Local archive resource is missing");
 					}
-					ConcurrentUtils.mainGet(() -> {
+					if (!VaultStreams.protectedFile(file)) ConcurrentUtils.mainGet(() -> {
 						callback.onReadVideoInit(partialFile);
 						return null;
 					});
@@ -94,6 +97,7 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 						}
 					}
 				}
+				publish();
 				success = true;
 				return true;
 			}
@@ -108,7 +112,7 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 						public void onInit(long total) {
 							if (start <= 0) {
 								progressHandler.setInputProgressMax(total);
-								ConcurrentUtils.mainGet(() -> {
+								if (!VaultStreams.protectedFile(file)) ConcurrentUtils.mainGet(() -> {
 									callback.onReadVideoInit(partialFile);
 									return null;
 								});
@@ -134,8 +138,12 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 							}
 						}
 					});
+			if (start <= 0) publish();
 			success = true;
 			return true;
+		} catch (VaultCacheFiles.CapacityException e) {
+			errorItem = new ErrorItem(R.string.vault_video_cache_capacity);
+			return false;
 		} catch (RetryableMediaDownload.RangeNotSupportedException e) {
 			errorItem = new ErrorItem(ErrorItem.Type.INVALID_RESPONSE);
 			disallowRangeRequests = start > 0;
@@ -150,12 +158,7 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 			return false;
 		} finally {
 			if (start <= 0 || localArchiveResource) {
-				file.delete();
-				if (success) {
-					partialFile.renameTo(file);
-				} else {
-					partialFile.delete();
-				}
+				if (!success) partialFile.delete();
 				CacheManager.getInstance().handleDownloadedFile(partialFile, false);
 				cacheManager.finishMediaWrite(file, success);
 				if (chan.name != null) {
@@ -163,6 +166,11 @@ public class ReadVideoTask extends HttpHolderTask<long[], Boolean> {
 				}
 			}
 		}
+	}
+
+	private void publish() throws IOException {
+		if (isCancelled()) throw new java.io.InterruptedIOException();
+		VaultCacheFiles.move(partialFile, file);
 	}
 
 	@Override

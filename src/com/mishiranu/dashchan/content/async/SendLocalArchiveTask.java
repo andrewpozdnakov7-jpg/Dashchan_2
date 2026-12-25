@@ -65,6 +65,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.TreeMap;
+import com.mishiranu.dashchan.content.security.ProfileVault;
+import com.mishiranu.dashchan.content.security.VaultArchive;
+import com.mishiranu.dashchan.content.security.VaultStreams;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.json.JSONException;
@@ -178,9 +181,11 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 		if (posts.isEmpty()) {
 			return null;
 		}
-		Uri downloadTree = Preferences.getDownloadUriTree(MainApplication.getInstance());
-		if (downloadTree == null) return null;
-		DataFile downloadRoot = DataFile.obtain(DataFile.Target.DOWNLOADS, "");
+		boolean protectedTarget = ProfileVault.enabled();
+		Uri downloadTree = protectedTarget ? null : Preferences.getDownloadUriTree(MainApplication.getInstance());
+		if (!protectedTarget && downloadTree == null) return null;
+		DataFile downloadRoot = VaultArchive.root();
+		if (protectedTarget != (downloadRoot instanceof VaultArchive) || !VaultArchive.isCurrentRoot(downloadRoot)) return null;
 		DataFile archiveDirectory = downloadRoot.getChild(DIRECTORY_ARCHIVE);
 		List<LocalArchiveManager.Item> candidates = LocalArchiveManager.findDefaultThreadArchives(
 				archiveDirectory, chan.name, boardName, threadNumber);
@@ -258,7 +263,9 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 		}
 		File archiveFile;
 		try {
-			archiveFile = File.createTempFile("archive-", ".html", cacheFile.getParentFile());
+			File scratch = ProfileVault.enabled() ? new File(ProfileVault.directory(), "work") : cacheFile.getParentFile();
+			if (!scratch.isDirectory() && !scratch.mkdirs() && !scratch.isDirectory()) return null;
+			archiveFile = File.createTempFile("archive-", ".html", scratch);
 		} catch (IOException e) {
 			return null;
 		}
@@ -273,7 +280,7 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 			if (threadTitle == null) {
 				threadTitle = posts.iterator().next().subject;
 			}
-			try (Writer writer = new OutputStreamWriter(new FileOutputStream(archiveFile), StandardCharsets.UTF_8)) {
+			try (Writer writer = new OutputStreamWriter(VaultStreams.writeWorkspace(archiveFile), StandardCharsets.UTF_8)) {
 			String defaultName = chan.configuration.getDefaultName(boardName);
 			WakabaLikeHtmlBuilder htmlBuilder = new WakabaLikeHtmlBuilder(threadTitle,
 					boardName, chan.configuration.getBoardTitle(boardName), chan.configuration.getTitle(),
@@ -417,13 +424,13 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 			metadata.put("zipRequested", createZip);
 			metadata.put("mediaPending", !requiredMedia.isEmpty());
 			byte[] manifest = metadata.toString(2).getBytes(StandardCharsets.UTF_8);
-			if (createZip) {
+			if (createZip && protectedTarget) {
 				metadata.put("zipPending", true);
 				byte[] provisional = metadata.toString(2).getBytes(StandardCharsets.UTF_8);
 				preparedZipFile = createPreparedZip(archiveFile.getParentFile(), archiveName, archiveFile, provisional);
 			}
 			byte[] htmlDigest;
-			try (InputStream input = new FileInputStream(archiveFile)) { htmlDigest = hasher.calculate(input); }
+			try (InputStream input = VaultStreams.read(archiveFile)) { htmlDigest = hasher.calculate(input); }
 			success = true;
 			return new Result(archiveFile, preparedZipFile, archiveName, manifest,
 					filesToDownload, thumbnailsToDownload,
@@ -447,12 +454,12 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 		File zipFile = File.createTempFile("archive-", ".zip", directory);
 		boolean success = false;
 		try {
-			try (ZipOutputStream output = new ZipOutputStream(new FileOutputStream(zipFile))) {
+			try (ZipOutputStream output = new ZipOutputStream(VaultStreams.writeWorkspace(zipFile))) {
 				output.putNextEntry(new ZipEntry("manifest.json"));
 				output.write(manifest);
 				output.closeEntry();
 				output.putNextEntry(new ZipEntry(archiveName + ".html"));
-				try (InputStream input = new FileInputStream(archiveFile)) {
+				try (InputStream input = VaultStreams.read(archiveFile)) {
 					com.mishiranu.dashchan.util.IOUtils.copyStream(input, output);
 				}
 				output.closeEntry();
@@ -510,7 +517,7 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 				if (result.preparedZipFile != null) {
 					preparedZipInput = new DeleteOnCloseFileInputStream(result.preparedZipFile);
 				}
-			} catch (FileNotFoundException e) {
+			} catch (IOException e) {
 				if (archiveInput != null) {
 					try {
 						archiveInput.close();
@@ -526,14 +533,18 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 				return;
 			}
 			ArrayList<DownloadResult> results = new ArrayList<>();
-			results.add(createDownload(".nomedia", new ByteArrayInputStream(new byte[0])));
+			boolean protectedArchive = result.downloadRoot instanceof VaultArchive;
+			if (!result.getArchiveDirectory().getChild(".nomedia").exists()) {
+				results.add(createDownload(".nomedia", new ByteArrayInputStream(new byte[0])));
+			}
 			// Save the self-contained HTML-only ZIP before the loose files and the potentially long media queue.
 			// If media was requested, the coordinator replaces it with the complete ZIP after downloads finish.
 			if (preparedZipInput != null) {
 				results.add(createDownload(result.archiveName + ".zip", preparedZipInput));
 			}
-			results.add(createDownload(result.archiveName + ".json",
-					new ByteArrayInputStream(result.manifest)));
+			if (protectedArchive) {
+				results.add(createDownload(result.archiveName + ".json", new ByteArrayInputStream(result.manifest)));
+			}
 			results.add(createDownload(result.archiveName + ".html", archiveInput));
 			results.add(createDownload(result.resourceDirectory + "/" + DIRECTORY_THUMBNAILS,
 					result.thumbnailsToDownload, false));
@@ -584,7 +595,7 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 		private final Result result;
 		private final DownloadResult enqueueResult;
 		private int htmlRemaining = 1;
-		private int manifestRemaining = 1;
+		private int manifestRemaining;
 		private int preparedZipRemaining;
 		private final HashSet<String> filesRemaining;
 		private final HashSet<String> thumbnailsRemaining;
@@ -600,6 +611,7 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 			this.result = result;
 			this.enqueueResult = enqueueResult;
 			preparedZipRemaining = result.preparedZipFile != null ? 1 : 0;
+			manifestRemaining = result.downloadRoot instanceof VaultArchive ? 1 : 0;
 			filesRemaining = obtainNamesSet(result.filesToDownload);
 			thumbnailsRemaining = obtainNamesSet(result.thumbnailsToDownload);
 			for (int i = 0; i < result.requiredMedia.size(); i++) mediaIndices.put(result.requiredMedia.get(i).path, i);
@@ -839,8 +851,8 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 	private static class DeleteOnCloseFileInputStream extends FilterInputStream {
 		private final File file;
 
-		public DeleteOnCloseFileInputStream(File file) throws FileNotFoundException {
-			super(new FileInputStream(file));
+		public DeleteOnCloseFileInputStream(File file) throws IOException {
+			super(VaultStreams.read(file));
 			this.file = file;
 		}
 
@@ -902,7 +914,9 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 		}
 
 		private boolean isSameDownloadTree() {
-			return downloadTree.equals(Preferences.getDownloadUriTree(MainApplication.getInstance()));
+			if (!VaultArchive.isCurrentRoot(downloadRoot)) return false;
+			return downloadRoot instanceof VaultArchive || downloadTree != null
+					&& downloadTree.equals(Preferences.getDownloadUriTree(MainApplication.getInstance()));
 		}
 
 		private DataFile getArchiveDirectory() { return downloadRoot.getChild(DIRECTORY_ARCHIVE); }

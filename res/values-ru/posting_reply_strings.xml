@@ -7,4 +7,7 @@
 	<string name="posting_secure_view_unavailable">WebView не может проверить источник сообщения. Откройте тред на сайте. Черновик сохранён.</string>
 	<string name="posting_reply_uncertain">Не удалось подтвердить отправку. Перед повтором проверьте тред. Черновик сохранён.</string>
 	<string name="posting_replies_only">Можно отвечать в существующих тредах.</string>
+	<string name="italian_attachment_duration">На этой доске можно отправить видео длительностью до %1$d сек.</string>
+	<string name="italian_posting_outcome_unknown">Не удалось подтвердить публикацию. Проверьте тред или доску перед повторной отправкой.</string>
+	<string name="italian_deletion_outcome_unknown">Не удалось подтвердить удаление. Обновите тред перед повторной попыткой.</string>
 </resources>

@@ -92,6 +92,10 @@ public class LocalArchiveViewModel extends TaskViewModel<SendLocalArchiveTask,
 			handleResult(new PreparationResult(null));
 			return;
 		}
+		if (com.mishiranu.dashchan.content.security.ProfileVault.enabled()) {
+			startIfNeeded(request);
+			return;
+		}
 		waitingBinder = binder;
 		storageWaiter = ready -> {
 			if (waitingBinder == null) return;

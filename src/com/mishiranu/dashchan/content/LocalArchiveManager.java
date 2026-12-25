@@ -19,6 +19,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
+import com.mishiranu.dashchan.content.security.VaultArchive;
+import com.mishiranu.dashchan.content.security.ArchiveWrite;
+import com.mishiranu.dashchan.content.security.ProfileVault;
 import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -45,6 +48,7 @@ public class LocalArchiveManager {
 		public final String sourceName;
 		public final long lastModified;
 		private String title;
+		private final DataFile directory;
 		private final DataFile htmlFile;
 		private final DataFile zipFile;
 		private final DataFile manifestFile;
@@ -53,12 +57,13 @@ public class LocalArchiveManager {
 		private final Uri zipUri;
 		private final Uri manifestUri;
 
-		private Item(String sourceId, String name, String sourceName, DataFile htmlFile, DataFile zipFile,
+		private Item(String sourceId, String name, String sourceName, DataFile directory, DataFile htmlFile, DataFile zipFile,
 				DataFile manifestFile, Uri treeUri, Uri htmlUri, Uri zipUri, Uri manifestUri,
 				long htmlModified, long zipModified) {
 			this.id = createId(sourceId, name);
 			this.name = name;
 			this.sourceName = sourceName;
+			this.directory = directory;
 			this.htmlFile = htmlFile;
 			this.zipFile = zipFile;
 			this.manifestFile = manifestFile;
@@ -116,8 +121,12 @@ public class LocalArchiveManager {
 
 	public static List<Item> collect() {
 		ArrayList<Item> items = new ArrayList<>();
-		collectDefault(items, DataFile.obtain(DataFile.Target.DOWNLOADS, DIRECTORY_ARCHIVE));
-		for (String uriString : Preferences.getLocalArchiveUriTrees()) {
+		collectDefault(items, VaultArchive.directory());
+		for (DataFile restored : VaultArchive.restoredArchiveSets()) {
+			collectLocal(items, restored, "restored:" + restored.getName(),
+					MainApplication.getInstance().getString(com.mishiranu.dashchan.R.string.vault_exit_archives));
+		}
+		if (!ProfileVault.enabled()) for (String uriString : Preferences.getLocalArchiveUriTrees()) {
 			try {
 				collectTree(items, Uri.parse(uriString));
 			} catch (RuntimeException e) {
@@ -159,7 +168,7 @@ public class LocalArchiveManager {
 		if (!safeDirectory(item.name)) return false;
 		boolean success;
 		if (item.treeUri == null) {
-			success = deleteDefault(item.name);
+			success = deleteLocal(item);
 		} else {
 			String resourceDirectory = resourceDirectory(item);
 			ContentResolver resolver = MainApplication.getInstance().getContentResolver();
@@ -169,7 +178,7 @@ public class LocalArchiveManager {
 			try {
 				success = delete(resolver, item.htmlUri) & delete(resolver, item.zipUri)
 						& delete(resolver, item.manifestUri);
-				if (success && !hasResourceFamily(item.treeUri, resourceDirectory)) {
+				if (success && !hasResourceFamily(item.treeUri, null, resourceDirectory)) {
 					success = delete(resolver, findDocument(item.treeUri, resourceDirectory));
 				}
 			} catch (RuntimeException e) {
@@ -193,23 +202,24 @@ public class LocalArchiveManager {
 		if (!safeDirectory(name)) {
 			return false;
 		}
-		DataFile directory = DataFile.obtain(DataFile.Target.DOWNLOADS, DIRECTORY_ARCHIVE);
-		String resources = resourceDirectory(defaultItem(name));
+		return deleteLocal(defaultItem(VaultArchive.directory(), name));
+	}
+
+	private static boolean deleteLocal(Item item) {
+		DataFile directory = item.directory;
+		String name = item.name;
+		String resources = resourceDirectory(item);
 		boolean success = delete(directory.getChild(name + ".html"))
 				& delete(directory.getChild(name + ".htm"))
 				& delete(directory.getChild(name + ".zip"))
 				& delete(directory.getChild(name + ".json"));
-		return success && (hasResourceFamily(null, resources) || deleteRecursively(directory.getChild(resources)));
-	}
-
-	private static Item defaultItem(String name) {
-		return defaultItem(DataFile.obtain(DataFile.Target.DOWNLOADS, DIRECTORY_ARCHIVE), name);
+		return success && (hasResourceFamily(null, directory, resources) || deleteRecursively(directory.getChild(resources)));
 	}
 
 	private static Item defaultItem(DataFile root, String name) {
 		DataFile html = root.getChild(name + ".html"), zip = root.getChild(name + ".zip"), manifest = root.getChild(name + ".json");
 		if (!html.exists()) html = root.getChild(name + ".htm");
-		return new Item("default", name, null, html.exists() ? html : null, zip.exists() ? zip : null,
+		return new Item("default", name, null, root, html.exists() ? html : null, zip.exists() ? zip : null,
 				manifest.exists() ? manifest : null, null, null, null, null, 0, 0);
 	}
 
@@ -241,15 +251,15 @@ public class LocalArchiveManager {
 	}
 
 	/** A failed directory listing retains data. Metadata-only interrupted snapshots count as references too. */
-	private static boolean hasResourceFamily(Uri tree, String resources) {
+	private static boolean hasResourceFamily(Uri tree, DataFile directory, String resources) {
 		try {
 			java.util.HashSet<String> seen = new java.util.HashSet<>();
 			if (tree == null) {
-				List<DataFile> children = DataFile.obtain(DataFile.Target.DOWNLOADS, DIRECTORY_ARCHIVE).getChildren();
+				List<DataFile> children = directory.getChildren();
 				if (children == null) return true;
 				for (DataFile child : children) if (!child.isDirectory() && familyFile(child.getName(), resources)) {
 					String name = snapshotName(child.getName());
-					if (seen.add(name) && referencesResources(defaultItem(name), resources)) return true;
+					if (seen.add(name) && referencesResources(defaultItem(directory, name), resources)) return true;
 				}
 			} else {
 				ArrayList<Item> items = new ArrayList<>();
@@ -403,6 +413,10 @@ public class LocalArchiveManager {
 	}
 
 	private static void collectDefault(List<Item> items, DataFile directory) {
+		collectLocal(items, directory, "default", null);
+	}
+
+	private static void collectLocal(List<Item> items, DataFile directory, String sourceId, String sourceName) {
 		List<DataFile> children = directory.getChildren();
 		HashMap<String, MutableItem> mutableItems = new HashMap<>();
 		if (children != null) {
@@ -432,7 +446,7 @@ public class LocalArchiveManager {
 		}
 		for (MutableItem mutableItem : mutableItems.values()) {
 			if (mutableItem.htmlFile != null || mutableItem.zipFile != null) {
-				items.add(new Item("default", mutableItem.name, null, mutableItem.htmlFile,
+				items.add(new Item(sourceId, mutableItem.name, sourceName, directory, mutableItem.htmlFile,
 						mutableItem.zipFile, mutableItem.manifestFile, null, null, null, null,
 						mutableItem.htmlModified, mutableItem.zipModified));
 			}
@@ -488,7 +502,7 @@ public class LocalArchiveManager {
 		String sourceId = "tree:" + treeUri;
 		for (MutableItem mutableItem : mutableItems.values()) {
 			if (mutableItem.htmlUri != null || mutableItem.zipUri != null) {
-				items.add(new Item(sourceId, mutableItem.name, sourceName, null, null, null, treeUri,
+				items.add(new Item(sourceId, mutableItem.name, sourceName, null, null, null, null, treeUri,
 						mutableItem.htmlUri, mutableItem.zipUri, mutableItem.manifestUri,
 						mutableItem.htmlModified, mutableItem.zipModified));
 			}
@@ -534,9 +548,9 @@ public class LocalArchiveManager {
 	public static void writeDefaultManifest(DataFile directory, String archiveName, byte[] manifest) throws IOException {
 		if (!safeDirectory(archiveName)) throw new IOException("Invalid archive name");
 		DataFile file = directory.getChild(archiveName + ".json");
-		try (java.io.OutputStream output = file.openTruncatedOutputStream()) {
-			if (output == null) throw new IOException("Archive manifest output unavailable");
-			output.write(manifest);
+		try (ArchiveWrite write = VaultArchive.begin(file, true)) {
+			try (java.io.OutputStream output = write.output()) { output.write(manifest); }
+			write.commit(() -> true);
 		}
 	}
 
@@ -559,13 +573,17 @@ public class LocalArchiveManager {
 
 	public static boolean createZip(DataFile archiveDirectory, String archiveName, String resources,
 			List<String> files, List<String> thumbnails) {
-		if (!safeDirectory(archiveName) || !safeDirectory(resources) || !familyName(archiveName, resources)) return false;
+		return createZip(archiveDirectory, archiveName, resources, files, thumbnails, () -> true);
+	}
+
+	public static boolean createZip(DataFile archiveDirectory, String archiveName, String resources,
+			List<String> files, List<String> thumbnails, java.util.function.BooleanSupplier permitted) {
+		if (!permitted.getAsBoolean() || !safeDirectory(archiveName) || !safeDirectory(resources) || !familyName(archiveName, resources)) return false;
 		DataFile zipFile = archiveDirectory.getChild(archiveName + ".zip");
-		boolean success = false;
-		try {
+		try (ArchiveWrite write = VaultArchive.begin(zipFile, true)) {
 			java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
 			try (ZipOutputStream output = new ZipOutputStream(new java.security.DigestOutputStream(
-					zipFile.openTruncatedOutputStream(), digest))) {
+					write.output(), digest))) {
 				output.setLevel(Deflater.NO_COMPRESSION);
 				DataFile manifestFile = archiveDirectory.getChild(archiveName + ".json");
 				putFile(output, "manifest.json", manifestFile);
@@ -580,20 +598,16 @@ public class LocalArchiveManager {
 							archiveDirectory.getChild(resources + "/" + DIRECTORY_FILES + "/" + name));
 				}
 			}
-			validateZip(zipFile, archiveName, resources, files, thumbnails, digest);
-			success = true;
+			validateZip(write, archiveName, resources, files, thumbnails, digest);
+			write.commit(permitted);
 			return true;
 		} catch (IOException | java.security.NoSuchAlgorithmException | RuntimeException e) {
 			com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("archive_update stage=pack_io_failed type=" + e.getClass().getSimpleName());
 			return false;
-		} finally {
-			if (!success) {
-				zipFile.delete();
-			}
 		}
 	}
 
-	private static void validateZip(DataFile zipFile, String archiveName, String resources,
+	private static void validateZip(ArchiveWrite write, String archiveName, String resources,
 			List<String> files, List<String> thumbnails, java.security.MessageDigest digest) throws IOException {
 		java.util.HashSet<String> expected = new java.util.HashSet<>();
 		expected.add("manifest.json");
@@ -602,7 +616,7 @@ public class LocalArchiveManager {
 		for (String name : thumbnails) expected.add(resources + "/" + DIRECTORY_THUMBNAILS + "/" + name);
 		byte[] buffer = new byte[8192];
 		byte[] writtenDigest = digest.digest();
-		try (java.security.DigestInputStream raw = new java.security.DigestInputStream(zipFile.openInputStream(), digest);
+		try (java.security.DigestInputStream raw = new java.security.DigestInputStream(write.staged(), digest);
 				ZipInputStream input = new ZipInputStream(raw)) {
 			ZipEntry entry;
 			while ((entry = input.getNextEntry()) != null) {
@@ -632,6 +646,308 @@ public class LocalArchiveManager {
 		output.putNextEntry(new ZipEntry(name));
 		IOUtils.copyStream(input, output);
 		output.closeEntry();
+	}
+
+	public static final class IncompleteArchiveException extends IOException {
+		IncompleteArchiveException() { super("Archive has missing selected attachments"); }
+	}
+
+	public static final class IncompleteArchivePostsException extends IOException {
+		IncompleteArchivePostsException() { super("Archive posts do not match the manifest"); }
+	}
+
+	/** Produce a portable ZIP and confirm its content at the URI returned by the provider. */
+	public static void exportZip(Item item, Uri tree, java.util.function.BooleanSupplier permitted) throws IOException {
+		if (!safeDirectory(item.name) || !permitted.getAsBoolean()) throw new IOException("Archive unavailable");
+		DataFile destination = DataFile.obtainExportDocument(tree, item.name + ".zip");
+		java.security.MessageDigest digest;
+		try { digest = java.security.MessageDigest.getInstance("SHA-256"); }
+		catch (java.security.NoSuchAlgorithmException e) { throw new IOException(e); }
+		byte[] matchingHtml = null;
+		byte[] matchingMetadata = null;
+		long started = android.os.SystemClock.elapsedRealtime();
+		long packedAt = 0, verifiedAt = 0, publishedAt = 0;
+		try (ArchiveWrite write = ArchiveWrite.beginVerifiedExport(destination)) {
+			try (ZipOutputStream output = new ZipOutputStream(new java.security.DigestOutputStream(write.output(), digest))) {
+				output.setLevel(Deflater.NO_COMPRESSION);
+				if (!item.hasHtml()) exportPackedArchive(item, output, permitted);
+				else {
+					byte[] html = readHtml(item);
+					byte[] metadata = readExportManifest(item);
+					if (matchesPackedExport(item, html, metadata)) {
+						exportPackedArchive(item, output, permitted);
+						matchingHtml = html;
+						matchingMetadata = metadata;
+					} else exportFolder(item, html, metadata, output, permitted);
+				}
+			}
+			packedAt = android.os.SystemClock.elapsedRealtime();
+			validateExportZip(write, item.name, matchingHtml, matchingMetadata, digest, permitted);
+			verifiedAt = android.os.SystemClock.elapsedRealtime();
+			write.commit(permitted);
+			publishedAt = android.os.SystemClock.elapsedRealtime();
+		} finally {
+			if (com.mishiranu.dashchan.media.VideoDiagnostics.isRecording()) {
+				com.mishiranu.dashchan.media.VideoDiagnostics.recordUi("archive_export_io"
+						+ " pack_ms=" + (packedAt > 0 ? packedAt - started : -1)
+						+ " verify_ms=" + (verifiedAt > 0 ? verifiedAt - packedAt : -1)
+						+ " publish_ms=" + (publishedAt > 0 ? publishedAt - verifiedAt : -1));
+			}
+		}
+	}
+
+	/** Repack existing entries with a new central directory. The source stream
+	 * also checks the CRC of each entry as it is read. */
+	private static void exportPackedArchive(Item item, ZipOutputStream output,
+			java.util.function.BooleanSupplier permitted) throws IOException {
+		InputStream source = open(item.zipFile, item.zipUri);
+		if (source == null) throw new IOException("Archive ZIP unavailable");
+		try (ZipInputStream input = new ZipInputStream(source)) {
+			ZipEntry entry;
+			while ((entry = input.getNextEntry()) != null) {
+				if (entry.isDirectory()) continue;
+				String name = entry.getName();
+				if (!isSafePath(name)) throw new IOException("Invalid archive entry");
+				output.putNextEntry(new ZipEntry(name));
+				copyExportEntry(input, output, permitted);
+				output.closeEntry();
+			}
+		}
+	}
+
+	private static JSONObject parseExportManifest(byte[] bytes) throws IOException {
+		if (bytes == null) return null;
+		try { return new JSONObject(new String(bytes, StandardCharsets.UTF_8)); }
+		catch (JSONException e) { throw new IOException("Unreadable archive manifest", e); }
+	}
+
+	private static byte[] readExportManifest(Item item) throws IOException {
+		InputStream input = open(item.manifestFile, item.manifestUri);
+		if (input == null) return null;
+		try (input) { return readExportMetadata(input); }
+	}
+
+	private static boolean matchesPackedExport(Item item, byte[] html, byte[] metadata) throws IOException {
+		if (!item.hasZip()) return false;
+		InputStream source = open(item.zipFile, item.zipUri);
+		if (source == null) return false;
+		try (InputStream input = openZipEntry(source, "manifest.json")) {
+			byte[] packedMetadata = input != null ? readExportMetadata(input) : null;
+			if (metadata != null && !java.util.Arrays.equals(metadata, packedMetadata)) return false;
+			JSONObject packed = parseExportManifest(packedMetadata);
+			if (packed == null || !MANIFEST_SCHEMA.equals(packed.optString("schema"))
+					|| !item.name.equals(packed.optString("name"))) return false;
+		}
+		source = open(item.zipFile, item.zipUri);
+		if (source == null) return false;
+		try (InputStream input = openZipHtml(source, item.name)) {
+			return input != null && java.util.Arrays.equals(html, readExportMetadata(input));
+		}
+	}
+
+	private static void exportFolder(Item item, byte[] html, byte[] metadata, ZipOutputStream output,
+			java.util.function.BooleanSupplier permitted) throws IOException {
+		JSONObject manifest = parseExportManifest(metadata);
+		var expected = expectedExportMedia(item.name, html, manifest);
+		if (metadata != null) putStream(output, "manifest.json", new java.io.ByteArrayInputStream(metadata));
+		putStream(output, item.name + ".html", new java.io.ByteArrayInputStream(html));
+		for (var entry : expected.entrySet()) {
+			String path = entry.getKey();
+			try (InputStream input = openLooseResource(item, path)) {
+				if (input == null) throw new IncompleteArchiveException();
+				output.putNextEntry(new ZipEntry(path));
+				long size = copyExportEntry(input, output, permitted);
+				if (!exportSizeMatches(entry.getValue(), size)) throw new IncompleteArchiveException();
+				output.closeEntry();
+			}
+		}
+		// If an update replaced the selected snapshot while it was being copied,
+		// discard the temporary export. The user can retry with the new snapshot.
+		if (!java.util.Arrays.equals(html, readHtml(item))
+				|| !java.util.Arrays.equals(metadata, readExportManifest(item))) {
+			throw new IOException("Archive changed during export");
+		}
+	}
+
+	/** Compute requirements from the HTML and original media plan. Receipts
+	 * supply sizes for the selected paths, never the list of required paths. */
+	static java.util.Map<String, Long> expectedExportMedia(String archiveName, byte[] html, JSONObject manifest)
+			throws IOException {
+		if (manifest != null && manifest.optBoolean("mediaPending")) throw new IncompleteArchiveException();
+		String markup = new String(html, StandardCharsets.UTF_8);
+		org.jsoup.nodes.Document document = Jsoup.parse(markup);
+		Integer expectedPosts = manifest != null && MANIFEST_SCHEMA.equals(manifest.optString("schema"))
+				&& manifest.has("posts") ? manifest.optInt("posts", -1) : null;
+		// Our HTML also declares the number of records, including deleted posts.
+		// Legacy pages with no count at all retain the existing media-only check.
+		var postsRoot = document.getElementById("delform");
+		if (postsRoot != null && postsRoot.hasAttr("data-posts")) {
+			int declared;
+			try { declared = Integer.parseInt(postsRoot.attr("data-posts").trim()); }
+			catch (NumberFormatException e) { throw new IncompleteArchivePostsException(); }
+			if (expectedPosts != null && declared != expectedPosts) throw new IncompleteArchivePostsException();
+			expectedPosts = declared;
+		}
+		if (expectedPosts != null && !LocalArchiveReader.hasCompletePosts(document, markup, expectedPosts)) {
+			throw new IncompleteArchivePostsException();
+		}
+		String resources = manifest != null ? manifest.optString("resources", "") : "";
+		if (resources.isEmpty()) {
+			var meta = document.selectFirst("meta[name=slooop-local-archive-resources]");
+			if (meta != null) resources = meta.attr("content");
+		}
+		// SAF may rename the outer ZIP. The structured archive's internal identity
+		// is preserved, independently of the display name chosen by the provider.
+		String logicalName = manifest != null && MANIFEST_SCHEMA.equals(manifest.optString("schema"))
+				? manifest.optString("name", archiveName) : archiveName.replaceFirst(" \\(slooop-export-[0-9a-f]{32}\\)$", "");
+		if (resources.isEmpty()) resources = logicalName;
+		if (!safeDirectory(logicalName) || !safeDirectory(resources) || !familyName(logicalName, resources)) {
+			throw new IOException("Invalid archive media root");
+		}
+		boolean originals = manifest == null || manifest.optBoolean("savedFiles", true);
+		boolean thumbnails = manifest == null || manifest.optBoolean("savedThumbnails", true);
+		java.util.LinkedHashSet<String> paths = new java.util.LinkedHashSet<>();
+		for (var element : document.select("[data-file], [data-thumbnail], [src], [href], [poster]")) {
+			for (String attribute : List.of("data-file", "data-thumbnail")) {
+				addExportPath(paths, element.attr(attribute), resources, originals, thumbnails);
+			}
+			for (String attribute : List.of("src", "href", "poster")) {
+				Uri uri = Uri.parse(element.attr(attribute));
+				if (uri.isRelative() && uri.getAuthority() == null) {
+					String path = uri.getPath();
+					if (path != null && !path.startsWith("/")) {
+						while (path.startsWith("./")) path = path.substring(2);
+						addExportPath(paths, path, resources, originals, thumbnails);
+					}
+				}
+			}
+		}
+		JSONObject plan = manifest != null ? manifest.optJSONObject("mediaSources") : null;
+		if (plan != null) {
+			for (var keys = plan.keys(); keys.hasNext();) {
+				addExportPath(paths, keys.next(), resources, originals, thumbnails);
+			}
+		}
+		JSONObject receipts = manifest != null ? manifest.optJSONObject("mediaBytes") : null;
+		java.util.LinkedHashMap<String, Long> expected = new java.util.LinkedHashMap<>();
+		for (String path : paths) {
+			long size = receipts != null ? receipts.optLong(path, -1) : -1;
+			if ((plan != null || receipts != null) && size <= 0) throw new IncompleteArchiveException();
+			expected.put(path, size);
+		}
+		return expected;
+	}
+
+	private static void addExportPath(java.util.Set<String> paths, String path, String resources,
+			boolean originals, boolean thumbnails) throws IOException {
+		if (path == null) return;
+		boolean selected = originals && path.startsWith(resources + "/" + DIRECTORY_FILES + "/")
+				|| thumbnails && path.startsWith(resources + "/" + DIRECTORY_THUMBNAILS + "/");
+		if (!selected) {
+			String[] segments = path.split("/", -1);
+			for (int i = 0; i + 1 < segments.length; i++) {
+				if ((originals && DIRECTORY_FILES.equals(segments[i]))
+						|| (thumbnails && DIRECTORY_THUMBNAILS.equals(segments[i]))) {
+					throw new IOException("Cannot resolve archive attachment path");
+				}
+			}
+			return;
+		}
+		if (!isSafePath(path) || path.split("/", -1).length != 3) throw new IOException("Invalid archive attachment path");
+		paths.add(path);
+	}
+
+	private static boolean exportSizeMatches(long expected, long actual) {
+		return actual > 0 && (expected < 0 || expected == actual);
+	}
+
+	private static byte[] readExportMetadata(InputStream input) throws IOException {
+		return readExportMetadata(input, () -> true);
+	}
+
+	private static byte[] readExportMetadata(InputStream input, java.util.function.BooleanSupplier permitted)
+			throws IOException {
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		byte[] buffer = new byte[32 * 1024];
+		for (int count; (count = input.read(buffer)) != -1;) {
+			checkExportPermitted(permitted);
+			if (bytes.size() > 64 * 1024 * 1024 - count) throw new IOException("Archive metadata exceeds export limit");
+			bytes.write(buffer, 0, count);
+		}
+		return bytes.toByteArray();
+	}
+
+	private static void validateExportZip(ArchiveWrite write, String archiveName, byte[] matchingHtml,
+			byte[] matchingMetadata, java.security.MessageDigest digest,
+			java.util.function.BooleanSupplier permitted) throws IOException {
+		byte[] written = digest.digest();
+		byte[] html = null, manifest = null;
+		String htmlName = null;
+		java.util.HashMap<String, Long> delivered = new java.util.HashMap<>();
+		try (java.security.DigestInputStream raw = new java.security.DigestInputStream(write.staged(), digest);
+				ZipInputStream input = new ZipInputStream(raw)) {
+			ZipEntry entry;
+			byte[] buffer = new byte[64 * 1024];
+			while ((entry = input.getNextEntry()) != null) {
+				String name = entry.getName();
+				if (!isSafePath(name) || delivered.containsKey(name)) throw new IOException("Invalid exported archive entry");
+				boolean canonicalHtml = (archiveName + ".html").equals(name) || (archiveName + ".htm").equals(name);
+				String extension = StringUtils.getFileExtension(name);
+				if (canonicalHtml || html == null && ("html".equalsIgnoreCase(extension) || "htm".equalsIgnoreCase(extension))) {
+					html = readExportMetadata(input, permitted);
+					htmlName = name;
+					delivered.put(name, (long) html.length);
+				} else if (name.equals("manifest.json")) {
+					manifest = readExportMetadata(input, permitted);
+					delivered.put(name, (long) manifest.length);
+				} else {
+					long size = 0;
+					for (int count; (count = input.read(buffer)) != -1;) {
+						checkExportPermitted(permitted);
+						size += count;
+					}
+					delivered.put(name, size);
+				}
+			}
+			while (raw.read(buffer) != -1) checkExportPermitted(permitted);
+		}
+		if (!java.security.MessageDigest.isEqual(written, digest.digest())) throw new IOException("Incomplete archive ZIP");
+		if (html == null || html.length == 0) throw new IOException("Exported archive is missing HTML");
+		if (matchingHtml != null && (!java.util.Arrays.equals(matchingHtml, html)
+				|| matchingMetadata != null && !java.util.Arrays.equals(matchingMetadata, manifest))) {
+			throw new IOException("Packed archive changed during export");
+		}
+		JSONObject metadata = parseExportManifest(manifest);
+		if (matchingHtml != null && (metadata == null || !MANIFEST_SCHEMA.equals(metadata.optString("schema"))
+				|| !archiveName.equals(metadata.optString("name")))) {
+			throw new IOException("Packed archive identity changed during export");
+		}
+		if (metadata != null && !htmlName.equals(metadata.optString("html", htmlName))) {
+			throw new IOException("Archive HTML does not match the manifest");
+		}
+		for (var entry : expectedExportMedia(archiveName, html, metadata).entrySet()) {
+			if (!exportSizeMatches(entry.getValue(), delivered.getOrDefault(entry.getKey(), -1L))) {
+				throw new IncompleteArchiveException();
+			}
+		}
+	}
+
+	private static long copyExportEntry(InputStream input, java.io.OutputStream output,
+			java.util.function.BooleanSupplier permitted) throws IOException {
+		byte[] buffer = new byte[64 * 1024];
+		long size = 0;
+		try {
+			for (int count; (count = input.read(buffer)) != -1;) {
+				checkExportPermitted(permitted);
+				output.write(buffer, 0, count);
+				size += count;
+			}
+		} finally { java.util.Arrays.fill(buffer, (byte) 0); }
+		return size;
+	}
+
+	private static void checkExportPermitted(java.util.function.BooleanSupplier permitted) throws IOException {
+		if (Thread.currentThread().isInterrupted() || !permitted.getAsBoolean()) throw new java.io.InterruptedIOException();
 	}
 
 	public static byte[] readHtml(Item item) throws IOException {
@@ -698,12 +1014,32 @@ public class LocalArchiveManager {
 				&& "adaptive".equals(manifest.optString("view"));
 	}
 
+	private static Item refreshArchiveSession(Item item) throws IOException {
+		if (!VaultArchive.needsSessionRefresh(item.directory)) return item;
+		Item current = RESOURCE_ITEMS.get(item.id);
+		if (current != null && VaultArchive.sameProtectedProfile(item.directory, current.directory)) return current;
+		current = findById(item.id);
+		if (current == null || !VaultArchive.sameProtectedProfile(item.directory, current.directory)) {
+			throw new IOException("Archive session unavailable");
+		}
+		RESOURCE_ITEMS.put(item.id, current);
+		return current;
+	}
+
 	public static InputStream openResource(Item item, String path) throws IOException {
 		if (!isSafePath(path)) {
 			return null;
 		}
+		item = refreshArchiveSession(item);
+		InputStream loose = openLooseResource(item, path);
+		if (loose != null) return loose;
+		InputStream zipInput = open(item.zipFile, item.zipUri);
+		return zipInput != null ? openZipEntry(zipInput, path) : null;
+	}
+
+	private static InputStream openLooseResource(Item item, String path) throws IOException {
 		if (item.htmlFile != null) {
-			DataFile file = DataFile.obtain(DataFile.Target.DOWNLOADS, DIRECTORY_ARCHIVE).getChild(path);
+			DataFile file = item.directory.getChild(path);
 			if (file.exists() && !file.isDirectory()) {
 				return file.openInputStream();
 			}
@@ -713,8 +1049,7 @@ public class LocalArchiveManager {
 				return MainApplication.getInstance().getContentResolver().openInputStream(uri);
 			}
 		}
-		InputStream zipInput = open(item.zipFile, item.zipUri);
-		return zipInput != null ? openZipEntry(zipInput, path) : null;
+		return null;
 	}
 
 	public static Uri createResourceUri(Item item, String path) {
@@ -742,6 +1077,7 @@ public class LocalArchiveManager {
 
 	public static InputStream openZipResource(Item item, String path) throws IOException {
 		if (item == null || !isSafePath(path)) return null;
+		item = refreshArchiveSession(item);
 		InputStream input = open(item.zipFile, item.zipUri);
 		return input != null ? openZipEntry(input, path) : null;
 	}

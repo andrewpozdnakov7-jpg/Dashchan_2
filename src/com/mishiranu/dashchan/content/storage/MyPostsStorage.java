@@ -12,6 +12,9 @@ import com.mishiranu.dashchan.text.HtmlParser;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.Logger;
 import com.mishiranu.dashchan.util.WeakObservable;
+import com.mishiranu.dashchan.content.security.ProfileVault;
+import android.util.Base64;
+import java.nio.charset.StandardCharsets;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -34,6 +37,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 	private static final String KEY_THREAD_NUMBER = "threadNumber";
 	private static final String KEY_POST_NUMBER = "postNumber";
 	private static final String KEY_COMMENT = "comment";
+	private static final String KEY_PROTECTED_COMMENT = "protectedComment";
 	private static final String KEY_TIME = "time";
 	private static final String KEY_LAST_CHECKED = "lastChecked";
 	private static final String KEY_THREAD_DELETED = "threadDeleted";
@@ -45,10 +49,13 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 	private static final String KEY_PUSH_PENDING = "pushPending";
 	private static final String KEY_STATISTICS_ELIGIBLE = "statisticsEligible";
 
-	private static final MyPostsStorage INSTANCE = new MyPostsStorage();
+	// Legacy exit recovery parses a snapshot in :security, without main-process preferences.
+	private static final class Holder {
+		static final MyPostsStorage INSTANCE = new MyPostsStorage();
+	}
 
 	public static MyPostsStorage getInstance() {
-		return INSTANCE;
+		return Holder.INSTANCE;
 	}
 
 	public static final class ThreadKey {
@@ -86,6 +93,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 	public static final class Reply {
 		public final PostNumber postNumber;
 		public String comment;
+		private String protectedComment;
 		public final long time;
 		public boolean unread;
 		private boolean pushPending;
@@ -100,6 +108,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 
 		private Reply(Reply reply) {
 			this(reply.postNumber, reply.comment, reply.time, reply.unread);
+			protectedComment = reply.protectedComment;
 			pushPending = reply.pushPending;
 			statisticsEligible = reply.statisticsEligible;
 		}
@@ -111,6 +120,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 		public final String threadNumber;
 		public final PostNumber postNumber;
 		public String comment;
+		private String protectedComment;
 		public final long time;
 		public long lastChecked;
 		public boolean threadDeleted;
@@ -136,6 +146,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 		private TrackedPost(TrackedPost trackedPost, boolean includeReplies) {
 			this(trackedPost.chanName, trackedPost.boardName, trackedPost.threadNumber,
 					trackedPost.postNumber, trackedPost.comment, trackedPost.time);
+			protectedComment = trackedPost.protectedComment;
 			lastChecked = trackedPost.lastChecked;
 			threadDeleted = trackedPost.threadDeleted;
 			trackingActive = trackedPost.trackingActive;
@@ -184,7 +195,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 			threadNumber = trackedPost.threadNumber;
 			trackedPostNumber = trackedPost.postNumber;
 			postNumber = reply.postNumber;
-			comment = reply.comment;
+			comment = visibleComment(trackedPost, reply);
 			time = reply.time;
 			unread = reply.unread;
 			threadDeleted = trackedPost.threadDeleted;
@@ -197,6 +208,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 	private final ArrayList<TrackedPost> posts = new ArrayList<>();
 	private final WeakObservable<Runnable> observable = new WeakObservable<>();
 	private long revision;
+	private volatile boolean historyLoaded, verifyingMigration;
 
 	private MyPostsStorage() {
 		super("my-posts", 1000, 5000);
@@ -204,7 +216,12 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 			// A previous process may have stopped before the queued file/marker cleanup finished.
 			clearAllHistory(success -> {});
 		} else {
-			startRead();
+			try {
+				readSavedOrThrow();
+				historyLoaded = true;
+			} catch (IOException e) {
+				android.util.Log.w("MyPostsStorage", "history_read_failed");
+			}
 			StatisticsStorage statistics = StatisticsStorage.getInstance();
 			// Legacy/own replies seed deduplication first. New-version replies can recover a
 			// delayed statistics write after process death, without recounting persisted entries.
@@ -271,6 +288,20 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 
 	@Override
 	public synchronized void onRead(InputStream input) throws IOException {
+		ArrayList<TrackedPost> loaded = readHistory(input);
+		posts.clear();
+		posts.addAll(loaded);
+		postsMap.clear();
+		for (TrackedPost post : loaded) {
+			postsMap.put(makeKey(post.chanName, post.boardName, post.threadNumber, post.postNumber), post);
+		}
+		sort();
+	}
+
+	private static ArrayList<TrackedPost> readHistory(InputStream input) throws IOException {
+		ArrayList<TrackedPost> loaded = new ArrayList<>();
+		HashSet<String> keys = new HashSet<>();
+		boolean hasData = false;
 		try {
 			JsonSerial.Reader reader = JsonSerial.reader(input);
 			reader.startObject();
@@ -279,6 +310,8 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 					reader.skip();
 					continue;
 				}
+				if (hasData) throw new IOException("Duplicate reply history");
+				hasData = true;
 				reader.startArray();
 				while (!reader.endStruct()) {
 					String chanName = null;
@@ -286,6 +319,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 					String threadNumber = null;
 					PostNumber postNumber = null;
 					String comment = null;
+					String protectedComment = null;
 					long time = 0L;
 					long lastChecked = 0L;
 					boolean threadDeleted = false;
@@ -311,6 +345,9 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 							case KEY_COMMENT:
 								comment = reader.nextString();
 								break;
+							case KEY_PROTECTED_COMMENT:
+								protectedComment = reader.nextString();
+								break;
 							case KEY_TIME:
 								time = reader.nextLong();
 								break;
@@ -334,6 +371,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 								while (!reader.endStruct()) {
 									PostNumber replyNumber = null;
 									String replyComment = null;
+									String protectedReplyComment = null;
 									long replyTime = 0L;
 									boolean unread = false;
 									boolean pushPending = false;
@@ -346,6 +384,9 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 												break;
 											case KEY_COMMENT:
 												replyComment = reader.nextString();
+												break;
+											case KEY_PROTECTED_COMMENT:
+												protectedReplyComment = reader.nextString();
 												break;
 											case KEY_TIME:
 												replyTime = reader.nextLong();
@@ -366,6 +407,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 									}
 									if (replyNumber != null) {
 										Reply reply = new Reply(replyNumber, replyComment, replyTime, unread);
+										reply.protectedComment = protectedReplyComment;
 										reply.pushPending = pushPending;
 										reply.statisticsEligible = statisticsEligible;
 										replies.add(reply);
@@ -381,18 +423,22 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 							&& postNumber != null) {
 						TrackedPost post = new TrackedPost(chanName, boardName, threadNumber,
 								postNumber, comment, time);
+						post.protectedComment = protectedComment;
 						post.lastChecked = lastChecked;
 						post.threadDeleted = threadDeleted;
 						post.trackingActive = trackingActive;
 						post.hiddenFromMyPosts = hiddenFromMyPosts;
 						post.repliesClearedThrough = repliesClearedThrough;
 						post.replies.addAll(replies);
-						posts.add(post);
-						postsMap.put(makeKey(chanName, boardName, threadNumber, postNumber), post);
-					}
+						if (!keys.add(makeKey(chanName, boardName, threadNumber, postNumber))) {
+							throw new IOException("Duplicate tracked post");
+						}
+						loaded.add(post);
+					} else throw new IOException("Invalid tracked post");
 				}
 			}
-			sort();
+			if (!hasData) throw new IOException("Missing reply history");
+			return loaded;
 		} catch (ParseException e) {
 			throw new IOException(e);
 		}
@@ -400,6 +446,16 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 
 	@Override
 	public void onWrite(List<TrackedPost> posts, OutputStream output) throws IOException {
+		if (!historyLoaded) throw new IOException("Reply history could not be read");
+		writeHistory(posts, output, false);
+	}
+
+	public synchronized void writeUnprotectedCopy(OutputStream output) throws IOException {
+		if (!historyLoaded) throw new IOException("Reply history could not be read");
+		writeHistory(posts, output, true);
+	}
+
+	private static void writeHistory(List<TrackedPost> posts, OutputStream output, boolean unprotect) throws IOException {
 		JsonSerial.Writer writer = JsonSerial.writer(output);
 		writer.startObject();
 		writer.name(KEY_DATA);
@@ -416,10 +472,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 			writer.value(post.threadNumber);
 			writer.name(KEY_POST_NUMBER);
 			writer.value(post.postNumber.toString());
-			if (!StringUtils.isEmpty(post.comment)) {
-				writer.name(KEY_COMMENT);
-				writer.value(post.comment);
-			}
+			writeComment(writer, post, null, unprotect);
 			writer.name(KEY_TIME);
 			writer.value(post.time);
 			writer.name(KEY_LAST_CHECKED);
@@ -440,10 +493,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 				writer.startObject();
 				writer.name(KEY_POST_NUMBER);
 				writer.value(reply.postNumber.toString());
-				if (!StringUtils.isEmpty(reply.comment)) {
-					writer.name(KEY_COMMENT);
-					writer.value(reply.comment);
-				}
+				writeComment(writer, post, reply, unprotect);
 				writer.name(KEY_TIME);
 				writer.value(reply.time);
 				writer.name(KEY_UNREAD);
@@ -465,8 +515,137 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 		writer.flush();
 	}
 
+	private static String commentPurpose(TrackedPost post, Reply reply) {
+		return "tracked-text/" + makeKey(post.chanName, post.boardName, post.threadNumber, post.postNumber)
+				+ "/" + (reply != null ? reply.postNumber : "post");
+	}
+
+	private static String visibleComment(TrackedPost post, Reply reply) {
+		String text = reply != null ? reply.comment : post.comment;
+		String protectedText = reply != null ? reply.protectedComment : post.protectedComment;
+		if (ProfileVault.enabled() && !ProfileVault.canReadPages()) return null;
+		if (text != null || protectedText == null) return text;
+		if (!ProfileVault.enabled()) return null;
+		try {
+			return new String(ProfileVault.decode(commentPurpose(post, reply),
+					Base64.decode(protectedText, Base64.NO_WRAP)), StandardCharsets.UTF_8);
+		} catch (IOException | IllegalArgumentException e) {
+			return null;
+		}
+	}
+
+	private static void writeComment(JsonSerial.Writer writer, TrackedPost post, Reply reply,
+			boolean unprotect) throws IOException {
+		String text = reply != null ? reply.comment : post.comment;
+		String protectedText = reply != null ? reply.protectedComment : post.protectedComment;
+		if (unprotect && protectedText != null) {
+			byte[] clear = ProfileVault.decodeProtected(commentPurpose(post, reply),
+					Base64.decode(protectedText, Base64.NO_WRAP));
+			try {
+				writer.name(KEY_COMMENT);
+				writer.value(new String(clear, StandardCharsets.UTF_8));
+			} finally { java.util.Arrays.fill(clear, (byte) 0); }
+			return;
+		}
+		if (!StringUtils.isEmpty(text)) {
+			if (unprotect || !ProfileVault.enabled()) {
+				writer.name(KEY_COMMENT);
+				writer.value(text);
+				return;
+			}
+			throw new IOException("Tracked text needs migration");
+		}
+		if (protectedText != null) {
+			writer.name(KEY_PROTECTED_COMMENT);
+			writer.value(protectedText);
+		}
+	}
+
+	private static String sealComment(TrackedPost post, Reply reply, String text) throws IOException {
+		return Base64.encodeToString(ProfileVault.encodeProtected(commentPurpose(post, reply),
+				text.getBytes(StandardCharsets.UTF_8)), Base64.NO_WRAP);
+	}
+
+	private static boolean captureComment(TrackedPost post, Reply reply, String text) {
+		if (StringUtils.isEmptyOrWhitespace(text)) return false;
+		try {
+			if (ProfileVault.enabled()) {
+				String sealed = sealComment(post, reply, text);
+				if (reply == null) post.protectedComment = sealed;
+				else reply.protectedComment = sealed;
+			} else {
+				if (reply == null) post.comment = text;
+				else reply.comment = text;
+			}
+			return true;
+		} catch (IOException e) {
+			// Keep the identifier and unread state. The next thread read can supply the text.
+			return false;
+		}
+	}
+
+	@Override
+	protected boolean verifiesSavedData() { return verifyingMigration; }
+
+	@Override
+	protected void verifySaved(List<TrackedPost> expected, InputStream input) throws IOException {
+		if (!verifyingMigration) return;
+		List<TrackedPost> saved = readHistory(input);
+		try (java.io.ByteArrayOutputStream left = new java.io.ByteArrayOutputStream();
+				java.io.ByteArrayOutputStream right = new java.io.ByteArrayOutputStream()) {
+			onWrite(expected, left);
+			onWrite(saved, right);
+			if (!java.util.Arrays.equals(left.toByteArray(), right.toByteArray())) {
+				throw new IOException("Reply history verification failed");
+			}
+		}
+		for (TrackedPost post : saved) {
+			verifyProtectedComment(post, null, post.protectedComment);
+			for (Reply reply : post.replies) verifyProtectedComment(post, reply, reply.protectedComment);
+		}
+	}
+
+	private static void verifyProtectedComment(TrackedPost post, Reply reply, String value) throws IOException {
+		if (value != null) {
+			byte[] clear = ProfileVault.decodeProtected(commentPurpose(post, reply), Base64.decode(value, Base64.NO_WRAP));
+			java.util.Arrays.fill(clear, (byte) 0);
+		}
+	}
+
+	public void protectSavedComments() throws IOException {
+		synchronized (this) {
+			if (!historyLoaded) {
+				if (Preferences.isReplyHistoryDeletePending()) throw new IOException("Reply history reset pending");
+				readSavedOrThrow();
+				historyLoaded = true;
+			}
+			for (TrackedPost post : posts) {
+				if (!StringUtils.isEmpty(post.comment)) {
+					post.protectedComment = sealComment(post, null, post.comment);
+					post.comment = null;
+				}
+				for (Reply reply : post.replies) {
+					if (!StringUtils.isEmpty(reply.comment)) {
+						reply.protectedComment = sealComment(post, reply, reply.comment);
+						reply.comment = null;
+					}
+				}
+			}
+			verifyingMigration = true;
+			serialize();
+		}
+		try {
+			if (!awaitSaved()) throw new IOException("Cannot protect tracked comments");
+		} finally { verifyingMigration = false; }
+	}
+
 	public synchronized List<TrackedPost> getPosts() {
-		return onClone();
+		List<TrackedPost> copies = onClone();
+		for (TrackedPost post : copies) {
+			post.comment = visibleComment(post, null);
+			for (Reply reply : post.replies) reply.comment = visibleComment(post, reply);
+		}
+		return copies;
 	}
 
 	public synchronized boolean hasPosts() {
@@ -513,7 +692,9 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 				if (result.size() == limit) {
 					return new PostPreviewPage(result, true, revision);
 				}
-				result.add(new TrackedPost(post, false));
+				TrackedPost preview = new TrackedPost(post, false);
+				preview.comment = visibleComment(post, null);
+				result.add(preview);
 			}
 		}
 		return new PostPreviewPage(result, false, revision);
@@ -584,7 +765,15 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 		return getThreadKeys(false);
 	}
 
+	public static List<ThreadKey> readActiveExitThreads(InputStream input) throws IOException {
+		return getThreadKeys(readHistory(input), false);
+	}
+
 	private List<ThreadKey> getThreadKeys(boolean includeDeleted) {
+		return getThreadKeys(posts, includeDeleted);
+	}
+
+	private static List<ThreadKey> getThreadKeys(List<TrackedPost> posts, boolean includeDeleted) {
 		LinkedHashSet<ThreadKey> keys = new LinkedHashSet<>();
 		for (TrackedPost post : posts) {
 			if (post.trackingActive && (includeDeleted || !post.threadDeleted)) {
@@ -625,15 +814,15 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 		TrackedPost existing = postsMap.get(key);
 		if (existing == null) {
 			TrackedPost post = new TrackedPost(chanName, boardName, threadNumber, postNumber,
-					StringUtils.nullIfEmpty(comment), time > 0L ? time : System.currentTimeMillis());
+					null, time > 0L ? time : System.currentTimeMillis());
+			captureComment(post, null, comment);
 			postsMap.put(key, post);
 			posts.add(post);
 			sort();
 			pruneInactivePosts();
 			serialize();
 			notifyChanged();
-		} else if (StringUtils.isEmpty(existing.comment) && !StringUtils.isEmpty(comment)) {
-			existing.comment = comment;
+		} else if (existing.protectedComment == null && StringUtils.isEmpty(existing.comment) && captureComment(existing, null, comment)) {
 			serialize();
 			notifyChanged();
 		}
@@ -664,8 +853,9 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 			}
 		}
 		boolean unread = !getReplyNumbers(trackedPost.getThreadKey(), false).contains(replyPostNumber);
-		Reply newReply = new Reply(replyPostNumber, StringUtils.nullIfEmpty(comment),
+		Reply newReply = new Reply(replyPostNumber, null,
 				time > 0L ? time : System.currentTimeMillis(), unread);
+		captureComment(trackedPost, newReply, comment);
 		newReply.pushPending = fromPush && unread;
 		trackedPost.replies.add(newReply);
 		Collections.sort(trackedPost.replies, Comparator.comparing(reply -> reply.postNumber));
@@ -686,7 +876,9 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 				|| replyPostNumber.compareTo(post.repliesClearedThrough) > 0)) {
 			for (Reply reply : post.replies) {
 				if (reply.postNumber.equals(replyPostNumber) && reply.pushPending && reply.unread) {
-					return new Reply(reply);
+					Reply result = new Reply(reply);
+					result.comment = visibleComment(post, reply);
+					return result;
 				}
 			}
 		}
@@ -700,7 +892,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 		if (post == null || !post.trackingActive || post.repliesClearedThrough != null
 				&& replyPostNumber.compareTo(post.repliesClearedThrough) <= 0) return false;
 		for (Reply reply : post.replies) if (reply.postNumber.equals(replyPostNumber)) {
-			return reply.unread && StringUtils.isEmptyOrWhitespace(reply.comment);
+			return reply.unread && (reply.protectedComment == null && StringUtils.isEmptyOrWhitespace(reply.comment));
 		}
 		return true;
 	}
@@ -711,7 +903,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 		for (TrackedPost post : posts) if (post.trackingActive && post.chanName.equals(chanName)
 				&& post.boardName.equals(StringUtils.emptyIfNull(boardName)) && post.threadNumber.equals(threadNumber)) {
 			for (Reply reply : post.replies) if (reply.postNumber.equals(replyPostNumber)
-					&& StringUtils.isEmptyOrWhitespace(reply.comment)) { reply.comment = text; changed = true; }
+					&& (reply.protectedComment == null && StringUtils.isEmptyOrWhitespace(reply.comment))) changed |= captureComment(post, reply, text);
 		}
 		if (changed) { serialize(); notifyChanged(); }
 		return changed;
@@ -872,6 +1064,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 	public synchronized void clearAllHistory(Consumer<Boolean> completion) {
 		eraseCallbacks.add(completion);
 		if (eraseCallbacks.size() > 1) return;
+		historyLoaded = false;
 		posts.clear();
 		postsMap.clear();
 		notifyChanged();
@@ -883,6 +1076,7 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 			try {
 				CommonDatabase.getInstance().getPosts().clearUserPostFlags(success -> {
 					if (success) {
+						historyLoaded = true;
 						Preferences.setReplyHistoryDeletePending(false);
 					}
 					finishErase(success);
@@ -947,12 +1141,9 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 		}
 		for (Post post : threadPosts) {
 			TrackedPost ownPost = trackedByNumber.get(post.number);
-			if (ownPost != null && StringUtils.isEmpty(ownPost.comment)) {
+			if (ownPost != null && ownPost.protectedComment == null && StringUtils.isEmpty(ownPost.comment)) {
 				String comment = HtmlParser.clear(post.comment);
-				if (!StringUtils.isEmpty(comment)) {
-					ownPost.comment = comment;
-					changed = true;
-				}
+				changed |= captureComment(ownPost, null, comment);
 			}
 			Set<PostNumber> references = PostItem.collectReferences(null, post.comment);
 			if (references == null) {
@@ -979,19 +1170,17 @@ public class MyPostsStorage extends StorageManager.Storage<List<MyPostsStorage.T
 					if (clearedComment == null) {
 						clearedComment = HtmlParser.clear(post.comment);
 					}
-					Reply reply = new Reply(post.number, clearedComment, post.timestamp, unread);
+					Reply reply = new Reply(post.number, null, post.timestamp, unread);
+					captureComment(trackedPost, reply, clearedComment);
 					reply.statisticsEligible = !own;
 					trackedPost.replies.add(reply);
 					knownReplies.put(post.number, reply);
 					changed = true;
-				} else if (StringUtils.isEmpty(knownReply.comment)) {
+				} else if (knownReply.protectedComment == null && StringUtils.isEmpty(knownReply.comment)) {
 					if (clearedComment == null) {
 						clearedComment = HtmlParser.clear(post.comment);
 					}
-					if (!StringUtils.isEmpty(clearedComment)) {
-						knownReply.comment = clearedComment;
-						changed = true;
-					}
+					changed |= captureComment(trackedPost, knownReply, clearedComment);
 				}
 			}
 		}

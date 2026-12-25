@@ -177,10 +177,12 @@ final class LockScreenDesign extends LockScreenForm {
 		description.setText(showWelcome ? R.string.lock_sign_in
 				: desc == R.string.security_unlock ? R.string.lock_unlock_description
 				: desc == R.string.security_current_pin ? R.string.lock_authorize_description : desc);
-		status.setText(pin ? context.getString(R.string.security_pin_hint) : "");
+		label.setText(passwordMode ? R.string.vault_password : R.string.lock_pin_label);
+		usePin.setText(passwordMode ? R.string.vault_password_use : R.string.lock_use_pin);
+		status.setText(pin ? context.getString(passwordMode ? R.string.vault_password_hint : R.string.security_pin_hint) : "");
 		status.setTextColor(secondary); fieldOutline(false);
 		input.setVisibility(pin ? View.VISIBLE : View.GONE); field.setVisibility(pin ? View.VISIBLE : View.GONE);
-		keypad.setVisibility(pin ? View.VISIBLE : View.GONE); submit.setVisibility(pin ? View.VISIBLE : View.GONE);
+		keypad.setVisibility(pin && !passwordMode ? View.VISIBLE : View.GONE); submit.setVisibility(pin ? View.VISIBLE : View.GONE);
 		submit.setText(button == R.string.security_unlock ? R.string.lock_unlock
 				: heading == R.string.security_confirm_pin ? R.string.lock_save : R.string.lock_continue);
 		biometric.setVisibility(bio ? View.VISIBLE : View.GONE);

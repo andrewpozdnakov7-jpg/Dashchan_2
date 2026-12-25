@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.content.service;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -331,7 +333,11 @@ public class AudioPlayerService extends BaseService implements MediaPlayer.OnCom
 		mediaPlayer.setOnCompletionListener(this);
 		mediaPlayer.setOnErrorListener(this);
 		try {
-			mediaPlayer.setDataSource(file.getPath());
+			if (VaultStreams.protectedFile(file)) {
+				try (android.os.ParcelFileDescriptor fd = VaultStreams.descriptor(file)) {
+					mediaPlayer.setDataSource(fd.getFileDescriptor());
+				}
+			} else mediaPlayer.setDataSource(file.getPath());
 			mediaPlayer.prepare();
 		} catch (Exception e) {
 			audioFile.delete();

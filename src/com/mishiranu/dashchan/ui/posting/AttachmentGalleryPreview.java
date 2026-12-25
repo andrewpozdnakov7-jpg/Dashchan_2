@@ -6,7 +6,7 @@ import android.os.Bundle;
 import chan.content.Chan;
 import chan.util.StringUtils;
 import com.mishiranu.dashchan.content.CachedMedia;
-import java.io.FileInputStream;
+import com.mishiranu.dashchan.content.security.VaultStreams;
 import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.model.FileHolder;
@@ -89,7 +89,10 @@ final class AttachmentGalleryPreview {
 		else if ("file".equals(item.uri().getScheme())) {
 			File cached = CachedMedia.attachmentFile(item.uri());
 			if (cached == null) throw new IOException("Cached media unavailable");
-			hash = AttachmentGalleryStage.copy(context, session, new FileInputStream(cached));
+			if (VaultStreams.protectedFile(cached) && (item.video() || !Preferences.isImageEditorEnabled())) {
+				return new Source(cached, null, name, mime, null, false, item.width(), item.height());
+			}
+			hash = AttachmentGalleryStage.copy(context, session, VaultStreams.read(cached));
 		} else hash = AttachmentGalleryStage.copy(context, session, context.getContentResolver().openInputStream(item.uri()));
 		File file = AttachmentGalleryStage.file(context, session, hash);
 		if (file == null) throw new IOException("Staged file unavailable");

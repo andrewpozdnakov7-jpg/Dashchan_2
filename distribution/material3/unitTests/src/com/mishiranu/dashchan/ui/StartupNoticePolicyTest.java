@@ -32,4 +32,16 @@ public class StartupNoticePolicyTest {
 		assertFalse(new StartupNoticePolicy().claim(count));
 		assertEquals(3, StartupNoticePolicy.nextCount(count));
 	}
+	@Test public void panelHasIndependentBudgetAndSettingsVisitEndsIt() {
+		for (int count = 0; count <= 4; count++) {
+			assertEquals(count < 3, StartupNoticePolicy.shouldOfferPanel(false, count));
+			assertFalse(StartupNoticePolicy.shouldOfferPanel(true, count));
+		}
+		StartupNoticePolicy launch = new StartupNoticePolicy();
+		assertFalse(launch.claim(3));
+		assertFalse(launch.claimed());
+		launch.restoreVisible();
+		assertTrue(launch.claimed());
+		assertFalse(launch.claim(0));
+	}
 }

@@ -129,18 +129,20 @@ public class AttachmentOptionsDialog extends DialogFragment implements AdapterVi
 		int index = 0;
 		optionItems.clear();
 		optionIndices.clear();
-		optionItems.add(new OptionItem(getString(R.string.unique_hash), Type.UNIQUE_HASH,
-				holder.optionUniqueHash));
-		optionIndices.put(Type.UNIQUE_HASH, index++);
-		if (GraphicsUtils.canRemoveMetadata(fileHolder)) {
-			optionItems.add(new OptionItem(getString(R.string.remove_metadata), Type.REMOVE_METADATA,
-					holder.optionRemoveMetadata));
-			optionIndices.put(Type.REMOVE_METADATA, index++);
-		}
-		if (GraphicsUtils.canReencode(fileHolder)) {
-			optionItems.add(new OptionItem(getString(R.string.reencode_image), Type.REENCODE_IMAGE,
-					holder.photoOptions != null ? holder.photoOptions.reencode : holder.reencoding != null));
-			optionIndices.put(Type.REENCODE_IMAGE, index++);
+		if (!holder.hiddenThread) {
+			optionItems.add(new OptionItem(getString(R.string.unique_hash), Type.UNIQUE_HASH,
+					holder.optionUniqueHash));
+			optionIndices.put(Type.UNIQUE_HASH, index++);
+			if (GraphicsUtils.canRemoveMetadata(fileHolder)) {
+				optionItems.add(new OptionItem(getString(R.string.remove_metadata), Type.REMOVE_METADATA,
+						holder.optionRemoveMetadata));
+				optionIndices.put(Type.REMOVE_METADATA, index++);
+			}
+			if (GraphicsUtils.canReencode(fileHolder)) {
+				optionItems.add(new OptionItem(getString(R.string.reencode_image), Type.REENCODE_IMAGE,
+						holder.photoOptions != null ? holder.photoOptions.reencode : holder.reencoding != null));
+				optionIndices.put(Type.REENCODE_IMAGE, index++);
+			}
 		}
 		optionItems.add(new OptionItem(getString(R.string.remove_file_name), Type.REMOVE_FILE_NAME,
 				holder.optionRemoveFileName));
@@ -206,6 +208,12 @@ public class AttachmentOptionsDialog extends DialogFragment implements AdapterVi
 			builder.setPositiveButton(R.string.compression_convert, (dialog, which) ->
 					callback.convertVideoAttachment(attachmentIndex, sourceHash, sourceName));
 		}
+		if (callback.canWriteHiddenThread(attachmentIndex)) {
+			String hash = holder.hash, name = holder.name;
+			builder.setPositiveButton(R.string.hidden_thread_write,
+					(dialog, which) -> callback.writeHiddenThread(attachmentIndex, hash, name));
+		}
+		if (holder.hiddenThread) builder.setTitle(R.string.hidden_thread_protected_png);
 		if (callback.hasVideoConversionDetails(attachmentIndex)) {
 			String hash = holder.hash;
 			builder.setNeutralButton(R.string.slooop_converter_ui_details,

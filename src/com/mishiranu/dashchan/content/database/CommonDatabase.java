@@ -5,6 +5,7 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import com.mishiranu.dashchan.content.MainApplication;
+import com.mishiranu.dashchan.content.security.ProfileVault;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.IOUtils;
 import java.io.File;
@@ -99,7 +100,7 @@ public class CommonDatabase {
 	}
 
 	private static void copyDatabase(SQLiteDatabase database,
-			String fromPrefix, String toPrefix) throws IOException {
+			String fromPrefix, String toPrefix, boolean omitHistory) throws IOException {
 		String[] tablesProjection = {"name", "sql"};
 		Expression.Filter tablesFilter = Expression.filter().equals("type", "table").build();
 		try (Cursor cursor = database.query(fromPrefix + "sqlite_master", tablesProjection,
@@ -114,7 +115,12 @@ public class CommonDatabase {
 					}
 					sql = sql.substring(0, index) + toPrefix + sql.substring(index);
 					database.execSQL(sql);
-					database.execSQL("INSERT INTO " + toPrefix + name + " SELECT * FROM " + fromPrefix + name);
+					if (omitHistory && "history".equals(name)) continue;
+					if (omitHistory && "threads".equals(name)) {
+						ThreadsDatabase.copySettingsForVaultBackup(database, fromPrefix, toPrefix);
+					} else {
+						database.execSQL("INSERT INTO " + toPrefix + name + " SELECT * FROM " + fromPrefix + name);
+					}
 				}
 			}
 		}
@@ -155,6 +161,7 @@ public class CommonDatabase {
 	}
 
 	public void writeBackup(OutputStream output) throws IOException {
+		boolean omitHistory = ProfileVault.enabled();
 		File backupFile = MainApplication.getInstance().getDatabasePath(Helper.DATABASE_BACKUP_NAME);
 		try {
 			SQLiteDatabase database = helper.database;
@@ -162,12 +169,13 @@ public class CommonDatabase {
 			database.beginTransaction();
 			try {
 				database.execSQL("PRAGMA backup.user_version=" + Helper.DATABASE_VERSION);
-				copyDatabase(database, "", "backup.");
+				copyDatabase(database, "", "backup.", omitHistory);
 				database.setTransactionSuccessful();
 			} finally {
 				database.endTransaction();
 				database.execSQL("DETACH DATABASE backup");
 			}
+			if (!omitHistory && ProfileVault.enabled()) throw new IOException("Profile protection changed during backup");
 			try (FileInputStream input = new FileInputStream(backupFile)) {
 				IOUtils.copyStream(input, output);
 			}
@@ -181,11 +189,15 @@ public class CommonDatabase {
 	}
 
 	public void readBackup(InputStream input) throws IOException {
+		ProfileVault.prepareHistoryRestore(MainApplication.getInstance(), false);
 		File restoreFile = MainApplication.getInstance().getDatabasePath(Helper.DATABASE_RESTORE_NAME);
 		clearRestoreBackup();
 		restoreFile.getParentFile().mkdirs();
 		try (FileOutputStream output = new FileOutputStream(restoreFile)) {
 			IOUtils.copyStream(input, output);
+		} catch (IOException | RuntimeException e) {
+			clearRestoreBackup();
+			throw e;
 		}
 	}
 
@@ -222,6 +234,7 @@ public class CommonDatabase {
 			File restoreFile = MainApplication.getInstance().getDatabasePath(DATABASE_RESTORE_NAME);
 			if (restoreFile.exists()) {
 				try {
+					ProfileVault.prepareHistoryRestore(MainApplication.getInstance(), true);
 					db.execSQL("ATTACH DATABASE ? AS restore", new Object[] {restoreFile.getPath()});
 					db.beginTransaction();
 					try {
@@ -232,7 +245,7 @@ public class CommonDatabase {
 						if (version > 0) {
 							dropAllTables(db);
 							db.execSQL("PRAGMA user_version=" + version);
-							copyDatabase(db, "restore.", "");
+							copyDatabase(db, "restore.", "", false);
 							db.setTransactionSuccessful();
 						}
 					} finally {

@@ -89,13 +89,13 @@ public final class RolloverThreadTask extends HttpHolderTask<Void, RolloverThrea
 						result.failed.add(source.name);
 						continue;
 					}
-					temporary = File.createTempFile("rollover-", ".tmp", MainApplication.getInstance().getCacheDir());
+					temporary = CacheManager.getInstance().createRolloverFile();
 					RetryableMediaDownload.download(chan, uri, holder, temporary, 0, 15000, 15000,
 							new RetryableMediaDownload.Callback() {
 								@Override public boolean isCancelled() { return downloadCancelled(); }
 							});
 					if (!authorized()) { result.invalidated = true; break; }
-					if (temporary.length() <= 0) throw new IOException("Empty attachment");
+					if (com.mishiranu.dashchan.content.security.VaultStreams.size(temporary) <= 0) throw new IOException("Empty attachment");
 					hash = DraftsStorage.getInstance().storeAttachmentFile(FileHolder.obtain(temporary));
 				}
 				if (hash == null) throw new IOException("Cannot prepare attachment");
@@ -105,7 +105,7 @@ public final class RolloverThreadTask extends HttpHolderTask<Void, RolloverThrea
 				// Report a file by display name only; never log URLs, cookies or user content.
 				result.failed.add(source.name);
 			} finally {
-				if (temporary != null) temporary.delete();
+				if (temporary != null) CacheManager.getInstance().releaseTransferFile(temporary);
 			}
 		}
 		if (!authorized()) result.invalidated = true;

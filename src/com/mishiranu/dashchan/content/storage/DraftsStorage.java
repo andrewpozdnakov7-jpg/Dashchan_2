@@ -758,6 +758,7 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 	}
 
 	public static class AttachmentDraft {
+		private static final String KEY_HIDDEN_THREAD = "hiddenThread";
 		private static final String KEY_HASH = "hash";
 		private static final String KEY_NAME = "name";
 		private static final String KEY_RATING = "rating";
@@ -788,6 +789,7 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 		public final AttachmentConversion conversion;
 		public final com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions photoOptions;
 		public final String attachmentId, photoEditorRequest;
+		public final boolean hiddenThread;
 
 		public AttachmentDraft(String hash, String name, String rating, boolean optionUniqueHash,
 				boolean optionRemoveMetadata, boolean optionRemoveFileName, boolean optionSpoiler,
@@ -814,7 +816,18 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 				GraphicsUtils.Reencoding reencoding, boolean forceVideoConversion, AttachmentConversion conversion,
 				com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions photoOptions, String attachmentId,
 				String photoEditorRequest, String videoSourceMime, String videoOutputFormat) {
-            this.hash = hash;
+			this(hash, name, rating, optionUniqueHash, optionRemoveMetadata, optionRemoveFileName, optionSpoiler,
+					reencoding, forceVideoConversion, conversion, photoOptions, attachmentId, photoEditorRequest,
+					videoSourceMime, videoOutputFormat, false);
+		}
+
+		public AttachmentDraft(String hash, String name, String rating, boolean optionUniqueHash,
+				boolean optionRemoveMetadata, boolean optionRemoveFileName, boolean optionSpoiler,
+				GraphicsUtils.Reencoding reencoding, boolean forceVideoConversion, AttachmentConversion conversion,
+				com.mishiranu.dashchan.ui.posting.photo.PhotoAttachmentOptions photoOptions, String attachmentId,
+				String photoEditorRequest, String videoSourceMime, String videoOutputFormat, boolean hiddenThread) {
+			this.hash = hash;
+			this.hiddenThread = hiddenThread;
 			this.name = name;
 			this.rating = rating;
 			this.optionUniqueHash = optionUniqueHash;
@@ -851,6 +864,7 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 				writer.value(rating);
 			}
 			writer.name(KEY_ID); writer.value(attachmentId);
+			if (hiddenThread) { writer.name(KEY_HIDDEN_THREAD); writer.value(true); }
             if (photoEditorRequest != null) { writer.name(KEY_EDITOR_REQUEST); writer.value(photoEditorRequest); }
             if (photoOptions != null) {
                 writer.name(KEY_PHOTO);
@@ -898,6 +912,7 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 			String name = null;
 			String rating = null;
 			boolean optionUniqueHash = false;
+			boolean hiddenThread = false;
 			boolean optionRemoveMetadata = false;
 			boolean optionRemoveFileName = false;
 			boolean optionSpoiler = false;
@@ -920,6 +935,10 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 					}
 					case KEY_RATING: {
 						rating = reader.nextString();
+						break;
+					}
+					case KEY_HIDDEN_THREAD: {
+						hiddenThread = reader.nextBoolean();
 						break;
 					}
 					case KEY_OPTION_UNIQUE_HASH: {
@@ -990,7 +1009,7 @@ public class DraftsStorage extends StorageManager.Storage<Pair<List<DraftsStorag
 			}
 			return new AttachmentDraft(hash, name, rating, optionUniqueHash, optionRemoveMetadata,
 					optionRemoveFileName, optionSpoiler, reencoding, forceVideoConversion, conversion, photoOptions,
-					attachmentId, photoEditorRequest, videoSourceMime, videoOutputFormat);
+					attachmentId, photoEditorRequest, videoSourceMime, videoOutputFormat, hiddenThread);
 		}
 	}
 }

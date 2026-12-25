@@ -95,6 +95,7 @@ APK появится в `build/outputs/apk`. Первая сборка скач�
 3. **squad wow** (fsdfdsfsd575756@gmail.com) — независимая проверка воспроизводимости сборок F-Droid, поиск багов в работе с расширениями, идеи по навигации в тредах и приватности уведомлений.
 4. **Max Relax** (анонимный участник) — тестирование приложения и помощь в улучшении формы ответа, работы клавиатуры и функции «Поделиться».
 5. **[piguet](https://github.com/piguet)** — вклад в интеграцию DioChan и Vecchiochan, итальянское сообщество Slooop.
+6. **[ezzzzzzzzh](https://github.com/ezzzzzzzzh/saechka)** и **[anon25519](https://github.com/anon25519/hiddenthread)** — Android-кодек и оригинальный формат [HiddenThread](docs/HIDDEN_THREAD_LICENSES.md).
 
 ### Происхождение и авторы
 
@@ -174,6 +175,7 @@ See [docs/BUILDING.md](docs/BUILDING.md), [docs/TESTING.md](docs/TESTING.md), an
 3. **squad wow** (fsdfdsfsd575756@gmail.com) — independently verifying reproducible F-Droid builds, finding bugs in extension handling, and suggesting improvements to thread navigation and notification privacy.
 4. **Max Relax** (anonymous contributor) — testing the app and helping improve the reply form, keyboard behavior, and sharing.
 5. **[piguet](https://github.com/piguet)** — contribution to DioChan and Vecchiochan integration and the Italian Slooop community.
+6. **[ezzzzzzzzh](https://github.com/ezzzzzzzzh/saechka)** and **[anon25519](https://github.com/anon25519/hiddenthread)** — the Android codec and original [HiddenThread](docs/HIDDEN_THREAD_LICENSES.md) format.
 
 ### Feedback, Credits, and License
 

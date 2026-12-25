@@ -32,7 +32,9 @@ import android.view.ActionMode;
 import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.Window;
@@ -78,6 +80,8 @@ import com.mishiranu.dashchan.content.service.DownloadService;
 import com.mishiranu.dashchan.content.service.PostingService;
 import com.mishiranu.dashchan.content.service.WatcherService;
 import com.mishiranu.dashchan.content.OwnPostRegistration;
+import com.mishiranu.dashchan.content.security.ProfileVault;
+import com.mishiranu.dashchan.content.security.SecurityStore;
 import com.mishiranu.dashchan.content.storage.FavoritesStorage;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
 import com.mishiranu.dashchan.content.storage.StatisticsStorage;
@@ -107,6 +111,7 @@ import com.mishiranu.dashchan.util.ConcatIterable;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.DrawerToggle;
 import com.mishiranu.dashchan.util.FlagUtils;
+import com.mishiranu.dashchan.util.InputGestureDiagnostics;
 import com.mishiranu.dashchan.util.NavigationUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.InterfaceMotion;
@@ -150,6 +155,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	private static final String EXTRA_FAVORITE_FOLDER = "favoriteFolderFilter";
 	private static final String EXTRA_DRAWER_CHAN_SELECT_MODE = "drawerChanSelectMode";
 	private static final String EXTRA_STORAGE_REQUEST_STATE = "storageRequestState";
+	private static final String EXTRA_DEFERRED_VAULT_PAGES = "deferredVaultPages";
 	private static final String EXTRA_PAGES_STATE_STORED_EXTERNALLY = "pagesStateStoredExternally";
 	private static final int REQUEST_CODE_POST_NOTIFICATIONS = 1;
 
@@ -202,6 +208,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	private long replySwipeCancelledAt = -1;
 	private PredictiveBackController predictiveBack;
 	private boolean predictiveNavigationDispatch;
+	private boolean deferredVaultPages;
 	private final PageSessionStore pageSessionStore = new PageSessionStore(this::getFilesDir,
 			() -> CacheManager.getInstance().getInternalCacheFile("saved-pages"), getClass().getClassLoader());
 	private final ContentNavigationCoordinator contentNavigation = new ContentNavigationCoordinator(
@@ -294,6 +301,9 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 				savedInstanceState = null;
 			}
 		} catch (java.io.IOException e) { savedInstanceState = null; securityProfileGeneration = -1; }
+		deferredVaultPages = ProfileVault.enabled() && !ProfileVault.canReadPages();
+		if (deferredVaultPages || savedInstanceState != null
+				&& savedInstanceState.getBoolean(EXTRA_DEFERRED_VAULT_PAGES)) savedInstanceState = null;
 		requestWindowFeature(Window.FEATURE_NO_TITLE);
 		requestWindowFeature(Window.FEATURE_ACTION_MODE_OVERLAY);
 		ExpandedScreen.PreThemeInit expandedScreenPreThemeInit = new ExpandedScreen
@@ -311,6 +321,13 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		createDownloadDialog();
 		attachContentInfrastructure(expandedScreenInit, layout);
 		restoreDrawerPresentation(savedInstanceState);
+		instanceViewModel = new ViewModelProvider(this).get(InstanceViewModel.class);
+		storageRequestState = savedInstanceState != null ? StorageRequestState
+				.valueOf(savedInstanceState.getString(EXTRA_STORAGE_REQUEST_STATE)) : StorageRequestState.NONE;
+		if (!deferredVaultPages) restoreStartupContent(savedInstanceState);
+	}
+
+	private void restoreStartupContent(Bundle savedInstanceState) {
 		CreationRestoreState state = readCreationState(savedInstanceState);
 		restoreNavigationStacks(state);
 		prepareDefaultBoardStartup(savedInstanceState, state);
@@ -338,6 +355,15 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 				&& (screenMotion == null || !screenMotion.hasActiveSession())
 				&& (threadMotion == null || !threadMotion.hasActiveSession())
 				&& getSupportFragmentManager().findFragmentByTag(GalleryOverlay.class.getName()) == null);
+	}
+
+	boolean canShowPlayerPanelNotice() {
+		return getCurrentFragment("FragmentAccess/playerPanelNotice") instanceof PageFragment
+				&& !contentNavigation.isPending() && !contentNavigation.hasRequests() && !backGestureStarted
+				&& !isContentObscured() && !isInPictureInPictureMode()
+				&& (screenMotion == null || !screenMotion.hasActiveSession())
+				&& (threadMotion == null || !threadMotion.hasActiveSession())
+				&& getSupportFragmentManager().findFragmentByTag(GalleryOverlay.class.getName()) == null;
 	}
 
 	private static final class CreationLayout {
@@ -497,10 +523,6 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	}
 
 	private CreationRestoreState readCreationState(Bundle savedInstanceState) {
-		instanceViewModel = new ViewModelProvider(this).get(InstanceViewModel.class);
-		storageRequestState = savedInstanceState != null ? StorageRequestState
-				.valueOf(savedInstanceState.getString(EXTRA_STORAGE_REQUEST_STATE)) : StorageRequestState.NONE;
-
 		CreationRestoreState state = new CreationRestoreState();
 		state.pagesState = savedInstanceState;
 		if (savedInstanceState != null &&
@@ -710,7 +732,11 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		if (C.ACTION_RETURN_FROM_PICTURE_IN_PICTURE.equals(intent.getAction())) {
 			VideoDiagnostics.recordUi("pip_return host_new_intent changing=" + isChangingConfigurations());
 		}
-		navigateIntent(intent, true);
+		if (deferredVaultPages) {
+			setIntent(intent);
+		} else {
+			navigateIntent(intent, true);
+		}
 	}
 
 	@Override
@@ -723,13 +749,20 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			return;
 		}
 
+		if (deferredVaultPages) {
+			outState.clear();
+			outState.putLong(com.mishiranu.dashchan.content.security.ProfileGeneration.BUNDLE_KEY, securityProfileGeneration);
+			outState.putBoolean(EXTRA_DEFERRED_VAULT_PAGES, true);
+			return;
+		}
+
 		Bundle pagesState = new Bundle();
 		writePagesState(pagesState);
 		pagesState.putInt(EXTRA_PAGES_STATE_VERSION, PAGES_STATE_VERSION);
 		File pagesStateFile = getPagesInstanceStateFile();
 		if (writePagesState(pagesStateFile, pagesState)) {
 			outState.putBoolean(EXTRA_PAGES_STATE_STORED_EXTERNALLY, true);
-		} else {
+		} else if (!com.mishiranu.dashchan.content.security.ProfileVault.enabled()) {
 			deletePagesState(pagesStateFile);
 		}
 		// This object is small and provides a safe fallback when the external file cannot be read.
@@ -738,6 +771,26 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		outState.putString(EXTRA_FAVORITE_FOLDER, drawerForm.folderFilter());
 		outState.putBoolean(EXTRA_DRAWER_CHAN_SELECT_MODE, drawerForm.isChanSelectMode());
 		outState.putString(EXTRA_STORAGE_REQUEST_STATE, storageRequestState.name());
+	}
+
+	static void addLegacyExitThreads(Bundle state, java.util.Set<PagesDatabase.ThreadKey> threads) {
+		addLegacyExitThread(AndroidUtils.getParcelable(state, EXTRA_CURRENT_FRAGMENT, StackItem.class), threads);
+		for (String key : List.of(EXTRA_STACK_PAGE_ITEMS, EXTRA_PRESERVED_PAGE_ITEMS)) {
+			var pages = AndroidUtils.getParcelableArrayList(state, key, SavedPageItem.class);
+			if (pages != null) {
+				for (SavedPageItem page : pages) {
+					if (page != null) addLegacyExitThread(page.stackItem, threads);
+				}
+			}
+		}
+	}
+
+	private static void addLegacyExitThread(StackItem item, java.util.Set<PagesDatabase.ThreadKey> threads) {
+		if (item == null || item.arguments == null || !PageFragment.class.getName().equals(item.className)) return;
+		Page page = PageFragment.readPage(item.arguments);
+		if (page != null && page.content == Page.Content.POSTS && page.chanName != null && page.threadNumber != null) {
+			threads.add(new PagesDatabase.ThreadKey(page.chanName, page.boardName, page.threadNumber));
+		}
 	}
 
 	private void writePagesState(Bundle outState) {
@@ -758,7 +811,8 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	private static void deletePagesState(File file) { PageSessionStore.deletePagesState(file); }
 
 	private boolean writePagesState(File file, Bundle state) {
-		return com.mishiranu.dashchan.content.security.ProfileGeneration.canWrite(this, securityProfileGeneration)
+		return !deferredVaultPages
+				&& com.mishiranu.dashchan.content.security.ProfileGeneration.canWrite(this, securityProfileGeneration)
 				&& pageSessionStore.writePagesState(file, state);
 	}
 
@@ -797,7 +851,8 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	}
 
 	private void savePagesSession() {
-		if (!com.mishiranu.dashchan.content.security.ProfileGeneration.canWrite(this, securityProfileGeneration)) return;
+		if (deferredVaultPages
+				|| !com.mishiranu.dashchan.content.security.ProfileGeneration.canWrite(this, securityProfileGeneration)) return;
 		if (contentNavigation.isPending()) {
 			contentNavigation.setSaveSessionPending(true);
 			return;
@@ -2167,6 +2222,10 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	@Override
 	protected void onResume() {
 		super.onResume();
+		if (deferredVaultPages && ProfileVault.canReadPages() && !SecurityStore.locked(this)) {
+			deferredVaultPages = false;
+			restoreStartupContent(null);
+		}
 		touchPageVisit(getCurrentFragment("FragmentAccess/pageVisitResume"), false);
 		requestPageCleanup();
 		backGestureAborted = false;
@@ -2236,9 +2295,11 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		super.onWindowFocusChanged(hasFocus);
 		if (hasFocus) { backGestureAborted = false; backInvocationHandled = false; prepareBackPreview(); }
 		if (!hasFocus) {
+			finishThreadBackTrace("focus_lost");
 			if (replySwipeOverlap != null) replySwipeOverlap.finish();
 			resetPredictiveBackView(false);
 			if (drawerMotion != null) drawerMotion.recover(false);
+			settleThreadBackTrace();
 		}
 		if (hasFocus && expandedScreen != null) expandedScreen.refreshSystemBarAppearance();
 		if (predictiveBack != null) predictiveBack.recordState("host_focus focused=" + hasFocus);
@@ -2340,6 +2401,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 
 	@Override
 	protected void onDestroy() {
+		dropThreadScrollAfterBack();
 		ConcurrentUtils.HANDLER.removeCallbacks(soyjakRefreshDrain);
 		ConcurrentUtils.HANDLER.removeCallbacks(pageCleanup);
 		if (replySwipeOverlap != null) replySwipeOverlap.close();
@@ -2424,6 +2486,13 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	private long backPressed = 0;
 	private boolean backGestureStarted, backGestureAborted, postingBackGesture;
 	private boolean skipThreadBackTouch;
+	private record ThreadScrollAfterBack(PageFragment page, View root, int width, int height,
+			DeferredThreadScroll input) {}
+	private ThreadScrollAfterBack threadScrollAfterBack;
+	private long threadBackTraceId, threadBackLastProgress, threadBackLastSample;
+	private int threadBackProgressCount, threadBackBlockedDowns;
+	private float threadBackLatestProgress;
+	private String threadBackTraceResult;
 	private int backGestureLocalAction, backGestureEdge;
 	private long backGestureLocalRevision;
 	private Object backGestureLocalOwner;
@@ -2436,6 +2505,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		// Keep native editor windows hidden through recovery, not just until finger-up.
 		if (predictiveBack == null || !predictiveBack.isBusy()) {
 			finishPredictiveTextSelection();
+			settleThreadBackTrace();
 			if (com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording()
 					&& backGestureSource instanceof PageFragment page && page.isThreadPage()
 						&& page == getCurrentFragment("FragmentAccess/backRecoveryLog")) {
@@ -2445,6 +2515,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 			}
 		}
 		scheduleSystemBackCallbackUpdate();
+		dispatchThreadScrollAfterBack();
 	}
 	private void finishPredictiveTextSelection() {
 		com.mishiranu.dashchan.widget.PredictiveTextSelection previous = predictiveTextSelection;
@@ -2566,32 +2637,141 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 				+ " hostBlocking=" + (host != null && host.isMotionBlocking());
 	}
 
+	private String describeThreadBackTrace(long now) {
+		return "backId=" + threadBackTraceId + " backAgeMs=" + (threadBackTraceId != 0 ? now - threadBackTraceId : -1)
+				+ " sinceProgressMs=" + (threadBackLastProgress != 0 ? now - threadBackLastProgress : -1)
+				+ " progress=" + threadBackLatestProgress + " progressCount=" + threadBackProgressCount
+				+ " blockedDowns=" + threadBackBlockedDowns;
+	}
+
+	private void finishThreadBackTrace(String result) {
+		if (threadBackTraceId != 0 && threadBackTraceResult == null) {
+			threadBackTraceResult = result;
+			InputGestureDiagnostics.event(drawerLayout, "thread_back_trace", "stage=" + result + " "
+					+ describeThreadBackTrace(SystemClock.uptimeMillis()) + " " + describeBackInputOwners());
+		}
+	}
+
+	private void settleThreadBackTrace() {
+		if (threadBackTraceId != 0 && threadBackTraceResult != null) {
+			InputGestureDiagnostics.event(drawerLayout, "thread_back_trace", "stage=settled result=" + threadBackTraceResult
+					+ " " + describeThreadBackTrace(SystemClock.uptimeMillis()) + " " + describeBackInputOwners());
+			threadBackTraceId = threadBackLastProgress = 0;
+			threadBackProgressCount = threadBackBlockedDowns = 0;
+			threadBackLatestProgress = 0f;
+		}
+	}
+
+	private boolean isOtherBackInputBusy() {
+		return isWebBackBusy() || isSearchBackBusy() || drawerMotion != null && drawerMotion.isBusy();
+	}
+
+	private boolean isBackInputBusy() {
+		return isOtherBackInputBusy() || predictiveBack != null && predictiveBack.isBusy();
+	}
+
+	private boolean isThreadScrollRouteCurrent(PageFragment page) {
+		return hasWindowFocus() && !isFinishing() && !isDestroyed() && !getSupportFragmentManager().isStateSaved()
+				&& !contentNavigation.isPending() && !contentNavigation.hasRequests()
+				&& (wideMode || !isDrawerVisibleForBack())
+				&& (threadMotion == null || !threadMotion.hasActiveSession())
+				&& (screenMotion == null || !screenMotion.hasActiveSession())
+				&& page == getCurrentFragment("FragmentAccess/threadScrollAfterBack");
+	}
+
+	private void dropThreadScrollAfterBack() {
+		ThreadScrollAfterBack pending = threadScrollAfterBack;
+		threadScrollAfterBack = null;
+		if (pending != null) pending.input().close();
+	}
+
+	private void dispatchThreadScrollAfterBack() {
+		ThreadScrollAfterBack pending = threadScrollAfterBack;
+		if (pending == null || !pending.input().canReplay() || isBackInputBusy()) return;
+		if (!Preferences.isOnePlusLe2101BackFixEnabled() || !isThreadScrollRouteCurrent(pending.page())
+				|| pending.page().getView() != pending.root() || pending.root().getWidth() != pending.width()
+				|| pending.root().getHeight() != pending.height()) {
+			if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(drawerLayout,
+					"back_scroll_replay_dropped", "reason=route_or_layout_changed "
+							+ pending.input().describeReplay(SystemClock.uptimeMillis()) + " " + describeBackInputOwners());
+			dropThreadScrollAfterBack();
+			return;
+		}
+		threadScrollAfterBack = null;
+		skipThreadBackTouch = false;
+		try (DeferredThreadScroll input = pending.input()) {
+			// A diagonal start may become a vertical drag. Keep the drawer from
+			// claiming the initial part of a gesture already selected for the list.
+			drawerLayout.protectReplayedThreadScroll(input.getDownTime());
+			if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(drawerLayout,
+					"back_scroll_replayed", "reason=thread_back_recovery_settled "
+							+ input.describeReplay(SystemClock.uptimeMillis()));
+			input.dispatch(super::dispatchTouchEvent);
+		}
+	}
+
 	@Override
-	public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+	public boolean dispatchTouchEvent(MotionEvent event) {
 		int action = event.getActionMasked();
-		boolean busy = isWebBackBusy() || isSearchBackBusy() || predictiveBack != null && predictiveBack.isBusy()
-				|| drawerMotion != null && drawerMotion.isBusy();
+		boolean busy = isBackInputBusy();
 		// Back takes ownership of the gesture; children must still cancel their pending touch actions.
-		if (action == android.view.MotionEvent.ACTION_CANCEL) {
+		if (action == MotionEvent.ACTION_CANCEL) {
+			ThreadScrollAfterBack pending = threadScrollAfterBack;
+			boolean matchesPending = pending != null && pending.input().getDownTime() == event.getDownTime();
+			// A late CANCEL from the gesture Back took over must still reach children.
+			// Keep any newer, buffered scroll until its own input stream ends.
+			if (matchesPending) dropThreadScrollAfterBack();
 			if ((busy || skipThreadBackTouch) && com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording()) {
 				com.mishiranu.dashchan.util.InputGestureDiagnostics.event(drawerLayout, "back_input_cancel",
-						"gesture=" + event.getDownTime() + " " + describeBackInputOwners());
+						"gesture=" + event.getDownTime() + " eventMs=" + event.getEventTime() + " raw="
+								+ Math.round(event.getRawX()) + "," + Math.round(event.getRawY()) + " "
+								+ "keptPendingScroll=" + (pending != null && !matchesPending) + " "
+								+ describeThreadBackTrace(SystemClock.uptimeMillis()) + " " + describeBackInputOwners());
 			}
-			skipThreadBackTouch = false;
+			if (threadScrollAfterBack == null) skipThreadBackTouch = false;
 			return super.dispatchTouchEvent(event);
 		}
-		if (action == android.view.MotionEvent.ACTION_DOWN) {
-			// If a DOWN is swallowed during recovery, do not deliver its later MOVE/UP to the thread.
-			skipThreadBackTouch = busy && Preferences.isOnePlusLe2101BackFixEnabled()
-					&& getCurrentFragment("FragmentAccess/backBlockedTouch") instanceof PageFragment page && page.isThreadPage();
+		if (action == MotionEvent.ACTION_DOWN) {
+			dropThreadScrollAfterBack();
+			skipThreadBackTouch = false;
+			if (busy && Preferences.isOnePlusLe2101BackFixEnabled()
+					&& getCurrentFragment("FragmentAccess/backBlockedTouch") instanceof PageFragment page && page.isThreadPage()) {
+				skipThreadBackTouch = true;
+				View root = page.getView();
+				boolean awaitingBackCancellation = predictiveBack != null && predictiveBack.isTracking();
+				if (root != null && predictiveBack != null && predictiveBack.isBusy()
+						&& !predictiveBack.isCommitting() && !backGestureAborted
+						&& awaitingBackCancellation == backGestureStarted
+						&& !isOtherBackInputBusy() && backGestureSource == page
+						&& event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)
+						&& isThreadScrollRouteCurrent(page) && page.isThreadScrollTouch(event.getRawX(), event.getRawY())) {
+					threadScrollAfterBack = new ThreadScrollAfterBack(page, root, root.getWidth(), root.getHeight(),
+							new DeferredThreadScroll(event, ViewConfiguration.get(this).getScaledTouchSlop(),
+									awaitingBackCancellation));
+					if (InputGestureDiagnostics.isRecording()) {
+						InputGestureDiagnostics.event(drawerLayout, "back_scroll_deferred",
+								"gesture=" + event.getDownTime() + " awaitingBackCancellation=" + awaitingBackCancellation
+										+ " " + describeThreadBackTrace(SystemClock.uptimeMillis()));
+					}
+					return true;
+				}
+			}
+		} else if (threadScrollAfterBack != null) {
+			if (!threadScrollAfterBack.input().append(event)) dropThreadScrollAfterBack();
+			else dispatchThreadScrollAfterBack();
+			if (action == MotionEvent.ACTION_UP) skipThreadBackTouch = false;
+			return true;
 		}
 		if (busy || skipThreadBackTouch) {
-			if (action != android.view.MotionEvent.ACTION_MOVE && com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording()) {
+			if (action != MotionEvent.ACTION_MOVE && InputGestureDiagnostics.isRecording()) {
+				if (threadBackTraceId != 0 && action == MotionEvent.ACTION_DOWN) threadBackBlockedDowns++;
 				com.mishiranu.dashchan.util.InputGestureDiagnostics.event(drawerLayout, "back_input_blocked",
-						"action=" + android.view.MotionEvent.actionToString(event.getAction()) + " gesture=" + event.getDownTime()
-								+ " busy=" + busy + " skipThreadTouch=" + skipThreadBackTouch + " " + describeBackInputOwners());
+						"action=" + MotionEvent.actionToString(event.getAction()) + " gesture=" + event.getDownTime()
+								+ " eventMs=" + event.getEventTime() + " raw=" + Math.round(event.getRawX()) + "," + Math.round(event.getRawY())
+								+ " busy=" + busy + " skipThreadTouch=" + skipThreadBackTouch + " "
+								+ describeThreadBackTrace(SystemClock.uptimeMillis()) + " " + describeBackInputOwners());
 			}
-			if (action == android.view.MotionEvent.ACTION_UP) skipThreadBackTouch = false;
+			if (action == MotionEvent.ACTION_UP) skipThreadBackTouch = false;
 			return true;
 		}
 		return super.dispatchTouchEvent(event);
@@ -2649,14 +2829,24 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 
 	@Override
 	protected void onSystemBackStarted(BackEventCompat backEvent) {
+		dropThreadScrollAfterBack();
 		replySwipeCancelledAt = SystemClock.uptimeMillis();
 		if (replySwipeOverlap != null) replySwipeOverlap.finish();
 		if (VideoDiagnostics.isExtendedRecording()) VideoDiagnostics.recordUi("system_back start predictive=" + isSystemPredictiveBackEnabled());
 		boolean lenovoBackFix = Preferences.isLenovoTb375fcBackFixEnabled();
 		boolean recordInput = com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording();
+		finishThreadBackTrace("superseded");
+		threadBackTraceId = threadBackLastProgress = threadBackLastSample = 0;
+		threadBackProgressCount = threadBackBlockedDowns = 0;
+		threadBackLatestProgress = 0f;
+		threadBackTraceResult = null;
 		ContentFragment screen = recordInput || Preferences.isOnePlusLe2101BackFixEnabled()
 				? getCurrentFragment("FragmentAccess/toolbarBackDiagnostics") : null;
 		if (screen instanceof PageFragment page && (wideMode || !isDrawerVisibleForBack())) {
+			if (recordInput && page.isThreadPage()) {
+				threadBackTraceId = SystemClock.uptimeMillis();
+				page.recordThreadBackStart(threadBackTraceId, backEvent.getSwipeEdge(), backEvent.getTouchX(), backEvent.getTouchY());
+			}
 			page.onThreadPredictiveBack("start", true);
 			if (recordInput && page.isThreadPage()) com.mishiranu.dashchan.util.InputGestureDiagnostics.event(drawerLayout,
 					"thread_back_owners", "stage=start " + describeBackInputOwners());
@@ -2786,6 +2976,18 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 
 	@Override
 	protected void onSystemBackProgressed(BackEventCompat backEvent) {
+		if (threadBackTraceId != 0 && threadBackTraceResult == null && InputGestureDiagnostics.isRecording()) {
+			long now = SystemClock.uptimeMillis();
+			threadBackLastProgress = now;
+			threadBackLatestProgress = backEvent.getProgress();
+			threadBackProgressCount++;
+			if (threadBackLastSample == 0 || now - threadBackLastSample >= 100) {
+				threadBackLastSample = now;
+				InputGestureDiagnostics.event(drawerLayout, "thread_back_progress", "backId=" + threadBackTraceId
+						+ " ageMs=" + (now - threadBackTraceId) + " progress=" + threadBackLatestProgress
+						+ " backTouch=" + Math.round(backEvent.getTouchX()) + "," + Math.round(backEvent.getTouchY()));
+			}
+		}
 		if (webBack != null && webBack.isHistoryBackTracking()) { webBack.progressHistoryBackPreview(backEvent.getProgress()); return; }
 		if (searchBack != null && searchBack.isTracking()) { searchBack.progress(backEvent.getProgress()); return; }
 		if (drawerMotion != null && drawerMotion.isTracking()) {
@@ -2796,6 +2998,13 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 	@Override
 	protected void onSystemBackCancelled() {
 		if (VideoDiagnostics.isExtendedRecording()) VideoDiagnostics.recordUi("system_back cancel");
+		finishThreadBackTrace("cancel");
+		ThreadScrollAfterBack pending = threadScrollAfterBack;
+		if (pending != null && pending.page() == backGestureSource && pending.input().confirmBackCancellation()
+				&& InputGestureDiagnostics.isRecording()) {
+			InputGestureDiagnostics.event(drawerLayout, "back_scroll_cancel_confirmed",
+					pending.input().describeReplay(SystemClock.uptimeMillis()));
+		}
 		if ((Preferences.isOnePlusLe2101BackFixEnabled() || com.mishiranu.dashchan.util.InputGestureDiagnostics.isRecording())
 				&& backGestureSource instanceof PageFragment page && page == getCurrentFragment("FragmentAccess/backCancelScroll")) {
 			page.onThreadPredictiveBack("cancel", true);
@@ -2807,11 +3016,14 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 		if (drawerMotion != null) drawerMotion.recover(true);
 		BrowserFragment browser = backGestureSource instanceof BrowserFragment b ? b : null;
 		resetPredictiveBackView(true);
+		if (predictiveBack == null || !predictiveBack.isBusy()) settleThreadBackTrace();
 		backGestureAborted = false;
+		dispatchThreadScrollAfterBack();
 		if (browser != null) browser.resumeReadAfterBackCancel();
 	}
 
 	private void resetPredictiveBackView(boolean animate) {
+		if (!animate) dropThreadScrollAfterBack();
 		if (webBack != null) { if (animate) webBack.cancelHistoryBackPreview(); else webBack.finishHistoryBackPreview(); }
 		if (!animate) webBack = null;
 		backGestureAborted |= backGestureStarted;
@@ -2829,6 +3041,8 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 
 	@Override
 	protected void onSystemBackPressed() {
+		dropThreadScrollAfterBack();
+		finishThreadBackTrace("invoke");
 		if (VideoDiagnostics.isExtendedRecording()) VideoDiagnostics.recordUi("system_back invoke started=" + backGestureStarted
 				+ " aborted=" + backGestureAborted + " focused=" + hasWindowFocus());
 		if (webBack != null && webBack.isHistoryBackCommitting()) return;
@@ -3971,7 +4185,7 @@ public class MainActivity extends StateActivity implements DrawerForm.Callback, 
 
 	@Override
 	public void restartApplication() {
-		if (deferContentNavigation(this::restartApplication)) return;
+		if (deferredVaultPages || deferContentNavigation(this::restartApplication)) return;
 		Bundle outState = createPagesState(false);
 		File file = getSavedPagesFile();
 		if (file != null && outState != null && !writePagesState(file, outState)) {

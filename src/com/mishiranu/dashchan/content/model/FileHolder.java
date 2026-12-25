@@ -1,5 +1,7 @@
 package com.mishiranu.dashchan.content.model;
 
+import com.mishiranu.dashchan.content.security.VaultStreams;
+
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -374,17 +376,17 @@ public abstract class FileHolder {
 
 		@Override
 		public int getSize() {
-			return (int) file.length();
+			return (int) VaultStreams.size(file);
 		}
 
 		@Override
-		public FileInputStream openInputStream() throws IOException {
-			return new FileInputStream(file);
+		public InputStream openInputStream() throws IOException {
+			return VaultStreams.read(file);
 		}
 
 		@Override
 		public ParcelFileDescriptor openFileDescriptor() throws IOException {
-			ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY);
+			ParcelFileDescriptor descriptor = VaultStreams.descriptor(file);
 			if (descriptor == null) {
 				throw new FileNotFoundException("File descriptor is null");
 			}

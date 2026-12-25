@@ -92,8 +92,14 @@ public class DownloadSafContractTest {
 		assertTrue(provider.contains("case PATH_SHARE:"));
 		assertTrue(provider.contains("default: throw new IllegalArgumentException(\"Unknown provider path\")"));
 		String open = method("content/FileProvider.java", "openFile");
-		assertTrue(open.contains("if (!\"r\".equals(mode))"));
-		assertTrue(open.contains("ParcelFileDescriptor.MODE_READ_ONLY"));
+		String readOnlyGuard = "if (!\"r\".equals(mode))";
+		String descriptorCall = "VaultStreams.descriptor(file)";
+		assertTrue(open.contains(readOnlyGuard));
+		assertTrue(open.contains(descriptorCall));
+		assertTrue(open.indexOf(readOnlyGuard) < open.indexOf(descriptorCall));
+		String descriptor = method("content/security/VaultStreams.java", "descriptor");
+		assertTrue(descriptor.contains("ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)"));
+		assertTrue(descriptor.contains("openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY,"));
 		assertFalse(preferences.contains("KEY_DOWNLOAD_STORAGE_MIGRATION_VERSION"));
 	}
 

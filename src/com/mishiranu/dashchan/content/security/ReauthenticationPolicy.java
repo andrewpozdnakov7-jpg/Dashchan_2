@@ -1,6 +1,6 @@
 package com.mishiranu.dashchan.content.security;
 
-/** A bounded continuous-background interval, measured with a monotonic clock, never calendar time. */
+/** Reauthentication intervals measured with a monotonic clock. */
 public final class ReauthenticationPolicy {
 	public static final String KEY = "reauthentication_minutes";
 	private static final int[] MINUTES = {0, 3, 5, 10, 30, 60, 120, 300};
@@ -27,6 +27,15 @@ public final class ReauthenticationPolicy {
 
 	static boolean canRestore(long authenticatedAt, int minutes, int savedBoot, int currentBoot, long now) {
 		return savedBoot >= 0 && currentBoot == savedBoot && new Grant(authenticatedAt, minutes).valid(now);
+	}
+
+	/** Recover the last activity timestamp from a live Vault lease without extending the lease. */
+	static long vaultBackgroundReceiptTime(long previousAt, int minutes, long backgroundAt, long deadline) {
+		long duration = normalize(minutes) * 60_000L;
+		if (previousAt < 0 || duration == 0 || deadline < duration || deadline <= backgroundAt
+				|| deadline == Long.MAX_VALUE) return -1L;
+		long lastActivity = deadline - duration;
+		return lastActivity >= previousAt && lastActivity <= backgroundAt ? lastActivity : -1L;
 	}
 
 	/** Only for a verified receipt AND an authoritative transition out of an unlocked session. */
