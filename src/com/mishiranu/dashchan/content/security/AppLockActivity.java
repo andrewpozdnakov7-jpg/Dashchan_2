@@ -357,13 +357,20 @@ public final class AppLockActivity extends ComponentActivity {
 				}).show();
 	}
 	private void installVault(int generation, long session, BiometricAttempt biometric) {
+		VaultDiagnostics trace = new VaultDiagnostics(this, "enable_vault");
+		trace.start("prepare_profile");
 		try (ProfileVault.Prepared prepared = vaultSetup) {
 			vaultSetup = null;
 			if (prepared == null || !validVaultLease(generation, session)) throw new IOException("Stale approval");
 			if (biometric != null) prepared.bindBiometric(this, biometric);
 			prepared.publish(this, () -> validVaultLease(generation, session));
+			trace.finish("ok", "");
 			finishVault(generation, session, false);
-		} catch (Exception error) { ProfileVault.close(); unavailable(); }
+		} catch (Exception error) {
+			trace.failed(error);
+			ProfileVault.close();
+			unavailable();
+		}
 	}
 	private android.view.Window migrationWindow;
 	boolean ownsMigrationWindow(android.view.Window window) {
@@ -431,11 +438,18 @@ public final class AppLockActivity extends ComponentActivity {
 			builder.setPositiveButton(proposal != null ? R.string.vault_inventory_accept : R.string.vault_retry,
 					(d, w) -> runMigration(generation, session, lease, granted, proposal));
 			builder.setNegativeButton(R.string.vault_defer, (d, w) -> {
+				VaultDiagnostics trace = new VaultDiagnostics(this, "enable_vault");
+				trace.start("limited_login");
 				try {
 					if (!validVaultLease(generation, session)) throw new IOException("Session expired");
 					ProfileVault.defer(lease);
+					trace.finish("deferred", "next_stage=" + (ProfileVault.stage() + 1));
 					granted.run();
-				} catch (IOException e) { ProfileVault.close(); unavailable(); }
+				} catch (IOException e) {
+					trace.failed(e);
+					ProfileVault.close();
+					unavailable();
+				}
 			});
 		}
 		migrationDialog(builder);
@@ -445,10 +459,13 @@ public final class AppLockActivity extends ComponentActivity {
 		worker.execute(() -> {
 			boolean historyOnly = ProfileVault.stage() == ProfileVault.HISTORY_MIGRATION_STAGE;
 			VaultImport.Report report = new VaultImport.Report();
+			VaultDiagnostics trace = new VaultDiagnostics(this, "enable_vault");
+			trace.start("start_or_resume");
 			try {
 				if (!validVaultLease(generation, session)) throw new IOException("Session expired");
-				ProfileVault.migrate(this, lease, report, confirmedProposal);
+				ProfileVault.migrate(this, lease, report, confirmedProposal, trace);
 			} catch (IOException | RuntimeException e) {
+				trace.failed(e);
 				if (ProfileVault.stage() == 2) report.state = R.string.vault_tree_error;
 			}
 			runOnUiThread(() -> {

@@ -194,19 +194,29 @@ public final class PrivacyResetActivity extends ComponentActivity {
 				new Thread(() -> {
 					int retry = 0;
 					long space = 0;
+					VaultDiagnostics trace = new VaultDiagnostics(this, "exit_recovery");
+					trace.start("confirm_credential");
 					try {
 						SecurityStore.Result result = SecurityStore.verify(this, value, true);
 						if (result == SecurityStore.Result.PRIMARY && authorized(generation)) {
+							trace.finish("ok", "");
+							trace.start("resume_with_credential");
 							ProfileVault.finishExit(this, value, () -> authorized(generation));
+							trace.finish("ok", "");
 							prepareLaunch();
 						} else if (result == SecurityStore.Result.WAIT) retry = R.string.security_retry_later;
 						else if (result != SecurityStore.Result.PRIMARY) retry = password
 								? R.string.vault_password_wrong : R.string.security_wrong_pin;
 						else retry = R.string.vault_exit_authenticate;
+						if (retry != 0) trace.finish("credential_not_accepted", "");
 					} catch (VaultExit.SpaceRequired e) {
 						retry = R.string.vault_exit_retry;
 						space = e.additionalBytes;
-					} catch (Exception e) { retry = R.string.vault_exit_retry; }
+						trace.finish("insufficient_space", "additional_bytes=" + space);
+					} catch (Exception e) {
+						trace.failed(e);
+						retry = R.string.vault_exit_retry;
+					}
 					finally {
 						PinCredential.clear(value);
 						running.set(false);

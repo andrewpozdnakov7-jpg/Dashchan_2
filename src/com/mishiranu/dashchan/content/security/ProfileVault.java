@@ -417,48 +417,68 @@ public final class ProfileVault {
 			migrating = next != COMPLETE_STAGE;
 		}
 	}
-	static void migrate(Context context, VaultKeys.Session active, VaultImport.Report report, byte[] confirmedProposal)
-			throws IOException {
+	static void migrate(Context context, VaultKeys.Session active, VaultImport.Report report, byte[] confirmedProposal,
+			VaultDiagnostics trace) throws IOException {
 		synchronized (migrationLock) {
 			synchronized (ProfileVault.class) {
 				if (!migrating || deferred || background || require() != active) throw new IOException("No active migration");
 				deadline = Long.MAX_VALUE;
 			}
 			migratingSession.set(active);
-			try { runSteps(context, active, report, confirmedProposal); }
-			finally { migratingSession.remove(); }
+			try {
+				trace.finish("ok", "next_stage=" + (stage + 1));
+				runSteps(context, active, report, confirmedProposal, trace);
+			} finally { migratingSession.remove(); }
 		}
 	}
-	private static void runSteps(Context context, VaultKeys.Session active, VaultImport.Report report, byte[] confirmedProposal)
-			throws IOException {
+	private static void runSteps(Context context, VaultKeys.Session active, VaultImport.Report report, byte[] confirmedProposal,
+			VaultDiagnostics trace) throws IOException {
 		if (stage == 0) {
-			com.mishiranu.dashchan.content.database.PagesDatabase.getInstance().protectCache();
+			trace.start("1_threads");
+			com.mishiranu.dashchan.content.database.PagesDatabase.getInstance()
+					.protectCache(new VaultDiagnostics(context, "thread_database"));
 			checkpoint(context, active, 1);
+			trace.finish("ok", "");
 		}
 		if (stage == 1) {
+			trace.start("2_media_cache");
 			com.mishiranu.dashchan.content.CacheManager.getInstance().protectCache();
 			checkpoint(context, active, 2);
+			trace.finish("ok", "");
 		}
 		if (stage == 2) {
-			if (!VaultImport.run(context, source, report, active, confirmedProposal)) return;
+			trace.start("3_local_archives");
+			boolean imported = VaultImport.run(context, source, report, active, confirmedProposal);
+			String counts = "copied=" + report.copied + " verified=" + report.verified + " skipped=" + report.skipped;
+			if (!imported) {
+				trace.finish("waiting_for_confirmation", counts);
+				return;
+			}
 			checkpoint(context, active, 3);
+			trace.finish("ok", counts);
 		}
 		if (stage == 3) {
+			trace.start("4_work_files");
 			com.mishiranu.dashchan.content.CacheManager.getInstance().protectCache();
 			com.mishiranu.dashchan.content.CacheManager.getInstance().protectLegacyWorkFiles();
 			com.mishiranu.dashchan.content.translation.TranslationController.clearDiskForVault();
 			com.mishiranu.dashchan.content.storage.MyPostsStorage.getInstance().protectSavedComments();
 			checkpoint(context, active, 4);
+			trace.finish("ok", "");
 		}
 		if (stage == 4) {
+			trace.start("5_saved_tabs");
 			com.mishiranu.dashchan.content.CacheManager.getInstance().removeLegacyTransferFiles();
 			com.mishiranu.dashchan.ui.PageSessionStore.protectSavedState(context);
 			checkpoint(context, active, HISTORY_MIGRATION_STAGE);
+			trace.finish("ok", "");
 		}
+		trace.start("6_history");
 		if (stage != HISTORY_MIGRATION_STAGE || require() != active) throw new IOException("Unknown migration stage");
 		VaultArchive.protectRestoredArchives(context, active);
 		com.mishiranu.dashchan.content.database.CommonDatabase.getInstance().getHistory().protectHistory();
 		checkpoint(context, active, COMPLETE_STAGE);
 		interact();
+		trace.finish("ok", "migration_complete=true");
 	}
 }

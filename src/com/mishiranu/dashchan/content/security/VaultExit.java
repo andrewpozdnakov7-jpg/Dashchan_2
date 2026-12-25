@@ -279,13 +279,27 @@ final class VaultExit {
 
 	static void stage(Context context, VaultKeys.Session lease, boolean includeMediaCache, BooleanSupplier permitted)
 			throws IOException {
+		VaultDiagnostics trace = new VaultDiagnostics(context, "exit_prepare");
+		trace.start("prepare_workspace");
+		try {
+			stageCopies(context, lease, includeMediaCache, permitted, trace);
+		} catch (IOException | RuntimeException e) {
+			trace.failed(e);
+			throw e;
+		}
+	}
+
+	private static void stageCopies(Context context, VaultKeys.Session lease, boolean includeMediaCache,
+			BooleanSupplier permitted, VaultDiagnostics trace) throws IOException {
 		if (pending(context)) throw new IOException("Transfer is already ready");
 		VaultTransferPolicy policy = DataRetention.captureVaultTransferPolicy();
 		discardAbandoned(context);
 		File work = directory(work(context));
 		File sealed = directory(child(work, "sealed"));
 		List<SealedEntry> entries = new ArrayList<>();
+		trace.finish("ok", "include_media_cache=" + includeMediaCache + " free_bytes=" + work.getUsableSpace());
 		try {
+			trace.start("snapshot_threads");
 			check(permitted);
 			// These SQLite snapshots still contain Vault-encrypted records. No clear
 			// history, posts, archives or media are written before authorization is persisted.
@@ -296,16 +310,22 @@ final class VaultExit {
 			}
 			removeEmptyRollbackJournal(snapshot.toPath().resolveSibling(snapshot.getName() + "-journal"));
 			Files.delete(snapshot.toPath());
+			trace.finish("ok", "");
+			trace.start("snapshot_history");
 			CommonDatabase.getInstance().getHistory().snapshotForVaultExit(snapshot);
 			try (InputStream input = new FileInputStream(snapshot)) {
 				stageStream(context, sealed, entries, "history.db", 0, input, permitted);
 			}
 			removeEmptyRollbackJournal(snapshot.toPath().resolveSibling(snapshot.getName() + "-journal"));
 			Files.delete(snapshot.toPath());
+			trace.finish("ok", "");
+			trace.start("copy_tracked_posts_and_tabs");
 			stageCopy(context, sealed, entries, "my-posts.json", 0,
 					MyPostsStorage.getInstance()::writeUnprotectedCopy, permitted);
 			PageSessionStore.copyUnprotectedState(context, (name, clear) ->
 					stageCopy(context, sealed, entries, "tabs/" + name, 0, out -> out.write(clear), permitted));
+			trace.finish("ok", "prepared_files=" + entries.size());
+			trace.start("copy_archives_and_legacy_pages");
 			for (DataFile archive : children(VaultArchive.root())) {
 				if (ARCHIVE_SETS.equals(archive.getName())) {
 					for (DataFile set : children(archive)) {
@@ -319,7 +339,9 @@ final class VaultExit {
 				}
 			}
 			stageCache(context, sealed, entries, "legacy-pages", policy, null, permitted);
+			trace.finish("ok", "prepared_files=" + entries.size());
 			if (includeMediaCache) {
+				trace.start("copy_media_and_thumbnails");
 				MediaBudget budget = new MediaBudget(context, sealed, entries, permitted);
 				try {
 					stageCache(context, sealed, entries, "media", policy, budget, permitted);
@@ -334,7 +356,9 @@ final class VaultExit {
 				} finally {
 					VaultCacheFiles.closeExitReaders();
 				}
+				trace.finish("ok", "prepared_files=" + entries.size());
 			}
+			trace.start("save_inventory");
 			File inventory = child(work, "sealed-inventory");
 			try (DataOutputStream output = new DataOutputStream(VaultStreams.write(inventory, "vault-exit-v2/inventory"))) {
 				output.writeInt(INVENTORY_WITH_POLICY);
@@ -361,6 +385,7 @@ final class VaultExit {
 				state.put(PENDING, lease.id).put(INVENTORY_HASH, SecurityStore.encode(inventoryHash)).put(SEALED, true);
 				return null;
 			});
+			trace.finish("ok", "prepared_files=" + entries.size() + " recovery_pending=true");
 		} catch (IOException | RuntimeException e) {
 			// A commit can reach disk before its verification fails. Never discard such a snapshot.
 			try { discardAbandoned(context); } catch (IOException cleanup) { e.addSuppressed(cleanup); }
@@ -628,7 +653,9 @@ final class VaultExit {
 				key -> key.startsWith("data_retention_") || Preferences.KEY_REMEMBER_HISTORY.equals(key)));
 	}
 
-	private static void finishSealed(Context context, File root, String profile, byte[] inventoryHash) throws IOException {
+	private static void finishSealed(Context context, File root, String profile, byte[] inventoryHash,
+			VaultDiagnostics trace) throws IOException {
+		trace.start("read_inventory");
 		if (!profile.equals(ProfileVault.require().id)) throw new IOException("Unexpected recovery key");
 		File manifest = child(root, "sealed-inventory");
 		verify(manifest, inventoryHash);
@@ -657,6 +684,8 @@ final class VaultExit {
 			}
 		}
 
+		trace.finish("ok", "inventory_entries=" + entries.size());
+		trace.start("verify_copies_and_space");
 		File sealed = child(root, "sealed");
 		File publishing = child(root, "publishing");
 		PrivacyResetFiles.delete(publishing);
@@ -703,6 +732,9 @@ final class VaultExit {
 			validateSealedDatabases(sealed, publishing, entries, policy);
 		}
 
+		trace.finish("ok", "required_entries=" + (entries.size() - optional.size())
+				+ " optional_entries=" + optional.size() + " resume_publishing=" + applying);
+		trace.start("publish_profile");
 		for (int i : required) {
 			check(VaultExit::transferAuthorized);
 			SealedEntry entry = entries.get(i);
@@ -915,6 +947,8 @@ final class VaultExit {
 	}
 
 	static void finish(Context context) throws IOException {
+		VaultDiagnostics trace = new VaultDiagnostics(context, "exit_finish");
+		trace.start("read_recovery_state");
 		File root = work(context);
 		File gate = new File(SecurityStore.directory(context), "vault-exit.lock");
 		try (RandomAccessFile file = new RandomAccessFile(gate, "rw"); FileLock lock = file.getChannel().lock()) {
@@ -923,15 +957,21 @@ final class VaultExit {
 				PrivacyReset.stopOtherProcesses(context);
 				boolean sealed = SecurityStore.update(context, state -> state.optBoolean(SEALED));
 				boolean finalizing = SecurityStore.update(context, state -> state.optBoolean(FINALIZING));
+				trace.finish("ok", "sealed=" + sealed + " resuming_finalization=" + finalizing);
 				if (!finalizing) {
+					trace.start("read_inventory_hash");
 					byte[] digest = SecurityStore.update(context,
 							state -> android.util.Base64.decode(state.getString(INVENTORY_HASH), android.util.Base64.NO_WRAP));
-					if (sealed) finishSealed(context, root, profile, digest);
+					trace.finish("ok", "");
+					if (sealed) finishSealed(context, root, profile, digest, trace);
 					else {
+						trace.start("publish_legacy_profile");
 						finishLegacy(context, root, profile, digest);
 						SecurityStore.update(context, state -> { state.put(FINALIZING, true); return null; });
 					}
+					trace.finish("ok", "");
 				}
+				trace.start("finalize_profile");
 				SecurityStore.update(context, state -> {
 					if (state.optBoolean("reset_pending") || !profile.equals(state.optString(PENDING))
 							|| !profile.equals(state.getJSONObject(VaultKeys.FIELD).getString("id"))) {
@@ -949,7 +989,11 @@ final class VaultExit {
 					state.put("profile_generation", state.optLong("profile_generation") + 1);
 					return null;
 				});
+				trace.finish("ok", "");
+			} else {
+				trace.finish("ok", "pending_profile=false");
 			}
+			trace.start("cleanup");
 			if (SecurityStore.update(context, state -> state.optBoolean(CLEANUP))) {
 				for (File old : List.of(new File(context.getFilesDir(), "vault-archives-v1"),
 						new File(context.getCacheDir(), "vault-v1"),
@@ -963,6 +1007,13 @@ final class VaultExit {
 				}
 				SecurityStore.update(context, state -> { state.remove(CLEANUP); return null; });
 			}
-		} catch (RuntimeException e) { throw new IOException("Vault transfer interrupted", e); }
+			trace.finish("ok", "recovery_complete=true");
+		} catch (IOException e) {
+			trace.failed(e);
+			throw e;
+		} catch (RuntimeException e) {
+			trace.failed(e);
+			throw new IOException("Vault transfer interrupted", e);
+		}
 	}
 }

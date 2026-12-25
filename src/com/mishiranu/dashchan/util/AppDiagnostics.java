@@ -4,6 +4,7 @@ import android.content.Context;
 import android.util.Log;
 import com.mishiranu.dashchan.BuildConfig;
 import com.mishiranu.dashchan.content.DataRetention;
+import com.mishiranu.dashchan.content.security.VaultDiagnostics;
 import com.mishiranu.dashchan.media.VideoDiagnostics;
 import com.mishiranu.dashchan.ui.posting.PostingFormDiagnostics;
 import java.io.File;
@@ -33,6 +34,7 @@ public final class AppDiagnostics {
 		if (!VideoDiagnostics.start()) return false;
 		startedAt = System.currentTimeMillis(); screenPart = playerPart = null;
 		PostingFormDiagnostics.start(context.getApplicationContext());
+		VaultDiagnostics.startCapture(context);
 		return true;
 	}
 
@@ -75,9 +77,10 @@ public final class AppDiagnostics {
 				catch (IOException | RuntimeException e) { Log.w("AppDiagnostics", "export_failed type=" + e.getClass().getSimpleName()); }
 				final File result = file;
 				if (result != null) {
-					// These are only the two completed exports owned by this capture.
+					// Dispose of this capture's parts only after the combined report is saved.
 					if (screen != null) screen.delete();
 					if (player != null) player.delete();
+					VaultDiagnostics.finishCapture(context);
 				}
 				ConcurrentUtils.HANDLER.post(() -> {
 					synchronized (AppDiagnostics.class) {
@@ -104,6 +107,8 @@ public final class AppDiagnostics {
 						+ "privacy=no_text,no_clipboard,no_passwords,no_urls,no_media,no_accounts,no_device_ids\n").getBytes(StandardCharsets.UTF_8));
 				copyPart(output, "screens_and_input", screen);
 				copyPart(output, "player_ui_conversion_and_predictive_back", player);
+				File vault = VaultDiagnostics.reportPart(context);
+				if (vault != null) copyPart(output, "vault_transfer", vault);
 				output.getFD().sync();
 			}
 			// Same private-cache filesystem. A failed export preserves the previous shared report.
@@ -130,6 +135,7 @@ public final class AppDiagnostics {
 		deadline = Math.min(deadline, DataRetention.expireDiagnosticFile(new File(directory, "screen-diagnostics.txt")));
 		deadline = Math.min(deadline, DataRetention.expireDiagnosticFile(new File(directory, "posting-form-diagnostics.txt")));
 		deadline = Math.min(deadline, VideoDiagnostics.expireCompletedReports());
+		deadline = Math.min(deadline, VaultDiagnostics.expireCapture(context));
 		File[] forumReports = directory.listFiles((dir, name) ->
 				name.matches("(soyjak|onechan|fourchan)-diagnostics-.*\\.txt"));
 		if (forumReports != null) for (File file : forumReports) {
