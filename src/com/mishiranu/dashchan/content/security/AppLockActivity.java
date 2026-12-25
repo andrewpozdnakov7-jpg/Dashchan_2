@@ -463,19 +463,23 @@ public final class AppLockActivity extends ComponentActivity {
 		});
 	}
 
-	private void confirmVaultExit(int generation) {
+	private void confirmVaultExit(int generation, boolean includeMediaCache) {
+		String warning = getString(includeMediaCache ? R.string.vault_exit_warning : R.string.vault_exit_cache_warning);
+		if (!com.mishiranu.dashchan.BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS) {
+			warning += "\n\n" + getString(R.string.vault_exit_default_retention);
+		}
 		approvalDialog = SecureDialogBuilder.lock(this).setTitle(R.string.vault_exit_action)
-				.setMessage(R.string.vault_exit_warning)
+				.setMessage(warning)
 				.setNegativeButton(android.R.string.cancel, (d, w) -> finish())
 				.setOnCancelListener(d -> finish())
-				.setPositiveButton(R.string.vault_exit_action, (d, w) -> {
+				.setPositiveButton(includeMediaCache ? R.string.vault_exit_action : R.string.vault_exit_without_cache, (d, w) -> {
 					if (!settingsAuthorized(generation)) return;
 					setBusy(true);
 					migrating = true;
 					status.setText(R.string.vault_exit_copying);
 					worker.execute(() -> {
 						try {
-							ProfileVault.stageExit(this, () -> settingsAuthorized(generation));
+							ProfileVault.stageExit(this, includeMediaCache, () -> settingsAuthorized(generation));
 							runOnUiThread(this::startReset);
 						} catch (Exception e) {
 							runOnUiThread(() -> {
@@ -483,7 +487,12 @@ public final class AppLockActivity extends ComponentActivity {
 								if (!canAccept(generation)) return;
 								migrating = false;
 								setBusy(false);
-								status.setText(R.string.vault_exit_failed);
+								if (includeMediaCache && e instanceof VaultExit.MediaStageFailure && settingsAuthorized(generation)) {
+									confirmVaultExit(generation, false);
+								} else if (e instanceof VaultExit.SpaceRequired shortage) {
+									status.setText(getString(R.string.vault_exit_prepare_space,
+											android.text.format.Formatter.formatFileSize(this, shortage.additionalBytes)));
+								} else status.setText(R.string.vault_exit_failed);
 							});
 						}
 					});
@@ -501,7 +510,7 @@ public final class AppLockActivity extends ComponentActivity {
 				else { step = Step.NEW; updatePrompt(); }
 			} catch (IOException e) { unavailable(); }
 		}
-		else if (VAULT_EXIT.equals(action)) { confirmVaultExit(generation); }
+		else if (VAULT_EXIT.equals(action)) { confirmVaultExit(generation, true); }
 		else if (ADDITIONAL.equals(action)) {
 			approvalDialog = SecureDialogBuilder.lock(this).setTitle(R.string.security_additional_pin)
 					.setMessage(ProfileVault.enabled() ? getString(R.string.security_delete_warning) + "\n\n" + getString(R.string.vault_reset) : getString(R.string.security_delete_warning))
@@ -543,7 +552,10 @@ public final class AppLockActivity extends ComponentActivity {
 			} catch (IOException e) { unavailable(); }
 		} else finish();
 	}
-	public static int modeTitle(AuthenticationPolicy.Mode mode) {
+	public static int modeTitle(AuthenticationPolicy.Mode mode, boolean password) {
+		if (mode != null && mode.pin && password) {
+			return mode.biometric ? R.string.vault_password_bio : R.string.vault_password;
+		}
 		return mode == AuthenticationPolicy.Mode.PIN_ONLY ? R.string.security_mode_pin
 				: mode == AuthenticationPolicy.Mode.BIOMETRIC_ONLY ? R.string.security_mode_biometric
 				: mode == AuthenticationPolicy.Mode.PIN_OR_BIOMETRIC ? R.string.security_mode_pin_biometric
@@ -551,10 +563,13 @@ public final class AppLockActivity extends ComponentActivity {
 	}
 	private void chooseMode() {
 		try {
-			AuthenticationPolicy.Mode current = SecurityStore.authenticationMode(this);
+			record SignIn(AuthenticationPolicy.Mode mode, boolean password) {}
+			SignIn signIn = SecurityStore.update(this, s -> new SignIn(
+					SecurityStore.authenticationMode(s), SecurityStore.hasPassword(s)));
+			AuthenticationPolicy.Mode current = signIn.mode();
 			AuthenticationPolicy.Mode[] modes = AuthenticationPolicy.Mode.values();
 			String[] labels = new String[modes.length];
-			for (int i = 0; i < modes.length; i++) labels[i] = getString(modeTitle(modes[i]));
+			for (int i = 0; i < modes.length; i++) labels[i] = getString(modeTitle(modes[i], signIn.password()));
 			final int generation = authorizationGeneration;
 			approvalDialog = SecureDialogBuilder.lock(this).setTitle(R.string.security_authentication_mode)
 					.setSingleChoiceItems(labels, current != null ? current.ordinal() : -1, (dialog, which) -> {

@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -186,13 +187,18 @@ public final class VaultCacheFiles {
 		Directory dir = new Directory("media".equals(category));
 		String prefix = dir.media ? "media/" : "thumb/";
 		ArrayList<File> files = new ArrayList<>();
-		if (SHARED.allowed() && SHARED.file().isFile()) {
+		if (SHARED.hasExitSource()) {
 			for (String name : SHARED.open().names(prefix)) files.add(child(dir, name));
 		}
-		if (!dir.media && ATTACHMENTS.allowed() && ATTACHMENTS.file().isFile()) {
+		if (!dir.media && ATTACHMENTS.hasExitSource()) {
 			for (String name : ATTACHMENTS.open().names(prefix)) files.add(child(dir, name));
 		}
 		return files.toArray(new File[0]);
+	}
+
+	static void closeExitReaders() {
+		SHARED.closeExitReader();
+		ATTACHMENTS.closeExitReader();
 	}
 
 	static void revoke() {
@@ -209,6 +215,7 @@ public final class VaultCacheFiles {
 		final boolean attachments;
 		final AtomicBoolean queued = new AtomicBoolean();
 		volatile VaultCacheContainer value;
+		private VaultCacheContainer exitReader;
 		private long retryAt;
 
 		Slot(String filename, boolean attachments) { this.filename = filename; this.attachments = attachments; }
@@ -234,6 +241,8 @@ public final class VaultCacheFiles {
 		VaultCacheContainer open() throws IOException {
 			VaultKeys.Session lease = ProfileVault.require();
 			if (!selected() || !allowed()) throw new IOException("Disk cache disabled");
+			// require() admits only the exit owner during staging. Never use create() on this path.
+			if (ProfileVault.transferring()) return openForExit(lease);
 			VaultCacheContainer existing = value;
 			if (existing != null && existing.openFor(lease, size())) return existing;
 			if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -243,6 +252,35 @@ public final class VaultCacheFiles {
 				throw new IOException("Preparing protected cache");
 			}
 			return create(lease);
+		}
+
+		boolean hasExitSource() throws IOException {
+			if (!allowed()) return false;
+			File source = file();
+			if (Files.notExists(source.toPath(), LinkOption.NOFOLLOW_LINKS)) return false;
+			if (Files.isSymbolicLink(source.getParentFile().toPath())
+					|| !Files.isRegularFile(source.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+				throw new IOException("Cache source unavailable for transfer");
+			}
+			return true;
+		}
+
+		private synchronized VaultCacheContainer openForExit(VaultKeys.Session lease) throws IOException {
+			if (ProfileVault.require() != lease) throw new IOException("Transfer session changed");
+			if (exitReader != null) return exitReader;
+			File source = file();
+			if (value != null && value.openFor(lease, source.length())) return value;
+			if (value != null) discardHandle();
+			exitReader = VaultCacheContainer.openForExit(source, lease, () -> {
+				if (ProfileVault.require() != lease) throw new IOException("Transfer session changed");
+			});
+			return exitReader;
+		}
+
+		synchronized void closeExitReader() {
+			if (exitReader == null) return;
+			try { exitReader.close(); } catch (IOException ignored) {}
+			exitReader = null;
 		}
 
 		private synchronized VaultCacheContainer create(VaultKeys.Session lease) throws IOException {

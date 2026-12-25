@@ -158,6 +158,8 @@ public abstract class DataFile {
 		void discard();
 	}
 
+	public static final String TRANSFER_PREFERENCES = "saf-transfer-journal";
+
 	public static void recoverStagedDownloads(Context context) {
 		SafTransferJournal.recover(context);
 	}

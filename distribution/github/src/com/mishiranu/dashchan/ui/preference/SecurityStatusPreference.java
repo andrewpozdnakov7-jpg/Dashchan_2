@@ -21,7 +21,7 @@ final class SecurityStatusPreference extends Preference.Runtime<Void> {
 	private final boolean enabled;
 
 	SecurityStatusPreference(Context context, boolean enabled, CharSequence summary) {
-		super(context, null, null, context.getString(enabled ? R.string.security_status_on : R.string.security_status_off),
+		super(context, SettingsSearchIndex.AUTHENTICATION_TARGET, null, context.getString(enabled ? R.string.security_status_on : R.string.security_status_off),
 				p -> summary);
 		this.enabled = enabled;
 	}

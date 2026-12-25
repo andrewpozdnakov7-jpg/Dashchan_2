@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 	<string name="security_resume_unavailable">Вход выполнен, но переданный файл или действие уже недоступны. Повторите попытку.</string>
+	<string name="security_interrupted_transfers">Незавершённые загрузки и экспорт</string>
+	<string name="security_interrupted_transfers_summary">Во внешних папках могли остаться временные файлы.</string>
+	<string name="security_interrupted_transfers_message">При сбросе профиля не удалось подтвердить, что все временные копии удалены. Проверьте папки, выбранные для загрузки и экспорта. Если скрыть это сообщение, файлы останутся на месте.</string>
+	<string name="security_dismiss_transfer_warning">Скрыть сообщение</string>
+	<string name="security_storage_previous_profile_blocked">Сохранение отключено в этом профиле. В версии F-Droid изменить это правило нельзя.</string>
+	<string name="security_storage_previous_profile_controlled">Действует прежнее правило хранения профиля. В версии F-Droid его нельзя изменить.</string>
 </resources>

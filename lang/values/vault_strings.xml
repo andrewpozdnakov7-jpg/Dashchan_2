@@ -10,7 +10,7 @@
 	<string name="vault_reset">The additional PIN permanently destroys the profile keys, including access to all protected local archives. They cannot be recovered.</string>
 	<string name="vault_warning">Preview feature. After you turn off encryption, archives stay inside Slooop. Uninstalling the app will delete them. Export important archives to a separate folder and verify the copies first.</string>
 	<string name="vault_details">Cached media, previews, posts, thread history and internal archives are protected. Screen off and inactivity end access. Immediately locks on leaving the app.</string>
-	<string name="vault_mode_fixed">You can change your main PIN. Switching sign-in methods or disabling the lock is not yet supported.</string>
+	<string name="vault_mode_fixed">The app lock is required while Vault is active. Switching sign-in methods or disabling the lock is not yet supported.</string>
 	<string name="vault_password">Slooop password</string>
 	<string name="vault_set_password">Set or change password</string>
 	<string name="vault_password_info">Replaces the main app PIN</string>
@@ -72,4 +72,8 @@
 	<string name="vault_archive_export_incomplete">Some selected attachments are missing. Finish saving the archive before exporting it.</string>
 	<string name="vault_archive_export_posts_incomplete">The archive is missing posts or contains an incomplete page. Save the thread again before exporting it.</string>
 	<string name="vault_exit_retry_completion">Could not finish restoring the profile. Tap Retry to continue.</string>
+	<string name="vault_exit_cache_warning">Could not prepare the cache. If you continue, cached media and thumbnails will need to be downloaded again. Some may no longer be available. The same rules still apply to history, posts, tabs and archives.</string>
+	<string name="vault_exit_prepare_space">The Vault transfer needs about %1$s more space. Free up space and try again.</string>
+	<string name="vault_exit_without_cache">Continue without cache</string>
+	<string name="vault_exit_default_retention">After you leave Vault, the F-Droid version will use default retention periods and allow manual saving. Your history recording setting will stay the same.</string>
 </resources>

@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 	<string name="security_resume_unavailable">Signed in, but the shared file or requested action is no longer available. Please try again.</string>
+	<string name="security_interrupted_transfers">Interrupted downloads and exports</string>
+	<string name="security_interrupted_transfers_summary">Temporary files may remain in external folders.</string>
+	<string name="security_interrupted_transfers_message">The profile reset could not confirm that all temporary copies were removed. Check the folders you chose for downloads and exports. Dismissing this notice leaves the files in place.</string>
+	<string name="security_dismiss_transfer_warning">Dismiss notice</string>
+	<string name="security_storage_previous_profile_blocked">Saving is disabled for this profile. You cannot change this rule in the F-Droid version.</string>
+	<string name="security_storage_previous_profile_controlled">The previous storage rule for this profile still applies. You cannot change it in the F-Droid version.</string>
 </resources>

@@ -49,6 +49,30 @@ public class VaultExitTest {
 		assertTrue(250 * mb - 120 * mb < reserveAfterRequiredFiles);
 	}
 
+	@Test public void optionalMediaCannotConsumeTheInitialRecoveryReserve() {
+		long mb = 1024L * 1024;
+		long required = VaultExit.sealedSpaceRequired(mb, 100 * mb, mb, 5 * mb, false);
+		assertEquals(406 * mb, required);
+		assertFalse(VaultExit.canStageMedia(500 * mb, required, mb, 120 * mb));
+		assertTrue(VaultExit.canStageMedia(550 * mb, required, mb, 120 * mb));
+		assertFalse(VaultExit.canStageMedia(Long.MAX_VALUE, required, mb, Long.MAX_VALUE));
+		assertFalse(VaultExit.canStageMedia(500 * mb, required, 94 * mb, 0));
+		assertFalse(VaultExit.canStageMedia(500 * mb, required, mb, -1));
+	}
+
+	@Test public void mediaFallbackExcludesArchivesAndPageState() {
+		assertTrue(VaultExit.isMediaCache("cache/media/video"));
+		assertTrue(VaultExit.isMediaCache("cache/thumbnails/image"));
+		for (String name : java.util.List.of("history.db", "pages.db", "my-posts.json", "tabs/pages-session",
+				"tabs/pages-instance-state", "tabs/saved-pages", "cache/legacy-pages/a", "archives/id/a.zip")) {
+			assertFalse(VaultExit.isMediaCache(name));
+		}
+		long mb = 1024L * 1024;
+		assertFalse(VaultExit.canRestoreCache(250 * mb, 201 * mb, 120 * mb));
+		assertTrue(VaultExit.canRestoreCache(321 * mb + 64 * 1024, 201 * mb, 120 * mb));
+		assertFalse(VaultExit.canRestoreCache(Long.MAX_VALUE, 1, Long.MAX_VALUE));
+	}
+
 	@Test public void interruptedPublishCanResumeWithoutRemovingTheProtectedOriginal() throws Exception {
 		File parent = InstrumentationRegistry.getInstrumentation().getTargetContext().getCacheDir();
 		File root = Files.createTempDirectory(parent.toPath(), "vault-exit-test-").toFile();

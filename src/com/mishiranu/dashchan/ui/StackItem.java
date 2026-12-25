@@ -35,6 +35,13 @@ public class StackItem implements Parcelable {
 	}
 
 	public Fragment create(ReplaceFragment replaceFragment) {
+		// Older test installs could persist this GitHub-only settings screen in saved-pages.
+		// Its nested dialogs and scroll state do not belong to the F-Droid security screen.
+		if (!com.mishiranu.dashchan.BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS
+				&& "com.mishiranu.dashchan.ui.preference.DataRetentionFragment".equals(className)) {
+			Fragment security = new com.mishiranu.dashchan.ui.preference.SecurityFragment();
+			return replaceFragment != null ? replaceFragment.replace(security) : security;
+		}
 		Fragment fragment;
 		try {
 			fragment = (Fragment) Class.forName(className).getDeclaredConstructor().newInstance();

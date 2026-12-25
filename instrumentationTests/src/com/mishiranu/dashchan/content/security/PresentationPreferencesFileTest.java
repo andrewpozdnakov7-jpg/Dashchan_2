@@ -27,6 +27,24 @@ public class PresentationPreferencesFileTest {
 		try (FileOutputStream out = new FileOutputStream(file)) { out.write(xml.getBytes(StandardCharsets.UTF_8)); }
 	}
 	private Map<String, Object> read() throws Exception { return PresentationPreferencesFile.read(new AtomicFile(file), key -> true); }
+	@Test public void transferWarningFollowsTheOnDiskJournalWithoutOpeningSharedPreferences() throws Exception {
+		file = new File(directory, chan.util.DataFile.TRANSFER_PREFERENCES + ".xml");
+		assertFalse(PrivacyReset.hasInterruptedTransfers(directory));
+		write("<map/>");
+		assertFalse(PrivacyReset.hasInterruptedTransfers(directory));
+		write("<map><string name=\"rename:content://fixture/1\">temporary</string></map>");
+		assertTrue(PrivacyReset.hasInterruptedTransfers(directory));
+		write("<map><string name=\"content://fixture/1\">temporary</string></map>");
+		assertTrue(PrivacyReset.hasInterruptedTransfers(directory));
+		write("<map><broken>");
+		assertTrue(PrivacyReset.hasInterruptedTransfers(directory));
+		write("<map/>");
+		File backup = new File(file.getPath() + ".bak");
+		assertTrue(backup.createNewFile());
+		assertTrue(PrivacyReset.hasInterruptedTransfers(directory));
+		assertTrue(backup.isFile());
+	}
+
 	@Test public void secondRetentionUsesNewDiskValuesInTheSameProcessAndDropsPersonalKeys() throws Exception {
 		write("<map><string name=\"theme\">A</string><string name=\"video_buttons_layout_v1\">layout-A</string>"
 				+ "<string name=\"dvach_password\">private-fixture</string></map>");
@@ -39,6 +57,33 @@ public class PresentationPreferencesFileTest {
 		assertEquals("B", read().get("theme")); assertEquals("layout-B", read().get("video_buttons_layout_v1"));
 		assertEquals(125, read().get("text_scale")); assertFalse(read().containsKey("settings_search_history"));
 	}
+	@Test public void resetKeepsRecordingOffAndTheWidePlayerWithoutCarryingPersonalData() throws Exception {
+		write("<map><boolean name=\"remember_history\" value=\"false\"/>"
+				+ "<boolean name=\"private_browser\" value=\"true\"/><boolean name=\"internal_browser\" value=\"true\"/>"
+				+ "<boolean name=\"track_my_posts\" value=\"true\"/><string name=\"video_panel_style_v1\">wide</string>"
+				+ "<boolean name=\"data_retention_manual_downloads\" value=\"false\"/>"
+				+ "<string name=\"data_retention_media_thumbnails\">memory_only</string>"
+				+ "<boolean name=\"data_retention_media_thumbnails_old_cache\" value=\"true\"/>"
+				+ "<string name=\"data_retention_history\">1_hour</string>"
+				+ "<string name=\"data_retention_threads\">private-fixture</string>"
+				+ "<string name=\"experimental_compact_dialogs\">bad-type</string>"
+				+ "<string name=\"attachment_gallery_last_album\">private-fixture</string>"
+				+ "<string name=\"saved_last_video_position\">private-fixture</string></map>");
+		for (int pass = 0; pass < 2; pass++) {
+			PresentationPreferencesFile.retainProfile(file, Collections.singletonMap("track_my_posts", false));
+			Map<String, Object> values = read();
+			assertEquals(8, values.size());
+			assertEquals(false, values.get("remember_history"));
+			assertEquals(true, values.get("private_browser"));
+			assertEquals(true, values.get("internal_browser"));
+			assertEquals(false, values.get("track_my_posts"));
+			assertEquals("wide", values.get("video_panel_style_v1"));
+			assertEquals(false, values.get("data_retention_manual_downloads"));
+			assertEquals("memory_only", values.get("data_retention_media_thumbnails"));
+			assertEquals("1_hour", values.get("data_retention_history"));
+		}
+	}
+
 	@Test public void supportedTypesEscapingAndForcedTrackingOffRoundTrip() throws Exception {
 		write("<map><string name=\"theme\">A &amp; B &lt;fixture&gt;</string><boolean name=\"flag\" value=\"true\"/>"
 				+ "<int name=\"number\" value=\"42\"/><long name=\"long\" value=\"12345678901\"/>"

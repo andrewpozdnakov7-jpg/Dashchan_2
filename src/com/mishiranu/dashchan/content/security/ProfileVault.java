@@ -219,7 +219,7 @@ public final class ProfileVault {
 			if (candidate != null) candidate.close();
 		}
 	}
-	static void stageExit(Context context, BooleanSupplier valid) throws IOException {
+	static void stageExit(Context context, boolean includeMediaCache, BooleanSupplier valid) throws IOException {
 		synchronized (migrationLock) {
 			VaultKeys.Session lease;
 			long previousDeadline;
@@ -234,7 +234,7 @@ public final class ProfileVault {
 				deadline = Long.MAX_VALUE;
 			}
 			try {
-				VaultExit.stage(context, lease, () -> valid.getAsBoolean() && current == lease);
+				VaultExit.stage(context, lease, includeMediaCache, () -> valid.getAsBoolean() && current == lease);
 				exitReady = true;
 				close();
 			} finally {

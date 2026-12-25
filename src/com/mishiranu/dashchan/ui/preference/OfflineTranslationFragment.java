@@ -59,7 +59,8 @@ public class OfflineTranslationFragment extends PreferenceFragment implements Tr
 				});
 			} else {
 				addCheck(false, null, retention.usesDisk(), R.string.persistent_translation_cache,
-						R.string.security_storage_translation_controlled).setEnabled(false);
+						BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS ? R.string.security_storage_translation_controlled
+								: R.string.security_storage_previous_profile_controlled).setEnabled(false);
 			}
 		}
 		addButton(R.string.clear_translation_cache, R.string.clear_translation_cache_summary).setOnClickListener(p ->

@@ -289,7 +289,12 @@ public final class SecurityStore {
 	}
 
 	public static boolean usesPassword(Context context) throws IOException {
-		return update(context, s -> s.optJSONObject("primary") != null && s.optJSONObject("primary").optBoolean("password"));
+		return update(context, SecurityStore::hasPassword);
+	}
+
+	public static boolean hasPassword(JSONObject state) {
+		JSONObject primary = state.optJSONObject("primary");
+		return primary != null && primary.optBoolean("password");
 	}
 
 	private static JSONObject credential(Context context, char[] pin) throws Exception {

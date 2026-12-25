@@ -8,7 +8,7 @@
 	<string name="security_mode_pin">PIN only</string>
 	<string name="security_mode_biometric">Biometrics only</string>
 	<string name="security_mode_pin_biometric">PIN and biometrics</string>
-	<string name="security_biometric_only_warning">This mode has no main PIN. An existing main PIN will be removed. Unlocking and security changes will require biometrics. If biometrics become unavailable or the key is invalidated after enrollment changes, you may lose access. Clearing app data deletes the local profile. An additional PIN, if configured, only starts cleanup and does not restore access to the old profile.</string>
+	<string name="security_biometric_only_warning">Switching to biometrics only will remove your main PIN or password. Unlocking and security changes will require biometrics. If biometrics become unavailable or the key is invalidated after enrollment changes, you may lose access. Clearing app data deletes the local profile. An additional PIN, if configured, only starts cleanup and does not restore access to the old profile.</string>
 	<string name="security_confirm_biometric">Confirm with biometrics</string>
 	<string name="security_biometric_retry">Biometrics are unavailable or cancelled. Retry; if a main PIN is configured, you can use it instead.</string>
 	<string name="security_additional_pin_entry">Additional PIN: clear profile</string>

@@ -194,7 +194,91 @@ final class VaultExit {
 		}
 	}
 
-	static void stage(Context context, VaultKeys.Session lease, BooleanSupplier permitted) throws IOException {
+	static final class MediaStageFailure extends IOException {
+		MediaStageFailure(IOException cause) { super("Cannot prepare the optional media cache", cause); }
+	}
+
+	// Leave room for the first publish, a retry and the growing inventory.
+	// Use a conservative allocation margin for the two staged streams and filesystem blocks.
+	static boolean canStageMedia(long available, long required, long inventory, long file) {
+		if (required < 0 || inventory < 0 || file < 0 || available < required) return false;
+		long remaining = available - required;
+		if (inventory > remaining || file > remaining - inventory) return false;
+		long bytes = inventory + file;
+		return remaining - bytes >= bytes / 128 + 64 * 1024L;
+	}
+
+	private static final class MediaBudget {
+		final long required;
+		long inventory = 1024; // Format, policy and entry count.
+		boolean copied;
+
+		MediaBudget(Context context, File sealed, List<SealedEntry> entries, BooleanSupplier permitted) throws IOException {
+			long immutable = 0, pages = 0, history = 0;
+			for (int i = 0; i < entries.size(); i++) {
+				check(permitted);
+				String name = entries.get(i).name();
+				accountForName(name);
+				if (disposable(name)) continue;
+				long size = Files.size(child(sealed, Integer.toString(i)).toPath());
+				if (name.equals("pages.db")) pages = size;
+				else if (name.equals("history.db")) history = size;
+				else immutable = Math.addExact(immutable, size);
+			}
+			required = sealedSpaceRequired(immutable, pages, history, context.getDatabasePath("common.db").length(), false);
+		}
+
+		private void accountForName(String name) {
+			// writeUTF length and modified UTF-8 bytes, timestamp, two 32-byte digests.
+			inventory = Math.addExact(inventory, 2 + 3L * name.length() + 8 + 64);
+		}
+
+		void beforeCopy(File sealed, String name, long size) throws IOException {
+			accountForName(name);
+			long available = sealed.getUsableSpace();
+			if (!copied && available < required) throw new SpaceRequired(required - available);
+			if (!canStageMedia(available, required, inventory, size)) {
+				throw new IOException("Media staging would consume the recovery reserve");
+			}
+			copied = true;
+		}
+
+		void checkRemaining(File sealed) throws IOException {
+			if (copied && !canStageMedia(sealed.getUsableSpace(), required, inventory, 0)) {
+				throw new IOException("Media staging exhausted the recovery reserve");
+			}
+		}
+	}
+
+	private static void stageCache(Context context, File sealed, List<SealedEntry> entries, String category,
+			VaultTransferPolicy policy, MediaBudget budget, BooleanSupplier permitted) throws IOException {
+		check(permitted);
+		File source = new File(ProfileVault.directory(), category);
+		File[] oldFiles = source.exists() ? source.listFiles() : new File[0];
+		if (oldFiles == null || Files.isSymbolicLink(source.toPath())) throw new IOException("Cannot list media");
+		java.util.LinkedHashMap<String, File> files = new java.util.LinkedHashMap<>();
+		for (File file : oldFiles) files.put(file.getName(), file);
+		for (File file : VaultCacheFiles.forExit(category)) files.put(file.getName(), file);
+		for (File file : files.values()) {
+			String name = file.getName();
+			check(permitted);
+			if (VaultCacheFiles.packed(file) && name.startsWith(".")
+					|| name.endsWith(".part") || name.endsWith(".incomplete") || name.endsWith(".tmp")
+					|| new File(source, name + ".incomplete").exists()) continue;
+			if (!file.isFile() || Files.isSymbolicLink(file.toPath())) throw new IOException("Invalid media file");
+			String path = "cache/" + category + "/" + name;
+			long modified = file.lastModified();
+			if (!allowsCachedCopy(policy, path, modified)) continue;
+			if (budget != null) budget.beforeCopy(sealed, path, file.length());
+			try (InputStream input = VaultCacheFiles.packed(file)
+					? VaultStreams.read(file) : VaultStreams.readUnpacked(file)) {
+				stageStream(context, sealed, entries, path, modified, input, permitted);
+			}
+		}
+	}
+
+	static void stage(Context context, VaultKeys.Session lease, boolean includeMediaCache, BooleanSupplier permitted)
+			throws IOException {
 		if (pending(context)) throw new IOException("Transfer is already ready");
 		VaultTransferPolicy policy = DataRetention.captureVaultTransferPolicy();
 		discardAbandoned(context);
@@ -234,27 +318,21 @@ final class VaultExit {
 					throw new IOException("Unexpected file at archive root");
 				}
 			}
-			for (String category : List.of("media", "thumbnails", "legacy-pages")) {
-				File source = new File(ProfileVault.directory(), category);
-				File[] oldFiles = source.exists() ? source.listFiles() : new File[0];
-				if (oldFiles == null || Files.isSymbolicLink(source.toPath())) throw new IOException("Cannot list media");
-				java.util.LinkedHashMap<String, File> files = new java.util.LinkedHashMap<>();
-				for (File file : oldFiles) files.put(file.getName(), file);
-				for (File file : VaultCacheFiles.forExit(category)) files.put(file.getName(), file);
-				for (File file : files.values()) {
-					String name = file.getName();
+			stageCache(context, sealed, entries, "legacy-pages", policy, null, permitted);
+			if (includeMediaCache) {
+				MediaBudget budget = new MediaBudget(context, sealed, entries, permitted);
+				try {
+					stageCache(context, sealed, entries, "media", policy, budget, permitted);
+					stageCache(context, sealed, entries, "thumbnails", policy, budget, permitted);
+					budget.checkRemaining(sealed);
+				} catch (InterruptedIOException | SpaceRequired e) {
+					throw e;
+				} catch (IOException e) {
 					check(permitted);
-					if (VaultCacheFiles.packed(file) && name.startsWith(".")
-							|| name.endsWith(".part") || name.endsWith(".incomplete") || name.endsWith(".tmp")
-							|| new File(source, name + ".incomplete").exists()) continue;
-					if (!file.isFile() || Files.isSymbolicLink(file.toPath())) throw new IOException("Invalid media file");
-					String path = "cache/" + category + "/" + name;
-					long modified = file.lastModified();
-					if (!allowsCachedCopy(policy, path, modified)) continue;
-					try (InputStream input = VaultCacheFiles.packed(file)
-							? VaultStreams.read(file) : VaultStreams.readUnpacked(file)) {
-						stageStream(context, sealed, entries, path, modified, input, permitted);
-					}
+					ProfileVault.require();
+					throw new MediaStageFailure(e);
+				} finally {
+					VaultCacheFiles.closeExitReaders();
 				}
 			}
 			File inventory = child(work, "sealed-inventory");
@@ -334,6 +412,15 @@ final class VaultExit {
 
 	private static boolean disposable(String name) {
 		return name.equals("tabs/saved-pages") || name.startsWith("cache/");
+	}
+
+	static boolean isMediaCache(String name) {
+		return name.startsWith("cache/media/") || name.startsWith("cache/thumbnails/");
+	}
+
+	static boolean canRestoreCache(long available, long reserve, long size) {
+		return reserve >= 0 && size >= 0 && available >= reserve && available - reserve >= size
+				&& available - reserve - size >= 64 * 1024L;
 	}
 
 	private static boolean allowsCachedCopy(VaultTransferPolicy policy, String name, long modified) {
@@ -582,25 +669,40 @@ final class VaultExit {
 		for (int i = 0; i < entries.size(); i++) {
 			SealedEntry entry = entries.get(i);
 			String name = entry.name();
-			boolean cache = disposable(name);
-			(cache ? optional : required).add(i);
-			if (!allowsCachedCopy(policy, name, entry.modified())) continue;
+			if (disposable(name)) {
+				optional.add(i);
+				continue;
+			}
+			required.add(i);
 			File source = child(sealed, Integer.toString(i));
 			verifyTransferEntry(source, entry.name(), entry.digest());
 			if (name.equals("history.db")) historyBytes = source.length();
 			else if (name.equals("pages.db")) pagesBytes = source.length();
-			else if (!cache && !installedFileMatches(target(context, name), entry)) {
+			else if (!installedFileMatches(target(context, name), entry)) {
 				immutableBytes = Math.addExact(immutableBytes, source.length());
 			}
 		}
 		File common = context.getDatabasePath("common.db");
 		requireSpace(root, sealedSpaceRequired(immutableBytes, pagesBytes, historyBytes, common.length(), applying));
+		// Check eligible media before the first publish, but do not read a cache
+		// entry we already know cannot be restored. All selected files are verified.
+		long retryReserve = sealedSpaceRequired(0, pagesBytes, historyBytes, common.length(), true);
+		for (int i : optional) {
+			check(VaultExit::transferAuthorized);
+			SealedEntry entry = entries.get(i);
+			String name = entry.name();
+			if (allowsCachedCopy(policy, name, entry.modified())) {
+				File source = child(sealed, Integer.toString(i));
+				if (isMediaCache(name) && !canRestoreCache(root.getUsableSpace(), retryReserve, source.length())) continue;
+				verifyTransferEntry(source, name, entry.digest());
+			}
+			required.add(i);
+		}
 		if (!applying) {
 			validateHistoryDestination(context);
 			validateSealedDatabases(sealed, publishing, entries, policy);
 		}
 
-		required.addAll(optional);
 		for (int i : required) {
 			check(VaultExit::transferAuthorized);
 			SealedEntry entry = entries.get(i);
@@ -613,8 +715,8 @@ final class VaultExit {
 			}
 			File source = child(sealed, Integer.toString(i));
 			if (disposable(name) && (Files.notExists(source.toPath(), LinkOption.NOFOLLOW_LINKS)
-					|| root.getUsableSpace() < Math.addExact(Math.addExact(source.length(), 64 * 1024L),
-							sealedSpaceRequired(0, pagesBytes, historyBytes, common.length(), true)))) continue;
+					|| !canRestoreCache(root.getUsableSpace(), sealedSpaceRequired(0, pagesBytes, historyBytes,
+							common.length(), true), source.length()))) continue;
 			// A matching destination is a durable per-file checkpoint. The authenticated
 			// inventory remains the source of truth even if the process stops after a rename.
 			if (applying && to != null && installedFileMatches(to, entry)) {
