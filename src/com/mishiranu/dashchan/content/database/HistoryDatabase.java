@@ -578,12 +578,14 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 		}
 	}
 
-	public void protectHistory() throws IOException {
+	public void protectHistory() throws IOException { protectHistory((done, total) -> {}); }
+
+	public void protectHistory(java.util.function.BiConsumer<Integer, Integer> onRows) throws IOException {
 		synchronized (historyLock) {
 			HistoryAccess access = ProfileVault.historyAccess();
 			SQLiteDatabase legacy = database.execute(db -> db);
 			// Keep the source until the sealed copy has been verified and committed.
-			VaultHistory.transfer(legacy, access);
+			VaultHistory.transfer(legacy, access, onRows);
 			access.check();
 			DatabaseUtils.longForQuery(legacy, "PRAGMA secure_delete=ON", null);
 			legacy.delete(Schema.History.TABLE_NAME, null, null);

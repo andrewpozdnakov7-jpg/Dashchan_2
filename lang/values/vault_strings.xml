@@ -76,4 +76,26 @@
 	<string name="vault_exit_prepare_space">The Vault transfer needs about %1$s more space. Free up space and try again.</string>
 	<string name="vault_exit_without_cache">Continue without cache</string>
 	<string name="vault_exit_default_retention">After you leave Vault, the F-Droid version will use default retention periods and allow manual saving. Your history recording setting will stay the same.</string>
+	<string name="vault_progress_encrypt">Encrypting data</string>
+	<string name="vault_progress_decrypt">Decrypting data</string>
+	<string name="vault_progress_step">Step %1$d of 6</string>
+	<string name="vault_progress_threads">Threads and posts</string>
+	<string name="vault_progress_media">Media and thumbnails</string>
+	<string name="vault_progress_archives">Local archives</string>
+	<string name="vault_progress_work">Working files</string>
+	<string name="vault_progress_tabs">Tabs</string>
+	<string name="vault_progress_history">History</string>
+	<string name="vault_progress_snapshot">Preparing copies</string>
+	<string name="vault_progress_cache">Cache and thumbnails</string>
+	<string name="vault_progress_check">Checking copies</string>
+	<string name="vault_progress_install">Transferring data</string>
+	<string name="vault_progress_cleanup">Finishing transfer</string>
+	<string name="vault_progress_size">Processed</string>
+	<string name="vault_progress_files">Files</string>
+	<string name="vault_progress_items">Items</string>
+	<string name="vault_progress_of">%1$s of %2$s</string>
+	<string name="vault_progress_keep_open">Keep the app open</string>
+	<string name="vault_progress_archive_check">Checking archives</string>
+	<string name="vault_progress_database_check">Checking databases</string>
+	<string name="vault_progress_records">Records</string>
 </resources>

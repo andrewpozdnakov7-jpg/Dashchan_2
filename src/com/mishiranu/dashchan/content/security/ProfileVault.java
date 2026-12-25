@@ -219,7 +219,8 @@ public final class ProfileVault {
 			if (candidate != null) candidate.close();
 		}
 	}
-	static void stageExit(Context context, boolean includeMediaCache, BooleanSupplier valid) throws IOException {
+	static void stageExit(Context context, boolean includeMediaCache, BooleanSupplier valid, VaultProgress progress)
+			throws IOException {
 		synchronized (migrationLock) {
 			VaultKeys.Session lease;
 			long previousDeadline;
@@ -234,7 +235,7 @@ public final class ProfileVault {
 				deadline = Long.MAX_VALUE;
 			}
 			try {
-				VaultExit.stage(context, lease, includeMediaCache, () -> valid.getAsBoolean() && current == lease);
+				VaultExit.stage(context, lease, includeMediaCache, () -> valid.getAsBoolean() && current == lease, progress);
 				exitReady = true;
 				close();
 			} finally {
@@ -248,7 +249,8 @@ public final class ProfileVault {
 		}
 	}
 
-	static void finishExit(Context context, char[] credential, BooleanSupplier permitted) throws Exception {
+	static void finishExit(Context context, char[] credential, BooleanSupplier permitted, VaultProgress progress)
+			throws Exception {
 		JSONObject record = SecurityStore.update(context, state -> {
 			JSONObject value = state.getJSONObject(FIELD);
 			if (!value.getString("id").equals(state.optString(VaultExit.PENDING))) {
@@ -258,7 +260,7 @@ public final class ProfileVault {
 		});
 		try (VaultKeys.Session lease = VaultKeys.fromPin(context, record, credential)) {
 			recoveringExit.set(new ExitRecovery(lease, permitted));
-			try { VaultExit.finish(context); }
+			try { VaultExit.finish(context, progress); }
 			finally { recoveringExit.remove(); }
 		}
 	}
@@ -434,6 +436,7 @@ public final class ProfileVault {
 	private static void runSteps(Context context, VaultKeys.Session active, VaultImport.Report report, byte[] confirmedProposal,
 			VaultDiagnostics trace) throws IOException {
 		if (stage == 0) {
+			report.progress.begin(VaultProgress.Phase.protecting(stage));
 			trace.start("1_threads");
 			com.mishiranu.dashchan.content.database.PagesDatabase.getInstance()
 					.protectCache(new VaultDiagnostics(context, "thread_database"));
@@ -442,11 +445,14 @@ public final class ProfileVault {
 		}
 		if (stage == 1) {
 			trace.start("2_media_cache");
-			com.mishiranu.dashchan.content.CacheManager.getInstance().protectCache();
+			report.progress.begin(VaultProgress.Phase.protecting(stage));
+			com.mishiranu.dashchan.content.CacheManager.getInstance()
+					.protectCache(report.progress::read, report.progress::file);
 			checkpoint(context, active, 2);
 			trace.finish("ok", "");
 		}
 		if (stage == 2) {
+			report.progress.begin(VaultProgress.Phase.protecting(stage));
 			trace.start("3_local_archives");
 			boolean imported = VaultImport.run(context, source, report, active, confirmedProposal);
 			String counts = "copied=" + report.copied + " verified=" + report.verified + " skipped=" + report.skipped;
@@ -459,7 +465,9 @@ public final class ProfileVault {
 		}
 		if (stage == 3) {
 			trace.start("4_work_files");
-			com.mishiranu.dashchan.content.CacheManager.getInstance().protectCache();
+			report.progress.begin(VaultProgress.Phase.protecting(stage));
+			com.mishiranu.dashchan.content.CacheManager.getInstance()
+					.protectCache(report.progress::read, report.progress::file);
 			com.mishiranu.dashchan.content.CacheManager.getInstance().protectLegacyWorkFiles();
 			com.mishiranu.dashchan.content.translation.TranslationController.clearDiskForVault();
 			com.mishiranu.dashchan.content.storage.MyPostsStorage.getInstance().protectSavedComments();
@@ -467,6 +475,7 @@ public final class ProfileVault {
 			trace.finish("ok", "");
 		}
 		if (stage == 4) {
+			report.progress.begin(VaultProgress.Phase.protecting(stage));
 			trace.start("5_saved_tabs");
 			com.mishiranu.dashchan.content.CacheManager.getInstance().removeLegacyTransferFiles();
 			com.mishiranu.dashchan.ui.PageSessionStore.protectSavedState(context);
@@ -475,8 +484,11 @@ public final class ProfileVault {
 		}
 		trace.start("6_history");
 		if (stage != HISTORY_MIGRATION_STAGE || require() != active) throw new IOException("Unknown migration stage");
-		VaultArchive.protectRestoredArchives(context, active);
-		com.mishiranu.dashchan.content.database.CommonDatabase.getInstance().getHistory().protectHistory();
+		report.progress.begin(VaultProgress.Phase.RESTORED);
+		VaultArchive.protectRestoredArchives(context, active, report.progress);
+		report.progress.begin(VaultProgress.Phase.HISTORY);
+		com.mishiranu.dashchan.content.database.CommonDatabase.getInstance().getHistory()
+				.protectHistory(report.progress::entries);
 		checkpoint(context, active, COMPLETE_STAGE);
 		interact();
 		trace.finish("ok", "migration_complete=true");

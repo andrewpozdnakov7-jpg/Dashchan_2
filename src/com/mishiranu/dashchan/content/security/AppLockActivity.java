@@ -32,6 +32,7 @@ public final class AppLockActivity extends ComponentActivity {
 	public static final String VAULT_EXIT = "vault_exit";
 	private ProfileVault.Prepared vaultSetup;
 	private boolean migrating;
+	private VaultProgressView transferScreen;
 	public static final String BIOMETRIC = "biometric";
 	public static final String DISABLE = "disable";
 	public static final String DOWNLOADS = "downloads";
@@ -454,11 +455,26 @@ public final class AppLockActivity extends ComponentActivity {
 		}
 		migrationDialog(builder);
 	}
+	private void showTransfer(VaultProgress progress, boolean decrypt) {
+		hideTransfer();
+		transferScreen = new VaultProgressView(form.root, progress, decrypt,
+				com.mishiranu.dashchan.util.InterfaceMotion.isEnabled());
+		transferScreen.show();
+	}
+
+	private void hideTransfer() {
+		if (transferScreen != null) {
+			transferScreen.dismiss();
+			transferScreen = null;
+		}
+	}
+
 	private void runMigration(int generation, long session, VaultKeys.Session lease, Runnable granted, byte[] confirmedProposal) {
 		status.setText(R.string.vault_migrating);
+		VaultImport.Report report = new VaultImport.Report();
+		showTransfer(report.progress, false);
 		worker.execute(() -> {
 			boolean historyOnly = ProfileVault.stage() == ProfileVault.HISTORY_MIGRATION_STAGE;
-			VaultImport.Report report = new VaultImport.Report();
 			VaultDiagnostics trace = new VaultDiagnostics(this, "enable_vault");
 			trace.start("start_or_resume");
 			try {
@@ -470,6 +486,7 @@ public final class AppLockActivity extends ComponentActivity {
 			}
 			runOnUiThread(() -> {
 				if (!canAccept(generation)) return;
+				hideTransfer();
 				try {
 					if (!validVaultLease(generation, session) || ProfileVault.require() != lease)
 						throw new IOException("No migration session");
@@ -494,14 +511,17 @@ public final class AppLockActivity extends ComponentActivity {
 					setBusy(true);
 					migrating = true;
 					status.setText(R.string.vault_exit_copying);
+					VaultProgress progress = new VaultProgress(VaultProgress.Phase.SNAPSHOT);
+					showTransfer(progress, true);
 					worker.execute(() -> {
 						try {
-							ProfileVault.stageExit(this, includeMediaCache, () -> settingsAuthorized(generation));
+							ProfileVault.stageExit(this, includeMediaCache, () -> settingsAuthorized(generation), progress);
 							runOnUiThread(this::startReset);
 						} catch (Exception e) {
 							runOnUiThread(() -> {
 								if (PrivacyReset.requiresRecovery(this)) { startReset(); return; }
 								if (!canAccept(generation)) return;
+								hideTransfer();
 								migrating = false;
 								setBusy(false);
 								if (includeMediaCache && e instanceof VaultExit.MediaStageFailure && settingsAuthorized(generation)) {
@@ -929,10 +949,12 @@ public final class AppLockActivity extends ComponentActivity {
 	private void startReset() {
 		AppSecurity.refreshCaptureWindow(this);
 		if (!isDestroyed()) startActivity(new Intent(this, PrivacyResetActivity.class)
+				.putExtra(VaultProgressView.EXTRA_MOTION, transferScreen != null && transferScreen.allowsMotion())
 				.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
 	}
 
 	private void unavailable() {
+		hideTransfer();
 		failedClosed = true;
 		cancelPresentation(); cancelBiometric();
 		AppSecurity.refreshCaptureWindow(this);
@@ -1011,6 +1033,7 @@ public final class AppLockActivity extends ComponentActivity {
 	@Override protected void onPause() {
 		if (vaultSetup != null) { vaultSetup.close(); vaultSetup = null; }
 		migrationWindow = null;
+		hideTransfer();
 		if (migrating) { ProfileVault.close(); migrating = false; }
 		retryFailureOnResume = failedClosed;
 		resumed = false; credentialAuthorized = false; authenticatedAt = -1; authorizationGeneration++; busy = false;

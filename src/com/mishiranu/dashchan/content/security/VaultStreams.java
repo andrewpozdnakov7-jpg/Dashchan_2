@@ -280,14 +280,27 @@ public final class VaultStreams {
 		}
 	}
 	public static void migrateMedia(File source, File target) throws IOException {
+		migrateMedia(source, target, bytes -> {});
+	}
+	public static void migrateMedia(File source, File target, java.util.function.LongConsumer onBytes) throws IOException {
 		VaultKeys.Session lease = ProfileVault.require();
 		String purpose = purpose(target);
 		CacheMigration.move(source, target, ProfileVault.directory(), new CacheMigration.Storage() {
+			// Count only the original stream, never verification passes over the destination.
+			private InputStream original(File file) throws IOException {
+				return new FilterInputStream(new FileInputStream(file)) {
+					@Override public int read(byte[] b, int off, int len) throws IOException {
+						int n = super.read(b, off, len);
+						if (n > 0) onBytes.accept(n);
+						return n;
+					}
+				};
+			}
 			@Override public byte[] fingerprint(File file) throws IOException {
-				try (InputStream input = new FileInputStream(file)) { return digest(input); }
+				try (InputStream input = original(file)) { return digest(input); }
 			}
 			@Override public byte[] copy(File file, File temp) throws IOException {
-				try (InputStream input = new FileInputStream(file)) { return copyVerified(input, temp, purpose); }
+				try (InputStream input = original(file)) { return copyVerified(input, temp, purpose); }
 			}
 			@Override public void verifyFinal(File file, byte[] expected) throws IOException {
 				VaultStreams.verifyFinal(file, purpose, expected);

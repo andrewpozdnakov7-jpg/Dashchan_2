@@ -75,7 +75,7 @@ public final class VaultArchive extends DataFile {
 		return sets;
 	}
 
-	static void protectRestoredArchives(Context context, VaultKeys.Session lease) throws IOException {
+	static void protectRestoredArchives(Context context, VaultKeys.Session lease, VaultProgress progress) throws IOException {
 		File ordinary = new File(context.getFilesDir(), VaultExit.ARCHIVES);
 		if (!ordinary.exists()) return;
 		File[] groups = ordinary.listFiles();
@@ -86,14 +86,15 @@ public final class VaultArchive extends DataFile {
 			if (!VaultExit.groupId(group.getName()) || !group.isDirectory() || Files.isSymbolicLink(group.toPath())) {
 				throw new IOException("Invalid restored archive directory");
 			}
-			protectRestoredGroup(target, group, group.getName(), 0);
+			protectRestoredGroup(target, group, group.getName(), 0, progress);
 			ProfileVault.migrationId();
 			PrivacyResetFiles.delete(group);
 			VaultStreams.sync(ordinary);
 		}
 	}
 
-	private static void protectRestoredGroup(VaultArchive target, File directory, String prefix, int depth)
+	private static void protectRestoredGroup(VaultArchive target, File directory, String prefix, int depth,
+			VaultProgress progress)
 			throws IOException {
 		if (depth > 32) throw new IOException("Archive nesting too deep");
 		File[] files = directory.listFiles();
@@ -102,10 +103,11 @@ public final class VaultArchive extends DataFile {
 			ProfileVault.migrationId();
 			VaultExit.child(directory, item.getName());
 			String path = prefix + "/" + item.getName();
-			if (item.isDirectory()) protectRestoredGroup(target, item, path, depth + 1);
+			if (item.isDirectory()) protectRestoredGroup(target, item, path, depth + 1, progress);
 			else if (item.isFile()) {
 				try (InputStream input = new FileInputStream(item)) {
-					target.importFile(path, input, item.length(), item.lastModified());
+					target.importFile(path, input, item.length(), item.lastModified(), progress);
+					progress.file();
 				}
 			} else throw new IOException("Invalid restored archive file");
 		}
@@ -238,7 +240,8 @@ public final class VaultArchive extends DataFile {
 			else if (!paths.add(path)) throw new IOException("Duplicate import path");
 		}
 	}
-	boolean importFile(String path, InputStream input, long size, long modified) throws IOException {
+	boolean importFile(String path, InputStream input, long size, long modified, VaultProgress progress)
+			throws IOException {
 		if (!ready() || !ProfileVault.migrating()) throw new IOException("Invalid import session");
 		VaultArchive dst = (VaultArchive) getChild(path);
 		if (dst == this || !dst.ready()) throw new IOException("Missing import destination");
@@ -248,7 +251,7 @@ public final class VaultArchive extends DataFile {
 			Counted(InputStream stream) { super(stream); }
 			@Override public int read(byte[] b, int off, int len) throws IOException {
 				int n = super.read(b, off, len);
-				if (n > 0) bytes += n;
+				if (n > 0) { bytes += n; progress.read(n); }
 				return n;
 			}
 			void check() throws IOException {

@@ -19,6 +19,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class PrivacyResetActivity extends ComponentActivity {
 	private final AtomicBoolean running = new AtomicBoolean();
 	private TextView message;
+	private android.widget.ScrollView scroll;
+	private VaultProgressView transferScreen;
 	private LinearLayout layout;
 	private boolean launchReady;
 	private volatile boolean transferCleanupFailed;
@@ -51,6 +53,10 @@ public final class PrivacyResetActivity extends ComponentActivity {
 	}
 
 	private void resetRecoveryForm() {
+		if (transferScreen != null) {
+			transferScreen.dismiss();
+			transferScreen = null;
+		}
 		clearRecoveryCredential();
 		recoveryCredential = null;
 		layout.removeAllViews();
@@ -87,7 +93,7 @@ public final class PrivacyResetActivity extends ComponentActivity {
 		message = new TextView(this); message.setGravity(Gravity.CENTER);
 		SecurityPresentation.message(message);
 		layout.addView(message);
-		android.widget.ScrollView scroll = new android.widget.ScrollView(this); scroll.setFillViewport(true);
+		scroll = new android.widget.ScrollView(this); scroll.setFillViewport(true);
 		scroll.addView(layout, new android.widget.ScrollView.LayoutParams(-1, -2));
 		SecurityPresentation.page(scroll);
 		scroll.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -96,6 +102,19 @@ public final class PrivacyResetActivity extends ComponentActivity {
 		});
 		setContentView(scroll);
 		runCleanup();
+	}
+
+	// Only the visual opt-in crosses processes. No progress, credentials or profile
+	// are read from the intent. Recovery always starts from the disk journal.
+	private VaultProgress exitProgress() {
+		VaultProgress progress = new VaultProgress(VaultProgress.Phase.CHECK);
+		runOnUiThread(() -> {
+			if (isDestroyed() || isFinishing()) return;
+			transferScreen = new VaultProgressView(scroll, progress, true,
+					getIntent().getBooleanExtra(VaultProgressView.EXTRA_MOTION, false));
+			transferScreen.show();
+		});
+		return progress;
 	}
 
 	private void runCleanup() {
@@ -115,7 +134,7 @@ public final class PrivacyResetActivity extends ComponentActivity {
 						runOnUiThread(() -> showTransferCredential(0, 0));
 						return;
 					}
-					VaultExit.finish(this);
+					VaultExit.finish(this, exitProgress());
 				} else if (PrivacyReset.recoveryState(this) == PrivacyReset.RecoveryState.RESET_PENDING) {
 					PrivacyReset.run(this);
 				}
@@ -201,7 +220,7 @@ public final class PrivacyResetActivity extends ComponentActivity {
 						if (result == SecurityStore.Result.PRIMARY && authorized(generation)) {
 							trace.finish("ok", "");
 							trace.start("resume_with_credential");
-							ProfileVault.finishExit(this, value, () -> authorized(generation));
+							ProfileVault.finishExit(this, value, () -> authorized(generation), exitProgress());
 							trace.finish("ok", "");
 							prepareLaunch();
 						} else if (result == SecurityStore.Result.WAIT) retry = R.string.security_retry_later;

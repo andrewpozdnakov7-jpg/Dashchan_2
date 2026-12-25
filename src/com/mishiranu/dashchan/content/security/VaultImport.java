@@ -22,6 +22,7 @@ final class VaultImport {
 	private static final String[] COLUMNS = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
 			Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED};
 	static final class Report {
+		final VaultProgress progress = new VaultProgress(VaultProgress.Phase.protecting(ProfileVault.stage()));
 		final ArrayList<String> items = new ArrayList<>();
 		int copied, verified, skipped;
 		int state = R.string.vault_import_wait;
@@ -247,6 +248,9 @@ final class VaultImport {
 			report.state = tree == null ? R.string.vault_tree_none : R.string.vault_tree_missing;
 			return true;
 		}
+		long total = 0;
+		for (Entry row : files.values()) total = VaultProgress.addSize(total, row.size);
+		report.progress.totals(files.size(), total);
 		for (Map.Entry<String, Entry> file : files.entrySet()) {
 			if (Thread.currentThread().isInterrupted() || ProfileVault.require() != lease) throw new InterruptedIOException();
 			Entry row = file.getValue();
@@ -255,10 +259,12 @@ final class VaultImport {
 			boolean existing;
 			try (InputStream input = context.getContentResolver().openInputStream(uri)) {
 				if (input == null) throw new IOException("Cannot read archive file");
-				existing = root.importFile(file.getKey(), input, row.size, row.modified);
+				existing = root.importFile(file.getKey(), input, row.size, row.modified, report.progress);
 			}
 			report.copied(file.getKey(), existing);
+			report.progress.file();
 		}
+		report.progress.begin(VaultProgress.Phase.ARCHIVE_CHECK);
 		Map<String, Entry> second = new TreeMap<>();
 		Entry after = archive(context, tree);
 		if (after == null || !after.id.equals(folder.id) || !identity(context).equals(expected))
