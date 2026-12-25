@@ -33,28 +33,55 @@ import org.junit.runner.RunWith;
 /** Search destinations and recreation only: no preference writes, requests, or downloads. */
 @RunWith(AndroidJUnit4.class)
 public class SettingsRelocationSmokeTest {
-	@Test public void securitySettingsAreExposedOnlyByGithubDistribution() {
+	private static final String STORAGE_SCREEN = "com.mishiranu.dashchan.ui.preference.DataRetentionFragment";
+
+	@Test public void securityIsSharedAndStorageSettingsAreGithubOnly() {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
 			List<SettingsSearchIndex.Entry> entries = SettingsSearchIndex.create(context);
-			assertEquals("github".equals(BuildConfig.FLAVOR), BuildConfig.ENABLE_APP_SECURITY_SETTINGS);
-			for (int title : new int[]{R.string.security_title, R.string.security_primary_pin,
-					R.string.security_additional_pin, R.string.security_authentication_mode,
-					R.string.security_reauthentication,
+			boolean github = "github".equals(BuildConfig.FLAVOR);
+			assertTrue(BuildConfig.ENABLE_APP_SECURITY_SETTINGS);
+			assertEquals(github, BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS);
+			for (int title : new int[]{R.string.security_title,
+					github ? R.string.security_change_pin : R.string.security_primary_pin,
+					github ? R.string.security_additional_action : R.string.security_additional_pin,
+					R.string.security_authentication_mode,
+					github ? R.string.security_reentry : R.string.security_reauthentication,
 					R.string.security_allow_screenshots, R.string.security_delete_downloads, R.string.security_guide}) {
-				if (BuildConfig.ENABLE_APP_SECURITY_SETTINGS) {
-					assertRoute(context, entries, title,
-							com.mishiranu.dashchan.ui.preference.SecurityFragment.class, R.string.security_title);
-				} else {
-					for (SettingsSearchIndex.Entry entry : entries) assertNotEquals(context.getString(title), entry.getTitle());
+				assertRoute(context, entries, title,
+						com.mishiranu.dashchan.ui.preference.SecurityFragment.class, R.string.security_title);
+			}
+			String path = context.getString(R.string.security_title) + " \u203a " + context.getString(R.string.security_storage_title);
+			int storage = 0;
+			for (SettingsSearchIndex.Entry entry : entries) {
+				if (entry.getBreadcrumb().equals(context.getString(R.string.security_title))) {
+					assertNotEquals(context.getString(R.string.security_status_on), entry.getTitle());
+				}
+				if (path.equals(entry.getBreadcrumb())) {
+					assertTrue(github);
+					assertEquals(STORAGE_SCREEN, entry.createFragment().getClass().getName());
+					storage++;
 				}
 			}
-			if (!BuildConfig.ENABLE_APP_SECURITY_SETTINGS) {
-				assertTrue(com.mishiranu.dashchan.ui.preference.CategoriesFragment.class.isInstance(
-						new com.mishiranu.dashchan.ui.preference.SecurityFragment()));
+			assertEquals(github ? (BuildConfig.ENABLE_LOCAL_TRANSLATION ? 5 : 4) : 0, storage);
+		});
+	}
+
+	@Test public void savedStorageScreenHasASafeDestinationInBothDistributions() {
+		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+			android.os.Bundle previous = new android.os.Bundle();
+			previous.putString("obsolete", "old dialog");
+			var item = new com.mishiranu.dashchan.ui.StackItem(STORAGE_SCREEN, previous, null);
+			var target = item.create(null);
+			if (BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS) {
+				assertEquals(STORAGE_SCREEN, target.getClass().getName());
+			} else {
+				assertEquals(com.mishiranu.dashchan.ui.preference.SecurityFragment.class, target.getClass());
+				assertTrue(target.getArguments() == null || !target.getArguments().containsKey("obsolete"));
 			}
 		});
 	}
+
 	@Test public void backgroundTapClosingIsOptInAndSearchOpensGallerySettings() {
 		InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
 			assertFalse(Preferences.DEFAULT_CLOSE_GALLERY_ON_BACKGROUND_TAP);

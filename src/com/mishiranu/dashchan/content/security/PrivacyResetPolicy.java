@@ -41,7 +41,44 @@ public final class PrivacyResetPolicy {
 			"check_updates_on_start update_auto_check_enabled update_channel trusted_extensions use_gms_provider " +
 			"material3_announcement_read_count").split(" ")));
 	private PrivacyResetPolicy() {}
-	public static boolean keepPreference(String key) { return PRESENTATION.contains(key); }
+
+	// Only configuration survives. In particular, never retain an album, URL, directory,
+	// draft, history row, grant, old-cache marker or an unknown future retention key.
+	private static final Set<String> FLAGS = Set.of(
+			"remember_history", "internal_browser", "private_browser",
+			"data_retention_manual_favorites", "data_retention_manual_archives", "data_retention_manual_downloads",
+			"experimental_compact_dialogs", "experimental_attachment_gallery", "video_tiktok_mode",
+			"experimental_player_preview_speed_typography", "experimental_update_video_thumbnails",
+			"experimental_oneplus_le2101_back_fix", "experimental_pixel_8_android_17_video_fix",
+			"experimental_lenovo_tb375fc_back_fix", "experimental_s24_ultra_oneui9_toolbar_fix",
+			// A repeated first-run migration can overwrite an otherwise retained user choice.
+			"popup_toolbar_default_migrated", "cache_size_1gb_migrated", "posting_identity_hidden_migrated",
+			"stable_media_defaults_v1_migrated", "device_compatibility_defaults_v1_migrated");
+	private static final Set<String> LIMITS = Set.of(
+			"settings_text_scale", "drawer_text_scale", "attachment_thumbnails_cache_size");
+	private static final Set<String> TIMED = Set.of("data_retention_media", "data_retention_threads",
+			"data_retention_history", "data_retention_diagnostics");
+	private static final Set<String> MEMORY_CAPABLE = Set.of("data_retention_media_thumbnails",
+			"data_retention_attachment_thumbnails", "data_retention_translations");
+	private static final Set<String> DURATIONS = Set.of("default", "5_minutes", "15_minutes", "1_hour", "1_day");
+
+	public static boolean keepPreference(String key) {
+		return key != null && (PRESENTATION.contains(key) || FLAGS.contains(key) || LIMITS.contains(key)
+				|| TIMED.contains(key) || MEMORY_CAPABLE.contains(key)
+				|| "video_panel_style_v1".equals(key) || "attachment_gallery_attach_side".equals(key));
+	}
+
+	static boolean keepPreferenceValue(String key, Object value) {
+		if (key == null || value == null) return false;
+		if (PRESENTATION.contains(key)) return true;
+		if (FLAGS.contains(key)) return value instanceof Boolean;
+		if (LIMITS.contains(key)) return value instanceof Integer;
+		if ("video_panel_style_v1".equals(key)) return "wide".equals(value) || "standard".equals(value);
+		if ("attachment_gallery_attach_side".equals(key)) return "left".equals(value) || "right".equals(value);
+		if (MEMORY_CAPABLE.contains(key)) return "memory_only".equals(value) || DURATIONS.contains(value);
+		return TIMED.contains(key) && DURATIONS.contains(value);
+	}
+
 	public static boolean isSafeLocalTreeId(String id) {
 		if (id == null) return false;
 		int colon = id.indexOf(':');

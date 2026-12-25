@@ -22,9 +22,19 @@ final class PresentationPreferencesFile {
 	private static final int MAX_BYTES = 16 * 1024 * 1024;
 	private PresentationPreferencesFile() {}
 
-	static synchronized void retain(File path, Predicate<String> keep, Map<String, Object> forced) throws IOException {
+	static void retain(File path, Predicate<String> keep, Map<String, Object> forced) throws IOException {
+		retain(path, keep, (key, value) -> true, forced);
+	}
+
+	static void retainProfile(File path, Map<String, Object> forced) throws IOException {
+		retain(path, PrivacyResetPolicy::keepPreference, PrivacyResetPolicy::keepPreferenceValue, forced);
+	}
+
+	private static synchronized void retain(File path, Predicate<String> keep,
+			java.util.function.BiPredicate<String, Object> acceptValue, Map<String, Object> forced) throws IOException {
 		AtomicFile file = new AtomicFile(path);
 		Map<String, Object> retained = read(file, keep);
+		retained.entrySet().removeIf(entry -> !acceptValue.test(entry.getKey(), entry.getValue()));
 		retained.putAll(forced);
 		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
 		XmlSerializer xml = Xml.newSerializer();

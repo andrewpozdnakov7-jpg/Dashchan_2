@@ -20,7 +20,7 @@ final class SafTransferJournal {
 	private static final String[] NAME = {DocumentsContract.Document.COLUMN_DISPLAY_NAME};
 
 	private static SharedPreferences preferences(Context context) {
-		return context.getSharedPreferences("saf-transfer-journal", Context.MODE_PRIVATE);
+		return context.getSharedPreferences(DataFile.TRANSFER_PREFERENCES, Context.MODE_PRIVATE);
 	}
 
 	static synchronized void start(Context context, Uri uri, String name) throws IOException {

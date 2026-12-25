@@ -8,7 +8,7 @@
 	<string name="security_mode_pin">Только PIN</string>
 	<string name="security_mode_biometric">Только биометрия</string>
 	<string name="security_mode_pin_biometric">PIN и биометрия</string>
-	<string name="security_biometric_only_warning">В этом режиме нет основного PIN. Уже установленный основной PIN будет удалён. Вход и изменение защиты потребуют биометрии. Если она станет недоступна или её ключ будет аннулирован после изменения отпечатков, доступ можно потерять. Сброс данных приложения удалит локальный профиль. Дополнительный PIN, если задан, только запускает очистку, а не восстанавливает доступ к старому профилю.</string>
+	<string name="security_biometric_only_warning">Основной PIN или пароль будет удалён. Для входа и настроек нужна биометрия. Изменение отпечатков может лишить доступа. Сброс приложения удалит профиль. Дополнительный PIN только стирает данные и не вернёт доступ.</string>
 	<string name="security_confirm_biometric">Подтвердите вход биометрией</string>
 	<string name="security_biometric_retry">Биометрия недоступна или отменена. Повторите проверку; при наличии основного PIN можно использовать его.</string>
 	<string name="security_additional_pin_entry">Дополнительный PIN: очистка профиля</string>

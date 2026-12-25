@@ -65,6 +65,30 @@ final class LockCatView extends FrameLayout {
 		});
 		next.start();
 	}
+	// Used only by the transfer screen. Its owner supplies the motion preference:
+	// the isolated recovery process must never open the main profile to look it up.
+	void adjustGlasses() {
+		if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow() || getWidth() == 0
+				|| animator != null && animator.isRunning()) return;
+		reset();
+		ValueAnimator next = ValueAnimator.ofFloat(0, 1);
+		animator = next;
+		next.setDuration(1050);
+		next.setInterpolator(new android.view.animation.LinearInterpolator());
+		next.addUpdateListener(a -> {
+			float t = (float) a.getAnimatedValue();
+			float peek = phase(t, 0, .30f) * (1 - phase(t, .62f, .91f));
+			float tilt = phase(t, .12f, .42f) * (1 - phase(t, .62f, 1));
+			float push = phase(t, .60f, .74f) * (1 - phase(t, .74f, 1));
+			glasses.setTranslationY(getWidth() * (.075f * peek - .012f * push));
+			glasses.setRotation(-2 * peek);
+			setRotation(3 * tilt);
+			setRotationX(4 * tilt - 3 * push);
+			setTranslationY(getWidth() * (.012f * tilt - .018f * push));
+		});
+		next.start();
+	}
+
 	int success(boolean bio, View exiting, Runnable complete) {
 		stop();
 		if (!motionEnabled() || !isAttachedToWindow()) { reset(); complete.run(); return 0; }

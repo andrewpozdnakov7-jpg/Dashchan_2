@@ -21,6 +21,7 @@ import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.content.model.Post;
 import com.mishiranu.dashchan.content.model.PostItem;
 import com.mishiranu.dashchan.content.model.PostNumber;
+import com.mishiranu.dashchan.content.security.VaultDiagnostics;
 import com.mishiranu.dashchan.content.storage.FavoritesStorage;
 import com.mishiranu.dashchan.content.storage.MyPostsStorage;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
@@ -1187,8 +1188,8 @@ public class PagesDatabase {
 				Schema.Posts.Columns.FLAGS + " = " + Schema.Posts.Columns.FLAGS + " " + transform, filter);
 	}
 
-	public void protectCache() throws IOException {
-		ProtectedPosts.migrate(database);
+	public void protectCache(VaultDiagnostics trace) throws IOException {
+		ProtectedPosts.migrate(database, trace);
 		invalidateContextSnapshots();
 	}
 

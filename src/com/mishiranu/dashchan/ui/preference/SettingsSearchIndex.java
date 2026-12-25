@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 public final class SettingsSearchIndex {
+	static final String AUTHENTICATION_TARGET = "security_authentication_target";
 	private SettingsSearchIndex() {}
 
 	private enum Screen {
@@ -418,10 +419,14 @@ public final class SettingsSearchIndex {
 			add(context, entries, Screen.SECURITY, R.string.security_title);
 			add(context, entries, Screen.SECURITY, BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS
 					? R.string.security_change_pin : R.string.security_primary_pin);
-			add(context, entries, Screen.SECURITY, R.string.security_additional_pin);
-			add(context, entries, Screen.SECURITY, BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS
-					? R.string.security_status_on : R.string.security_authentication_mode,
-					R.string.security_authentication_mode_search, null);
+			if (BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS) {
+				addWithAlias(context, entries, Screen.SECURITY, R.string.security_additional_action,
+						R.string.security_additional_summary, null, R.string.security_additional_pin);
+			} else {
+				add(context, entries, Screen.SECURITY, R.string.security_additional_pin);
+			}
+			add(context, entries, Screen.SECURITY, R.string.security_authentication_mode,
+					R.string.security_authentication_mode_search, AUTHENTICATION_TARGET);
 			add(context, entries, Screen.SECURITY, BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS
 					? R.string.security_reentry : R.string.security_reauthentication);
 			add(context, entries, Screen.SECURITY, R.string.security_allow_screenshots);

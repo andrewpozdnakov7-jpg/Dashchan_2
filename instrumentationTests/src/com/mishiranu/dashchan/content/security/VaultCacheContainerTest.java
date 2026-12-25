@@ -18,6 +18,57 @@ import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public final class VaultCacheContainerTest {
+	private static byte[] fileDigest(File file) throws java.io.IOException {
+		try (java.io.InputStream input = new java.io.FileInputStream(file)) {
+			return VaultStreams.digest(input);
+		}
+	}
+
+	@Test public void exitReaderNeverInitializesOrRepairsAnExistingContainer() throws Exception {
+		Context base = InstrumentationRegistry.getInstrumentation().getTargetContext();
+		File root = Files.createTempDirectory(base.getCacheDir().toPath(), "vault-exit-reader-").toFile();
+		Context sandbox = new ContextWrapper(base) {
+			@Override public File getNoBackupFilesDir() { return root; }
+		};
+		char[] pin = "827491".toCharArray();
+		JSONObject record = null;
+		File file = new File(root, "container");
+		long capacity = 16L * 1024 * 1024 + 3L * 32 * 1024;
+		try {
+			record = VaultKeys.create(sandbox, pin);
+			try (VaultKeys.Session session = VaultKeys.fromPin(sandbox, record, pin)) {
+				assertThrows(java.io.IOException.class, () -> VaultCacheContainer.openForExit(file, session, session::check));
+				assertFalse(file.exists());
+				try (java.io.RandomAccessFile raw = new java.io.RandomAccessFile(file, "rw")) {
+					raw.setLength(capacity);
+				}
+				byte[] empty = fileDigest(file);
+				assertThrows(java.io.IOException.class, () -> VaultCacheContainer.openForExit(file, session, session::check));
+				assertArrayEquals(empty, fileDigest(file));
+
+				try (VaultCacheContainer cache = new VaultCacheContainer(file, capacity, session, session::check)) {
+					try (OutputStream out = cache.output("media/current")) { out.write(42); }
+					try (OutputStream out = cache.output("media/partial.part")) { out.write(19); }
+				}
+				byte[] before = fileDigest(file);
+				try (VaultCacheContainer snapshot = VaultCacheContainer.openForExit(file, session, session::check)) {
+					assertArrayEquals(new String[]{"current"}, snapshot.names("media/"));
+					assertThrows(java.io.IOException.class, () -> snapshot.output("media/new"));
+					try (SeekableByteChannel reader = snapshot.input("media/current")) {
+						ByteBuffer b = ByteBuffer.allocate(1);
+						assertEquals(1, reader.read(b));
+						assertEquals(42, b.get(0));
+					}
+				}
+				assertArrayEquals(before, fileDigest(file));
+			}
+		} finally {
+			PinCredential.clear(pin);
+			if (record != null) VaultKeys.destroy(sandbox, record);
+			PrivacyResetFiles.delete(root);
+		}
+	}
+
 	@Test public void interruptedWritePreservesPublishedEntryAndPhysicalSize() throws Exception {
 		Context base = InstrumentationRegistry.getInstrumentation().getTargetContext();
 		File root = Files.createTempDirectory(base.getCacheDir().toPath(), "vault-container-test-").toFile();
