@@ -43,8 +43,11 @@ final class VaultKeys {
 	}
 	static byte[] open(SecretKey key, byte[] record, byte[] aad) throws GeneralSecurityException {
 		if (record.length < NONCE + 16) throw new GeneralSecurityException("Incomplete envelope");
+		// Read the per-record IV written by seal. Only the provider generates IVs for encryption.
+		byte[] iv = new byte[NONCE];
+		ByteBuffer.wrap(record).get(iv);
 		Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-		c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, record, 0, NONCE));
+		c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
 		c.updateAAD(aad);
 		return c.doFinal(record, NONCE, record.length - NONCE);
 	}

@@ -9,6 +9,7 @@ import android.system.ErrnoException;
 import android.system.OsConstants;
 import android.util.AtomicFile;
 import com.mishiranu.dashchan.content.MainApplication;
+import com.mishiranu.dashchan.util.IOUtils;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
@@ -156,7 +157,9 @@ public final class VaultStreams {
 		if (!protectedFile(file.getBaseFile())) return file.readFully();
 		VaultKeys.Session lease = ProfileVault.require();
 		try (InputStream input = protectedInput(file.openRead(), purpose(file.getBaseFile()), lease)) {
-			return input.readAllBytes();
+			ByteArrayOutputStream output = new ByteArrayOutputStream();
+			IOUtils.copyStream(input, output);
+			return output.toByteArray();
 		}
 	}
 
