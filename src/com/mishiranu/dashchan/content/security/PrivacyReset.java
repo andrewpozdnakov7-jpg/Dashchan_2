@@ -53,7 +53,8 @@ public final class PrivacyReset {
 	public static boolean requiresRecovery(Context context) {
 		if (!BuildConfig.ENABLE_APP_SECURITY_SETTINGS) return false;
 		try {
-			return SecurityStore.pending(context);
+			return SecurityStore.update(context, state -> state.optBoolean("reset_pending")
+					|| state.has(VaultExit.PENDING) || state.has(VaultExit.CLEANUP));
 		} catch (IOException e) {
 			// No normal stores/providers/components on an unreadable recovery record.
 			return true;
@@ -73,6 +74,8 @@ public final class PrivacyReset {
 			// The reset record is already durable. Destroy the only device wrapper before
 			// touching any cache or archive, even when a removable volume is unavailable.
 			ProfileVault.reset(context);
+			try { HiddenThreadSecrets.clear(context); }
+			catch (Exception e) { throw new IOException("Cannot clear HiddenThread data", e); }
 			if (!bootstrap) {
 				ActivityManager manager = context.getSystemService(ActivityManager.class);
 				if (manager == null) throw new IOException("Cannot clear application tasks");
@@ -131,10 +134,47 @@ public final class PrivacyReset {
 			// rather than crash forever when a removable SD card or SAF permission is unavailable.
 			if (bootstrap) return;
 			String tree = SecurityStore.update(context, s -> s.optString("reset_tree", null));
-			if (tree != null) DownloadTreeCleanup.clear(context, tree);
-			SecurityStore.update(context, s -> { ExternalCleanupLedger.cleared(s, tree); return null; });
+			if (tree != null) {
+				DownloadTreeCleanup.clear(context, tree);
+				SecurityStore.update(context, s -> { resolveExternalCleanup(s, tree, false); return null; });
+			}
 			complete(context);
 		}
+	}
+
+	// Persist the outcome and retire the request in the same security-state write.
+	// A restart before grant release must never turn a warning into a new delete request.
+	static void resolveExternalCleanup(org.json.JSONObject state, String tree, boolean skipped)
+			throws IOException, org.json.JSONException {
+		if (!state.optBoolean("reset_pending") || !state.optBoolean("reset_local_done")
+				|| tree == null || tree.isEmpty() || !tree.equals(state.optString("reset_tree", null))) {
+			throw new IOException("No matching external cleanup");
+		}
+		if (skipped) ExternalCleanupLedger.skipped(state, tree);
+		else ExternalCleanupLedger.cleared(state, tree);
+		state.remove("reset_tree");
+	}
+
+	static void skipExternalCleanup(Context context, java.util.function.BooleanSupplier authorization,
+			BiometricAttempt biometric) throws IOException {
+		// Serialize the decision with run(), including the provider call outside the state lock.
+		try (RandomAccessFile mutex = new RandomAccessFile(new File(SecurityStore.directory(context), "reset.lock"), "rw");
+				FileLock lock = mutex.getChannel().lock()) {
+			SecurityStore.authorizedUpdate(context, authorization, s -> {
+				AuthenticationPolicy.Mode mode = SecurityStore.authenticationMode(s);
+				if (biometric != null) {
+					if (mode != AuthenticationPolicy.Mode.BIOMETRIC_ONLY || !biometric.matchesCurrent(context, s)) {
+						throw new IOException("Recovery credential changed");
+					}
+				} else if (mode == null || !mode.pin) throw new IOException("Recovery credential changed");
+				resolveExternalCleanup(s, s.optString("reset_tree", null), true);
+				return null;
+			});
+		}
+	}
+
+	private static boolean readyToComplete(org.json.JSONObject state) {
+		return state.optBoolean("reset_pending") && state.optBoolean("reset_local_done") && !state.has("reset_tree");
 	}
 
 	public static void complete(Context context) throws IOException {
@@ -142,6 +182,7 @@ public final class PrivacyReset {
 	}
 	static void complete(Context context, java.util.function.BooleanSupplier authorization) throws IOException {
 			if (!authorization.getAsBoolean()) throw new IOException("Recovery authorization expired");
+			if (!SecurityStore.update(context, PrivacyReset::readyToComplete)) throw new IOException("Profile cleanup is incomplete");
 			for (android.content.UriPermission permission : context.getContentResolver().getPersistedUriPermissions()) {
 				if (!authorization.getAsBoolean()) throw new IOException("Recovery authorization expired");
 				int flags = (permission.isReadPermission() ? android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION : 0)
@@ -149,9 +190,7 @@ public final class PrivacyReset {
 				if (flags != 0) context.getContentResolver().releasePersistableUriPermission(permission.getUri(), flags);
 			}
 			SecurityStore.authorizedUpdate(context, authorization, s -> {
-				if (!s.optBoolean("reset_pending") || !s.optBoolean("reset_local_done")) {
-					throw new IOException("Internal cleanup is incomplete");
-				}
+				if (!readyToComplete(s)) throw new IOException("Profile cleanup is incomplete");
 				s.remove("foreground"); s.put("unlocked", false);
 				s.put("empty_launch", SecurityStore.encode(PinCredential.salt()));
 				s.put("empty_launch_generation", s.optLong("profile_generation"));

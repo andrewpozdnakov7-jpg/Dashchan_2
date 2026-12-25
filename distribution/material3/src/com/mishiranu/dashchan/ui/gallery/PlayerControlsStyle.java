@@ -24,7 +24,7 @@ import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.graphics.BaseDrawable;
 import com.mishiranu.dashchan.util.ViewUtils;
 
-/** GitHub-only experimental video styling; playback and native controls stay in the shared player. */
+/** Shared video styling for both distributions. */
 public final class PlayerControlsStyle {
 	static final int TIME_LABEL_SIZE_SP = 11;
 	private static final ColorStateList BUTTON_COLORS = new ColorStateList(new int[][] {
@@ -47,6 +47,24 @@ public final class PlayerControlsStyle {
 
 	static GradientDrawable panel(float density, float radius) {
 		return surface(density, radius, 0x40000000, 0x26ffffff);
+	}
+
+	static GradientDrawable wideSurface(float density, boolean upper) {
+		GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+				new int[] {0xff1b2028, 0xff101216});
+		background.setCornerRadius(dp(density, upper ? 17 : 20));
+		background.setStroke(Math.max(1, dp(density, upper ? .7f : .75f)), upper ? 0xff4c555d : 0xff46505c);
+		background.setAlpha(upper ? 232 : 237);
+		return background;
+	}
+
+	static void wideAction(View view, float density, boolean play) {
+		if (view instanceof ImageButton) {
+			int p = dp(density, play ? 11 : 13);
+			view.setPadding(p, p, p, p);
+		} else if (view instanceof TextView) {
+			text((TextView) view, 12);
+		}
 	}
 
 	private static GradientDrawable surface(float density, float radius, int fill, int stroke) {
@@ -92,15 +110,19 @@ public final class PlayerControlsStyle {
 	}
 
 	static void slider(SeekBar view, float density) {
+		slider(view, density, false);
+	}
+
+	static void slider(SeekBar view, float density, boolean wide) {
 		// Keep the standard background/buffer/progress IDs and level invalidation used by SeekBar.
 		LayerDrawable layers = new LayerDrawable(new Drawable[] {
-				new SliderTrack(view, density, 0),
-				new SliderTrack(view, density, 1),
-				new SliderTrack(view, density, 2)});
+				new SliderTrack(view, density, 0, wide),
+				new SliderTrack(view, density, 1, wide),
+				new SliderTrack(view, density, 2, wide)});
 		int[] ids = {android.R.id.background, android.R.id.secondaryProgress, android.R.id.progress};
 		for (int i = 0; i < ids.length; i++) {
 			layers.setId(i, ids[i]);
-			layers.setLayerHeight(i, dp(density, 16));
+			layers.setLayerHeight(i, dp(density, wide ? 10 : 16));
 			layers.setLayerGravity(i, Gravity.CENTER_VERTICAL | Gravity.FILL_HORIZONTAL);
 		}
 		view.setProgressTintList(null);
@@ -108,14 +130,45 @@ public final class PlayerControlsStyle {
 		view.setProgressBackgroundTintList(null);
 		view.setProgressDrawable(layers);
 		StateListDrawable thumb = new StateListDrawable();
-		thumb.addState(new int[] {-android.R.attr.state_enabled}, thumb(density, 0x66ffffff, 4, 24));
+		thumb.addState(new int[] {-android.R.attr.state_enabled}, thumb(density, 0x66ffffff, 4, wide ? 22 : 24));
 		thumb.addState(new int[] {android.R.attr.state_pressed}, thumb(density, Color.WHITE, 4, 28));
-		thumb.addState(new int[] {}, thumb(density, Color.WHITE, 4, 24));
-		view.setThumb(thumb);
+		thumb.addState(new int[] {}, thumb(density, Color.WHITE, 4, wide ? 22 : 24));
+		view.setThumb(wide ? new WideThumb(density) : thumb);
 		view.setThumbTintList(null);
 		// Track segments leave their own gap around the thin handle.
 		view.setSplitTrack(false);
-		view.setPadding(dp(density, 6), 0, dp(density, 6), 0);
+		int inset = dp(density, wide ? 12 : 6);
+		view.setPadding(inset, 0, inset, 0);
+		if (wide) view.setThumbOffset(dp(density, 2));
+	}
+
+	// Keep the drawable bounds constant so a press never changes SeekBar measurement or hit testing.
+	static void setScrubFraction(SeekBar view, float fraction) {
+		if (view.getThumb() instanceof WideThumb) {
+			WideThumb thumb = (WideThumb) view.getThumb();
+			thumb.fraction = fraction;
+			view.invalidate();
+		}
+	}
+
+	private static final class WideThumb extends BaseDrawable {
+		private final float density;
+		private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+		private float fraction;
+		private int alpha = 255;
+
+		WideThumb(float density) { this.density = density; }
+		@Override public int getIntrinsicWidth() { return dp(density, 4); }
+		@Override public int getIntrinsicHeight() { return dp(density, 28); }
+		@Override public void setAlpha(int value) { alpha = value; invalidateSelf(); }
+		@Override public void draw(@NonNull Canvas canvas) {
+			Rect r = getBounds();
+			float half = (11f + 3f * fraction) * density;
+			paint.setColor(Color.WHITE);
+			paint.setAlpha(alpha);
+			canvas.drawRoundRect(r.left, r.exactCenterY() - half, r.right, r.exactCenterY() + half,
+					2f * density, 2f * density, paint);
+		}
 	}
 
 	private static GradientDrawable thumb(float density, int color, int width, int height) {
@@ -136,13 +189,15 @@ public final class PlayerControlsStyle {
 		private final SeekBar view;
 		private final float density;
 		private final int part;
+		private final boolean wide;
 		private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 		private final RectF rect = new RectF();
 		private final Path path = new Path();
 		private final float[] radii = new float[8];
 		private int alpha = 255;
 
-		SliderTrack(SeekBar view, float density, int part) {
+		SliderTrack(SeekBar view, float density, int part, boolean wide) {
+			this.wide = wide;
 			this.view = view;
 			this.density = density;
 			this.part = part;
@@ -160,16 +215,18 @@ public final class PlayerControlsStyle {
 			float handle = bounds.left + bounds.width() * fraction;
 			float gap = 6f * density;
 			float centerY = bounds.exactCenterY();
-			float halfHeight = Math.min(8f * density, bounds.height() / 2f);
+			float emphasis = wide && view.getThumb() instanceof WideThumb ? ((WideThumb) view.getThumb()).fraction : 0f;
+			float halfHeight = Math.min((wide ? 4f + emphasis : 8f) * density, bounds.height() / 2f);
 			float start = part == 2 ? bounds.left : Math.min(bounds.right, handle + gap);
 			float end = part == 2 ? Math.max(bounds.left, handle - gap)
 					: part == 1 ? bounds.left + bounds.width() * buffered : bounds.right;
-			int color = part == 2 ? Color.WHITE : part == 1 ? 0x80ffffff : 0x4dffffff;
+			int color = part == 2 ? Color.WHITE : wide ? (part == 1 ? 0xff81858b : 0xff52565b)
+					: part == 1 ? 0x80ffffff : 0x4dffffff;
 			paint.setColor(color);
 			paint.setAlpha(Math.round(Color.alpha(color) * (alpha / 255f) * (view.isEnabled() ? 1f : 0.45f)));
 			if (end > start) {
 				rect.set(start, centerY - halfHeight, end, centerY + halfHeight);
-				float innerRadius = Math.min(2f * density, halfHeight);
+				float innerRadius = wide ? halfHeight : Math.min(2f * density, halfHeight);
 				float leftRadius = part == 2 ? halfHeight : innerRadius;
 				float rightRadius = part == 2 ? innerRadius
 						: end >= bounds.right ? halfHeight : innerRadius;
@@ -188,7 +245,7 @@ public final class PlayerControlsStyle {
 
 		@Override
 		public int getIntrinsicHeight() {
-			return dp(density, 16);
+			return dp(density, wide ? 10 : 16);
 		}
 
 		@Override

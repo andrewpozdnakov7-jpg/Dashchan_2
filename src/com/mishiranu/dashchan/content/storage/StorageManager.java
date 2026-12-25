@@ -39,7 +39,8 @@ public class StorageManager implements Handler.Callback {
 	private <Data> void performSerialize(Storage<Data> storage, Data data) throws IOException {
 		// The writer only uses the cloned data and the file lock, never the model monitor.
 		synchronized (storage.lock) {
-			StorageFile.write(getFile(storage), getBackupFile(storage), output -> storage.onWrite(data, output));
+			StorageFile.write(getFile(storage), getBackupFile(storage), output -> storage.onWrite(data, output),
+					storage.verifiesSavedData() ? input -> storage.verifySaved(data, input) : null);
 		}
 	}
 
@@ -78,6 +79,14 @@ public class StorageManager implements Handler.Callback {
 				e.printStackTrace();
 			}
 		}
+
+		protected final void readSavedOrThrow() throws IOException {
+			INSTANCE.readVerified(this);
+		}
+
+		protected boolean verifiesSavedData() { return false; }
+
+		protected void verifySaved(Data data, InputStream input) throws IOException {}
 
 		public final Pair<File, File> getFilesForBackup() {
 			File storage = INSTANCE.getFile(this);
@@ -177,6 +186,24 @@ public class StorageManager implements Handler.Callback {
 			StorageFile.restore(getBackupFile(storage), file);
 			StorageFile.restore(getRestoreFile(storage), file);
 			return new FileInputStream(file);
+		}
+	}
+
+	private void readVerified(Storage<?> storage) throws IOException {
+		synchronized (storage.lock) {
+			File primary = getFile(storage);
+			File restore = getRestoreFile(storage);
+			File backup = getBackupFile(storage);
+			File selected = !java.nio.file.Files.notExists(restore.toPath()) ? restore
+					: !java.nio.file.Files.notExists(backup.toPath()) ? backup : primary;
+			if (java.nio.file.Files.notExists(selected.toPath())) return;
+			// A damaged recovery file must not replace the primary before the parser accepts it.
+			try (InputStream input = new FileInputStream(selected)) { storage.onRead(input); }
+			if (!selected.equals(primary)) {
+				java.nio.file.Files.move(selected.toPath(), primary.toPath(),
+						java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+				if (selected.equals(restore)) deleteFile(backup);
+			}
 		}
 	}
 

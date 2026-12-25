@@ -201,8 +201,13 @@ public class FileProvider extends ContentProvider {
 			throw new FileNotFoundException("Provider file is unavailable");
 		}
 		try {
-			if (com.mishiranu.dashchan.content.security.VaultStreams.protectedFile(file)
-					&& System.currentTimeMillis() - file.lastModified() >= 3600000L) throw new FileNotFoundException();
+			String route = getSegments(uri).get(0);
+			if (PATH_SHARE.equals(route) || PATH_SHARED_ATTACHMENT.equals(route)) {
+				long created = file.lastModified(), now = System.currentTimeMillis();
+				if (created <= 0L || created > now || now - created >= 3600000L) {
+					throw new FileNotFoundException("Share copy expired");
+				}
+			}
 			return com.mishiranu.dashchan.content.security.VaultStreams.descriptor(file);
 		} catch (IOException e) { throw new FileNotFoundException("File unavailable"); }
 	}

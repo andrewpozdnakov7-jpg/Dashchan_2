@@ -1,6 +1,7 @@
 package com.mishiranu.dashchan.content.async;
 
 import com.mishiranu.dashchan.content.security.VaultStreams;
+import com.mishiranu.dashchan.content.security.VaultCacheFiles;
 
 import android.net.Uri;
 import chan.content.Chan;
@@ -101,7 +102,15 @@ final class RetryableMediaDownload {
 		final File file;
 		java.io.OutputStream output;
 		ProtectedDownload(File file) { this.file = file; }
-		void restart() throws IOException { close(); output = VaultStreams.write(file); }
+		void restart() throws IOException {
+			close();
+			// Closing seals the existing partial in the container. Release only this
+			// download's temporary entry before reserving space for the new response.
+			if (VaultCacheFiles.packed(file)) VaultCacheFiles.discardPackedMediaPartial(file);
+		}
+		void open(long total) throws IOException {
+			if (output == null) output = VaultStreams.writeMedia(file, file, total);
+		}
 		@Override public void close() throws IOException {
 			if (output != null) { java.io.OutputStream old = output; output = null; old.close(); }
 		}
@@ -115,8 +124,7 @@ final class RetryableMediaDownload {
 		}
 		long position = Math.max(initialStart, 0L);
 		if (initialStart <= 0L) {
-			if (vault != null) vault.restart();
-			else try (RandomAccessFile output = new RandomAccessFile(destination, "rw")) {
+			if (vault == null) try (RandomAccessFile output = new RandomAccessFile(destination, "rw")) {
 				output.setLength(0L);
 			}
 		}
@@ -162,9 +170,14 @@ final class RetryableMediaDownload {
 						total = response.getLength();
 						expectedEnd = total;
 						restartedWithoutRange = true;
-						if (vault != null) vault.restart();
-						else try (RandomAccessFile output = new RandomAccessFile(destination, "rw")) {
-							output.setLength(0L);
+						try {
+							if (vault != null) vault.restart();
+							else try (RandomAccessFile output = new RandomAccessFile(destination, "rw")) {
+								output.setLength(0L);
+							}
+						} catch (IOException e) {
+							response.cleanupAndDisconnect();
+							throw e;
 						}
 						callback.onRestart();
 					} else {
@@ -201,6 +214,7 @@ final class RetryableMediaDownload {
 					openException = e;
 				}
 				if (input != null) {
+					if (vault != null) vault.open(total);
 					try (RandomAccessFile output = vault == null ? new RandomAccessFile(destination, "rw") : null) {
 						if (output != null) output.seek(position);
 						byte[] buffer = new byte[8192];

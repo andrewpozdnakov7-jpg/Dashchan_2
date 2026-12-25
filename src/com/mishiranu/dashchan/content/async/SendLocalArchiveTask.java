@@ -280,7 +280,7 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 			if (threadTitle == null) {
 				threadTitle = posts.iterator().next().subject;
 			}
-			try (Writer writer = new OutputStreamWriter(VaultStreams.write(archiveFile), StandardCharsets.UTF_8)) {
+			try (Writer writer = new OutputStreamWriter(VaultStreams.writeWorkspace(archiveFile), StandardCharsets.UTF_8)) {
 			String defaultName = chan.configuration.getDefaultName(boardName);
 			WakabaLikeHtmlBuilder htmlBuilder = new WakabaLikeHtmlBuilder(threadTitle,
 					boardName, chan.configuration.getBoardTitle(boardName), chan.configuration.getTitle(),
@@ -424,7 +424,7 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 			metadata.put("zipRequested", createZip);
 			metadata.put("mediaPending", !requiredMedia.isEmpty());
 			byte[] manifest = metadata.toString(2).getBytes(StandardCharsets.UTF_8);
-			if (createZip) {
+			if (createZip && protectedTarget) {
 				metadata.put("zipPending", true);
 				byte[] provisional = metadata.toString(2).getBytes(StandardCharsets.UTF_8);
 				preparedZipFile = createPreparedZip(archiveFile.getParentFile(), archiveName, archiveFile, provisional);
@@ -454,7 +454,7 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 		File zipFile = File.createTempFile("archive-", ".zip", directory);
 		boolean success = false;
 		try {
-			try (ZipOutputStream output = new ZipOutputStream(VaultStreams.write(zipFile))) {
+			try (ZipOutputStream output = new ZipOutputStream(VaultStreams.writeWorkspace(zipFile))) {
 				output.putNextEntry(new ZipEntry("manifest.json"));
 				output.write(manifest);
 				output.closeEntry();
@@ -533,14 +533,18 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 				return;
 			}
 			ArrayList<DownloadResult> results = new ArrayList<>();
-			results.add(createDownload(".nomedia", new ByteArrayInputStream(new byte[0])));
+			boolean protectedArchive = result.downloadRoot instanceof VaultArchive;
+			if (!result.getArchiveDirectory().getChild(".nomedia").exists()) {
+				results.add(createDownload(".nomedia", new ByteArrayInputStream(new byte[0])));
+			}
 			// Save the self-contained HTML-only ZIP before the loose files and the potentially long media queue.
 			// If media was requested, the coordinator replaces it with the complete ZIP after downloads finish.
 			if (preparedZipInput != null) {
 				results.add(createDownload(result.archiveName + ".zip", preparedZipInput));
 			}
-			results.add(createDownload(result.archiveName + ".json",
-					new ByteArrayInputStream(result.manifest)));
+			if (protectedArchive) {
+				results.add(createDownload(result.archiveName + ".json", new ByteArrayInputStream(result.manifest)));
+			}
 			results.add(createDownload(result.archiveName + ".html", archiveInput));
 			results.add(createDownload(result.resourceDirectory + "/" + DIRECTORY_THUMBNAILS,
 					result.thumbnailsToDownload, false));
@@ -591,7 +595,7 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 		private final Result result;
 		private final DownloadResult enqueueResult;
 		private int htmlRemaining = 1;
-		private int manifestRemaining = 1;
+		private int manifestRemaining;
 		private int preparedZipRemaining;
 		private final HashSet<String> filesRemaining;
 		private final HashSet<String> thumbnailsRemaining;
@@ -607,6 +611,7 @@ public class SendLocalArchiveTask extends ExecutorTask<Integer, SendLocalArchive
 			this.result = result;
 			this.enqueueResult = enqueueResult;
 			preparedZipRemaining = result.preparedZipFile != null ? 1 : 0;
+			manifestRemaining = result.downloadRoot instanceof VaultArchive ? 1 : 0;
 			filesRemaining = obtainNamesSet(result.filesToDownload);
 			thumbnailsRemaining = obtainNamesSet(result.thumbnailsToDownload);
 			for (int i = 0; i < result.requiredMedia.size(); i++) mediaIndices.put(result.requiredMedia.get(i).path, i);

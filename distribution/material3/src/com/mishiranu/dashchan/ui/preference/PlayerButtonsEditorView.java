@@ -406,7 +406,7 @@ final class PlayerButtonsEditorView extends FrameLayout {
 				cell.setBackground(colors.ripple(colors.cell, dp(12)));
 				if (button == Button.SPEED) {
 					TextView speed;
-					if (Preferences.isPlayerPreviewSpeedTypographyEnabled() && Preferences.isNewVideoPlayerEnabled()) {
+					if (Preferences.isPlayerPreviewSpeedTypographyEnabled() && Preferences.usesVideoPanelControls()) {
 						speed = new TextView(context);
 						speed.setTextColor(colors.ink);
 						PlayerControlsStyle.applyTimeTypography(speed);

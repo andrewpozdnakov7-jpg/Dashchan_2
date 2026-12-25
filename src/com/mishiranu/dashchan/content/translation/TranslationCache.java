@@ -9,7 +9,10 @@ import com.mishiranu.dashchan.BuildConfig;
 import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.content.MainApplication;
 import com.mishiranu.dashchan.content.RetentionExpiry;
+import com.mishiranu.dashchan.content.security.ProfileVault;
+import com.mishiranu.dashchan.content.security.PrivacyResetFiles;
 import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Executor;
 
@@ -42,7 +45,21 @@ final class TranslationCache {
 		}
 	}
 
+	private static final String DB_NAME = "translation-cache-v1.db";
+
+	void clearDiskForVault() throws IOException {
+		expiry.cancel();
+		memory.evictAll();
+		if (database != null) {
+			database.close();
+			database = null;
+		}
+		PrivacyResetFiles.clearChildren(MainApplication.getInstance().getNoBackupFilesDir(),
+				name -> !name.equals(DB_NAME) && !name.startsWith(DB_NAME + "-"));
+	}
+
 	private SQLiteDatabase database() {
+		if (ProfileVault.enabled()) throw new IllegalStateException("Vault uses memory-only translations");
 		if (database == null) {
 			SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(new File(
 					MainApplication.getInstance().getNoBackupFilesDir(), "translation-cache-v1.db"), null);
@@ -60,6 +77,7 @@ final class TranslationCache {
 
 	private DataRetention.Mode mode() {
 		DataRetention.Mode mode = DataRetention.get(DataRetention.Category.TRANSLATIONS);
+		if (ProfileVault.enabled() && mode.usesDisk()) mode = DataRetention.Mode.MEMORY_ONLY;
 		if (mode != previousMode) {
 			expiry.cancel();
 			memory.evictAll();
@@ -190,6 +208,15 @@ final class TranslationCache {
 	}
 
 	boolean clear() {
+		if (ProfileVault.enabled()) {
+			try {
+				clearDiskForVault();
+				return true;
+			} catch (IOException | RuntimeException e) {
+				TranslationDiagnostics.error("cache", "clear_failed", "type", e.getClass().getSimpleName());
+				return false;
+			}
+		}
 		expiry.cancel();
 		memory.evictAll();
 		if (database == null && !new File(MainApplication.getInstance().getNoBackupFilesDir(),

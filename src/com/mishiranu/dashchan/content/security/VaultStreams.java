@@ -7,11 +7,14 @@ import android.os.ProxyFileDescriptorCallback;
 import android.os.storage.StorageManager;
 import android.system.ErrnoException;
 import android.system.OsConstants;
+import android.util.AtomicFile;
 import com.mishiranu.dashchan.content.MainApplication;
 import java.io.*;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
 import java.nio.channels.SeekableByteChannel;
 import java.security.GeneralSecurityException;
+import java.util.UUID;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Set;
@@ -54,11 +57,30 @@ public final class VaultStreams {
 	public static boolean protectedFile(File file) {
 		if (file == null) return false;
 		File dir = file.getParentFile();
-		return dir != null && dir.getParentFile() != null && "vault-v1".equals(dir.getParentFile().getName())
-				&& MainApplication.getInstance() != null && ProfileVault.directory().equals(dir.getParentFile());
+		if (dir == null || MainApplication.getInstance() == null) return false;
+		File root = ProfileVault.directory();
+		File parent = dir.getParentFile();
+		if (root.equals(parent)) return true;
+		return parent != null && root.equals(parent.getParentFile())
+				&& ("photo-editor".equals(parent.getName()) && dir.getName().matches("[0-9a-f]{32}")
+				|| "attachment-picker-v1".equals(parent.getName()) && isPickerSession(dir.getName()));
+	}
+	private static boolean isPickerSession(String name) {
+		if (name.length() != 36) return false;
+		try { return UUID.fromString(name).toString().equals(name); }
+		catch (IllegalArgumentException e) { return false; }
 	}
 	public static String purpose(File file) {
+		File dir = file.getParentFile();
+		File parent = dir.getParentFile();
+		if (parent != null && "attachment-picker-v1".equals(parent.getName())) {
+			// A temporary picker copy is renamed to its content hash after encryption.
+			return "attachment-picker-v1/" + dir.getName();
+		}
 		String name = file.getName();
+		if (parent != null && "photo-editor".equals(parent.getName())) {
+			return "photo-editor/" + dir.getName() + "/" + name;
+		}
 		if (name.endsWith(".part")) name = name.substring(0, name.length() - 5);
 		return file.getParentFile().getName() + "/" + name;
 	}
@@ -68,13 +90,28 @@ public final class VaultStreams {
 	public static OutputStream write(File file) throws IOException {
 		return protectedFile(file) ? write(file, purpose(file)) : new FileOutputStream(file);
 	}
+	public static OutputStream writeWorkspace(File file) throws IOException {
+		if (ProfileVault.enabled() && !protectedFile(file)) throw new IOException("Stale media workspace");
+		return write(file);
+	}
 	public static OutputStream writeFor(File file, File finalName) throws IOException {
 		if (ProfileVault.enabled() && !protectedFile(finalName)) throw new IOException("Stale thumbnail destination");
 		return protectedFile(finalName) ? write(file, purpose(finalName)) : new FileOutputStream(file);
 	}
 	public static InputStream read(File file, String purpose) throws IOException {
 		VaultKeys.Session lease = ProfileVault.require();
-		InputStream raw = new FileInputStream(file);
+		File input = VaultCacheFiles.wrap(file);
+		InputStream stream = VaultCacheFiles.packed(input)
+				? Channels.newInputStream(VaultCacheFiles.input(input)) : new FileInputStream(input);
+		return protectedInput(stream, purpose, lease);
+	}
+	static InputStream readUnpacked(File file) throws IOException {
+		VaultKeys.Session lease = ProfileVault.require();
+		return protectedInput(new FileInputStream(file), purpose(file), lease);
+	}
+
+	private static InputStream protectedInput(InputStream raw, String purpose, VaultKeys.Session lease)
+			throws IOException {
 		try {
 			InputStream clear = lease.stream().newDecryptingStream(raw, VaultKeys.bytes(purpose));
 			track(lease, clear);
@@ -85,7 +122,19 @@ public final class VaultStreams {
 	}
 	public static OutputStream write(File file, String purpose) throws IOException {
 		VaultKeys.Session lease = ProfileVault.require();
-		FileOutputStream raw = new FileOutputStream(file);
+		File output = VaultCacheFiles.wrap(file);
+		return protectedOutput(VaultCacheFiles.packed(output)
+				? VaultCacheFiles.output(output) : new FileOutputStream(output), purpose, lease);
+	}
+	public static OutputStream writeMedia(File file, File finalName, long expectedBytes) throws IOException {
+		if (!VaultCacheFiles.packed(file)) return writeFor(file, finalName);
+		if (!protectedFile(finalName)) throw new IOException("Stale protected media destination");
+		VaultKeys.Session lease = ProfileVault.require();
+		return protectedOutput(VaultCacheFiles.mediaOutput(file, expectedBytes), purpose(finalName), lease);
+	}
+
+	private static OutputStream protectedOutput(OutputStream raw, String purpose, VaultKeys.Session lease)
+			throws IOException {
 		try {
 			OutputStream cipher = lease.stream().newEncryptingStream(raw, VaultKeys.bytes(purpose));
 			return new OutputStream() {
@@ -103,10 +152,48 @@ public final class VaultStreams {
 			};
 		} catch (Exception e) { raw.close(); throw new IOException("Cannot write protected media", e); }
 	}
-	private static SeekableByteChannel channel(File file, VaultKeys.Session lease) throws IOException {
-		FileInputStream raw = new FileInputStream(file);
+	public static byte[] readAtomic(AtomicFile file) throws IOException {
+		if (!protectedFile(file.getBaseFile())) return file.readFully();
+		VaultKeys.Session lease = ProfileVault.require();
+		try (InputStream input = protectedInput(file.openRead(), purpose(file.getBaseFile()), lease)) {
+			return input.readAllBytes();
+		}
+	}
+
+	public interface AtomicWriter {
+		void write(OutputStream output) throws IOException;
+	}
+
+	public static void writeAtomic(AtomicFile file, AtomicWriter writer) throws IOException {
+		boolean protect = protectedFile(file.getBaseFile());
+		if (ProfileVault.enabled() && !protect) throw new IOException("Stale editor workspace");
+		VaultKeys.Session lease = protect ? ProfileVault.require() : null;
+		FileOutputStream raw = file.startWrite();
 		try {
-			SeekableByteChannel channel = lease.stream().newSeekableDecryptingChannel(raw.getChannel(),
+			if (lease != null) {
+				// AtomicFile owns the raw stream until it synchronizes and publishes the ciphertext.
+				OutputStream sink = new FilterOutputStream(raw) {
+					@Override public void write(byte[] b, int off, int len) throws IOException { out.write(b, off, len); }
+					@Override public void close() throws IOException { flush(); }
+				};
+				try (OutputStream cipher = protectedOutput(sink, purpose(file.getBaseFile()), lease)) {
+					writer.write(cipher);
+				}
+			} else writer.write(raw);
+			if (lease != null) check(lease);
+			file.finishWrite(raw);
+		} catch (IOException | RuntimeException | OutOfMemoryError e) {
+			file.failWrite(raw);
+			throw e;
+		}
+	}
+
+	private static SeekableByteChannel channel(File file, VaultKeys.Session lease) throws IOException {
+		File input = VaultCacheFiles.wrap(file);
+		SeekableByteChannel raw = VaultCacheFiles.packed(input)
+				? VaultCacheFiles.input(input) : new FileInputStream(input).getChannel();
+		try {
+			SeekableByteChannel channel = lease.stream().newSeekableDecryptingChannel(raw,
 					VaultKeys.bytes(purpose(file)));
 			// Tink's keyset wrapper must select the authenticated key before size().
 			if (channel.read(ByteBuffer.allocate(1)) != 1) throw new EOFException("Empty media");

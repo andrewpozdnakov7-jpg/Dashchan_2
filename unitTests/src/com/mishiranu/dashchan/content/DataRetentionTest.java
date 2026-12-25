@@ -50,4 +50,30 @@ public class DataRetentionTest {
 		assertTrue(Category.TRANSLATIONS.supports(Mode.MEMORY_ONLY));
 		assertFalse(Mode.MEMORY_ONLY.usesDisk());
 	}
+	@Test public void disablingNewVisitsDoesNotDisableTransferOfExistingHistory() throws Exception {
+		var policy = DataRetention.vaultTransferPolicy(java.util.Map.of(
+				"remember_history", false, "data_retention_history", "5_minutes"));
+		assertFalse(policy.recordsHistory());
+		assertTrue(policy.history().usesDisk());
+		assertFalse(policy.history().isExpired(1L, 400_000L));
+	}
+
+	@Test public void savedTransferPolicyRoundTripsAndUsesOriginalMediaAge() throws Exception {
+		var policy = DataRetention.vaultTransferPolicy(java.util.Map.of(
+				"data_retention_media", "5_minutes", "data_retention_history", "1_hour",
+				"data_retention_attachment_thumbnails", "memory_only",
+				"data_retention_attachment_thumbnails_old_cache", true));
+		java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+		policy.write(new java.io.DataOutputStream(bytes));
+		var recovered = DataRetention.VaultTransferPolicy.read(
+				new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray())));
+		assertEquals(policy, recovered);
+		assertTrue(recovered.recordsHistory());
+		assertEquals(Mode.ONE_HOUR, recovered.history());
+		assertTrue(recovered.allowsCache(Category.MEDIA, 1_000L, 300_999L));
+		assertFalse(recovered.allowsCache(Category.MEDIA, 1_000L, 301_000L));
+		assertTrue(recovered.allowsCache(Category.ATTACHMENT_THUMBNAILS, 1_000L, 301_000L));
+		assertThrows(java.io.IOException.class, () -> DataRetention.vaultTransferPolicy(
+				java.util.Map.of("data_retention_media", "invalid")));
+	}
 }

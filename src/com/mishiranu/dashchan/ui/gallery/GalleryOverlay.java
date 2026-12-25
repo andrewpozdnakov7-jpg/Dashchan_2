@@ -1599,7 +1599,7 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 			return;
 		}
 		GalleryItem currentItem = pagerUnit.getCurrentGalleryItem();
-		boolean modernVideo = !galleryMode && Preferences.isNewVideoPlayerEnabled()
+		boolean modernVideo = !galleryMode && Preferences.usesVideoPanelControls()
 				&& currentItem != null && currentItem.isOpenableVideo(Chan.get(instance.chanName));
 		// Let Toolbar remeasure the title/subtitle using the space released by this action.
 		// Restore the original placement when paging to a photo or returning to the grid.

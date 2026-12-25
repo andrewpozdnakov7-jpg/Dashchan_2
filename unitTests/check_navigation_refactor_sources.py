@@ -71,12 +71,33 @@ class RefactorSourceContracts(unittest.TestCase):
         self.assertLess(drawer.index("host.closeDrawer();"), drawer.index("runPending();"))
         self.assertIn("host.postAfterClose(", drawer)
 
+    def test_locked_vault_defers_startup_until_resume_and_preserves_saved_pages(self):
+        activity = source("ui/MainActivity.java")
+        startup = activity[activity.index("public void onCreate("):activity.index("private static final class CreationLayout")]
+        self.assertIn("ProfileVault.enabled() && !ProfileVault.canReadPages()", startup)
+        self.assertIn("if (!deferredVaultPages) restoreStartupContent(savedInstanceState)", startup)
+        resume = activity[activity.index("protected void onResume("):activity.index("protected void onPostResume(")]
+        self.assertLess(resume.index("ProfileVault.canReadPages() && !SecurityStore.locked(this)"),
+                        resume.index("restoreStartupContent(null)"))
+        save = activity[activity.index("protected void onSaveInstanceState("):activity.index("private void rebasePagesRealtime(")]
+        self.assertLess(save.index("if (deferredVaultPages)"), save.index("writePagesState(pagesState)"))
+        self.assertIn("outState.putBoolean(EXTRA_DEFERRED_VAULT_PAGES, true)", save)
+        self.assertIn("return !deferredVaultPages", save)
+        session = save[save.index("private void savePagesSession("):]
+        self.assertLess(session.index("if (deferredVaultPages"), session.index("createPagesState(true)"))
+
     def test_session_names_version_and_sync_atomic_io_do_not_change(self):
         store = source("ui/PageSessionStore.java")
         for token in ('"pages-session"', '"pages-instance-state"', '"pagesStateVersion"',
-                      "PAGES_STATE_VERSION = 1", "atomicFile.finishWrite", "atomicFile.failWrite",
-                      "deleteAfterRead || !success", "bundle.setClassLoader(classLoader)"):
+                      "PAGES_STATE_VERSION = 1", "atomic.finishWrite", "atomic.failWrite",
+                      "success && deleteAfterRead", "bundle.setClassLoader(classLoader)"):
             self.assertIn(token, store)
+        self.assertIn("ProfileVault.decodeProtected(purpose(file)", store)
+        self.assertIn("if (ProfileVault.enabled()) data = protect(file, data);", store)
+        self.assertIn("!success && !ProfileVault.enabled()", store)
+        for file in ("ui/navigator/PageItem.java", "ui/navigator/SavedPageItem.java",
+                     "ui/navigator/page/PostsStateCodec.java"):
+            self.assertIn("ProfileVault.enabled() ? null :", source(file))
         self.assertNotIn("Executor", store)
         self.assertNotIn("Handler", store)
         self.assertIn('getInternalCacheFile("saved-pages")', source("ui/MainActivity.java"))

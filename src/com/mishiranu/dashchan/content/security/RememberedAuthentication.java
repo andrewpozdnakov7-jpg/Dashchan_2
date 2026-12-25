@@ -18,7 +18,7 @@ import org.json.JSONObject;
 /** A boot-bound receipt inside SecurityStore's atomic, no-backup record. Contains no PIN. */
 final class RememberedAuthentication {
 	static final String KEY = "remembered_authentication";
-	// Historical field name: fresh-proof timestamp initially, latest background start thereafter.
+	// Initially the fresh-proof timestamp. Later, the start of the corresponding lease.
 	final long authenticatedAt;
 	final int minutes;
 	private RememberedAuthentication(long authenticatedAt, int minutes) {
@@ -89,6 +89,15 @@ final class RememberedAuthentication {
 		// but never let this relaxed age check restore access or create proof after ordinary unlock.
 		RememberedAuthentication previous = read(context, state, true);
 		if (previous != null && backgroundAt >= previous.authenticatedAt) save(context, state, backgroundAt);
+	}
+
+	static void keepVaultDeadline(Context context, JSONObject state, long backgroundAt, long deadline) throws Exception {
+		if (deadline <= backgroundAt) return;
+		RememberedAuthentication previous = read(context, state, true);
+		if (previous == null) return;
+		long activityAt = ReauthenticationPolicy.vaultBackgroundReceiptTime(
+				previous.authenticatedAt, previous.minutes, backgroundAt, deadline);
+		if (activityAt >= 0 && activityAt != previous.authenticatedAt) save(context, state, activityAt);
 	}
 
 	private static RememberedAuthentication read(Context context, JSONObject state, boolean startingBackground) {

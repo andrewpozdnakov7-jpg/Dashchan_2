@@ -29,6 +29,7 @@ public final class AppLockActivity extends ComponentActivity {
 	public static final String REMOVE_ADDITIONAL = "remove_additional";
 	public static final String PASSWORD = "vault_password";
 	public static final String VAULT = "vault_enable";
+	public static final String VAULT_EXIT = "vault_exit";
 	private ProfileVault.Prepared vaultSetup;
 	private boolean migrating;
 	public static final String BIOMETRIC = "biometric";
@@ -58,6 +59,7 @@ public final class AppLockActivity extends ComponentActivity {
 	private boolean busy;
 	private volatile boolean resumed;
 	private boolean failedClosed;
+	private volatile int credentialSavedMessage;
 	private boolean retryFailureOnResume;
 	private volatile int authorizationGeneration;
 	private volatile boolean credentialAuthorized, initialSetup;
@@ -127,7 +129,7 @@ public final class AppLockActivity extends ComponentActivity {
 		setContentView(form.root);
 		action = getIntent().getStringExtra("security_action");
 		try {
-			if (SecurityStore.pending(this)) { startReset(); return; }
+			if (PrivacyReset.requiresRecovery(this)) { startReset(); return; }
 			if (action == null) {
 				resumeProfile = ProfileGeneration.current(this);
 				if (state != null) {
@@ -139,9 +141,13 @@ public final class AppLockActivity extends ComponentActivity {
 			}
 			authorizationLease = SecuritySessionProvider.generation(this);
 			boolean enabled = SecurityStore.enabled(this);
-			if (PASSWORD.equals(action) && !ProfileVault.enabled()) { finish(); return; }
-			if (VAULT.equals(action) && (!com.mishiranu.dashchan.BuildConfig.VAULT_PREVIEW
-					|| ProfileVault.enabled() || !enabled || !SecurityStore.authenticationMode(this).pin)) { finish(); return; }
+			if (VAULT_EXIT.equals(action) && (!ProfileVault.enabled() || ProfileVault.migrating())) { finish(); return; }
+			if (PASSWORD.equals(action) && !ProfileVault.enabled() && !SecurityStore.usesPassword(this)) {
+				finish(); return;
+			}
+			if (VAULT.equals(action) && (!com.mishiranu.dashchan.BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS
+					|| ProfileVault.enabled() || !enabled
+					|| !SecurityStore.authenticationMode(this).pin)) { finish(); return; }
 			if (ProfileVault.enabled() && (AUTHENTICATION_MODE.equals(action) || DISABLE.equals(action)
 					|| BIOMETRIC.equals(action))) {
 				approvalDialog = SecureDialogBuilder.lock(this).setTitle(R.string.vault_title)
@@ -252,8 +258,13 @@ public final class AppLockActivity extends ComponentActivity {
 						});
 						return;
 					}
+					boolean promptForNewCredential = (PRIMARY.equals(action) || PASSWORD.equals(action))
+							&& (ProfileVault.enabled() || SecurityStore.usesPassword(this));
+					int savedMessage = PASSWORD.equals(action) ? R.string.vault_password_saved : R.string.vault_pin_saved;
 					SecurityStore.setPin(this, pin, ADDITIONAL.equals(action), () -> settingsAuthorized(generation));
+					if (promptForNewCredential) credentialSavedMessage = savedMessage;
 					runOnUiThread(() -> {
+						if (showFreshCredentialPrompt()) return;
 						if (!canAccept(generation)) return;
 						try { SecurityStore.authenticatedUnlock(this, session + 1); presentSuccess(false, true, this::complete); } catch (IOException e) { unavailable(); }
 					});
@@ -335,7 +346,8 @@ public final class AppLockActivity extends ComponentActivity {
 		boolean biometric = SecurityStore.authenticationMode(this).biometric;
 		approvalDialog = SecureDialogBuilder.lock(this).setTitle(R.string.vault_title)
 				.setMessage(getString(R.string.vault_warning) + "\n\n" + getString(R.string.vault_reset)
-						+ "\n\n" + getString(R.string.vault_scope))
+						+ "\n\n" + getString(R.string.vault_scope)
+						+ "\n\n" + getString(R.string.vault_scope_metadata))
 				.setNegativeButton(android.R.string.cancel, (d, w) -> finish())
 				.setOnCancelListener(d -> finish())
 				.setPositiveButton(R.string.vault_enable, (d, w) -> {
@@ -381,6 +393,7 @@ public final class AppLockActivity extends ComponentActivity {
 			try {
 				SecurityStore.authenticatedUnlock(this, session);
 				if (SecurityStore.locked(this)) throw new IOException("Protected profile locked");
+				com.mishiranu.dashchan.content.database.CommonDatabase.getInstance().getHistory().onVaultUnlocked();
 				migrating = false;
 				presentSuccess(biometric, true, this::complete);
 			} catch (IOException e) { ProfileVault.close(); unavailable(); }
@@ -390,7 +403,7 @@ public final class AppLockActivity extends ComponentActivity {
 		setBusy(true);
 		try {
 			VaultKeys.Session lease = ProfileVault.require();
-			if (VAULT.equals(action)) runMigration(generation, session, lease, granted);
+			if (VAULT.equals(action)) runMigration(generation, session, lease, granted, null);
 			else offerMigration(generation, session, lease, granted, null, 0);
 		} catch (IOException e) { ProfileVault.close(); unavailable(); }
 	}
@@ -401,16 +414,22 @@ public final class AppLockActivity extends ComponentActivity {
 		String message = done ? "" : getString(switch (ProfileVault.stage()) {
 			case 0 -> R.string.vault_pending_sql;
 			case 1 -> R.string.vault_pending_media;
-			default -> R.string.vault_pending_archive;
+			case 2 -> R.string.vault_pending_archive;
+			case 3 -> R.string.vault_pending_work_files;
+			case 4 -> R.string.vault_pending_session;
+			default -> R.string.vault_pending_history;
 		}) + "\n\n" + getString(R.string.vault_restricted);
 		if (report != null) message += (done ? "" : "\n\n") + report.page(this, offset);
+		else if (done) message = getString(R.string.vault_history_moved);
 		android.app.AlertDialog.Builder builder = SecureDialogBuilder.lock(this)
 				.setTitle(done ? R.string.vault_report : R.string.vault_pending).setMessage(message);
 		if (report != null && offset + 16 < report.items.size()) builder.setNeutralButton(R.string.vault_more,
 				(d, w) -> offerMigration(generation, session, lease, granted, report, offset + 16));
 		if (done) builder.setPositiveButton(android.R.string.ok, (d, w) -> granted.run());
 		else {
-			builder.setPositiveButton(R.string.vault_retry, (d, w) -> runMigration(generation, session, lease, granted));
+			byte[] proposal = report != null ? report.proposedInventory : null;
+			builder.setPositiveButton(proposal != null ? R.string.vault_inventory_accept : R.string.vault_retry,
+					(d, w) -> runMigration(generation, session, lease, granted, proposal));
 			builder.setNegativeButton(R.string.vault_defer, (d, w) -> {
 				try {
 					if (!validVaultLease(generation, session)) throw new IOException("Session expired");
@@ -421,13 +440,14 @@ public final class AppLockActivity extends ComponentActivity {
 		}
 		migrationDialog(builder);
 	}
-	private void runMigration(int generation, long session, VaultKeys.Session lease, Runnable granted) {
+	private void runMigration(int generation, long session, VaultKeys.Session lease, Runnable granted, byte[] confirmedProposal) {
 		status.setText(R.string.vault_migrating);
 		worker.execute(() -> {
+			boolean historyOnly = ProfileVault.stage() == ProfileVault.HISTORY_MIGRATION_STAGE;
 			VaultImport.Report report = new VaultImport.Report();
 			try {
 				if (!validVaultLease(generation, session)) throw new IOException("Session expired");
-				ProfileVault.migrate(this, lease, report);
+				ProfileVault.migrate(this, lease, report, confirmedProposal);
 			} catch (IOException | RuntimeException e) {
 				if (ProfileVault.stage() == 2) report.state = R.string.vault_tree_error;
 			}
@@ -437,10 +457,37 @@ public final class AppLockActivity extends ComponentActivity {
 					if (!validVaultLease(generation, session) || ProfileVault.require() != lease)
 						throw new IOException("No migration session");
 					status.setText(ProfileVault.migrating() ? R.string.vault_failed : R.string.vault_report);
-					offerMigration(generation, session, lease, granted, report, 0);
+					offerMigration(generation, session, lease, granted, historyOnly ? null : report, 0);
 				} catch (IOException e) { ProfileVault.close(); unavailable(); }
 			});
 		});
+	}
+
+	private void confirmVaultExit(int generation) {
+		approvalDialog = SecureDialogBuilder.lock(this).setTitle(R.string.vault_exit_action)
+				.setMessage(R.string.vault_exit_warning)
+				.setNegativeButton(android.R.string.cancel, (d, w) -> finish())
+				.setOnCancelListener(d -> finish())
+				.setPositiveButton(R.string.vault_exit_action, (d, w) -> {
+					if (!settingsAuthorized(generation)) return;
+					setBusy(true);
+					migrating = true;
+					status.setText(R.string.vault_exit_copying);
+					worker.execute(() -> {
+						try {
+							ProfileVault.stageExit(this, () -> settingsAuthorized(generation));
+							runOnUiThread(this::startReset);
+						} catch (Exception e) {
+							runOnUiThread(() -> {
+								if (PrivacyReset.requiresRecovery(this)) { startReset(); return; }
+								if (!canAccept(generation)) return;
+								migrating = false;
+								setBusy(false);
+								status.setText(R.string.vault_exit_failed);
+							});
+						}
+					});
+				}).show();
 	}
 
 	private void authorized() {
@@ -454,6 +501,7 @@ public final class AppLockActivity extends ComponentActivity {
 				else { step = Step.NEW; updatePrompt(); }
 			} catch (IOException e) { unavailable(); }
 		}
+		else if (VAULT_EXIT.equals(action)) { confirmVaultExit(generation); }
 		else if (ADDITIONAL.equals(action)) {
 			approvalDialog = SecureDialogBuilder.lock(this).setTitle(R.string.security_additional_pin)
 					.setMessage(ProfileVault.enabled() ? getString(R.string.security_delete_warning) + "\n\n" + getString(R.string.vault_reset) : getString(R.string.security_delete_warning))
@@ -810,6 +858,31 @@ public final class AppLockActivity extends ComponentActivity {
 		// No PIN, authentication proof or settings authorization is saved.
 	}
 
+	private boolean showFreshCredentialPrompt() {
+		int message = credentialSavedMessage;
+		if (message == 0) return false;
+		if (!canAccept(authorizationGeneration)) return true;
+		credentialSavedMessage = 0;
+		try { resumeProfile = ProfileGeneration.current(this); }
+		catch (IOException e) { unavailable(); return true; }
+		ProfileVault.close();
+		getIntent().removeExtra("security_action");
+		action = null;
+		step = Step.UNLOCK;
+		credentialAuthorized = false;
+		authenticatedAt = -1;
+		authorizationGeneration++;
+		authorizationLease = SecuritySessionProvider.generation(this);
+		pinPresentation = true;
+		autoBiometricShown = true;
+		additionalEntry = false;
+		setBusy(false);
+		updatePrompt();
+		if (!failedClosed) status.setText(message);
+		AppSecurity.refresh();
+		return true;
+	}
+
 	private void complete() {
 		if (isFinishing() || isDestroyed()) return;
 		AppSecurity.refresh();
@@ -873,6 +946,7 @@ public final class AppLockActivity extends ComponentActivity {
 		// Retry only after a real departure. A persistent storage/Keystore error
 		// cannot create an automatic recreate loop or turn into an unlock.
 		if (retryFailureOnResume) { retryFailureOnResume = false; recreate(); return; }
+		if (showFreshCredentialPrompt()) return;
 		if (initialSetup) {
 			try {
 				if (SecurityStore.enabled(this)) { initialSetup = false; credentialAuthorized = false; }

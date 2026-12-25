@@ -268,7 +268,13 @@ public final class HiddenThreadSecrets {
 	}
 
 	public static synchronized void clear(Context context) throws Exception {
-		file(context).delete();
-		keyStore().deleteEntry(ALIAS);
+		KeyStore store = keyStore();
+		if (store.containsAlias(ALIAS)) store.deleteEntry(ALIAS);
+		if (store.containsAlias(ALIAS)) throw new IOException("HiddenThread key removal incomplete");
+		AtomicFile file = file(context);
+		file.delete();
+		File base = file.getBaseFile();
+		if (base.exists() || new File(base.getPath() + ".bak").exists() || new File(base.getPath() + ".new").exists())
+			throw new IOException("HiddenThread secret file removal incomplete");
 	}
 }

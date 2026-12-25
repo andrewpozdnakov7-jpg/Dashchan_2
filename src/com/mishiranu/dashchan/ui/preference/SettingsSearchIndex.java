@@ -28,7 +28,7 @@ public final class SettingsSearchIndex {
 			ContentFragment createFragment() { return new SecurityFragment(); }
 		},
 		DATA_RETENTION(R.string.security_title, R.string.security_storage_title) {
-			@Override ContentFragment createFragment() { return new DataRetentionFragment(); }
+			@Override ContentFragment createFragment() { return SecurityFragment.createStorageSettings(); }
 		},
 		GENERAL(R.string.general) {
 			@Override
@@ -150,6 +150,10 @@ public final class SettingsSearchIndex {
 		MEDIA_PLAYER(R.string.media, R.string.video_player) {
 			@Override
 			ContentFragment createFragment() { return new VideoPlayerSettingsFragment(); }
+		},
+		PLAYER_PANEL(R.string.media, R.string.video_player, R.string.video_panel_title) {
+			@Override
+			ContentFragment createFragment() { return new PlayerPanelFragment(); }
 		},
 		PLAYER_BUTTONS(R.string.media, R.string.video_player, R.string.player_buttons_layout) {
 			@Override
@@ -412,10 +416,14 @@ public final class SettingsSearchIndex {
 		add(context, entries, Screen.GENERAL, R.string.general);
 		if (BuildConfig.ENABLE_APP_SECURITY_SETTINGS) {
 			add(context, entries, Screen.SECURITY, R.string.security_title);
-			add(context, entries, Screen.SECURITY, R.string.security_change_pin);
+			add(context, entries, Screen.SECURITY, BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS
+					? R.string.security_change_pin : R.string.security_primary_pin);
 			add(context, entries, Screen.SECURITY, R.string.security_additional_pin);
-			add(context, entries, Screen.SECURITY, R.string.security_status_on, R.string.security_authentication_mode_search, null);
-			add(context, entries, Screen.SECURITY, R.string.security_reentry);
+			add(context, entries, Screen.SECURITY, BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS
+					? R.string.security_status_on : R.string.security_authentication_mode,
+					R.string.security_authentication_mode_search, null);
+			add(context, entries, Screen.SECURITY, BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS
+					? R.string.security_reentry : R.string.security_reauthentication);
 			add(context, entries, Screen.SECURITY, R.string.security_allow_screenshots);
 			add(context, entries, Screen.SECURITY, R.string.security_hide_pip_video, R.string.security_hide_pip_video_summary, null);
 			add(context, entries, Screen.SECURITY, R.string.security_hide_reply_text, R.string.security_hide_reply_text_summary, null);
@@ -423,15 +431,17 @@ public final class SettingsSearchIndex {
 			add(context, entries, Screen.SECURITY, com.mishiranu.dashchan.widget.CompactDialogUi.isEnabled()
 					? R.string.pin_help_title : R.string.security_limits, R.string.security_limits_summary, null);
 			add(context, entries, Screen.SECURITY, R.string.security_guide);
-			add(context, entries, Screen.DATA_RETENTION, R.string.security_storage_title, R.string.security_storage_summary, null);
-			add(context, entries, Screen.DATA_RETENTION, R.string.security_storage_thumbnails, R.string.security_storage_thumbnails_description, null);
-			add(context, entries, Screen.DATA_RETENTION, R.string.security_storage_attachment_thumbnails,
-					R.string.security_storage_attachment_description, null);
-			if (BuildConfig.ENABLE_LOCAL_TRANSLATION) {
-				add(context, entries, Screen.DATA_RETENTION, R.string.security_storage_translations,
-						R.string.security_storage_translations_description, null);
+			if (BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS) {
+				add(context, entries, Screen.DATA_RETENTION, R.string.security_storage_title, R.string.security_storage_summary, null);
+				add(context, entries, Screen.DATA_RETENTION, R.string.security_storage_thumbnails, R.string.security_storage_thumbnails_description, null);
+				add(context, entries, Screen.DATA_RETENTION, R.string.security_storage_attachment_thumbnails,
+						R.string.security_storage_attachment_description, null);
+				if (BuildConfig.ENABLE_LOCAL_TRANSLATION) {
+					add(context, entries, Screen.DATA_RETENTION, R.string.security_storage_translations,
+							R.string.security_storage_translations_description, null);
+				}
+				add(context, entries, Screen.DATA_RETENTION, R.string.security_storage_history, R.string.security_storage_history_description, null);
 			}
-			add(context, entries, Screen.DATA_RETENTION, R.string.security_storage_history, R.string.security_storage_history_description, null);
 		}
 		add(context, entries, Screen.FORUMS, R.string.forums);
 		add(context, entries, Screen.FORUMS, R.string.onechan_ca, R.string.onechan_ca_summary,
@@ -780,6 +790,8 @@ public final class SettingsSearchIndex {
 				R.string.media_images_attachments_summary, null);
 		add(context, entries, Screen.MEDIA_DOWNLOADS, R.string.downloads, R.string.media_downloads_summary, null);
 		add(context, entries, Screen.MEDIA_PLAYER, R.string.video_player, R.string.media_video_player_summary, null);
+		addWithAlias(context, entries, Screen.PLAYER_PANEL, R.string.video_panel_title,
+				R.string.video_panel_wide, null, R.string.video_panel_seek);
 		add(context, entries, Screen.MEDIA_PLAYER, R.string.playback_speed, R.string.playback_speed_settings__summary, null);
 		if (BuildConfig.ENABLE_EXPERIMENTAL_INTERFACE_MOTION) {
 			add(context, entries, Screen.PLAYER_BUTTONS, R.string.player_buttons_layout,

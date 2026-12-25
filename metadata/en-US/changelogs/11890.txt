@@ -1,0 +1,4 @@
+- New video player panel with a wide seek bar. Fixed aspect ratios and opening animations for some videos.
+- Arhivach tags, sorting, date filters and images from deleted posts. Added experimental DioChan and Vecchiochan support.
+- Cached media gallery, favorites folders, multi-photo editing and archive ZIP validation.
+- Reduced background requests and improved Pikabu comment loading. Fixed the reply counter and Back gesture.

@@ -496,7 +496,7 @@ public class LocalArchivesFragment extends ContentFragment {
 			int typeResId = item.hasHtml() && item.hasZip() ? R.string.local_archive_html_zip
 					: item.hasHtml() ? R.string.local_archive_html : R.string.local_archive_zip;
 			CharSequence type = holder.itemView.getContext().getText(typeResId);
-			CharSequence details = item.isExternal()
+			CharSequence details = item.sourceName != null && !item.sourceName.isEmpty()
 					? holder.itemView.getContext().getString(R.string.local_archive_type_source, type, item.sourceName)
 					: type;
 			viewHolder.text2.setText(item.getTitle() != null ? item.name + " · " + details : details);

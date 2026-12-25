@@ -32,7 +32,7 @@ final class PostsStateCodec {
 		}
 		// Reserved legacy history flag. A new visit must not inherit it from a saved page.
 		dest.writeByte((byte) 0);
-		dest.writeString(state.threadTitle);
+		dest.writeString(com.mishiranu.dashchan.content.security.ProfileVault.enabled() ? null : state.threadTitle);
 		dest.writeByte((byte) (state.scrollToPostNumber != null ? 1 : 0));
 		if (state.scrollToPostNumber != null) {
 			state.scrollToPostNumber.writeToParcel(dest, flags);

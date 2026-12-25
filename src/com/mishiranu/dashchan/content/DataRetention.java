@@ -13,6 +13,7 @@ import com.mishiranu.dashchan.ui.FragmentHandler;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.WeakHashMap;
 import com.mishiranu.dashchan.content.translation.TranslationController;
@@ -106,8 +107,14 @@ public final class DataRetention {
 		}
 	}
 
+	private static boolean useExperimentalPolicies() {
+		return BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS
+				|| com.mishiranu.dashchan.content.security.ProfileVault.enabled();
+	}
+
 	public static boolean isManualSaveEnabled(ManualSave category) {
-		return Preferences.PREFERENCES == null || Preferences.PREFERENCES.getBoolean(category.key, true);
+		return !useExperimentalPolicies() || Preferences.PREFERENCES == null
+				|| Preferences.PREFERENCES.getBoolean(category.key, true);
 	}
 
 	public static boolean setManualSaveEnabled(ManualSave category, boolean enabled) {
@@ -131,8 +138,81 @@ public final class DataRetention {
 
 	public static Mode get(Category category) {
 		if (Preferences.PREFERENCES == null) return Mode.DEFAULT;
-		return resolve(category, Preferences.PREFERENCES.getString(category.preferenceKey, Mode.DEFAULT.id),
-				category != Category.HISTORY || Preferences.isRememberHistory());
+		String id = useExperimentalPolicies() ? Preferences.PREFERENCES.getString(category.preferenceKey, Mode.DEFAULT.id)
+				: Mode.DEFAULT.id;
+		return resolve(category, id, category != Category.HISTORY || Preferences.isRememberHistory());
+	}
+
+	/** The transfer carries one policy across process restarts. Recording new visits
+	 * is independent of retaining the visits that are already present. */
+	public record VaultTransferPolicy(Mode media, Mode thumbnails, Mode attachmentThumbnails, Mode threads,
+			Mode history, boolean recordsHistory, boolean keepOldThumbnails, boolean keepOldAttachmentThumbnails) {
+		public boolean allowsCache(Category category, long modified, long now) {
+			Mode mode = switch (category) {
+				case MEDIA -> media;
+				case MEDIA_THUMBNAILS -> thumbnails;
+				case ATTACHMENT_THUMBNAILS -> attachmentThumbnails;
+				default -> throw new IllegalArgumentException("Invalid cache category for Vault transfer");
+			};
+			boolean keepOld = category == Category.MEDIA_THUMBNAILS && keepOldThumbnails
+					|| category == Category.ATTACHMENT_THUMBNAILS && keepOldAttachmentThumbnails;
+			return (mode.usesDisk() || mode == Mode.MEMORY_ONLY && keepOld) && !mode.isExpired(modified, now);
+		}
+
+		public void write(java.io.DataOutput output) throws java.io.IOException {
+			for (Mode mode : List.of(media, thumbnails, attachmentThumbnails, threads, history)) output.writeUTF(mode.id);
+			output.writeBoolean(recordsHistory);
+			output.writeBoolean(keepOldThumbnails);
+			output.writeBoolean(keepOldAttachmentThumbnails);
+		}
+
+		public static VaultTransferPolicy read(java.io.DataInput input) throws java.io.IOException {
+			return new VaultTransferPolicy(readMode(input, Category.MEDIA), readMode(input, Category.MEDIA_THUMBNAILS),
+					readMode(input, Category.ATTACHMENT_THUMBNAILS), readMode(input, Category.THREADS),
+					readMode(input, Category.HISTORY), input.readBoolean(), input.readBoolean(), input.readBoolean());
+		}
+
+		private static Mode readMode(java.io.DataInput input, Category category) throws java.io.IOException {
+			String id = input.readUTF();
+			Mode mode = Mode.fromId(id);
+			if (!mode.id.equals(id) || mode == Mode.DISABLED || !category.supports(mode)) {
+				throw new java.io.IOException("Invalid Vault transfer retention policy");
+			}
+			return mode;
+		}
+	}
+
+	public static VaultTransferPolicy captureVaultTransferPolicy() throws java.io.IOException {
+		if (Preferences.PREFERENCES == null) throw new java.io.IOException("Retention settings unavailable");
+		return vaultTransferPolicy(Preferences.PREFERENCES.getAll());
+	}
+
+	public static VaultTransferPolicy vaultTransferPolicy(java.util.Map<String, ?> values) throws java.io.IOException {
+		boolean remember = readTransferFlag(values, Preferences.KEY_REMEMBER_HISTORY, Preferences.DEFAULT_REMEMBER_HISTORY);
+		// In the UI, disabling recording leaves existing history readable without a cutoff.
+		Mode history = remember ? transferMode(values, Category.HISTORY) : Mode.DEFAULT;
+		return new VaultTransferPolicy(transferMode(values, Category.MEDIA), transferMode(values, Category.MEDIA_THUMBNAILS),
+				transferMode(values, Category.ATTACHMENT_THUMBNAILS), transferMode(values, Category.THREADS), history, remember,
+				readTransferFlag(values, existingCacheKey(Category.MEDIA_THUMBNAILS), false),
+				readTransferFlag(values, existingCacheKey(Category.ATTACHMENT_THUMBNAILS), false));
+	}
+
+	private static Mode transferMode(java.util.Map<String, ?> values, Category category) throws java.io.IOException {
+		Object value = values.get(category.preferenceKey);
+		if (value == null) return Mode.DEFAULT;
+		if (value instanceof String id) {
+			Mode mode = Mode.fromId(id);
+			if (mode.id.equals(id) && mode != Mode.DISABLED && category.supports(mode)) return mode;
+		}
+		throw new java.io.IOException("Invalid saved retention mode");
+	}
+
+	private static boolean readTransferFlag(java.util.Map<String, ?> values, String key, boolean fallback)
+			throws java.io.IOException {
+		Object value = values.get(key);
+		if (value == null) return fallback;
+		if (value instanceof Boolean flag) return flag;
+		throw new java.io.IOException("Invalid saved retention flag");
 	}
 
 	/** The caller must handle a failed preference commit and explicit existing-data cleanup separately. */
@@ -180,10 +260,7 @@ public final class DataRetention {
 				success = switch (category) {
 					case MEDIA_THUMBNAILS -> CacheManager.getInstance().eraseMediaThumbnailsCache();
 					case ATTACHMENT_THUMBNAILS -> CacheManager.getInstance().eraseAttachmentThumbnailsCache();
-					case HISTORY -> {
-						CommonDatabase.getInstance().getHistory().clearHistory(null);
-						yield true;
-					}
+					case HISTORY -> CommonDatabase.getInstance().getHistory().clearHistory(null);
 					default -> false;
 				};
 			} catch (InterruptedException e) {
@@ -201,7 +278,7 @@ public final class DataRetention {
 	}
 
 	public static boolean isPolicyKey(Category category, String changedKey) {
-		return category.preferenceKey.equals(changedKey)
+		return useExperimentalPolicies() && category.preferenceKey.equals(changedKey)
 				|| category == Category.HISTORY && Preferences.KEY_REMEMBER_HISTORY.equals(changedKey);
 	}
 
@@ -241,23 +318,25 @@ public final class DataRetention {
 				? System.currentTimeMillis() : time + mode.lifetimeMillis);
 	}
 
+	public static Set<PagesDatabase.ThreadKey> openThreadKeys() {
+		HashSet<PagesDatabase.ThreadKey> result = new HashSet<>();
+		for (Activity activity : new ArrayList<>(activities.keySet())) {
+			if (activity instanceof FragmentHandler handler && !activity.isDestroyed()) {
+				for (DrawerForm.Page page : handler.obtainDrawerPages()) {
+					if (page.threadNumber != null) {
+						result.add(new PagesDatabase.ThreadKey(page.chanName, page.boardName, page.threadNumber));
+					}
+				}
+			}
+		}
+		return result;
+	}
+
 	private static void expireThreadsAsync() {
 		if (!get(Category.THREADS).hasExpiration()) return;
 		ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> {
 			try {
-				Set<PagesDatabase.ThreadKey> openThreads = ConcurrentUtils.mainGet(() -> {
-					HashSet<PagesDatabase.ThreadKey> result = new HashSet<>();
-					for (Activity activity : new ArrayList<>(activities.keySet())) {
-						if (activity instanceof FragmentHandler handler && !activity.isDestroyed()) {
-							for (DrawerForm.Page page : handler.obtainDrawerPages()) {
-								if (page.threadNumber != null) {
-									result.add(new PagesDatabase.ThreadKey(page.chanName, page.boardName, page.threadNumber));
-								}
-							}
-						}
-					}
-					return result;
-				});
+				Set<PagesDatabase.ThreadKey> openThreads = ConcurrentUtils.mainGet(DataRetention::openThreadKeys);
 				threadExpiry.schedule(PagesDatabase.getInstance().expireCachedThreads(openThreads));
 			} catch (RuntimeException e) {
 				android.util.Log.w("DataRetention", "thread_expiry_failed " + e.getClass().getSimpleName());

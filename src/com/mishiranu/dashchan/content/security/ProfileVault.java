@@ -2,6 +2,7 @@ package com.mishiranu.dashchan.content.security;
 
 import android.content.Context;
 import android.os.SystemClock;
+import android.util.Base64;
 import com.mishiranu.dashchan.BuildConfig;
 import com.mishiranu.dashchan.content.MainApplication;
 import java.io.File;
@@ -10,6 +11,7 @@ import java.io.InterruptedIOException;
 import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.function.BooleanSupplier;
+import javax.crypto.Mac;
 import org.json.JSONObject;
 
 /** The persistent state contains only sealed key material. A remembered UI login
@@ -17,16 +19,24 @@ import org.json.JSONObject;
 public final class ProfileVault {
 	private ProfileVault() {}
 	private static volatile boolean enabled, migrating, deferred;
+	static final int HISTORY_MIGRATION_STAGE = 5;
+	private static final int COMPLETE_STAGE = 6;
 	private static volatile int stage;
 	private static volatile String source;
 	private static final Object migrationLock = new Object();
 	private static final ThreadLocal<VaultKeys.Session> migratingSession = new ThreadLocal<>();
+	private static final ThreadLocal<VaultKeys.Session> exitSession = new ThreadLocal<>();
+	private record ExitRecovery(VaultKeys.Session lease, BooleanSupplier permitted) {}
+	private static final ThreadLocal<ExitRecovery> recoveringExit = new ThreadLocal<>();
+	private static volatile VaultKeys.Session exitOwner;
+	private static volatile boolean exitReady;
 	private static void restore(JSONObject record) {
 		stage = record.optInt("stage", 0);
 		source = record.optString("archiveSource", "");
-		migrating = record.optBoolean("migrating", true);
+		migrating = record.optBoolean("migrating", true) || stage < COMPLETE_STAGE;
 	}
 	private static volatile VaultKeys.Session current;
+	private static volatile long currentEpoch = -1;
 	private static volatile int minutes;
 	private static volatile long deadline = Long.MAX_VALUE;
 	private static volatile boolean background;
@@ -57,34 +67,58 @@ public final class ProfileVault {
 	}
 	public static boolean enabled() { return enabled; }
 	public static boolean migrating() { return migrating; }
+	static boolean reauthenticatesImmediately() { return enabled && minutes == 0; }
 	public static boolean available() { return !enabled || current != null && SystemClock.elapsedRealtime() < deadline; }
 	static VaultKeys.Session require() throws IOException {
+		ExitRecovery recovery = recoveringExit.get();
+		if (recovery != null) {
+			if (!recovery.permitted().getAsBoolean() || Thread.currentThread().isInterrupted()) {
+				throw new InterruptedIOException("Vault transfer authorization ended");
+			}
+			recovery.lease().check();
+			return recovery.lease();
+		}
 		VaultKeys.Session value = current;
+		long epoch = currentEpoch;
+		VaultKeys.Session transfer = exitOwner;
+		if (transfer != null && exitSession.get() != transfer) throw new IOException("Vault transfer in progress");
 		VaultKeys.Session owner = migratingSession.get();
 		if (owner != null && owner != value) throw new IOException("Migration session changed");
 		if (value == null || SystemClock.elapsedRealtime() >= deadline) throw new IOException("Protected data locked");
+		if (epoch < 0 || SecuritySessionProvider.vaultEpoch(MainApplication.getInstance()) != epoch || current != value)
+			throw new IOException("Protected data authorization ended");
 		value.check();
 		return value;
 	}
 	static synchronized void close() {
 		VaultKeys.Session previous = current;
 		current = null;
+		currentEpoch = -1;
 		deferred = false;
 		deadline = 0;
 		if (previous != null) previous.close();
 		VaultStreams.revoke();
+		VaultCacheFiles.revoke();
+	}
+	static void reconcileAuthorization(Context context) {
+		VaultKeys.Session value = current;
+		long epoch = currentEpoch;
+		if (value != null && SecuritySessionProvider.vaultEpoch(context) != epoch) {
+			synchronized (ProfileVault.class) { if (current == value && currentEpoch == epoch) close(); }
+		}
 	}
 	static synchronized void interact() {
-		if (current != null && !background && available() && (!migrating || deferred)) {
+		if (current != null && !background && exitOwner == null && available() && (!migrating || deferred)) {
 			deadline = minutes == 0 ? Long.MAX_VALUE : SystemClock.elapsedRealtime() + 60000L * minutes;
 		}
 	}
 	static synchronized void visibility(boolean visible) {
 		if (!enabled || background == !visible) return;
 		background = !visible;
-		if (current == null) return;
-		if (!available() || !visible && minutes == 0) { close(); return; }
-		if (!visible) deadline = SystemClock.elapsedRealtime() + minutes * 60000L;
+		if (current != null && (!available() || !visible && minutes == 0)) close();
+	}
+	static synchronized long backgroundDeadline() {
+		return background && current != null ? deadline : 0L;
 	}
 	public static void videoProgress() { if (enabled && !background) interact(); }
 	static long remaining() {
@@ -105,6 +139,9 @@ public final class ProfileVault {
 		private final Context application;
 		private boolean attempted;
 		Prepared(Context context, char[] pin, boolean installing) throws Exception {
+			if (installing && !BuildConfig.ENABLE_EXPERIMENTAL_SECURITY_SETTINGS) {
+				throw new IOException("Vault setup is unavailable in this distribution");
+			}
 			this.installing = installing;
 			application = context.getApplicationContext();
 			JSONObject state = SecurityStore.update(context, s -> new JSONObject(s.toString()));
@@ -156,11 +193,15 @@ public final class ProfileVault {
 	}
 	static synchronized void install(VaultKeys.Session value, int interval, BooleanSupplier valid) throws IOException {
 		if (!valid.getAsBoolean()) throw new IOException("Authorization expired");
+		long epoch = SecuritySessionProvider.vaultEpoch(MainApplication.getInstance());
+		if (epoch < 0 || !valid.getAsBoolean()) throw new IOException("Authorization expired");
 		close();
 		background = false;
 		deadline = Long.MAX_VALUE;
+		currentEpoch = epoch;
 		current = value;
 		interval(interval);
+		VaultCacheFiles.onUnlock();
 	}
 	static void biometric(Context context, BiometricAttempt attempt, BooleanSupplier valid) throws Exception {
 		if (!enabled) return;
@@ -178,6 +219,57 @@ public final class ProfileVault {
 			if (candidate != null) candidate.close();
 		}
 	}
+	static void stageExit(Context context, BooleanSupplier valid) throws IOException {
+		synchronized (migrationLock) {
+			VaultKeys.Session lease;
+			long previousDeadline;
+			synchronized (ProfileVault.class) {
+				if (!enabled || migrating || background || !valid.getAsBoolean()) {
+					throw new IOException("Protected transfer unavailable");
+				}
+				lease = require();
+				previousDeadline = deadline;
+				exitSession.set(lease);
+				exitOwner = lease;
+				deadline = Long.MAX_VALUE;
+			}
+			try {
+				VaultExit.stage(context, lease, () -> valid.getAsBoolean() && current == lease);
+				exitReady = true;
+				close();
+			} finally {
+				synchronized (ProfileVault.class) {
+					if (current == lease) deadline = previousDeadline;
+					exitOwner = null;
+				}
+				exitSession.remove();
+				AppSecurity.watchIdle();
+			}
+		}
+	}
+
+	static void finishExit(Context context, char[] credential, BooleanSupplier permitted) throws Exception {
+		JSONObject record = SecurityStore.update(context, state -> {
+			JSONObject value = state.getJSONObject(FIELD);
+			if (!value.getString("id").equals(state.optString(VaultExit.PENDING))) {
+				throw new IOException("Unexpected transfer profile");
+			}
+			return value;
+		});
+		try (VaultKeys.Session lease = VaultKeys.fromPin(context, record, credential)) {
+			recoveringExit.set(new ExitRecovery(lease, permitted));
+			try { VaultExit.finish(context); }
+			finally { recoveringExit.remove(); }
+		}
+	}
+
+	public static boolean transferring() { return exitOwner != null || exitReady; }
+
+	public static boolean discardAbandonedTransfer(Context context) {
+		try { VaultExit.discardAbandoned(context); return true; }
+		catch (IOException e) { return false; }
+	}
+
 	static void reset(Context context) throws IOException {
 		close();
 		// If power fails after alias deletion, the same pending transaction may be retried.
@@ -193,20 +285,24 @@ public final class ProfileVault {
 	}
 	public static File directory() { return new File(MainApplication.getInstance().getCacheDir(), "vault-v1"); }
 	public static byte[] encode(String purpose, byte[] input) throws IOException {
-		if (!enabled) return input;
+		return enabled ? encodeProtected(purpose, input) : input;
+	}
+	public static byte[] encodeProtected(String purpose, byte[] input) throws IOException {
 		VaultKeys.Session value = require();
 		try {
 			byte[] out = VaultKeys.seal(value.records(), input, VaultKeys.bytes("Slooop/v1/" + purpose));
-			value.check();
+			if (require() != value) throw new IOException("Vault authorization ended");
 			return out;
 		} catch (GeneralSecurityException e) { throw new IOException("Cannot protect record", e); }
 	}
 	public static byte[] decode(String purpose, byte[] input) throws IOException {
-		if (!enabled) return input;
+		return enabled ? decodeProtected(purpose, input) : input;
+	}
+	public static byte[] decodeProtected(String purpose, byte[] input) throws IOException {
 		VaultKeys.Session value = require();
 		try {
 			byte[] out = VaultKeys.open(value.records(), input, VaultKeys.bytes("Slooop/v1/" + purpose));
-			value.check();
+			if (require() != value) throw new IOException("Vault authorization ended");
 			return out;
 		} catch (GeneralSecurityException e) { throw new IOException("Invalid protected record", e); }
 	}
@@ -218,6 +314,86 @@ public final class ProfileVault {
 	}
 	public static boolean mediaBlocked() { return migrating && (!deferred || stage < 2); }
 	public static boolean pagesBlocked() { return migrating && (!deferred || stage < 1); }
+	public static final class PageUnavailableException extends android.os.OperationCanceledException {
+		public PageUnavailableException(IOException cause) {
+			super("Protected page unavailable");
+			initCause(cause);
+		}
+	}
+
+	/** Access is confined to this purpose and this unlocked session. Bulk callers check
+	 * authorization between batches and again before publishing a result. */
+	public static final class HistoryAccess {
+		private static final String PURPOSE = "Slooop/v1/history/";
+		private final VaultKeys.Session session;
+
+		private HistoryAccess(VaultKeys.Session session) { this.session = session; }
+
+		public void check() throws IOException {
+			if (require() != session || stage < COMPLETE_STAGE && migratingSession.get() != session
+					&& recoveringExit.get() == null) {
+				throw new IOException("Protected history unavailable");
+			}
+		}
+
+		public String token(String identity) throws IOException {
+			try {
+				Mac mac = Mac.getInstance("HmacSHA256");
+				mac.init(session.names());
+				return Base64.encodeToString(mac.doFinal(VaultKeys.bytes(PURPOSE + identity)),
+						Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP);
+			} catch (GeneralSecurityException e) {
+				throw new IOException("Cannot identify history record", e);
+			}
+		}
+
+		public byte[] seal(String token, byte[] input) throws IOException {
+			try {
+				return VaultKeys.seal(session.records(), input, VaultKeys.bytes(PURPOSE + token));
+			} catch (GeneralSecurityException e) {
+				throw new IOException("Cannot protect history record", e);
+			}
+		}
+
+		public byte[] open(String token, byte[] input) throws IOException {
+			try {
+				return VaultKeys.open(session.records(), input, VaultKeys.bytes(PURPOSE + token));
+			} catch (GeneralSecurityException e) {
+				throw new IOException("Invalid history record", e);
+			}
+		}
+	}
+
+	public static HistoryAccess historyAccess() throws IOException {
+		HistoryAccess access = new HistoryAccess(require());
+		access.check();
+		return access;
+	}
+
+	/** A legacy restore must reopen the history migration even if a lock/unlock
+	 * ran the scheduled migration before the staged database was actually applied. */
+	public static void prepareHistoryRestore(Context context, boolean applying) throws IOException {
+		if (!enabled) return;
+		int historyStage = SecurityStore.update(context, state -> {
+			JSONObject record = state.getJSONObject(FIELD);
+			if (state.optBoolean("reset_pending")) throw new IOException("Profile reset pending");
+			if (record.optInt("stage", 0) >= COMPLETE_STAGE) {
+				record.put("stage", HISTORY_MIGRATION_STAGE);
+				record.put("migrating", true);
+			}
+			return record.optInt("stage", 0);
+		});
+		if (applying) synchronized (ProfileVault.class) {
+			stage = historyStage;
+			migrating = true;
+		}
+	}
+
+	public static boolean canReadPages() {
+		if (!enabled) return true;
+		if (pagesBlocked()) return false;
+		try { require(); return true; } catch (IOException e) { return false; }
+	}
 	static synchronized void defer(VaultKeys.Session active) throws IOException {
 		if (require() != active || !migrating || background) throw new IOException("No migration to defer");
 		deferred = true;
@@ -229,30 +405,32 @@ public final class ProfileVault {
 			active.check();
 			JSONObject record = state.getJSONObject(FIELD);
 			if (state.optBoolean("reset_pending") || !active.id.equals(record.getString("id"))
-					|| !record.getBoolean("migrating") || record.optInt("stage", 0) != next - 1)
+					|| (!record.getBoolean("migrating") && next < 4) || record.optInt("stage", 0) != next - 1)
 				throw new IOException("Migration state changed");
 			record.put("stage", next);
-			if (next == 3) record.put("migrating", false);
+			record.put("migrating", next != COMPLETE_STAGE);
 			return null;
 		});
 		synchronized (ProfileVault.class) {
 			if (require() != active) throw new IOException("Stale migration");
 			stage = next;
-			migrating = next != 3;
+			migrating = next != COMPLETE_STAGE;
 		}
 	}
-	static void migrate(Context context, VaultKeys.Session active, VaultImport.Report report) throws IOException {
+	static void migrate(Context context, VaultKeys.Session active, VaultImport.Report report, byte[] confirmedProposal)
+			throws IOException {
 		synchronized (migrationLock) {
 			synchronized (ProfileVault.class) {
 				if (!migrating || deferred || background || require() != active) throw new IOException("No active migration");
 				deadline = Long.MAX_VALUE;
 			}
 			migratingSession.set(active);
-			try { runSteps(context, active, report); }
+			try { runSteps(context, active, report, confirmedProposal); }
 			finally { migratingSession.remove(); }
 		}
 	}
-	private static void runSteps(Context context, VaultKeys.Session active, VaultImport.Report report) throws IOException {
+	private static void runSteps(Context context, VaultKeys.Session active, VaultImport.Report report, byte[] confirmedProposal)
+			throws IOException {
 		if (stage == 0) {
 			com.mishiranu.dashchan.content.database.PagesDatabase.getInstance().protectCache();
 			checkpoint(context, active, 1);
@@ -261,9 +439,26 @@ public final class ProfileVault {
 			com.mishiranu.dashchan.content.CacheManager.getInstance().protectCache();
 			checkpoint(context, active, 2);
 		}
-		if (stage != 2 || require() != active) throw new IOException("Unknown migration stage");
-		VaultImport.run(context, source, report, active);
-		checkpoint(context, active, 3);
+		if (stage == 2) {
+			if (!VaultImport.run(context, source, report, active, confirmedProposal)) return;
+			checkpoint(context, active, 3);
+		}
+		if (stage == 3) {
+			com.mishiranu.dashchan.content.CacheManager.getInstance().protectCache();
+			com.mishiranu.dashchan.content.CacheManager.getInstance().protectLegacyWorkFiles();
+			com.mishiranu.dashchan.content.translation.TranslationController.clearDiskForVault();
+			com.mishiranu.dashchan.content.storage.MyPostsStorage.getInstance().protectSavedComments();
+			checkpoint(context, active, 4);
+		}
+		if (stage == 4) {
+			com.mishiranu.dashchan.content.CacheManager.getInstance().removeLegacyTransferFiles();
+			com.mishiranu.dashchan.ui.PageSessionStore.protectSavedState(context);
+			checkpoint(context, active, HISTORY_MIGRATION_STAGE);
+		}
+		if (stage != HISTORY_MIGRATION_STAGE || require() != active) throw new IOException("Unknown migration stage");
+		VaultArchive.protectRestoredArchives(context, active);
+		com.mishiranu.dashchan.content.database.CommonDatabase.getInstance().getHistory().protectHistory();
+		checkpoint(context, active, COMPLETE_STAGE);
 		interact();
 	}
 }

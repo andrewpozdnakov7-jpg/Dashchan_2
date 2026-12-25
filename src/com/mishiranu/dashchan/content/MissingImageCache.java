@@ -50,6 +50,10 @@ final class MissingImageCache {
 		entries.remove(key);
 	}
 
+	void clear() {
+		entries.clear();
+	}
+
 	int size() {
 		prune(clock.getAsLong());
 		return entries.size();

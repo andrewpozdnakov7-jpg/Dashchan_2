@@ -27,7 +27,6 @@ import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.FlagUtils;
 import com.mishiranu.dashchan.util.Hasher;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
@@ -432,10 +431,12 @@ public class PagesDatabase {
 
 	private enum MigrationRequest {GET_META, COLLECT_DIFF_POSTS}
 
-	private static final PagesDatabase INSTANCE = new PagesDatabase();
+	private static final class Holder {
+		static final PagesDatabase INSTANCE = new PagesDatabase();
+	}
 
 	public static PagesDatabase getInstance() {
-		return INSTANCE;
+		return Holder.INSTANCE;
 	}
 
 	private final Helper helper = new Helper();
@@ -551,6 +552,7 @@ public class PagesDatabase {
 	}
 
 	private void cleanup(Set<ThreadKey> excludeThreads, boolean force) {
+		if (com.mishiranu.dashchan.content.security.ProfileVault.transferring()) return;
 		HashSet<ThreadKey> removeThreads = null;
 		boolean shouldRemove = false;
 		try (Cursor cursor = database.rawQuery("SELECT " +
@@ -1188,6 +1190,100 @@ public class PagesDatabase {
 	public void protectCache() throws IOException {
 		ProtectedPosts.migrate(database);
 		invalidateContextSnapshots();
+	}
+
+	private static final String EXIT_RETAINED = "vault_exit_retained";
+
+	public void snapshotForVaultExit(File destination, DataRetention.Mode mode) throws IOException {
+		if (destination.exists()) throw new IOException("Thread database destination already exists");
+		HashSet<ThreadKey> retained = ConcurrentUtils.mainGet(() -> {
+			HashSet<ThreadKey> result = new HashSet<>(DataRetention.openThreadKeys());
+			synchronized (retentionViews) { result.addAll(retentionViews.values()); }
+			for (FavoritesStorage.FavoriteItem item : FavoritesStorage.getInstance().getThreads(null)) {
+				result.add(new ThreadKey(item.chanName, item.boardName, item.threadNumber));
+			}
+			addTrackedThreads(result);
+			return result;
+		});
+		try {
+			database.execSQL("VACUUM INTO ?", new Object[]{destination.getAbsolutePath()});
+			try (SQLiteDatabase copy = openExitCopy(destination)) {
+				copy.beginTransaction();
+				try {
+					writeExitRetained(copy, retained);
+					pruneExitCopy(copy, mode);
+					copy.setTransactionSuccessful();
+				} finally { copy.endTransaction(); }
+			}
+		} catch (RuntimeException e) {
+			throw new IOException("Cannot copy the protected thread database", e);
+		}
+	}
+
+	private static SQLiteDatabase openExitCopy(File file) {
+		SQLiteDatabase.OpenParams params = new SQLiteDatabase.OpenParams.Builder()
+				.setJournalMode(SQLiteDatabase.JOURNAL_MODE_DELETE).build();
+		return SQLiteDatabase.openDatabase(file, params);
+	}
+
+	private static void writeExitRetained(SQLiteDatabase copy, Set<ThreadKey> retained) {
+		copy.execSQL("CREATE TABLE " + EXIT_RETAINED + " (chan_name TEXT, board_name TEXT, thread_number TEXT, "
+				+ "PRIMARY KEY (chan_name, board_name, thread_number)) WITHOUT ROWID");
+		for (ThreadKey key : retained) {
+			copy.execSQL("INSERT INTO " + EXIT_RETAINED + " VALUES (?, ?, ?)",
+					new Object[]{key.chanName, key.boardName, key.threadNumber});
+		}
+	}
+
+	public static void pruneLegacyVaultExit(File destination, DataRetention.Mode mode, Set<ThreadKey> retained)
+			throws IOException {
+		try (SQLiteDatabase copy = openExitCopy(destination)) {
+			android.database.DatabaseUtils.longForQuery(copy, "PRAGMA secure_delete=ON", null);
+			copy.beginTransaction();
+			try {
+				writeExitRetained(copy, retained);
+				pruneExitCopy(copy, mode);
+				copy.execSQL("DROP TABLE " + EXIT_RETAINED);
+				copy.setTransactionSuccessful();
+			} finally { copy.endTransaction(); }
+		} catch (RuntimeException e) { throw new IOException("Cannot filter the legacy thread database", e); }
+	}
+
+	private static void pruneExitCopy(SQLiteDatabase copy, DataRetention.Mode mode) {
+		if (!mode.hasExpiration()) return;
+		long now = System.currentTimeMillis();
+		copy.execSQL("DELETE FROM meta WHERE (saved_time <= ? OR saved_time > ?) AND NOT EXISTS ("
+				+ "SELECT 1 FROM " + EXIT_RETAINED + " AS retained WHERE retained.chan_name = meta.chan_name"
+				+ " AND retained.board_name = meta.board_name AND retained.thread_number = meta.thread_number)",
+				new Object[]{Math.max(0L, mode.cutoff(now)), now});
+		// VACUUM INTO preserves the schema. Enforce the cascade even in a transaction
+		// where Android cannot enable foreign keys on the standalone connection.
+		copy.execSQL("DELETE FROM posts WHERE NOT EXISTS (SELECT 1 FROM meta WHERE meta.chan_name = posts.chan_name"
+				+ " AND meta.board_name = posts.board_name AND meta.thread_number = posts.thread_number)");
+	}
+
+	public static void validateVaultExitSnapshot(File source, DataRetention.Mode mode) throws IOException {
+		try (SQLiteDatabase copy = openExitCopy(source)) {
+			// This is a private snapshot with still-encrypted records. Apply the same
+			// filter as the real transfer so expired rows cannot block recovery.
+			copy.beginTransaction();
+			try {
+				pruneExitCopy(copy, mode);
+				ProtectedPosts.validateTransfer(copy);
+			} finally { copy.endTransaction(); }
+		} catch (RuntimeException e) { throw new IOException("Cannot verify protected thread snapshot", e); }
+	}
+
+	public static void materializeVaultExit(File destination, DataRetention.Mode mode) throws IOException {
+		try (SQLiteDatabase copy = openExitCopy(destination)) {
+			copy.beginTransaction();
+			try {
+				pruneExitCopy(copy, mode);
+				copy.execSQL("DROP TABLE " + EXIT_RETAINED);
+				copy.setTransactionSuccessful();
+			} finally { copy.endTransaction(); }
+			ProtectedPosts.unprotectCopy(copy);
+		} catch (RuntimeException e) { throw new IOException("Cannot restore the protected thread database", e); }
 	}
 
 	private void upsertMeta(ThreadKey threadKey, long time, Meta meta) throws IOException {
@@ -1844,8 +1940,15 @@ public class PagesDatabase {
 	}
 
 	private File getLegacyCacheDirectory() {
-		File directory = MainApplication.getInstance().getExternalCacheDir();
-		directory = directory != null ? new File(directory, "pages") : null;
+		File directory;
+		if (com.mishiranu.dashchan.content.security.ProfileVault.enabled()) {
+			directory = new File(com.mishiranu.dashchan.content.security.ProfileVault.directory(), "legacy-pages");
+		} else {
+			File external = MainApplication.getInstance().getExternalCacheDir();
+			directory = external != null ? new File(external, "pages") : null;
+			File recovered = new File(MainApplication.getInstance().getCacheDir(), "pages");
+			if (recovered.isDirectory()) directory = recovered;
+		}
 		return directory != null && directory.isDirectory() ? directory : null;
 	}
 
@@ -1854,8 +1957,8 @@ public class PagesDatabase {
 
 	private boolean migratePosts(@NonNull ThreadKey threadKey, MigrationRequest request) {
 		if (com.mishiranu.dashchan.content.security.ProfileVault.enabled()
-				&& (!com.mishiranu.dashchan.content.security.ProfileVault.available()
-				|| com.mishiranu.dashchan.content.security.ProfileVault.pagesBlocked())) return false;
+				&& com.mishiranu.dashchan.content.security.ProfileVault.migrating()) return false;
+		if (!com.mishiranu.dashchan.content.security.ProfileVault.canReadPages()) return false;
 		Objects.requireNonNull(threadKey);
 		synchronized (migrated) {
 			Set<MigrationRequest> requests = migrated.get(threadKey);
@@ -1881,7 +1984,10 @@ public class PagesDatabase {
 					}
 				}
 			}
-			boolean success = migratePostsLocked(threadKey);
+			boolean success;
+			try { success = migratePostsLocked(threadKey); }
+			catch (com.mishiranu.dashchan.content.security.ProfileVault.PageUnavailableException e) { return false; }
+			if (!success && com.mishiranu.dashchan.content.security.ProfileVault.enabled()) return false;
 			synchronized (migrated) {
 				if (success && request != null) {
 					HashSet<MigrationRequest> newRequests = new HashSet<>(Arrays.asList(MigrationRequest.values()));
@@ -1900,6 +2006,7 @@ public class PagesDatabase {
 		File postsFile = new File(directory, fileName);
 		File tempFile = new File(directory, "temp_" + fileName);
 		if (tempFile.exists()) {
+			if (com.mishiranu.dashchan.content.security.VaultStreams.protectedFile(tempFile)) return tempFile;
 			if ((!postsFile.exists() || !postsFile.delete()) && !tempFile.renameTo(postsFile)) {
 				return null;
 			}
@@ -1923,13 +2030,11 @@ public class PagesDatabase {
 
 		Legacy.Posts legacyPosts;
 		long time = postsFile.lastModified();
-		try (LegacyObjectInputStream input = new LegacyObjectInputStream(new FileInputStream(postsFile))) {
+		try (LegacyObjectInputStream input = new LegacyObjectInputStream(com.mishiranu.dashchan.content.security.VaultStreams.read(postsFile))) {
 			legacyPosts = (Legacy.Posts) input.readObject();
 		} catch (Exception e) {
 			e.printStackTrace();
 			return false;
-		} finally {
-			postsFile.delete();
 		}
 		if (legacyPosts == null || legacyPosts.mPosts == null || legacyPosts.mPosts.length == 0) {
 			return false;
@@ -2114,6 +2219,11 @@ public class PagesDatabase {
 		} finally {
 			database.endTransaction();
 		}
+		if (postsFile.getName().startsWith("temp_posts_")) {
+			File previous = new File(directory, postsFile.getName().substring("temp_".length()));
+			if (previous.exists() && !previous.delete()) return true;
+		}
+		postsFile.delete();
 		return true;
 	}
 }

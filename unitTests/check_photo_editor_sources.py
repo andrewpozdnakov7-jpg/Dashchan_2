@@ -105,8 +105,13 @@ def main():
     persist = activity[activity.index("private void persist()"):activity.index("@Override protected void onSaveInstanceState")]
     assert "sessionBuilder(document.copy()).build()" in persist
     assert persist.count("if (request != sessionGeneration) return") == 2
-    assert persist.index("worker.execute(") < persist.index("EditorSessionCodec.encode(snapshot)") < persist.index("file.startWrite()")
-    assert "file.finishWrite(stream)" in persist and "file.failWrite(stream)" in persist
+    assert persist.index("worker.execute(") < persist.index("EditorSessionCodec.encode(snapshot)") < persist.index("VaultStreams.writeAtomic(")
+    assert "file.startWrite()" not in persist
+    vault = (JAVA.parents[1] / "content/security/VaultStreams.java").read_text(encoding="utf-8")
+    atomic = vault[vault.index("public static void writeAtomic("):vault.index("private static SeekableByteChannel channel(")]
+    assert atomic.index("ProfileVault.require()") < atomic.index("file.startWrite()")
+    assert atomic.index("writer.write(cipher)") < atomic.index("check(lease)") < atomic.index("file.finishWrite(raw)")
+    assert "file.failWrite(raw)" in atomic
     assert "!destroyed && request == sessionGeneration" in persist
     load = activity[activity.index("private void load()"):activity.index("private void updateSubtitle()")]
     assert "16 * 1024 * 1024" in load and "EditorSessionCodec.restore(json, restored)" in load

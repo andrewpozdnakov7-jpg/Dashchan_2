@@ -70,6 +70,23 @@ public class ReauthenticationPolicyTest {
 		// Merely opening/querying while STILL in the background cannot use this renewal rule.
 		assertFalse(ReauthenticationPolicy.canRestore(firstDeparture, 3, 7, 7, nextDeparture));
 	}
+	@Test public void vaultBackgroundKeepsTheOriginalIdleDeadline() {
+		long lastActivity = 1_000L, departure = 291_000L, deadline = 301_000L;
+		long receiptTime = ReauthenticationPolicy.vaultBackgroundReceiptTime(lastActivity, 5, departure, deadline);
+		assertEquals(lastActivity, receiptTime);
+		assertTrue(new ReauthenticationPolicy.Grant(receiptTime, 5).valid(departure + 9_999L));
+		assertFalse(new ReauthenticationPolicy.Grant(receiptTime, 5).valid(departure + 20_000L));
+		assertEquals(-1L, ReauthenticationPolicy.vaultBackgroundReceiptTime(lastActivity, 5, deadline, deadline));
+	}
+
+	@Test public void vaultBackgroundCanRecordActualActivityAfterTheOriginalReceiptAgedOut() {
+		long proof = 1_000L, lastActivity = 310_000L, departure = 320_000L, deadline = 610_000L;
+		assertEquals(lastActivity, ReauthenticationPolicy.vaultBackgroundReceiptTime(proof, 5, departure, deadline));
+		assertEquals(-1L, ReauthenticationPolicy.vaultBackgroundReceiptTime(proof, 0, departure, Long.MAX_VALUE));
+		assertEquals(-1L, ReauthenticationPolicy.vaultBackgroundReceiptTime(proof, 5, departure, 0L));
+		assertEquals(-1L, ReauthenticationPolicy.vaultBackgroundReceiptTime(proof, 5, departure, 621_000L));
+	}
+
 	@Test public void backgroundRenewalNeverAcceptsImmediateUnknownBootOrClockRollback() {
 		assertFalse(ReauthenticationPolicy.canStartBackgroundInterval(100, 0, 2, 2, 200));
 		assertFalse(ReauthenticationPolicy.canStartBackgroundInterval(100, 4, 2, 2, 200));

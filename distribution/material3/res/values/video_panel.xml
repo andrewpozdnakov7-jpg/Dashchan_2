@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="video_panel_title">Control panel style</string>
+	<string name="video_panel_standard">Standard</string>
+	<string name="video_panel_wide">Long seek bar</string>
+	<string name="video_panel_seek">Seek through video</string>
+	<string name="video_panel_try">Drag either slider to compare the two seek bars.</string>
+	<string name="video_panel_notice_title">New video controls</string>
+	<string name="video_panel_notice_message">You can now move the seek bar above the buttons. The longer bar makes it easier to find the exact moment you want.</string>
+	<string name="video_panel_notice_count">Reminder %1$d of %2$d</string>
+	<string name="video_panel_notice_open">Open settings</string>
+</resources>

@@ -65,6 +65,26 @@ public final class LocalArchiveReader {
 		return item.hasHtml() && item.hasZip() ? readComplete(item, manifest, expectedPosts, true) : null;
 	}
 
+	static boolean hasCompletePosts(Document document, String html, int expectedPosts) {
+		String end = "</html>";
+		String trimmed = html.trim();
+		if (expectedPosts <= 0 || !trimmed.regionMatches(true, trimmed.length() - end.length(), end, 0,
+				end.length())) return false;
+		Element postsRoot = document.getElementById("delform");
+		if (postsRoot == null) return false;
+		int markers = 0;
+		for (Element child : postsRoot.children()) {
+			if (child.hasAttr("data-number")) markers++;
+		}
+		if (markers != expectedPosts) return false;
+		java.util.HashSet<PostNumber> unique = new java.util.HashSet<>();
+		for (PostSource source : collectPostSources(postsRoot)) {
+			PostNumber number = PostNumber.parseNullable(source.number);
+			if (number == null || !unique.add(number)) return false;
+		}
+		return unique.size() == expectedPosts;
+	}
+
 	private static Archive readComplete(LocalArchiveManager.Item item, JSONObject manifest,
 			int expectedPosts, boolean zipOnly) {
 		try {

@@ -4,7 +4,10 @@ import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.CursorWrapper;
 import android.database.DatabaseUtils;
+import android.database.MatrixCursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteException;
+import android.database.sqlite.SQLiteStatement;
 import android.os.CancellationSignal;
 import android.os.OperationCanceledException;
 import android.os.Trace;
@@ -13,15 +16,22 @@ import chan.util.StringUtils;
 import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.DataRetention;
 import com.mishiranu.dashchan.content.RetentionExpiry;
+import com.mishiranu.dashchan.content.security.ProfileVault;
+import com.mishiranu.dashchan.content.security.ProfileVault.HistoryAccess;
+import com.mishiranu.dashchan.content.database.VaultHistory.Visit;
 import com.mishiranu.dashchan.util.ConcurrentUtils;
 import com.mishiranu.dashchan.util.WeakObservable;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeSet;
 
 public class HistoryDatabase implements CommonDatabase.Instance {
 	private interface Schema {
@@ -113,6 +123,7 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 	}
 
 	private final CommonDatabase database;
+	private final Object historyLock = new Object();
 	private final RetentionExpiry expiry = new RetentionExpiry(this::expireAsync);
 
 	HistoryDatabase(CommonDatabase database) {
@@ -120,7 +131,9 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 	}
 
 	@Override
-	public void create(SQLiteDatabase database) {
+	public void create(SQLiteDatabase database) { createTable(database); }
+
+	private static void createTable(SQLiteDatabase database) {
 		database.execSQL("CREATE TABLE " + Schema.History.TABLE_NAME + " (" +
 				Schema.History.Columns.CHAN_NAME + " TEXT NOT NULL, " +
 				Schema.History.Columns.BOARD_NAME + " TEXT NOT NULL, " +
@@ -191,10 +204,26 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 	public void expireAsync() {
 		if (DataRetention.get(DataRetention.Category.HISTORY).hasExpiration()) {
 			database.enqueue(database -> {
-				removeExpired(database);
+				synchronized (historyLock) {
+					if (ProfileVault.enabled()) {
+						try {
+							HistoryAccess access = ProfileVault.historyAccess();
+							try (SQLiteDatabase protectedDatabase = VaultHistory.open()) {
+								protectedSnapshot(protectedDatabase, access, false, null);
+							}
+						} catch (IOException | SQLiteException ignored) {
+							// Expired visits are checked again the next time protected history is read.
+						}
+					} else removeExpired(database);
+				}
 				return null;
 			});
 		} else expiry.cancel();
+	}
+
+	public void onVaultUnlocked() {
+		expireAsync();
+		ConcurrentUtils.HANDLER.post(onChanged);
 	}
 
 	public void retentionChanged() {
@@ -208,15 +237,23 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 		Objects.requireNonNull(threadNumber);
 		if (Preferences.isRememberHistory()) {
 			database.enqueue(database -> {
-				if (!Preferences.isRememberHistory()) return null;
-				ContentValues values = new ContentValues();
-				values.put(Schema.History.Columns.CHAN_NAME, chanName);
-				values.put(Schema.History.Columns.BOARD_NAME, StringUtils.emptyIfNull(boardName));
-				values.put(Schema.History.Columns.THREAD_NUMBER, threadNumber);
-				values.put(Schema.History.Columns.TIME, System.currentTimeMillis());
-				values.put(Schema.History.Columns.TITLE, title);
-				database.replace(Schema.History.TABLE_NAME, null, values);
-				removeExpired(database);
+				synchronized (historyLock) {
+					if (!Preferences.isRememberHistory()) return null;
+					String board = StringUtils.emptyIfNull(boardName);
+					long now = System.currentTimeMillis();
+					if (ProfileVault.enabled()) {
+						if (!writeProtected(chanName, board, threadNumber, title, now, false)) return null;
+					} else {
+						ContentValues values = new ContentValues();
+						values.put(Schema.History.Columns.CHAN_NAME, chanName);
+						values.put(Schema.History.Columns.BOARD_NAME, board);
+						values.put(Schema.History.Columns.THREAD_NUMBER, threadNumber);
+						values.put(Schema.History.Columns.TIME, now);
+						values.put(Schema.History.Columns.TITLE, title);
+						database.replace(Schema.History.TABLE_NAME, null, values);
+						removeExpired(database);
+					}
+				}
 				ConcurrentUtils.HANDLER.post(onChanged);
 				return null;
 			});
@@ -229,16 +266,21 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 		Objects.requireNonNull(threadNumber);
 		if (!StringUtils.isEmpty(title) && Preferences.isRememberHistory()) {
 			database.enqueue(database -> {
-				if (!Preferences.isRememberHistory()) return null;
-				removeExpired(database);
-				Expression.Filter filter = Expression.filter()
-						.equals(Schema.History.Columns.CHAN_NAME, chanName)
-						.equals(Schema.History.Columns.BOARD_NAME, StringUtils.emptyIfNull(boardName))
-						.equals(Schema.History.Columns.THREAD_NUMBER, threadNumber)
-						.build();
-				ContentValues values = new ContentValues();
-				values.put(Schema.History.Columns.TITLE, title);
-				database.update(Schema.History.TABLE_NAME, values, filter.value, filter.args);
+				synchronized (historyLock) {
+					if (!Preferences.isRememberHistory()) return null;
+					String board = StringUtils.emptyIfNull(boardName);
+					if (ProfileVault.enabled()) {
+						if (!writeProtected(chanName, board, threadNumber, title, System.currentTimeMillis(), true)) {
+							return null;
+						}
+					} else {
+						removeExpired(database);
+						Expression.Filter filter = threadFilter(chanName, board, threadNumber);
+						ContentValues values = new ContentValues();
+						values.put(Schema.History.Columns.TITLE, title);
+						database.update(Schema.History.TABLE_NAME, values, filter.value, filter.args);
+					}
+				}
 				ConcurrentUtils.HANDLER.post(onChanged);
 				return null;
 			});
@@ -248,19 +290,32 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 	public String getTitle(@NonNull String chanName, String boardName, @NonNull String threadNumber) {
 		Objects.requireNonNull(chanName);
 		Objects.requireNonNull(threadNumber);
-		return database.execute(database -> {
-			removeExpired(database);
-			String[] projection = {Schema.History.Columns.TITLE};
-			Expression.Filter filter = Expression.filter()
-					.equals(Schema.History.Columns.CHAN_NAME, chanName)
-					.equals(Schema.History.Columns.BOARD_NAME, StringUtils.emptyIfNull(boardName))
-					.equals(Schema.History.Columns.THREAD_NUMBER, threadNumber)
-					.build();
-			try (Cursor cursor = database.query(false, Schema.History.TABLE_NAME,
-					projection, filter.value, filter.args, null, null, null, "1")) {
-				return cursor.moveToFirst() ? cursor.getString(0) : null;
+		synchronized (historyLock) {
+			String board = StringUtils.emptyIfNull(boardName);
+			if (ProfileVault.enabled()) {
+				try {
+					HistoryAccess access = ProfileVault.historyAccess();
+					try (SQLiteDatabase protectedDatabase = VaultHistory.open()) {
+						Visit visit = VaultHistory.find(protectedDatabase, access,
+								VaultHistory.token(access, chanName, board, threadNumber));
+						access.check();
+						return visit != null && !VaultHistory.expired(visit, historyMode(), System.currentTimeMillis())
+								? visit.title() : null;
+					}
+				} catch (IOException | SQLiteException e) {
+					return null; // Archive titles already have a fallback when a history title is unavailable.
+				}
 			}
-		});
+			return database.execute(database -> {
+				removeExpired(database);
+				String[] projection = {Schema.History.Columns.TITLE};
+				Expression.Filter filter = threadFilter(chanName, board, threadNumber);
+				try (Cursor cursor = database.query(false, Schema.History.TABLE_NAME,
+						projection, filter.value, filter.args, null, null, null, "1")) {
+					return !ProfileVault.enabled() && cursor.moveToFirst() ? cursor.getString(0) : null;
+				}
+			});
+		}
 	}
 
 	public HistoryCursor getHistory(String chanName, String searchQuery,
@@ -270,6 +325,31 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 
 	public HistoryCursor getHistory(String chanName, String searchQuery, Collection<Board> selectedBoards,
 			CancellationSignal signal) throws OperationCanceledException {
+		synchronized (historyLock) {
+			if (ProfileVault.enabled()) {
+				try {
+					HistoryAccess access = ProfileVault.historyAccess();
+					try (SQLiteDatabase protectedDatabase = VaultHistory.open()) {
+						VaultHistory.Snapshot snapshot = protectedSnapshot(protectedDatabase, access, true, signal);
+						HistoryCursor cursor = protectedCursor(snapshot.visits(), chanName, searchQuery, selectedBoards, signal);
+						try {
+							access.check();
+							return cursor;
+						} catch (IOException e) {
+							cursor.close();
+							throw e;
+						}
+					}
+				} catch (IOException e) {
+					throw new ProfileVault.PageUnavailableException(e);
+				}
+			}
+			return getLegacyHistory(chanName, searchQuery, selectedBoards, signal);
+		}
+	}
+
+	private HistoryCursor getLegacyHistory(String chanName, String searchQuery, Collection<Board> selectedBoards,
+			CancellationSignal signal) {
 		// Options come from the entire site scope, independently of text/section filters.
 		List<Board> boards = database.execute(database -> {
 			removeExpired(database);
@@ -347,25 +427,217 @@ public class HistoryDatabase implements CommonDatabase.Instance {
 		return filterBuilder.build();
 	}
 
+	private static Expression.Filter threadFilter(String site, String board, String thread) {
+		return Expression.filter().equals(Schema.History.Columns.CHAN_NAME, site)
+				.equals(Schema.History.Columns.BOARD_NAME, board)
+				.equals(Schema.History.Columns.THREAD_NUMBER, thread).build();
+	}
+
+	private static DataRetention.Mode historyMode() {
+		return DataRetention.get(DataRetention.Category.HISTORY);
+	}
+
+	private boolean writeProtected(String site, String board, String thread, String title, long time,
+			boolean updateTitle) {
+		try {
+			HistoryAccess access = ProfileVault.historyAccess();
+			String token = VaultHistory.token(access, site, board, thread);
+			try (SQLiteDatabase protectedDatabase = VaultHistory.open()) {
+				DataRetention.Mode mode = historyMode();
+				if (updateTitle) {
+					Visit previous = VaultHistory.find(protectedDatabase, access, token);
+					if (previous == null || VaultHistory.expired(previous, mode, time)) return false;
+					time = previous.time();
+				}
+				protectedDatabase.beginTransaction();
+				try {
+					VaultHistory.write(protectedDatabase, access, token, new Visit(0, site, board, thread, time, title));
+					access.check();
+					protectedDatabase.setTransactionSuccessful();
+				} finally {
+					protectedDatabase.endTransaction();
+				}
+				if (mode.hasExpiration()) expiry.schedule(time + mode.lifetimeMillis);
+				return true;
+			}
+		} catch (IOException | SQLiteException e) {
+			android.util.Log.w("HistoryDatabase", "Protected history write unavailable: " + e.getClass().getSimpleName());
+			return false;
+		}
+	}
+
+	private VaultHistory.Snapshot protectedSnapshot(SQLiteDatabase protectedDatabase, HistoryAccess access,
+			boolean collect, CancellationSignal cancellation) throws IOException {
+		DataRetention.Mode mode = historyMode();
+		VaultHistory.Snapshot snapshot = VaultHistory.snapshot(protectedDatabase, access, mode, collect, cancellation);
+		if (mode.hasExpiration() && snapshot.oldest() != Long.MAX_VALUE) {
+			expiry.schedule(snapshot.oldest() + mode.lifetimeMillis);
+		}
+		if (snapshot.expired()) ConcurrentUtils.HANDLER.post(onChanged);
+		return snapshot;
+	}
+
+	static HistoryCursor protectedCursor(List<Visit> visits, String site, String query, Collection<Board> selected,
+			CancellationSignal cancellation) {
+		var available = new TreeSet<>(Comparator.comparing((Board board) -> board.chanName)
+				.thenComparing(board -> board.boardName));
+		var selection = new HashSet<>(selected);
+		var matches = new ArrayList<Visit>();
+		boolean searching = !StringUtils.isEmpty(query);
+		cancellation.throwIfCanceled();
+		// Match this device's history search, including ICU and SQLite wildcard rules.
+		// Titles are bound only to a scalar expression in an in-memory connection.
+		try (SQLiteDatabase searchDatabase = searching ? SQLiteDatabase.createInMemory(
+				new SQLiteDatabase.OpenParams.Builder().build()) : null;
+				SQLiteStatement matchTitle = searching ? searchDatabase.compileStatement("SELECT ? LIKE ?") : null) {
+			if (matchTitle != null) matchTitle.bindString(2, "%" + query + "%");
+			for (Visit visit : visits) {
+				cancellation.throwIfCanceled();
+				if (site != null && !site.equals(visit.site())) continue;
+				Board board = new Board(visit.site(), visit.board());
+				available.add(board);
+				if (!selection.isEmpty() && !selection.contains(board)) continue;
+				if (matchTitle != null) {
+					if (visit.title() == null) continue;
+					matchTitle.bindString(1, visit.title());
+					if (matchTitle.simpleQueryForLong() == 0L) continue;
+				}
+				matches.add(visit);
+			}
+		}
+		matches.sort(Comparator.comparingLong(Visit::time).reversed().thenComparingLong(Visit::rowId));
+		MatrixCursor rows = new MatrixCursor(new String[]{"rowid", Schema.History.Columns.CHAN_NAME,
+				Schema.History.Columns.BOARD_NAME, Schema.History.Columns.THREAD_NUMBER,
+				Schema.History.Columns.TIME, Schema.History.Columns.TITLE}, matches.size());
+		try {
+			for (Visit visit : matches) {
+				cancellation.throwIfCanceled();
+				rows.addRow(new Object[]{visit.rowId(), visit.site(), visit.board(), visit.thread(), visit.time(), visit.title()});
+			}
+			return new HistoryCursor(rows, new ArrayList<>(available), searching || !selection.isEmpty());
+		} catch (RuntimeException e) {
+			rows.close();
+			throw e;
+		}
+	}
+
+	public void snapshotForVaultExit(java.io.File destination) throws IOException {
+		synchronized (historyLock) {
+			ProfileVault.historyAccess().check();
+			if (destination.exists()) throw new IOException("History destination already exists");
+			try (SQLiteDatabase database = VaultHistory.open()) {
+				database.execSQL("VACUUM INTO ?", new Object[]{destination.getAbsolutePath()});
+			} catch (SQLiteException e) { throw new IOException("Cannot snapshot protected history", e); }
+		}
+	}
+
+	public static void validateVaultExitSnapshot(java.io.File source, DataRetention.Mode mode) throws IOException {
+		HistoryAccess access = ProfileVault.historyAccess();
+		try (SQLiteDatabase database = SQLiteDatabase.openDatabase(
+				source.getPath(), null, SQLiteDatabase.OPEN_READONLY)) {
+			VaultHistory.validateTransfer(database, access, mode);
+		} catch (SQLiteException e) { throw new IOException("Cannot verify protected history snapshot", e); }
+	}
+
+	public static void materializeVaultExit(java.io.File source, java.io.File destination,
+			DataRetention.Mode mode) throws IOException {
+		HistoryAccess access = ProfileVault.historyAccess();
+		if (destination.exists()) throw new IOException("History destination already exists");
+		SQLiteDatabase.OpenParams params = new SQLiteDatabase.OpenParams.Builder()
+				.addOpenFlags(SQLiteDatabase.CREATE_IF_NECESSARY)
+				.setJournalMode(SQLiteDatabase.JOURNAL_MODE_DELETE)
+				.build();
+		try (SQLiteDatabase protectedDatabase = SQLiteDatabase.openDatabase(
+				source.getPath(), null, SQLiteDatabase.OPEN_READWRITE);
+				SQLiteDatabase copy = SQLiteDatabase.openDatabase(destination, params)) {
+			List<Visit> visits = VaultHistory.snapshot(protectedDatabase, access, mode, true, null).visits();
+			copy.beginTransaction();
+			try {
+				createTable(copy);
+				int copied = 0;
+				for (Visit visit : visits) {
+					if ((copied++ & 63) == 0) access.check();
+					ContentValues values = new ContentValues(5);
+					values.put(Schema.History.Columns.CHAN_NAME, visit.site());
+					values.put(Schema.History.Columns.BOARD_NAME, visit.board());
+					values.put(Schema.History.Columns.THREAD_NUMBER, visit.thread());
+					values.put(Schema.History.Columns.TIME, visit.time());
+					values.put(Schema.History.Columns.TITLE, visit.title());
+					copy.insertOrThrow(Schema.History.TABLE_NAME, null, values);
+				}
+				access.check();
+				copy.setTransactionSuccessful();
+			} finally {
+				copy.endTransaction();
+			}
+			if (DatabaseUtils.queryNumEntries(copy, Schema.History.TABLE_NAME) != visits.size()) {
+				throw new IOException("History copy could not be verified");
+			}
+		} catch (SQLiteException e) {
+			throw new IOException("Cannot copy protected history", e);
+		}
+	}
+
+	public void protectHistory() throws IOException {
+		synchronized (historyLock) {
+			HistoryAccess access = ProfileVault.historyAccess();
+			SQLiteDatabase legacy = database.execute(db -> db);
+			// Keep the source until the sealed copy has been verified and committed.
+			VaultHistory.transfer(legacy, access);
+			access.check();
+			DatabaseUtils.longForQuery(legacy, "PRAGMA secure_delete=ON", null);
+			legacy.delete(Schema.History.TABLE_NAME, null, null);
+			// Also clean historical free pages on a retry after the DELETE committed.
+			legacy.execSQL("VACUUM");
+			access.check();
+		}
+	}
+
 	public void remove(@NonNull String chanName, String boardName, @NonNull String threadNumber) {
 		Objects.requireNonNull(chanName);
 		Objects.requireNonNull(threadNumber);
-		Expression.Filter filter = Expression.filter()
-				.equals(Schema.History.Columns.CHAN_NAME, chanName)
-				.equals(Schema.History.Columns.BOARD_NAME, StringUtils.emptyIfNull(boardName))
-				.equals(Schema.History.Columns.THREAD_NUMBER, threadNumber)
-				.build();
-		database.execute(database -> database.delete(Schema.History.TABLE_NAME, filter.value, filter.args));
+		synchronized (historyLock) {
+			String board = StringUtils.emptyIfNull(boardName);
+			if (ProfileVault.enabled()) {
+				try {
+					HistoryAccess access = ProfileVault.historyAccess();
+					try (SQLiteDatabase protectedDatabase = VaultHistory.open()) {
+						String token = VaultHistory.token(access, chanName, board, threadNumber);
+						access.check();
+						VaultHistory.remove(protectedDatabase, token);
+					}
+				} catch (IOException | SQLiteException e) {
+					return;
+				}
+			} else {
+				Expression.Filter filter = threadFilter(chanName, board, threadNumber);
+				database.execute(database -> database.delete(Schema.History.TABLE_NAME, filter.value, filter.args));
+			}
+		}
 		ConcurrentUtils.HANDLER.post(onChanged);
 	}
 
-	public void clearHistory(String chanName) {
-		Expression.Filter.Builder filterBuilder = Expression.filter();
-		if (chanName != null) {
-			filterBuilder.equals(Schema.History.Columns.CHAN_NAME, chanName);
+	public boolean clearHistory(String chanName) {
+		synchronized (historyLock) {
+			if (ProfileVault.enabled()) {
+				try {
+					HistoryAccess access = ProfileVault.historyAccess();
+					try (SQLiteDatabase protectedDatabase = VaultHistory.open()) {
+						VaultHistory.clear(protectedDatabase, access, chanName);
+					}
+				} catch (IOException | SQLiteException e) {
+					return false;
+				}
+			} else {
+				Expression.Filter.Builder filterBuilder = Expression.filter();
+				if (chanName != null) filterBuilder.equals(Schema.History.Columns.CHAN_NAME, chanName);
+				Expression.Filter filter = filterBuilder.build();
+				database.execute(database -> database.delete(Schema.History.TABLE_NAME, filter.value, filter.args));
+			}
+			expiry.cancel();
+			expireAsync();
 		}
-		Expression.Filter filter = filterBuilder.build();
-		database.execute(database -> database.delete(Schema.History.TABLE_NAME, filter.value, filter.args));
 		ConcurrentUtils.HANDLER.post(onChanged);
+		return true;
 	}
 }

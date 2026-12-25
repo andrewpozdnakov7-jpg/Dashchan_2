@@ -1,5 +1,6 @@
 package com.mishiranu.dashchan.content.async;
 
+import android.database.sqlite.SQLiteException;
 import android.os.CancellationSignal;
 import android.os.OperationCanceledException;
 import com.mishiranu.dashchan.content.database.CommonDatabase;
@@ -36,7 +37,7 @@ public class GetHistoryTask extends ExecutorTask<Void, HistoryDatabase.HistoryCu
 	protected HistoryDatabase.HistoryCursor run() {
 		try {
 			return CommonDatabase.getInstance().getHistory().getHistory(chanName, searchQuery, selectedBoards, signal);
-		} catch (OperationCanceledException e) {
+		} catch (OperationCanceledException | SQLiteException e) {
 			return null;
 		}
 	}

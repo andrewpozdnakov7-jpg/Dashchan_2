@@ -4,8 +4,11 @@ import static org.junit.Assert.*;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
+import android.os.CancellationSignal;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import com.mishiranu.dashchan.content.database.HistoryDatabase.Board;
+import com.mishiranu.dashchan.content.database.HistoryDatabase.HistoryItem;
+import com.mishiranu.dashchan.content.database.VaultHistory.Visit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -92,5 +95,47 @@ public class HistorySectionFilterTest {
 		assertEquals(new Board("one", ""), new Board("one", null));
 		assertEquals(new Board("one", "b").hashCode(), new Board("one", "b").hashCode());
 		assertNotEquals(new Board("one", "b"), new Board("two", "b"));
+	}
+
+	@Test public void protectedHistoryMatchesLegacySearchAndSectionScope() {
+		List<Visit> visits = Arrays.asList(new Visit(1, "one", "mobi", "1", 10, "Phone"),
+				new Visit(2, "one", "mobi", "2", 30, "phone news"),
+				new Visit(3, "one", "tech", "3", 40, "phone"),
+				new Visit(4, "two", "mobi", "4", 50, "phone"),
+				new Visit(5, "one", "mobi", "5", 60, null));
+		List<Board> selected = Arrays.asList(new Board("one", "mobi"), new Board("two", "mobi"));
+		try (SQLiteDatabase db = database();
+				var protectedRows = HistoryDatabase.protectedCursor(visits, "one", "PH_NE", selected,
+						new CancellationSignal())) {
+			for (Visit visit : visits) {
+				insert(db, visit.site(), visit.board(), visit.thread(), visit.title(), visit.time());
+			}
+			ArrayList<String> actual = new ArrayList<>();
+			while (protectedRows.moveToNext()) actual.add(new HistoryItem().update(protectedRows).threadNumber);
+			assertEquals(Arrays.asList("2", "1"), actual);
+			assertEquals(find(db, "one", "PH_NE", selected), actual);
+			assertEquals(Arrays.asList(new Board("one", "mobi"), new Board("one", "tech")), protectedRows.boards);
+		}
+	}
+
+	@Test public void protectedTitleMatchingUsesSqliteWildcardAndCaseRules() {
+		String[] titles = {"a\nb", "Телефон", "Ёж", "phone", "x😀y", "x%y", "literal [a]", "", null};
+		String[] queries = {"a_b", "телефон", "ТЕЛ%", "ёж", "P%NE", "x_y", "x%%y", "[a]", "_", "missing"};
+		ArrayList<Visit> visits = new ArrayList<>();
+		try (SQLiteDatabase db = database()) {
+			for (int i = 0; i < titles.length; i++) {
+				String thread = Integer.toString(i + 1);
+				insert(db, "one", "b", thread, titles[i], i + 1);
+				visits.add(new Visit(i + 1, "one", "b", thread, i + 1, titles[i]));
+			}
+			for (String query : queries) {
+				try (var protectedRows = HistoryDatabase.protectedCursor(visits, "one", query,
+						Collections.emptyList(), new CancellationSignal())) {
+					ArrayList<String> actual = new ArrayList<>();
+					while (protectedRows.moveToNext()) actual.add(new HistoryItem().update(protectedRows).threadNumber);
+					assertEquals(query, find(db, "one", query, Collections.emptyList()), actual);
+				}
+			}
+		}
 	}
 }

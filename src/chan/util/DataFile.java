@@ -20,17 +20,21 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 @Public
 public abstract class DataFile {
 	public enum Target {
 		CACHE(CacheManager.getInstance()::getMediaDirectory),
 		UPDATES(FileProvider::getUpdatesDirectory),
+		RESTORED_ARCHIVES(com.mishiranu.dashchan.content.security.VaultArchive::restoredArchiveDirectory),
 		DOWNLOADS(SafFile.SafTarget.DOWNLOADS);
 
 		private interface Directory {
@@ -82,6 +86,14 @@ public abstract class DataFile {
 		} else {
 			return new RegularFile(target, validatePath(path));
 		}
+	}
+
+	/** A single export destination chosen explicitly in the system folder picker. */
+	public static DataFile obtainExportDocument(Uri tree, String name) throws IOException {
+		if (tree == null || !DocumentsContract.isTreeUri(tree) || !isValidSegment(name)
+				|| name.contains("/") || name.contains("\\")) throw new IOException("Invalid export destination");
+		Uri root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+		return new SafFile(Target.DOWNLOADS, name, SafFile.resolveChild(root, name));
 	}
 
 	public static DataFile obtainCacheFile(File file) {
@@ -137,6 +149,24 @@ public abstract class DataFile {
 		return openOutputStream();
 	}
 
+	/** A staged document owns only the exact URIs it creates. */
+	public interface StagedDocument {
+		OutputStream openOutput() throws IOException;
+		InputStream openInput() throws IOException;
+		default void publish(BooleanSupplier permitted) throws IOException { publish(null, permitted); }
+		void publish(byte[] expectedDigest, BooleanSupplier permitted) throws IOException;
+		void discard();
+	}
+
+	public static void recoverStagedDownloads(Context context) {
+		SafTransferJournal.recover(context);
+	}
+
+	public final StagedDocument stageDocument(boolean allowAlternateName) throws IOException {
+		if (this instanceof SafFile saf) return saf.stage(allowAlternateName);
+		throw new IOException("Not a document-provider file");
+	}
+
 	private static class RegularFile extends DataFile {
 		private final File directory;
 		private final File file;
@@ -151,7 +181,10 @@ public abstract class DataFile {
 				throw new IllegalArgumentException("Target requires SAF");
 			}
 			this.directory = directory != null ? directory : target.directory.getDirectory();
-			file = StringUtils.isEmpty(path) ? this.directory : new File(this.directory, path);
+			file = StringUtils.isEmpty(path) ? this.directory
+					: target == Target.CACHE && com.mishiranu.dashchan.content.security.VaultCacheFiles.packed(this.directory)
+					? com.mishiranu.dashchan.content.security.VaultCacheFiles.child(this.directory, path)
+					: new File(this.directory, path);
 		}
 
 		@Override
@@ -256,6 +289,7 @@ public abstract class DataFile {
 		}
 
 		private Resolution resolution;
+		private String publishedPath;
 
 		private SafFile(Target target, String path, Resolution resolution) {
 			super(target, path);
@@ -376,6 +410,11 @@ public abstract class DataFile {
 		@Override
 		public boolean exists() {
 			return exists(resolution);
+		}
+
+		@Override
+		public String getRelativePath() {
+			return publishedPath != null ? publishedPath : super.getRelativePath();
 		}
 
 		@Override
@@ -500,6 +539,218 @@ public abstract class DataFile {
 		@Override
 		public OutputStream openTruncatedOutputStream() throws IOException {
 			return openOutputStream("wt");
+		}
+
+		private StagedDocument stage(boolean allowAlternateName) throws IOException {
+			String path = getRelativePath();
+			int slash = path.lastIndexOf('/');
+			String parentPath = slash >= 0 ? path.substring(0, slash) : "";
+			String requestedName = path.substring(slash + 1);
+			if (!isValidSegment(requestedName)) throw new IOException("Missing document name");
+			Uri rawRoot = resolution.documentUri;
+			Uri root = rawRoot != null ? DocumentsContract.buildDocumentUriUsingTree(rawRoot,
+					DocumentsContract.getTreeDocumentId(rawRoot)) : getDocumentUriFromTree(getTarget().safTarget);
+			if (root == null) throw new IOException("Download directory unavailable");
+			ContentResolver resolver = getContentResolver();
+			try {
+				Resolution parent = resolveChild(root, parentPath);
+				if (parent.documentUri == null || parent.cursorExtra != null || exists(parent) && !parent.isDirectory)
+					throw new IOException("Destination directory unavailable");
+				Uri directory = createDirectories(parent.documentUri, parent.unresolvedPath);
+				String extension = StringUtils.getFileExtension(requestedName);
+				String mime = MimeTypes.forExtension(extension, "application/octet-stream");
+				String suffix = StringUtils.isEmpty(extension) ? "" : "." + extension;
+				Uri old = resolution.documentUri;
+				String temporaryName = ".slooop-transfer-" + UUID.randomUUID() + suffix;
+				Uri temporary = createDocument(resolver, directory, mime, temporaryName);
+				if (temporary.equals(old)) throw new IOException("Provider returned the existing document");
+				Context application = MainApplication.getInstance();
+				try { SafTransferJournal.start(application, temporary, temporaryName); }
+				catch (IOException | RuntimeException e) { deleteCreated(resolver, temporary); throw e; }
+				return new StagedDocument() {
+					private Uri staged = temporary;
+					private boolean renamePrepared;
+					private boolean renamed;
+					@Override public OutputStream openOutput() throws IOException { return openWrite(resolver, staged); }
+					@Override public InputStream openInput() throws IOException { return openRead(resolver, staged); }
+					@Override public void publish(byte[] expectedDigest, BooleanSupplier permitted) throws IOException {
+						ensurePermitted(permitted);
+						Object occupied = findChildDocumentUriOrExtra(directory, requestedName, null);
+						if (occupied instanceof CursorExtra || occupied instanceof Uri && !allowAlternateName)
+							throw new IOException("Destination is unavailable");
+						String name = occupied instanceof Uri ? requestedName.substring(0, requestedName.length() - suffix.length())
+								+ " (" + UUID.randomUUID().toString().substring(0, 8) + ")" + suffix : requestedName;
+						Uri published = null;
+						boolean temporaryReleased = true;
+						try {
+							if (supportsRename(resolver, staged)) {
+								String renameName = name;
+								if (expectedDigest != null) {
+									renameName = unpublishedExportName(requestedName, suffix);
+									if (findChildDocumentUriOrExtra(directory, renameName, null) != null)
+										throw new IOException("Archive name unavailable");
+									SafTransferJournal.startRename(application, temporary, directory, renameName);
+									renamePrepared = true;
+								}
+								try { published = DocumentsContract.renameDocument(resolver, staged, renameName); }
+								catch (UnsupportedOperationException ignored) { /* Use a new document instead. */ }
+								if (published != null) {
+									if (published.equals(old) || published.equals(occupied))
+										throw new IOException("Provider reused an existing document");
+									staged = published;
+									ensurePermitted(permitted);
+									if (expectedDigest != null) {
+										renamed = true;
+										if (!renameName.equals(getDisplayName(resolver, published, ""))) {
+											throw new IOException("Provider changed temporary export name");
+										}
+										verifyPublished(resolver, published, expectedDigest, permitted);
+										SafTransferJournal.completeRename(application, temporary);
+									}
+								}
+							}
+							if (published == null) {
+								// Providers without rename require a second write. Reserve a
+								// unique name so recovery cannot remove an existing export.
+								String copyName = expectedDigest == null ? name : unpublishedExportName(requestedName, suffix);
+								Uri copy = createDocument(resolver, directory, mime, copyName);
+								if (copy.equals(old) || copy.equals(occupied) || copy.equals(staged))
+									throw new IOException("Provider returned an existing document");
+								boolean complete = false;
+								boolean registered = false;
+								try {
+									if (expectedDigest != null) {
+										if (!SafTransferJournal.isUnpublishedExportName(copyName)
+												|| !copyName.equals(getDisplayName(resolver, copy, ""))) {
+											throw new IOException("Provider changed temporary export name");
+										}
+										SafTransferJournal.start(application, copy, copyName);
+										registered = true;
+									}
+									try (InputStream input = openRead(resolver, staged); OutputStream output = openWrite(resolver, copy)) {
+										byte[] buffer = new byte[64 * 1024];
+										for (int count; (count = input.read(buffer)) != -1;) {
+											ensurePermitted(permitted);
+											output.write(buffer, 0, count);
+										}
+									}
+									ensurePermitted(permitted);
+									if (expectedDigest != null) {
+										verifyPublished(resolver, copy, expectedDigest, permitted);
+										SafTransferJournal.completeExport(application, copy);
+									}
+									complete = true;
+								} finally {
+									if (!complete) {
+										boolean deleted = deleteCreated(resolver, copy);
+										if (registered) SafTransferJournal.finish(application, copy, deleted);
+									}
+								}
+								published = copy;
+								temporaryReleased = deleteCreated(resolver, staged);
+							}
+						} catch (SecurityException e) { throw new IOException(e); }
+						staged = null;
+						SafTransferJournal.finish(application, temporary, temporaryReleased);
+						String displayName = getDisplayName(resolver, published, name);
+						if (!allowAlternateName && !requestedName.equals(displayName)) {
+							deleteCreated(resolver, published);
+							throw new IOException("Provider changed an archive document name");
+						}
+						resolution = new Resolution(published, null, null, false, System.currentTimeMillis());
+						publishedPath = parentPath.isEmpty() ? displayName : parentPath + "/" + displayName;
+					}
+					@Override public void discard() {
+						if (staged != null) {
+							boolean deleted = deleteCreated(resolver, staged);
+							if (renamePrepared) SafTransferJournal.finishRename(application, temporary, deleted && renamed);
+							else SafTransferJournal.finish(application, temporary, deleted || !temporary.equals(staged));
+							staged = null;
+						}
+					}
+				};
+			} catch (SecurityException e) { throw new IOException(e); }
+		}
+
+		private static String unpublishedExportName(String requestedName, String suffix) {
+			return requestedName.substring(0, requestedName.length() - suffix.length()) + " (slooop-export-"
+					+ UUID.randomUUID().toString().replace("-", "") + ")" + suffix;
+		}
+
+		private static void verifyPublished(ContentResolver resolver, Uri document, byte[] expected,
+				BooleanSupplier permitted) throws IOException {
+			java.security.MessageDigest digest;
+			try { digest = java.security.MessageDigest.getInstance("SHA-256"); }
+			catch (java.security.NoSuchAlgorithmException e) { throw new IOException(e); }
+			byte[] buffer = new byte[64 * 1024];
+			try (InputStream input = openRead(resolver, document)) {
+				for (int count; (count = input.read(buffer)) != -1;) {
+					ensurePermitted(permitted);
+					digest.update(buffer, 0, count);
+				}
+			} finally { java.util.Arrays.fill(buffer, (byte) 0); }
+			ensurePermitted(permitted);
+			if (!java.security.MessageDigest.isEqual(expected, digest.digest())) {
+				throw new IOException("Published archive does not match the verified copy");
+			}
+		}
+
+		private static void ensurePermitted(BooleanSupplier permitted) throws InterruptedIOException {
+			if (Thread.currentThread().isInterrupted() || !permitted.getAsBoolean()) throw new InterruptedIOException();
+		}
+
+		private static Uri createDocument(ContentResolver resolver, Uri parent, String mime, String name) throws IOException {
+			Uri uri = DocumentsContract.createDocument(resolver, parent, mime, name);
+			if (uri == null) throw new IOException("Cannot create destination document");
+			return uri;
+		}
+
+		private static OutputStream openWrite(ContentResolver resolver, Uri uri) throws IOException {
+			try {
+				OutputStream output = resolver.openOutputStream(uri, "w");
+				if (output == null) throw new IOException("Document output unavailable");
+				return output;
+			} catch (SecurityException e) { throw new IOException(e); }
+		}
+
+		private static InputStream openRead(ContentResolver resolver, Uri uri) throws IOException {
+			try {
+				InputStream input = resolver.openInputStream(uri);
+				if (input == null) throw new IOException("Document input unavailable");
+				return input;
+			} catch (SecurityException e) { throw new IOException(e); }
+		}
+
+		private static boolean supportsRename(ContentResolver resolver, Uri uri) {
+			String[] fields = {DocumentsContract.Document.COLUMN_FLAGS};
+			try (Cursor cursor = resolver.query(uri, fields, null, null, null)) {
+				return cursor != null && cursor.moveToFirst()
+						&& (cursor.getInt(0) & DocumentsContract.Document.FLAG_SUPPORTS_RENAME) != 0;
+			}
+		}
+
+		private static String getDisplayName(ContentResolver resolver, Uri uri, String fallback) {
+			String[] fields = {DocumentsContract.Document.COLUMN_DISPLAY_NAME};
+			try (Cursor cursor = resolver.query(uri, fields, null, null, null)) {
+				if (cursor != null && cursor.moveToFirst()) {
+					String name = cursor.getString(0);
+					if (isValidSegment(name) && !name.contains("/")) return name;
+				}
+			} catch (RuntimeException ignored) { /* The document is already published. */ }
+			return fallback;
+		}
+
+		private static boolean deleteCreated(ContentResolver resolver, Uri uri) {
+			try { return DocumentsContract.deleteDocument(resolver, uri); }
+			catch (FileNotFoundException | RuntimeException ignored) { return false; }
+		}
+
+		private static Uri createDirectories(Uri root, String path) throws IOException {
+			Uri directory = root;
+			if (!StringUtils.isEmpty(path)) for (String segment : path.split("/")) {
+				directory = createDocument(getContentResolver(), directory, DocumentsContract.Document.MIME_TYPE_DIR, segment);
+			}
+			return directory;
 		}
 
 		private OutputStream openOutputStream(String existingMode) throws IOException {

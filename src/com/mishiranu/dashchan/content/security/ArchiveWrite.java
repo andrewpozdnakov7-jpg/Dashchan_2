@@ -1,11 +1,34 @@
 package com.mishiranu.dashchan.content.security;
 
+import chan.util.DataFile;
 import java.io.*;
 import java.util.function.BooleanSupplier;
 
 /** Closing either stream only finishes/discards it. The owner must explicitly
  * commit after the producer, source close and optional format validation succeed. */
 public final class ArchiveWrite implements AutoCloseable {
+	public static ArchiveWrite beginDocument(DataFile file, boolean allowAlternateName) throws IOException {
+		return beginDocument(file, allowAlternateName, null);
+	}
+
+	public static ArchiveWrite beginVerifiedExport(DataFile file) throws IOException {
+		return beginDocument(file, true, VaultStreams.sha256());
+	}
+
+	private static ArchiveWrite beginDocument(DataFile file, boolean allowAlternateName,
+			java.security.MessageDigest digest) throws IOException {
+		DataFile.StagedDocument document = file.stageDocument(allowAlternateName);
+		try {
+			return new ArchiveWrite(new Backend() {
+				@Override public InputStream staged() throws IOException { return document.openInput(); }
+				@Override public void publish(byte[] expected, BooleanSupplier permitted) throws IOException {
+					document.publish(expected, permitted);
+				}
+				@Override public void discard() { document.discard(); }
+			}, document.openOutput(), digest);
+		} catch (IOException | RuntimeException e) { document.discard(); throw e; }
+	}
+
 	interface Backend {
 		InputStream staged() throws IOException;
 		void publish(byte[] digest, BooleanSupplier permitted) throws IOException;

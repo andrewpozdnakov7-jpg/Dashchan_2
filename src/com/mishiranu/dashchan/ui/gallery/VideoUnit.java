@@ -40,6 +40,7 @@ import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.CacheManager;
 import com.mishiranu.dashchan.media.PlaybackSpeed;
 import com.mishiranu.dashchan.media.PlayerButtonsLayout;
+import com.mishiranu.dashchan.media.VideoPanelStyle;
 import com.mishiranu.dashchan.content.model.ErrorItem;
 import com.mishiranu.dashchan.content.model.GalleryItem;
 import com.mishiranu.dashchan.graphics.BaseDrawable;
@@ -61,7 +62,6 @@ import com.mishiranu.dashchan.widget.SummaryLayout;
 import com.mishiranu.dashchan.widget.VideoThumbnailPreview;
 import java.io.File;
 import java.io.IOException;
-import java.util.Locale;
 import java.util.Map;
 import java.util.ArrayList;
 import java.util.function.IntConsumer;
@@ -105,6 +105,7 @@ public class VideoUnit {
 	private boolean modernControls;
 	private String buttonsLayoutSpec;
 	private LinearLayout configurationView;
+	private WidePlayerPanel widePanel;
 	private TextView timeTextView;
 	private TextView totalTimeTextView;
 	private SeekBar seekBar;
@@ -519,14 +520,21 @@ public class VideoUnit {
 			public boolean dispatchTouchEvent(MotionEvent event) {
 				if (ElementMotion.blocksInput(this)) return true;
 				onControlsTouchEvent(event, true);
+				boolean handled = false;
 				try {
-					return super.dispatchTouchEvent(event);
+					handled = super.dispatchTouchEvent(event);
+					return handled;
 				} finally {
+					if (!handled && event.getActionMasked() == MotionEvent.ACTION_DOWN && controlsTouchInProgress) {
+						controlsTouchInProgress = false;
+						updateControlsAutoHide();
+					}
 					onControlsTouchEvent(event, false);
 				}
 			}
 		};
 		controlsView.setOrientation(LinearLayout.VERTICAL);
+		controlsView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> positionCenterButton());
 		controlsView.setVisibility(View.GONE);
 		audioFocus = AudioFocus.forVideo(instance.galleryInstance.context, change -> {
 			if (player == null || pictureInPictureTransferred) return;
@@ -673,6 +681,7 @@ public class VideoUnit {
 	}
 	private boolean predictiveBackActive;
 	void beginPredictiveBack() {
+		resetPanelGesture();
 		finishControlsMotion();
 		predictiveBackActive = true;
 		cancelControlsAutoHide();
@@ -1315,7 +1324,8 @@ public class VideoUnit {
 	private void recreateVideoControls(int targetLayoutConfiguration) {
 		Context context = instance.galleryInstance.context;
 		float density = ResourceUtils.obtainDensity(context);
-		boolean modern = Preferences.isNewVideoPlayerEnabled();
+		boolean wide = Preferences.getVideoPanelStyle() == VideoPanelStyle.WIDE;
+		boolean modern = wide || Preferences.isNewVideoPlayerEnabled();
 		PlayerButtonsLayout buttonsLayout = modern ? Preferences.getVideoButtonsLayout() : null;
 		String buttonsSpec = modern ? buttonsLayout.encode() : null;
 		boolean speedControl = Preferences.isVideoPlaybackSpeedControl();
@@ -1325,7 +1335,7 @@ public class VideoUnit {
 		boolean rightHandControls = Preferences.isVideoRightHandControls();
 		if (targetLayoutConfiguration != layoutConfiguration || speedControl != playbackSpeedControl
 				|| pictureInPictureControl != this.pictureInPictureControl
-				|| rightHandControls != this.rightHandControls || modern != modernControls
+				|| rightHandControls != this.rightHandControls || modern != modernControls || wide != (widePanel != null)
 				|| !java.util.Objects.equals(buttonsSpec, buttonsLayoutSpec)) {
 			boolean firstTimeLayout = layoutConfiguration < 0;
 			layoutConfiguration = targetLayoutConfiguration;
@@ -1345,6 +1355,8 @@ public class VideoUnit {
 				seekBar.removeCallbacks(scrubPreviewRunnable);
 			}
 			cancelScrubbing();
+			widePanel = null;
+			controlsView.setMotionEventSplittingEnabled(!wide);
 			playbackSpeedButton = null;
 			muteButton = null;
 			saveButton = null;
@@ -1352,7 +1364,9 @@ public class VideoUnit {
 			tikTokModeButton = null;
 			fullscreenButton = null;
 
-			if (modern) {
+			if (wide) {
+				configurationView = null;
+			} else if (modern) {
 				configurationView = new LinearLayout(context);
 				configurationView.setOrientation(LinearLayout.HORIZONTAL);
 				configurationView.setGravity(Gravity.CENTER_VERTICAL);
@@ -1408,10 +1422,11 @@ public class VideoUnit {
 			seekBar.setSecondaryProgress(oldSecondaryProgress);
 			seekBar.setEnabled(seekingEnabled);
 			seekBar.setOnSeekBarChangeListener(seekBarListener);
-			if (modern) PlayerControlsStyle.slider(seekBar, density);
+			if (modern) PlayerControlsStyle.slider(seekBar, density, wide);
+			if (wide) seekBar.setContentDescription(context.getString(R.string.video_panel_seek));
 			seekBar.setOnTouchListener((view, event) -> {
 				if (view == seekBar && event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-					cancelScrubbing();
+					cancelScrubbing(true);
 					seekBar.removeCallbacks(progressRunnable);
 					if (initialized && player != null && !pictureInPictureTransferred) {
 						seekBar.post(progressRunnable);
@@ -1484,16 +1499,24 @@ public class VideoUnit {
 					}
 				});
 				ArrayList<View> leftButtons = obtainModernButtons(buttonsLayout.getVisibleLeft());
-				if (!leftButtons.isEmpty()) configurationView.addView(PlayerControlsStyle.createButtonGrid(context, leftButtons,
-						buttonsLayout.columns));
-				configurationView.setVisibility(leftButtons.isEmpty() ? View.GONE : View.VISIBLE);
 				ArrayList<View> rightButtons = obtainModernButtons(buttonsLayout.getVisibleRight());
-				View controls = PlayerControlsStyle.createBar(context, playPauseButton, timeGroup,
-						seekBar, rightButtons.toArray(new View[0]));
+				View controls;
+				if (wide) {
+					widePanel = new WidePlayerPanel(context, playPauseButton, timeGroup, seekBar, leftButtons,
+							rightButtons, buttonsLayout.columns, targetLayoutConfiguration == 1, false);
+					controls = widePanel;
+				} else {
+					if (!leftButtons.isEmpty()) configurationView.addView(PlayerControlsStyle.createButtonGrid(context,
+							leftButtons, buttonsLayout.columns));
+					configurationView.setVisibility(leftButtons.isEmpty() ? View.GONE : View.VISIBLE);
+					controls = PlayerControlsStyle.createBar(context, playPauseButton, timeGroup,
+							seekBar, rightButtons.toArray(new View[0]));
+				}
 				LinearLayout.LayoutParams controlsParams = new LinearLayout.LayoutParams(
 						LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-				controlsParams.setMargins((int) (8f * density), 0, (int) (8f * density),
-						(int) (16f * density));
+				int side = PlayerControlsStyle.dp(density, wide ? 12 : 8);
+				// WidePlayerPanel includes the bottom inset in its own measurement.
+				controlsParams.setMargins(side, 0, side, wide ? 0 : PlayerControlsStyle.dp(density, 16));
 				controlsView.addView(controls, controlsParams);
 			} else {
 				addLegacyControls(context, density, targetLayoutConfiguration == 1);
@@ -1633,6 +1656,7 @@ public class VideoUnit {
 		if (centerPlayPauseButton == null && controlsView.getParent() instanceof FrameLayout) {
 			FrameLayout host = (FrameLayout) controlsView.getParent();
 			centerPlayPauseButton = new ImageButton(host.getContext());
+			centerPlayPauseButton.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> positionCenterButton());
 			centerPlayPauseButton.setOnTouchListener((view, event) -> {
 				// Observe interaction only. The ordinary button retains touch, click and accessibility dispatch.
 				onControlsTouchEvent(event, true);
@@ -1663,11 +1687,23 @@ public class VideoUnit {
 	}
 
 
-	private static String formatVideoTime(long position) {
-		position /= 1000;
-		long m = position / 60;
-		int s = (int) (position % 60);
-		return String.format(Locale.US, "%02d:%02d", m, s);
+	// FrameLayout lays the center button out last. Keep it above even a multi-row panel,
+	// without competing with the gallery animations for translationY or alpha.
+	private void positionCenterButton() {
+		ImageButton button = centerPlayPauseButton;
+		if (widePanel == null || button == null || button.getHeight() == 0
+				|| controlsView.getParent() != button.getParent() || controlsView.getHeight() == 0) return;
+		int available = controlsView.getTop() - PlayerControlsStyle.dp(ResourceUtils.obtainDensity(button.getContext()), 4);
+		int center = (controlsView.getBottom() - controlsView.getPaddingBottom() - button.getHeight()) / 2;
+		// In an exceptionally short split window only the lower play button is reachable.
+		int top = available < button.getHeight() ? -button.getHeight() : Math.min(center, available - button.getHeight());
+		button.offsetTopAndBottom(top - button.getTop());
+	}
+
+	private String formatVideoTime(long position) {
+		if (widePanel != null) return PlayerPanelSpec.clock(position, seekBar.getMax());
+		long seconds = Math.max(0L, position) / 1000;
+		return String.format(java.util.Locale.US, "%02d:%02d", seconds / 60, seconds % 60);
 	}
 
 	private void updateDuration(long duration) {
@@ -1675,8 +1711,9 @@ public class VideoUnit {
 		int maximum = (int) Math.min(duration, Integer.MAX_VALUE);
 		int progress = Math.min(seekBar.getProgress(), maximum);
 		int secondaryProgress = Math.min(seekBar.getSecondaryProgress(), maximum);
-		totalTimeTextView.setText(formatVideoTime(duration));
 		seekBar.setMax(maximum);
+		totalTimeTextView.setText(formatVideoTime(duration));
+		if (widePanel != null) timeTextView.setText(formatVideoTime(progress));
 		seekBar.setProgress(progress);
 		seekBar.setSecondaryProgress(secondaryProgress);
 	}
@@ -1780,8 +1817,10 @@ public class VideoUnit {
 				});
 				modernPlaybackSpeedMenu = modernMenu;
 				updateControlsAutoHide();
-				modernMenu.show();
-				return;
+				if (modernMenu.show()) return;
+				if (!v.isAttachedToWindow() || v.getWindowToken() == null || !v.isShown()
+						|| !controlsView.isShown() || pictureInPictureTransferred) return;
+				// Insufficient headroom: use the existing platform menu anchored at the same button.
 			}
 			Context context = v.getContext();
 			int resId = ResourceUtils.getResourceId(context, android.R.attr.popupTheme, 0);
@@ -2407,7 +2446,19 @@ public class VideoUnit {
 		}
 	};
 
+	private void resetPanelGesture() {
+		if (widePanel != null) {
+			controlsTouchInProgress = false;
+			cancelScrubbing();
+		}
+	}
+
 	private void cancelScrubbing() {
+		cancelScrubbing(false);
+	}
+
+	private void cancelScrubbing(boolean animate) {
+		if (widePanel != null) widePanel.scrub(false, animate);
 		boolean completed = scrubSession.takeDeferredCompletion();
 		boolean wasTracking = trackingNow;
 		if (seekBar != null) seekBar.removeCallbacks(scrubPreviewRunnable);
@@ -2463,6 +2514,7 @@ public class VideoUnit {
 			boolean completed = scrubSession.takeDeferredCompletion();
 			long position = scrubSession.finish();
 			trackingNow = false;
+			if (widePanel != null) widePanel.scrub(false, true);
 			recordControlsInteraction();
 			view.removeCallbacks(progressRunnable);
 			view.removeCallbacks(scrubPreviewRunnable);
@@ -2492,6 +2544,7 @@ public class VideoUnit {
 			view.removeCallbacks(scrubPreviewRunnable);
 			scrubPreviewScheduled = false;
 			scrubSession.start();
+			if (widePanel != null) widePanel.scrub(true, true);
 			VideoDiagnostics.recordUi("controls scrub_start");
 		}
 
@@ -2502,6 +2555,7 @@ public class VideoUnit {
 			recordControlsInteraction();
 			timeTextView.setText(formatVideoTime(progress));
 			if (trackingNow) {
+				if (widePanel != null) widePanel.progress();
 				scrubSession.update(progress);
 				scheduleScrubPreview(view);
 			} else {
@@ -2624,7 +2678,7 @@ public class VideoUnit {
 	private boolean controlsVisible = false;
 	boolean hasSaveControl() {
 		PagerInstance.ViewHolder holder = instance.currentHolder;
-		return modernControls && initialized && !pictureInPictureTransferred && saveButton != null
+		return modernControls && initialized && !pictureInPictureTransferred && saveButton != null && saveButton.getParent() != null
 				&& holder != null && holder.galleryItem != null
 				&& holder.loadState == PagerInstance.LoadState.COMPLETE
 				&& holder.galleryItem.isOpenableVideo(Chan.get(instance.galleryInstance.chanName));
@@ -2640,7 +2694,7 @@ public class VideoUnit {
 
 	void selectVideoControlsPage(boolean playableVideo) {
 		if (!pictureInPictureTransferred) {
-			controlsBinding.select(playableVideo, initialized, modernControls && Preferences.isNewVideoPlayerEnabled());
+			controlsBinding.select(playableVideo, initialized, modernControls && Preferences.usesVideoPanelControls());
 		}
 	}
 
@@ -2721,6 +2775,7 @@ public class VideoUnit {
 		if (controlsWindowHasFocus != hasFocus) {
 			controlsWindowHasFocus = hasFocus;
 			if (!hasFocus) {
+				resetPanelGesture();
 				endPlaybackSpeedHold();
 				finishControlsMotion();
 			}

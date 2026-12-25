@@ -57,8 +57,70 @@ public final class VaultArchive extends DataFile {
 		return !ProfileVault.enabled() && root != null;
 	}
 	public static DataFile directory() { return root().getChild(LocalArchiveManager.DIRECTORY_ARCHIVE); }
+
+	public static File restoredArchiveDirectory() {
+		return new File(MainApplication.getInstance().getFilesDir(), VaultExit.ARCHIVES);
+	}
+
+	public static List<DataFile> restoredArchiveSets() {
+		DataFile parent = ProfileVault.enabled() ? root().getChild(VaultExit.ARCHIVE_SETS)
+				: DataFile.obtain(Target.RESTORED_ARCHIVES, "");
+		List<DataFile> children = parent.getChildren();
+		ArrayList<DataFile> sets = new ArrayList<>();
+		if (children != null) {
+			for (DataFile child : children) {
+				if (child.isDirectory() && VaultExit.groupId(child.getName())) sets.add(child);
+			}
+		}
+		return sets;
+	}
+
+	static void protectRestoredArchives(Context context, VaultKeys.Session lease) throws IOException {
+		File ordinary = new File(context.getFilesDir(), VaultExit.ARCHIVES);
+		if (!ordinary.exists()) return;
+		File[] groups = ordinary.listFiles();
+		if (groups == null || Files.isSymbolicLink(ordinary.toPath())) throw new IOException("Cannot list restored archives");
+		VaultArchive target = new VaultArchive(new VaultArchive(lease), VaultExit.ARCHIVE_SETS);
+		for (File group : groups) {
+			ProfileVault.migrationId();
+			if (!VaultExit.groupId(group.getName()) || !group.isDirectory() || Files.isSymbolicLink(group.toPath())) {
+				throw new IOException("Invalid restored archive directory");
+			}
+			protectRestoredGroup(target, group, group.getName(), 0);
+			ProfileVault.migrationId();
+			PrivacyResetFiles.delete(group);
+			VaultStreams.sync(ordinary);
+		}
+	}
+
+	private static void protectRestoredGroup(VaultArchive target, File directory, String prefix, int depth)
+			throws IOException {
+		if (depth > 32) throw new IOException("Archive nesting too deep");
+		File[] files = directory.listFiles();
+		if (files == null) throw new IOException("Restored archive unavailable");
+		for (File item : files) {
+			ProfileVault.migrationId();
+			VaultExit.child(directory, item.getName());
+			String path = prefix + "/" + item.getName();
+			if (item.isDirectory()) protectRestoredGroup(target, item, path, depth + 1);
+			else if (item.isFile()) {
+				try (InputStream input = new FileInputStream(item)) {
+					target.importFile(path, input, item.length(), item.lastModified());
+				}
+			} else throw new IOException("Invalid restored archive file");
+		}
+	}
 	@Override public Pair<File, Uri> getFileOrUri() { return new Pair<>(null, null); }
 	@Override public String getName() { return name; }
+	public static boolean needsSessionRefresh(DataFile file) {
+		return file instanceof VaultArchive vault && !vault.ready();
+	}
+
+	public static boolean sameProtectedProfile(DataFile oldFile, DataFile newFile) {
+		return oldFile instanceof VaultArchive old && newFile instanceof VaultArchive current
+				&& old.session != null && current.ready() && old.session.id.equals(current.session.id);
+	}
+
 	private boolean ready() {
 		try { return session != null && ProfileVault.require() == session; }
 		catch (IOException e) { return false; }
@@ -133,6 +195,7 @@ public final class VaultArchive extends DataFile {
 	public static ArchiveWrite begin(DataFile file, boolean truncate) throws IOException {
 		if (file instanceof VaultArchive vault) return vault.begin();
 		if (ProfileVault.enabled()) throw new IOException("Unprotected archive destination");
+		if (file.getTarget().isExternal()) return ArchiveWrite.beginDocument(file, false);
 		return new ArchiveWrite(new ArchiveWrite.Backend() {
 			@Override public InputStream staged() throws IOException { return file.openInputStream(); }
 			@Override public void publish(byte[] digest, java.util.function.BooleanSupplier permitted) {}

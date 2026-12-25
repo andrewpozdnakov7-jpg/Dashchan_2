@@ -272,7 +272,11 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 		networkCheck = NetworkActivityCheck.start(chan, boardName, threadNumber, requestOrigin, reason,
 				loadFullThread, Preferences.isAdaptiveWatcherEnabled());
 		holder.setNetworkActivityCheck(networkCheck);
-		checkResult = runScheduled(holder);
+		try {
+			checkResult = runScheduled(holder);
+		} catch (com.mishiranu.dashchan.content.security.ProfileVault.PageUnavailableException e) {
+			checkResult = protectedProfileSkipped();
+		}
 		return checkResult;
 	}
 
@@ -296,6 +300,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 	}
 
 	private Result runScheduled(HttpHolder holder) {
+		if (!com.mishiranu.dashchan.content.security.ProfileVault.canReadPages()) return protectedProfileSkipped();
 		if (isCancelled() || isAutomaticForumExcluded() || isAutomaticNetworkBlocked()) return new Result.Skipped();
 		holder.setAutomaticThreadRead(automatic && recovered == null
 				&& !chan.configuration.getOption(ChanConfiguration.OPTION_LOCAL_MODE));
@@ -439,6 +444,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 			ChanPerformer.ReadPostsResult result;
 			try {
 				if (isCancelled() || isAutomaticForumExcluded() || isAutomaticNetworkBlocked()) return new Result.Skipped();
+				if (!com.mishiranu.dashchan.content.security.ProfileVault.canReadPages()) return protectedProfileSkipped();
 				String lastPostNumber = lastExistingPostNumber != null ? lastExistingPostNumber.toString() : null;
 				result = recovered != null ? recovered : chan.performer.safe().onReadPosts(pikabu != null ? pikabu
 						: new ChanPerformer.ReadPostsData(chan.name, boardName, threadNumber, lastPostNumber,
@@ -577,6 +583,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 					return new Result.Fail(new ErrorItem(ErrorItem.Type.INVALID_DATA_FORMAT));
 				}
 			}
+				if (!com.mishiranu.dashchan.content.security.ProfileVault.canReadPages()) return protectedProfileSkipped();
 				insertResult = PagesDatabase.getInstance().insertNewPosts(threadKey,
 						posts, meta, temporary, newThread, partial, lastKnownPostNumber, recovered != null, networkCheck != null,
 						pikabu != null ? pikabu.requiredBaseline() : null);
@@ -587,6 +594,7 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 				if (networkCheck != null) networkCheck.event("pikabu_apply_rejected reason=cache_changed", false);
 				return new Result.Fail(new ErrorItem(ErrorItem.Type.INVALID_DATA_FORMAT));
 			} catch (IOException e) {
+				if (!com.mishiranu.dashchan.content.security.ProfileVault.canReadPages()) return protectedProfileSkipped();
 				if (recovered == null) updateMeta = new UpdateMeta(false, true);
 				return new Result.Fail(new ErrorItem(ErrorItem.Type.NO_ACCESS_TO_MEMORY));
 			}
@@ -644,16 +652,29 @@ public class ReadPostsTask extends HttpHolderTask<Void, ReadPostsTask.Result> {
 				updateMeta = new UpdateMeta(false, true);
 				return new Result.Fail(e.getErrorItemAndHandle());
 			}
+		} catch (com.mishiranu.dashchan.content.security.ProfileVault.PageUnavailableException e) {
+			return protectedProfileSkipped();
+		} catch (android.os.OperationCanceledException e) {
+			if (!com.mishiranu.dashchan.content.security.ProfileVault.canReadPages()) return protectedProfileSkipped();
+			if (isCancelled()) return new Result.Skipped();
+			throw e;
 		} catch (ExtensionException | InvalidResponseException e) {
 			if (automatic && (isCancelled() || isAutomaticForumExcluded())) return new Result.Skipped();
 			updateMeta = new UpdateMeta(false, true);
 			return new Result.Fail(e.getErrorItemAndHandle());
 		} finally {
-			if (updateMeta != null && updateMeta.isChanged(meta)) {
+			if (updateMeta != null && updateMeta.isChanged(meta)
+					&& com.mishiranu.dashchan.content.security.ProfileVault.canReadPages()) {
 				PagesDatabase.getInstance().setMetaFlags(threadKey, updateMeta.deleted, updateMeta.error);
 			}
 			chan.configuration.commit();
 		}
+	}
+
+	private Result protectedProfileSkipped() {
+		checkMode = "protected_profile_locked";
+		if (networkCheck != null) networkCheck.event("watcher_read_deferred reason=protected_profile_locked", false);
+		return new Result.Skipped();
 	}
 
 	@Override

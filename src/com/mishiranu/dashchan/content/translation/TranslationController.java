@@ -222,6 +222,22 @@ public final class TranslationController {
 		cacheExecutor.execute(persistentCache::refreshRetention);
 	}
 
+	public static void clearDiskForVault() throws java.io.IOException {
+		TranslationController controller = getInstance();
+		controller.cacheGeneration.incrementAndGet();
+		try {
+			controller.cacheExecutor.submit(() -> {
+				controller.persistentCache.clearDiskForVault();
+				return null;
+			}).get();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw new java.io.InterruptedIOException();
+		} catch (java.util.concurrent.ExecutionException e) {
+			throw new java.io.IOException("Cannot clean translation storage", e.getCause());
+		}
+	}
+
 	private static boolean isTranslationCacheEnabled() {
 		DataRetention.Mode retention = DataRetention.get(DataRetention.Category.TRANSLATIONS);
 		return BuildConfig.ENABLE_LOCAL_TRANSLATION && (retention != DataRetention.Mode.DEFAULT

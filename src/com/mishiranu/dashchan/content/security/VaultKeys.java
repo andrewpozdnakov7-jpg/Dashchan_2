@@ -100,8 +100,9 @@ final class VaultKeys {
 			StreamingAeadConfig.register();
 			byte[] proto = Arrays.copyOfRange(input, 64, input.length);
 			try {
-				stream = TinkProtoKeysetFormat.parseKeyset(proto, InsecureSecretKeyAccess.get())
-						.getPrimitive(RegistryConfiguration.get(), StreamingAead.class);
+				var configuration = RegistryConfiguration.get();
+				stream = TinkProtoKeysetFormat.parseKeyset(proto, InsecureSecretKeyAccess.get(), configuration)
+						.getPrimitive(configuration, StreamingAead.class);
 			} finally { Arrays.fill(proto, (byte) 0); }
 			packed = input.clone();
 		}
@@ -133,8 +134,9 @@ final class VaultKeys {
 		byte[] proto = null, packed = null;
 		boolean created = false;
 		try {
-			KeysetHandle handle = KeysetHandle.generateNew(PredefinedStreamingAeadParameters.AES256_GCM_HKDF_4KB);
-			proto = TinkProtoKeysetFormat.serializeKeyset(handle, InsecureSecretKeyAccess.get());
+			var configuration = RegistryConfiguration.get();
+			KeysetHandle handle = KeysetHandle.generateNew(PredefinedStreamingAeadParameters.AES256_GCM_HKDF_4KB, configuration);
+			proto = TinkProtoKeysetFormat.serializeKeyset(handle, InsecureSecretKeyAccess.get(), configuration);
 			packed = ByteBuffer.allocate(64 + proto.length).put(PinCredential.salt()).put(PinCredential.salt()).put(proto).array();
 			SecretKey device = device(context, id, true);
 			created = true;

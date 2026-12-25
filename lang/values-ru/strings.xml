@@ -148,6 +148,7 @@
 	<string name="choose">Выбрать</string>
 	<string name="clear">Очистить</string>
 	<string name="clear_cache">Очистить кэш</string>
+	<string name="cache_clear_incomplete">Не удалось удалить часть файлов кэша</string>
 	<string name="clear_deleted">Очистить удалённые</string>
 	<string name="clear_history">Очистить историю</string>
 	<string name="clear_history__sentence">Очистить историю?</string>
@@ -436,7 +437,7 @@
 	<string name="lenovo_tb375fc_back_fix">Фикс для Lenovo TB375FC</string>
 	<string name="lenovo_tb375fc_back_fix_summary">Защищает нажатия на крайние кнопки панели и предотвращает ложное открытие меню медиафайла.</string>
 	<string name="oneplus_le2101_back_fix">Фикс для OnePlus LE2101</string>
-	<string name="oneplus_le2101_back_fix_summary">Восстанавливает прокрутку треда после отмены жеста «Назад».</string>
+	<string name="oneplus_le2101_back_fix_summary">Защищает ползунок прокрутки треда от случайного жеста «Назад» и восстанавливает прокрутку после его отмены.</string>
 	<string name="player_preview_speed_typography">Шрифт скорости в предпросмотре</string>
 	<string name="player_preview_speed_typography_summary">Показывает «×1» в настройках кнопок со шрифтом и размером нового плеера.</string>
 	<string name="video_diagnostics_begin">Начать</string>
@@ -1695,4 +1696,5 @@
 	<string name="old_posts_will_be_deleted__sentence">Старые сообщения будут удалены из локального кэша безвозвратно.</string>
 	<string name="thread_fab_save">Сохранить тред</string>
 	<string name="thread_fab_reload">Перезагрузить весь тред</string>
+	<string name="download_save_copy">Сохранить копию</string>
 </resources>

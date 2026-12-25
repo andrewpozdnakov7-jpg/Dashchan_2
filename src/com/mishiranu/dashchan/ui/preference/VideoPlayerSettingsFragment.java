@@ -9,7 +9,9 @@ import androidx.annotation.NonNull;
 import com.mishiranu.dashchan.BuildConfig;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.Preferences;
+import com.mishiranu.dashchan.media.VideoPanelStyle;
 import com.mishiranu.dashchan.media.VideoPlayer;
+import com.mishiranu.dashchan.ui.PlayerPanelNotice;
 import com.mishiranu.dashchan.ui.FragmentHandler;
 import com.mishiranu.dashchan.ui.preference.core.CheckPreference;
 import com.mishiranu.dashchan.ui.preference.core.Preference;
@@ -19,6 +21,19 @@ import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.SharedPreferences;
 
 public class VideoPlayerSettingsFragment extends PreferenceFragment {
+	private Preference<Void> panelRow;
+
+	@Override public void onResume() {
+		super.onResume();
+		PlayerPanelNotice.visited(requireContext());
+		if (panelRow != null) panelRow.invalidate();
+	}
+
+	@Override public void onDestroyView() {
+		panelRow = null;
+		super.onDestroyView();
+	}
+
 	@Override
 	protected SharedPreferences getPreferences() {
 		return Preferences.PREFERENCES;
@@ -27,6 +42,10 @@ public class VideoPlayerSettingsFragment extends PreferenceFragment {
 	@Override
 	public void onViewCreated(@NonNull View view, Bundle savedInstanceState) {
 		super.onViewCreated(view, savedInstanceState);
+		panelRow = addButton(getString(R.string.video_panel_title), p ->
+				getString(Preferences.getVideoPanelStyle() == VideoPanelStyle.WIDE
+						? R.string.video_panel_wide : R.string.video_panel_standard));
+		panelRow.setOnClickListener(p -> ((FragmentHandler) requireActivity()).pushFragment(new PlayerPanelFragment()));
 		if (BuildConfig.ENABLE_EXPERIMENTAL_INTERFACE_MOTION) {
 			addButton(R.string.player_buttons_layout, R.string.player_buttons_layout_summary).setOnClickListener(p ->
 					((FragmentHandler) requireActivity()).pushFragment(new PlayerButtonsFragment()));

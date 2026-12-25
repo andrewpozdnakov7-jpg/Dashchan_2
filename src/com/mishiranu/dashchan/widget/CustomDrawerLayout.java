@@ -28,6 +28,8 @@ public class CustomDrawerLayout extends DrawerLayout {
 	private boolean editorGestureOwned;
 	private CompactToolbar toolbar;
 	private boolean toolbarButtonGestureOwned;
+	private boolean replayedThreadScrollOwned;
+	private long replayedThreadScrollDownTime = -1;
 	private boolean closedAtDown;
 	private long gestureDownTime;
 	private final InputGestureDiagnostics.Trace gestureTrace = new InputGestureDiagnostics.Trace();
@@ -58,7 +60,7 @@ public class CustomDrawerLayout extends DrawerLayout {
 
 	private String gestureState() {
 		return "editorOwned=" + editorGestureOwned + " toolbarButtonOwned=" + toolbarButtonGestureOwned
-				+ " anywhere=" + expandableFromAnyPoint
+				+ " replayedThreadScrollOwned=" + replayedThreadScrollOwned + " anywhere=" + expandableFromAnyPoint
 				+ " handle=" + handle + " ignore=" + ignoreTouch
 				+ " visible=" + isDrawerVisible(GravityCompat.START) + "," + isDrawerVisible(GravityCompat.END)
 				+ " locks=" + getDrawerLockMode(GravityCompat.START) + "," + getDrawerLockMode(GravityCompat.END);
@@ -78,8 +80,17 @@ public class CustomDrawerLayout extends DrawerLayout {
 		if (action == MotionEvent.ACTION_DOWN) {
 			gestureTrace.begin(event);
 			releaseEditorGesture("next_down");
+			releaseReplayedThreadScroll("next_down");
 			gestureDownTime = event.getDownTime();
 			closedAtDown = !isDrawerVisible(GravityCompat.START) && !isDrawerVisible(GravityCompat.END);
+			replayedThreadScrollOwned = closedAtDown && replayedThreadScrollDownTime == gestureDownTime;
+			replayedThreadScrollDownTime = -1;
+			if (replayedThreadScrollOwned) {
+				handle = false;
+				ignoreTouch = false;
+				if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(this, "drawer_replay_scroll_claim",
+						"gesture=" + gestureDownTime + " " + gestureState());
+			}
 			toolbarButtonGestureOwned = closedAtDown && toolbar != null && toolbar.isProtectedToolbarButtonTouch(event);
 			if (toolbarButtonGestureOwned) {
 				handle = false;
@@ -95,7 +106,9 @@ public class CustomDrawerLayout extends DrawerLayout {
 			return handled;
 		} finally {
 			if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-				releaseEditorGesture(action == MotionEvent.ACTION_UP ? "up" : "cancel");
+				String reason = action == MotionEvent.ACTION_UP ? "up" : "cancel";
+				releaseEditorGesture(reason);
+				releaseReplayedThreadScroll(reason);
 				closedAtDown = false;
 				toolbarButtonGestureOwned = false;
 			}
@@ -113,11 +126,15 @@ public class CustomDrawerLayout extends DrawerLayout {
 		super.onWindowFocusChanged(focused);
 		if (!focused) {
 			releaseEditorGesture("window_focus_lost"); closedAtDown = false; handle = false;
+			releaseReplayedThreadScroll("window_focus_lost");
+			replayedThreadScrollDownTime = -1;
 			toolbarButtonGestureOwned = false;
 		}
 	}
 	@Override protected void onDetachedFromWindow() {
 		releaseEditorGesture("detach"); closedAtDown = false; handle = false;
+		releaseReplayedThreadScroll("detach");
+		replayedThreadScrollDownTime = -1;
 		toolbarButtonGestureOwned = false;
 		super.onDetachedFromWindow();
 	}
@@ -137,6 +154,18 @@ public class CustomDrawerLayout extends DrawerLayout {
 	public void setExpandableFromAnyPoint(boolean expandableFromAnyPoint) {
 		this.expandableFromAnyPoint = expandableFromAnyPoint;
 		if (InputGestureDiagnostics.isRecording()) gestureTrace.state(this, "drawer_anywhere_policy", gestureState());
+	}
+
+	/** The next matching DOWN belongs to a vertical scroll that Back already deferred. */
+	public void protectReplayedThreadScroll(long downTime) {
+		replayedThreadScrollDownTime = downTime;
+	}
+
+	private void releaseReplayedThreadScroll(String reason) {
+		if (!replayedThreadScrollOwned) return;
+		replayedThreadScrollOwned = false;
+		if (InputGestureDiagnostics.isRecording()) InputGestureDiagnostics.event(this, "drawer_replay_scroll_release",
+				"gesture=" + gestureDownTime + " reason=" + reason);
 	}
 
 	public void cancelEdgePeekForSystemBack() {
@@ -168,7 +197,7 @@ public class CustomDrawerLayout extends DrawerLayout {
 	@Override
 	public boolean onInterceptTouchEvent(MotionEvent ev) {
 		// DrawerLayout can queue an edge peek on DOWN before the toolbar receives the event.
-		if (toolbarButtonGestureOwned) return false;
+		if (toolbarButtonGestureOwned || replayedThreadScrollOwned) return false;
 		int action = ev.getActionMasked();
 		if (action == MotionEvent.ACTION_DOWN) {
 			startX = ev.getX();
@@ -221,7 +250,7 @@ public class CustomDrawerLayout extends DrawerLayout {
 	@SuppressLint("ClickableViewAccessibility")
 	@Override
 	public boolean onTouchEvent(MotionEvent ev) {
-		if (toolbarButtonGestureOwned) return true;
+		if (toolbarButtonGestureOwned || replayedThreadScrollOwned) return true;
 		int action = ev.getActionMasked();
 		if (ignoreTouch && Math.abs(ev.getX() - startX) > touchSlop) {
 			ignoreTouch = false;

@@ -56,6 +56,7 @@ public class ImageLoader {
 	private ImageLoader() {}
 
 	private final HashMap<String, LoaderTask> loaderTasks = new HashMap<>();
+	private long memoryGeneration;
 	private final MissingImageCache notFoundMap =
 			new MissingImageCache(1024, 5 * 60 * 1000L, SystemClock::elapsedRealtime);
 
@@ -87,6 +88,7 @@ public class ImageLoader {
 		private long bitmapSavedAt;
 		public final boolean fromCacheOnly;
 		private final long resourcesGeneration;
+		private final long cacheGeneration, memoryGenerationAtStart;
 
 		public final HashSet<TaskCallback> callbacks = new HashSet<>();
 		private final Runnable startRunnable = this::start;
@@ -114,6 +116,8 @@ public class ImageLoader {
 			this.sizedMemoryKey = sizedMemoryKey;
 			this.fromCacheOnly = fromCacheOnly;
 			this.resourcesGeneration = resourcesGeneration;
+			this.cacheGeneration = CacheManager.getInstance().getThumbnailWriteGeneration(key);
+			this.memoryGenerationAtStart = memoryGeneration;
 			this.sharedThumbnailKey = sharedThumbnailKey;
 			this.sharedMemoryKey = sharedMemoryKey;
 		}
@@ -248,7 +252,7 @@ public class ImageLoader {
 					if (storeExternal && bitmap != null) {
 						// The ordinary disk key retains its 72dp contract for all other screens.
 						standardBitmap = standardBitmap(bitmap);
-						CacheManager.getInstance().storeThumbnailExternal(key, standardBitmap);
+						CacheManager.getInstance().storeThumbnailExternal(key, standardBitmap, cacheGeneration, bitmapSavedAt);
 					}
 				}
 			} catch (HttpException e) {
@@ -281,6 +285,14 @@ public class ImageLoader {
 		protected void onComplete(Bitmap bitmap) {
 			// FutureTask holds its result: retaining completed tasks would bypass the bitmap cache budget.
 			if (loaderTasks.get(memoryKey) == this) loaderTasks.remove(memoryKey);
+			if (memoryGenerationAtStart != memoryGeneration
+					|| cacheGeneration != CacheManager.getInstance().getThumbnailWriteGeneration(key)) {
+				if (standardBitmap != null && standardBitmap != bitmap) standardBitmap.recycle();
+				if (bitmap != null) bitmap.recycle();
+				for (TaskCallback callback : callbacks) callback.onTaskFinished(key, memoryKey, null, null, false);
+				callbacks.clear();
+				return;
+			}
 			boolean obsoleteResource = ChanConfiguration.SCHEME_CHAN.equals(uri.getScheme()) &&
 					resourcesGeneration != ChanResourceAccess.resolveResourceChan(chan, uri)
 							.configuration.getResourcesGenerationInternal();
@@ -359,6 +371,17 @@ public class ImageLoader {
 			return null;
 		}
 		return entry.bitmap;
+	}
+
+	void clearThumbnailMemory() {
+		ConcurrentUtils.mainGet(() -> {
+			memoryGeneration++;
+			bitmapCache.trimToWeight(0);
+			notFoundMap.clear();
+			GroupedAttachmentPreview.trimMemory();
+			com.mishiranu.dashchan.ui.posting.AttachmentGalleryThumbnailCache.onDiskCacheCleared();
+			return null;
+		});
 	}
 
 	// Legacy pressure levels remain useful on Android 11-13; newer Android reports UI_HIDDEN.

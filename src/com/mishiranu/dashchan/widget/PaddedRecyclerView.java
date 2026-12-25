@@ -28,6 +28,7 @@ import com.mishiranu.dashchan.util.ListViewUtils;
 import com.mishiranu.dashchan.util.ResourceUtils;
 import com.mishiranu.dashchan.util.ViewUtils;
 import org.xmlpull.v1.XmlPullParser;
+import java.util.List;
 import java.util.function.Consumer;
 
 public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandler.Shift, PullableWrapper.Wrapped {
@@ -37,11 +38,14 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 	public void clearReplySwipeTouchObserver(Consumer<MotionEvent> observer) {
 		if (replySwipeTouchObserver == observer) replySwipeTouchObserver = null;
 	}
-	private boolean threadList, threadTouchActive;
+	private boolean threadList, threadTouchActive, syntheticThreadCancel;
 	private long threadTouchDownTime, lastThreadTouchSample, lastThreadScrollSample, threadScrollDelta;
 	private float threadTouchX, threadTouchY;
 
-	public void setThreadList(boolean threadList) { this.threadList = threadList; }
+	public void setThreadList(boolean threadList) {
+		this.threadList = threadList;
+		if (!threadList) clearFastScrollThumbHitBounds();
+	}
 
 	private String threadScrollState() {
 		LinearLayoutManager layout = getLayoutManager() instanceof LinearLayoutManager manager ? manager : null;
@@ -55,13 +59,45 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 				+ " canScroll=" + canScrollVertically(-1) + "," + canScrollVertically(1)
 				+ " computingLayout=" + isComputingLayout() + " layoutSuppressed=" + isLayoutSuppressed()
 				+ " fastAvailable=" + isFastScrollerAvailable() + " fastDown=" + fastScrollingDown
-				+ " fastScrolling=" + fastScrolling + " pendingFastPosition=" + pendingFastScrollPosition;
+				+ " fastScrolling=" + fastScrolling + " pendingFastPosition=" + pendingFastScrollPosition
+				+ " fastExclusion=" + fastScrollGestureExclusion.toShortString();
 	}
 
 	private void recordThreadScroll(String phase, String event) {
 		if (threadList && InputGestureDiagnostics.isRecording()) {
 			InputGestureDiagnostics.event(this, phase, event + " " + threadScrollState());
 		}
+	}
+
+	public void recordThreadBackStart(long backId, int edge, float touchX, float touchY) {
+		if (!threadList || !InputGestureDiagnostics.isRecording()) return;
+		int[] origin = new int[2];
+		getLocationInWindow(origin);
+		int windowX = origin[0], windowY = origin[1];
+		getLocationOnScreen(origin);
+		int x = Math.round(touchX) - windowX, y = Math.round(touchY) - windowY;
+		int screenX = Math.round(touchX) - origin[0], screenY = Math.round(touchY) - origin[1];
+		boolean rtl = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+		int trackWidth = getFastScrollerTouchWidth();
+		boolean inTrackX = trackWidth > 0 && x >= 0 && x < getWidth()
+				&& (rtl ? x < trackWidth : x >= getWidth() - trackWidth);
+		android.view.WindowInsets windowInsets = getRootWindowInsets();
+		android.graphics.Insets insets = windowInsets != null
+				? windowInsets.getInsets(android.view.WindowInsets.Type.systemGestures()) : android.graphics.Insets.NONE;
+		android.graphics.Insets mandatoryInsets = windowInsets != null
+				? windowInsets.getInsets(android.view.WindowInsets.Type.mandatorySystemGestures()) : android.graphics.Insets.NONE;
+		recordThreadScroll("thread_back_start_hit", "backId=" + backId + " edge=" + edge
+				+ " backTouch=" + Math.round(touchX) + "," + Math.round(touchY)
+				+ " listInWindow=" + windowX + "," + windowY + " listOnScreen=" + origin[0] + "," + origin[1]
+				+ " local=" + x + "," + y + " listSize=" + getWidth() + "x" + getHeight()
+				+ " rtl=" + rtl + " systemEdges=" + insets.left + "," + insets.right
+				+ " mandatoryEdges=" + mandatoryInsets.left + "," + mandatoryInsets.right
+				+ " fastThumb=" + fastScrollThumbHitBounds.toShortString() + " trackWidth=" + trackWidth
+				+ " thumbDrawAgeMs=" + (fastScrollThumbDrawTime != 0 ? SystemClock.elapsedRealtime() - fastScrollThumbDrawTime : -1)
+				+ " touchInTrackX=" + inTrackX
+				+ " touchInThumb=" + fastScrollThumbHitBounds.contains(x, y)
+				+ " touchInExclusion=" + fastScrollGestureExclusion.contains(x, y)
+				+ " screenTouchInExclusion=" + fastScrollGestureExclusion.contains(screenX, screenY));
 	}
 
 	/** Called only for a thread on the actual system Back lifecycle. */
@@ -79,7 +115,9 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 			// Finish the same native RecyclerView gesture, including whichever item touch listener owns it.
 			MotionEvent cancel = MotionEvent.obtain(threadTouchDownTime, SystemClock.uptimeMillis(),
 					MotionEvent.ACTION_CANCEL, threadTouchX, threadTouchY, 0);
-			try { dispatchTouchEvent(cancel); } finally { cancel.recycle(); }
+			syntheticThreadCancel = true;
+			try { dispatchTouchEvent(cancel); }
+			finally { syntheticThreadCancel = false; cancel.recycle(); }
 		}
 		if (fast || fastScrollingDown || fastScrolling) {
 			pendingFastScrollPosition = NO_POSITION;
@@ -119,6 +157,8 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 					recordThreadScroll("thread_list_touch", "action=" + MotionEvent.actionToString(event.getAction())
 							+ " eventMs=" + event.getEventTime() + " downMs=" + event.getDownTime()
 							+ " x=" + Math.round(event.getX()) + " y=" + Math.round(event.getY())
+							+ " raw=" + Math.round(event.getRawX()) + "," + Math.round(event.getRawY())
+							+ " syntheticCancel=" + syntheticThreadCancel
 							+ " delayMs=" + Math.max(0, now - event.getEventTime()) + " handled=" + handled);
 				}
 			}
@@ -146,6 +186,9 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 	private ViewGroup fastScrollerOverlayHost;
 	private final int[] fastScrollerLocation = new int[2];
 	private final int[] fastScrollerOverlayHostLocation = new int[2];
+	private final Rect fastScrollThumbHitBounds = new Rect();
+	private long fastScrollThumbDrawTime;
+	private final Rect fastScrollGestureExclusion = new Rect();
 	private ImportantPostsMarksFastScrollBarDecoration importantPostsMarksFastScrollBarDecoration;
 
 	private boolean verticalScrollBarRequested;
@@ -315,6 +358,7 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 
 	@Override
 	protected void onDetachedFromWindow() {
+		clearFastScrollThumbHitBounds();
 		threadTouchActive = false;
 		appendProjectionPending = false;
 		appendAdapter = null; appendLayoutManager = null;
@@ -348,6 +392,7 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 	protected void onVisibilityChanged(View changedView, int visibility) {
 		super.onVisibilityChanged(changedView, visibility);
 		updatePullIndicatorActivity();
+		if (threadList && visibility != VISIBLE) clearFastScrollThumbHitBounds();
 	}
 
 	private void updateFastScrollerOverlayBounds() {
@@ -485,6 +530,7 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 		updatePullIndicatorActivity();
 
 		if (!hasWindowFocus) {
+			clearFastScrollThumbHitBounds();
 			threadTouchActive = false;
 			pendingFastScrollPosition = NO_POSITION;
 			fastScrollingDown = false;
@@ -492,6 +538,8 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 				updateFastScroller(true, fastScrollerEnabled, fastScrollerAllowed, regularScrolling, false);
 			}
 			fastScrollProjection.setFrozen(fastScrolling, SystemClock.elapsedRealtime());
+		} else if (threadList && (Preferences.isOnePlusLe2101BackFixEnabled() || InputGestureDiagnostics.isRecording())) {
+			invalidateFastScroller();
 		}
 	}
 
@@ -512,6 +560,7 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 		fastScrollProjection.setFrozen(fastScrolling || fastScrollingDown, SystemClock.elapsedRealtime());
 		if (threadList && oldFastScrolling != fastScrolling) recordThreadScroll("thread_fast_scroll_state", "active=" + fastScrolling);
 		if (!isFastScrollerAvailable()) {
+			clearFastScrollThumbHitBounds();
 			fastScrollProjection.reset(); appendProjectionPending = false;
 			appendAdapter = null; appendLayoutManager = null;
 		}
@@ -728,21 +777,25 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 				return false;
 			}
 			boolean rtl = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
-			int trackWidth = Math.max(minTrackSize, Math.max(thumbDrawable.getIntrinsicWidth(),
-					trackDrawable.getIntrinsicWidth()));
+			int trackWidth = getFastScrollerTouchWidth();
 			boolean atThumbVertical = rtl ? event.getX() <= trackWidth : event.getX() >= getWidth() - trackWidth;
 			if (atThumbVertical) {
 				int height = getHeight() - top - getEdgeEffectShift(EdgeEffectHandler.Side.BOTTOM);
 				float offset = getCurrentOffset();
 				int thumbHeight = thumbDrawable.getIntrinsicHeight();
 				int thumbY = (int) ((height - thumbHeight) * offset);
-				boolean atThumb = event.getY() >= top + thumbY && event.getY() <= top + thumbY + thumbHeight;
+				boolean protectedThumb = threadList && Preferences.isOnePlusLe2101BackFixEnabled()
+						&& fastScrollGestureExclusion.contains((int) event.getX(), (int) event.getY());
+				boolean atThumb = protectedThumb
+						|| event.getY() >= top + thumbY && event.getY() <= top + thumbY + thumbHeight;
 				fastScrollingDown = true;
 				fastScrollProjection.setFrozen(true, SystemClock.elapsedRealtime());
 				fastScrollingStartOffset = atThumb ? offset : null;
 				fastScrollingStartY = currentY;
 				fastScrollingCurrentY = currentY;
-				if (!ViewUtils.isGestureNavigationOverlap(this, rtl, !rtl)) {
+				recordThreadScroll("thread_fast_scroll_down", "atThumb=" + atThumb + " protectedThumb=" + protectedThumb
+						+ " downMs=" + event.getDownTime() + " local=" + Math.round(event.getX()) + "," + Math.round(event.getY()));
+				if (protectedThumb || !ViewUtils.isGestureNavigationOverlap(this, rtl, !rtl)) {
 					fastScrollingCurrentY = currentY;
 					getParent().requestDisallowInterceptTouchEvent(true);
 					updateFastScroller(false, fastScrollerEnabled, fastScrollerAllowed, regularScrolling, true);
@@ -793,9 +846,43 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 	private static final int[] STATE_PRESSED = {android.R.attr.state_enabled, android.R.attr.state_pressed};
 	private static final int[] STATE_NORMAL = {android.R.attr.state_enabled};
 
+	private void clearFastScrollGestureExclusion() {
+		if (!fastScrollGestureExclusion.isEmpty()) {
+			fastScrollGestureExclusion.setEmpty();
+			setSystemGestureExclusionRects(List.of());
+		}
+	}
+
+	private void clearFastScrollThumbHitBounds() {
+		fastScrollThumbHitBounds.setEmpty();
+		fastScrollThumbDrawTime = 0;
+		clearFastScrollGestureExclusion();
+	}
+
+	private void updateFastScrollThumbHitBounds(boolean rtl, int viewportTop, int viewportBottom,
+			int thumbTop, int thumbHeight, long drawTime) {
+		if (!threadList) return;
+		int width = Math.min(getFastScrollerTouchWidth(), getWidth());
+		int left = rtl ? 0 : getWidth() - width;
+		int right = rtl ? width : getWidth();
+		int top = Math.max(viewportTop, thumbTop - touchSlop);
+		int bottom = Math.min(viewportBottom, thumbTop + thumbHeight + touchSlop);
+		fastScrollThumbHitBounds.set(left, top, right, bottom);
+		fastScrollThumbDrawTime = drawTime;
+		// Protect the visible handle and its touch slop, while leaving Back available along the track.
+		if (fastScrollThumbHitBounds.isEmpty() || !Preferences.isOnePlusLe2101BackFixEnabled() || !hasWindowFocus()
+				|| !isShown() || getRootWindowInsets() == null || !ViewUtils.isGestureNavigationOverlap(this, rtl, !rtl)) {
+			clearFastScrollGestureExclusion();
+		} else if (!fastScrollGestureExclusion.equals(fastScrollThumbHitBounds)) {
+			fastScrollGestureExclusion.set(fastScrollThumbHitBounds);
+			setSystemGestureExclusionRects(List.of(new Rect(fastScrollGestureExclusion)));
+		}
+	}
+
 	private void onDrawFastScroller(Canvas canvas) {
 		// A disabled/unavailable scroller must not fade over the restored native scrollbar.
 		if (!isFastScrollerAvailable()) {
+			clearFastScrollThumbHitBounds();
 			return;
 		}
 		long time = SystemClock.elapsedRealtime();
@@ -827,6 +914,7 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 			shouldInvalidate |= fastScrollProjection.isRunning(time);
 			int thumbHeight = thumbDrawable.getIntrinsicHeight();
 			int thumbY = (int) ((height - thumbHeight) * offset);
+			updateFastScrollThumbHitBounds(rtl, top, top + height, top + thumbY, thumbHeight, time);
 
 			boolean thumbBitmap = thumbDrawable.getCurrent() instanceof BitmapDrawable;
 			int trackTop = top + (thumbBitmap ? thumbHeight / 2 : 0);
@@ -859,6 +947,8 @@ public class PaddedRecyclerView extends RecyclerView implements EdgeEffectHandle
 						top + thumbY, getWidth() - thumbExtra + translateX, top + thumbY + thumbHeight);
 			}
 			thumbDrawable.draw(canvas);
+		} else {
+			clearFastScrollThumbHitBounds();
 		}
 
 		if (shouldInvalidate) {

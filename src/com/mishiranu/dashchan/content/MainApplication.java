@@ -62,7 +62,12 @@ public class MainApplication extends Application {
 		// Before ContentProviders, database singletons, WorkManager and cached preferences.
 		if (!Application.getProcessName().endsWith(":security")) {
 			securityRecoveryProcess = PrivacyReset.requiresRecovery(base);
-			if (!securityRecoveryProcess) com.mishiranu.dashchan.content.security.ProfileVault.boot(base);
+			if (!securityRecoveryProcess) {
+				com.mishiranu.dashchan.content.security.ProfileVault.boot(base);
+				if (Application.getProcessName().equals(base.getPackageName())) {
+					securityRecoveryProcess = !com.mishiranu.dashchan.content.security.ProfileVault.discardAbandonedTransfer(base);
+				}
+			}
 		}
 	}
 

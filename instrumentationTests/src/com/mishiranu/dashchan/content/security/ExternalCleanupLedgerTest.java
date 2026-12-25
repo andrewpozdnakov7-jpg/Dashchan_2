@@ -36,6 +36,41 @@ public class ExternalCleanupLedgerTest {
 		assertTrue(ExternalCleanupLedger.hasIncomplete(state));
 		assertTrue(state.getBoolean("external_cleanup_unknown"));
 	}
+	private static JSONObject pending(String tree) throws Exception {
+		return new JSONObject().put("reset_pending", true).put("reset_local_done", true).put("reset_tree", tree);
+	}
+
+	@Test public void skipSurvivesRestartBeforeGrantRelease() throws Exception {
+		JSONObject state = pending("tree-A");
+		PrivacyReset.resolveExternalCleanup(state, "tree-A", true);
+		JSONObject reopened = SecurityStateCodec.decode(SecurityStateCodec.encode(state));
+		assertEquals(PrivacyReset.RecoveryState.RESET_PENDING, PrivacyReset.recoveryState(reopened, 3));
+		assertTrue(reopened.getBoolean("reset_local_done"));
+		assertFalse(reopened.has("reset_tree"));
+		assertTrue(ExternalCleanupLedger.hasIncomplete(reopened));
+		assertEquals(ExternalCleanupLedger.identity("tree-A"), reopened.getJSONArray("external_cleanup_target_hashes").getString(0));
+	}
+
+	@Test public void completedTreeIsNotRescheduledAndAnotherWarningSurvives() throws Exception {
+		JSONObject state = pending("tree-B");
+		ExternalCleanupLedger.skipped(state, "tree-A");
+		ExternalCleanupLedger.skipped(state, "tree-B");
+		PrivacyReset.resolveExternalCleanup(state, "tree-B", false);
+		JSONObject reopened = SecurityStateCodec.decode(SecurityStateCodec.encode(state));
+		assertFalse(reopened.has("reset_tree"));
+		assertEquals(1, reopened.getJSONArray("external_cleanup_target_hashes").length());
+		assertEquals(ExternalCleanupLedger.identity("tree-A"), reopened.getJSONArray("external_cleanup_target_hashes").getString(0));
+	}
+
+	@Test public void wrongTreeAndUnfinishedLocalResetCannotRetireTheRequest() throws Exception {
+		JSONObject state = pending("tree-A");
+		assertThrows(java.io.IOException.class, () -> PrivacyReset.resolveExternalCleanup(state, "tree-B", true));
+		state.remove("reset_local_done");
+		assertThrows(java.io.IOException.class, () -> PrivacyReset.resolveExternalCleanup(state, "tree-A", true));
+		assertEquals("tree-A", state.getString("reset_tree"));
+		assertFalse(ExternalCleanupLedger.hasIncomplete(state));
+	}
+
 	@Test public void receiptClassificationDoesNotInventAResetFromMissingState() throws Exception {
 		JSONObject state = new JSONObject();
 		assertEquals(PrivacyReset.RecoveryState.NORMAL_START, PrivacyReset.recoveryState(state, 3));

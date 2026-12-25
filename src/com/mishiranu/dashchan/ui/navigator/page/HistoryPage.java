@@ -15,6 +15,7 @@ import com.mishiranu.dashchan.content.Preferences;
 import com.mishiranu.dashchan.content.async.GetHistoryTask;
 import com.mishiranu.dashchan.content.database.CommonDatabase;
 import com.mishiranu.dashchan.content.database.HistoryDatabase;
+import com.mishiranu.dashchan.content.security.ProfileVault;
 import com.mishiranu.dashchan.content.storage.FavoritesStorage;
 import com.mishiranu.dashchan.ui.DialogMenu;
 import com.mishiranu.dashchan.ui.InstanceDialog;
@@ -235,8 +236,11 @@ public class HistoryPage extends ListPage implements HistoryAdapter.Callback, Ge
 						: provider.getContext().getString(R.string.history_clear_site_scope,
 								HistoryBoardFilterDialog.siteTitle(chanName)))
 				.setNegativeButton(android.R.string.cancel, null)
-				.setPositiveButton(android.R.string.ok, (d, w) -> CommonDatabase
-						.getInstance().getHistory().clearHistory(chanName))
+				.setPositiveButton(android.R.string.ok, (d, w) -> {
+					if (!CommonDatabase.getInstance().getHistory().clearHistory(chanName)) {
+						ClickableToast.show(R.string.vault_history_unavailable);
+					}
+				})
 				.create());
 	}
 
@@ -260,6 +264,11 @@ public class HistoryPage extends ListPage implements HistoryAdapter.Callback, Ge
 	@Override
 	public void onGetHistoryResult(HistoryDatabase.HistoryCursor cursor) {
 		task = null;
+		if (cursor == null) {
+			getAdapter().setCursor(null);
+			switchError(ProfileVault.enabled() ? R.string.vault_history_unavailable : R.string.unknown_error);
+			return;
+		}
 		boolean firstLoad = this.firstLoad;
 		this.firstLoad = false;
 		getAdapter().setCursor(cursor);

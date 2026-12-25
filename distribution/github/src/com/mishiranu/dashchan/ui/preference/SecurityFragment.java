@@ -17,6 +17,7 @@ import com.mishiranu.dashchan.content.security.AppLockActivity;
 import com.mishiranu.dashchan.content.security.SecurityStore;
 import com.mishiranu.dashchan.content.security.ReauthenticationPolicy;
 import com.mishiranu.dashchan.content.security.ProfileVault;
+import com.mishiranu.dashchan.content.security.VaultCacheFiles;
 import com.mishiranu.dashchan.content.security.AuthenticationPolicy;
 import com.mishiranu.dashchan.content.security.ExternalCleanupLedger;
 import com.mishiranu.dashchan.ui.FragmentHandler;
@@ -34,6 +35,8 @@ import java.util.ArrayList;
 
 /** Security settings are exposed only in the GitHub distribution while under development. */
 public final class SecurityFragment extends PreferenceFragment {
+	static PreferenceFragment createStorageSettings() { return new DataRetentionFragment(); }
+
 	private static final String GUIDE_URL = "https://github.com/andrewpozdnakov7-jpg/Dashchan_2/wiki/Security";
 	private static final int MENU_HELP = 0x6202, MENU_GUIDE = 0x6203;
 	private final ArrayList<Preference<?>> items = new ArrayList<>();
@@ -103,7 +106,7 @@ public final class SecurityFragment extends PreferenceFragment {
 		addHeader(R.string.security_login_section);
 		if (mode != AuthenticationPolicy.Mode.BIOMETRIC_ONLY) {
 			button(R.drawable.ic_lock, displayedPassword ? R.string.vault_set_pin : R.string.security_change_pin, AppLockActivity.PRIMARY, "primary");
-			if (displayedVault) {
+			if (displayedVault || displayedPassword) {
 				Preference<?> password = iconButton(R.drawable.ic_lock, R.string.vault_set_password, p -> getString(R.string.vault_password_info));
 				password.setOnClickListener(p -> open(AppLockActivity.PASSWORD));
 				items.add(password); protectedItems.add(password);
@@ -119,23 +122,31 @@ public final class SecurityFragment extends PreferenceFragment {
 		});
 		interval.setOnClickListener(p -> open(AppLockActivity.REAUTHENTICATION));
 		items.add(interval); protectedItems.add(interval);
-		if (com.mishiranu.dashchan.BuildConfig.VAULT_PREVIEW || ProfileVault.enabled()) {
-			Preference<?> row = iconButton(R.drawable.ic_lock, R.string.vault_title, p ->
-					getString(ProfileVault.enabled() ? ProfileVault.migrating() ? R.string.vault_failed : R.string.vault_active
-							: mode.pin ? R.string.vault_summary : R.string.vault_needs_pin));
-			items.add(row);
-			row.setOnClickListener(p -> {
-				boolean start = mode.pin && !ProfileVault.enabled();
-				var dialog = MotionDialogBuilder.standard(requireContext(), start).withPredictiveDismissal()
-						.setTitle(R.string.vault_title)
-						.setMessage(!mode.pin ? getString(R.string.vault_needs_pin)
-								: getString(start ? R.string.vault_warning : ProfileVault.migrating() ? R.string.vault_restricted : R.string.vault_details)
-								+ "\n\n" + getString(R.string.vault_reset) + "\n\n" + getString(R.string.vault_scope));
-				if (start) dialog.setNegativeButton(android.R.string.cancel, null)
-						.setPositiveButton(R.string.vault_next, (d, w) -> open(AppLockActivity.VAULT));
-				else dialog.setPositiveButton(android.R.string.ok, null);
-				dialog.show();
-			});
+		Preference<?> row = iconButton(R.drawable.ic_lock, R.string.vault_title, p ->
+				getString(ProfileVault.enabled() ? ProfileVault.migrating() ? R.string.vault_failed : R.string.vault_active
+						: mode.pin ? R.string.vault_summary : R.string.vault_needs_pin));
+		items.add(row);
+		row.setOnClickListener(p -> {
+			boolean start = mode.pin && !ProfileVault.enabled();
+			boolean transfer = ProfileVault.enabled() && !ProfileVault.migrating();
+			var dialog = MotionDialogBuilder.standard(requireContext(), start || transfer).withPredictiveDismissal()
+					.setTitle(R.string.vault_title)
+					.setMessage(!mode.pin ? getString(R.string.vault_needs_pin)
+							: getString(start ? R.string.vault_warning : ProfileVault.migrating() ? R.string.vault_restricted : R.string.vault_details)
+							+ "\n\n" + getString(R.string.vault_reset) + "\n\n" + getString(R.string.vault_scope)
+						+ "\n\n" + getString(R.string.vault_scope_metadata));
+			if (start) dialog.setNegativeButton(android.R.string.cancel, null)
+					.setPositiveButton(R.string.vault_next, (d, w) -> open(AppLockActivity.VAULT));
+			else if (transfer) dialog.setNegativeButton(android.R.string.cancel, null)
+					.setPositiveButton(R.string.vault_exit_action, (d, w) -> open(AppLockActivity.VAULT_EXIT));
+			else dialog.setPositiveButton(android.R.string.ok, null);
+			dialog.show();
+		});
+		if (displayedVault && !ProfileVault.migrating()) {
+			CheckPreference cacheContainers = addCheck(true, VaultCacheFiles.PREFERENCE, false,
+					R.string.vault_cache_containers, R.string.vault_cache_containers_summary)
+					.withIcon(R.drawable.ic_settings_home_media);
+			protectedItems.add(cacheContainers);
 		}
 		addHeader(R.string.security_privacy_section);
 		screenshotsToggle = addCheck(false, null, false, R.string.security_allow_screenshots, 0)

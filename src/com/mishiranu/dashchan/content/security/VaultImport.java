@@ -6,6 +6,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
+import android.util.AtomicFile;
 import chan.util.DataFile;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.content.LocalArchiveManager;
@@ -25,6 +26,7 @@ final class VaultImport {
 		int copied, verified, skipped;
 		int state = R.string.vault_import_wait;
 		String current;
+		byte[] proposedInventory;
 		void copied(String name, boolean existing) {
 			if (existing) verified++; else copied++;
 			items.add((existing ? "= " : "+ ") + display(name));
@@ -54,8 +56,9 @@ final class VaultImport {
 	static void checkCursor(Cursor cursor) throws IOException {
 		if (cursor == null) throw new IOException("Missing provider result");
 		Bundle extras = cursor.getExtras();
+		// Providers can return an error message. Only an explicit false flag clears a present error extra.
 		if (extras != null && (extras.getBoolean(DocumentsContract.EXTRA_LOADING)
-				|| extras.containsKey(DocumentsContract.EXTRA_ERROR) && !Boolean.FALSE.equals(extras.get(DocumentsContract.EXTRA_ERROR))))
+				|| extras.containsKey(DocumentsContract.EXTRA_ERROR) && extras.getBoolean(DocumentsContract.EXTRA_ERROR, true)))
 			throw new IOException("Provider results incomplete");
 	}
 	private static List<Entry> children(Context context, Uri tree, String parent) throws IOException {
@@ -109,7 +112,119 @@ final class VaultImport {
 			} else if (files.put(relative, entry) != null) throw new IOException("Duplicate path");
 		}
 	}
-	static void run(Context context, String expected, Report report, VaultKeys.Session lease) throws IOException {
+
+	private static final int INVENTORY_LIMIT = 16 * 1024 * 1024;
+	private record Inventory(String tree, String folder, Map<String, Entry> files) {}
+
+	private static byte[] encodeInventory(Inventory inventory) throws IOException {
+		var bytes = new java.io.ByteArrayOutputStream();
+		try (var out = new java.io.DataOutputStream(bytes)) {
+			out.writeInt(2);
+			out.writeUTF(inventory.tree);
+			out.writeUTF(inventory.folder);
+			out.writeInt(inventory.files.size());
+			for (var pair : inventory.files.entrySet()) {
+				Entry entry = pair.getValue();
+				out.writeUTF(pair.getKey());
+				out.writeUTF(entry.id);
+				out.writeLong(entry.size);
+				out.writeLong(entry.modified);
+			}
+		}
+		if (bytes.size() > INVENTORY_LIMIT - 1024) throw new IOException("Archive inventory too large");
+		return bytes.toByteArray();
+	}
+
+	private static Inventory decodeInventory(byte[] data) throws IOException {
+		try (var input = new java.io.DataInputStream(new java.io.ByteArrayInputStream(data))) {
+			if (input.readInt() != 2) throw new IOException("Unknown archive inventory version");
+			String tree = input.readUTF();
+			String folder = input.readUTF();
+			int count = input.readInt();
+			if (count < 0 || count > data.length / 20) throw new IOException("Invalid archive inventory count");
+			Map<String, Entry> files = new TreeMap<>();
+			for (int i = 0; i < count; i++) {
+				String path = input.readUTF();
+				String name = path.substring(path.lastIndexOf('/') + 1);
+				if (files.put(path, new Entry(input.readUTF(), name, false, input.readLong(), input.readLong())) != null) {
+					throw new IOException("Duplicate inventory path");
+				}
+			}
+			if (input.read() != -1) throw new IOException("Unexpected inventory data");
+			return new Inventory(tree, folder, files);
+		}
+	}
+
+	private static byte[] legacyFingerprint(Inventory inventory) throws IOException {
+		var digest = VaultStreams.sha256();
+		var fields = java.nio.ByteBuffer.allocate(Long.BYTES);
+		for (String value : new String[]{inventory.tree, inventory.folder}) {
+			byte[] bytes = VaultKeys.bytes(value);
+			digest.update(fields.putLong(0, bytes.length).array());
+			digest.update(bytes);
+		}
+		for (var row : inventory.files.entrySet()) {
+			Entry entry = row.getValue();
+			for (String value : new String[]{row.getKey(), entry.id}) {
+				byte[] bytes = VaultKeys.bytes(value);
+				digest.update(fields.putLong(0, bytes.length).array());
+				digest.update(bytes);
+			}
+			digest.update(fields.putLong(0, entry.size).array());
+			digest.update(fields.putLong(0, entry.modified).array());
+		}
+		return digest.digest();
+	}
+
+	private static boolean verifyInventory(Context context, VaultKeys.Session lease, Inventory current,
+			Set<String> alreadyCopied, Report report, byte[] confirmedProposal) throws IOException {
+		String purpose = "archive-import-inventory/" + lease.id;
+		File base = new File(context.getNoBackupFilesDir(), "vault-import-inventory-v1");
+		AtomicFile record = new AtomicFile(base);
+		byte[] proposed = encodeInventory(current);
+		byte[] proposalToken = VaultStreams.sha256().digest(proposed);
+		byte[] saved = base.exists() || new File(base.getPath() + ".bak").exists()
+				? ProfileVault.decodeProtected(purpose, SecurityStateCodec.read(record, INVENTORY_LIMIT)) : null;
+		Inventory previous = saved != null && saved.length != 32 ? decodeInventory(saved) : null;
+		if (previous != null && previous.equals(current)) return true;
+		boolean sameLegacy = saved != null && saved.length == 32
+				&& java.security.MessageDigest.isEqual(saved, legacyFingerprint(current));
+		boolean changed = previous != null || saved != null && !sameLegacy
+				|| !current.files.keySet().containsAll(alreadyCopied);
+		if (changed && (confirmedProposal == null || !java.security.MessageDigest.isEqual(confirmedProposal, proposalToken))) {
+			report.state = previous != null ? R.string.vault_inventory_changed : R.string.vault_inventory_legacy_changed;
+			report.proposedInventory = proposalToken;
+			if (previous != null) {
+				for (String path : previous.files.keySet()) {
+					if (!current.files.containsKey(path)) report.items.add("- " + Report.display(path));
+				}
+				for (var pair : current.files.entrySet()) {
+					Entry old = previous.files.get(pair.getKey());
+					if (old == null) report.items.add("+ " + Report.display(pair.getKey()));
+					else if (!old.equals(pair.getValue())) report.items.add("~ " + Report.display(pair.getKey()));
+				}
+			} else {
+				for (String path : new java.util.TreeSet<>(alreadyCopied)) {
+					if (!current.files.containsKey(path)) report.items.add("- " + Report.display(path));
+				}
+			}
+			return false;
+		}
+		byte[] sealed = ProfileVault.encodeProtected(purpose, proposed);
+		FileOutputStream output = record.startWrite();
+		try {
+			output.write(sealed);
+			record.finishWrite(output);
+		} catch (IOException | RuntimeException e) { record.failWrite(output); throw e; }
+		VaultStreams.sync(base.getParentFile());
+		if (!java.util.Arrays.equals(sealed, SecurityStateCodec.read(record, INVENTORY_LIMIT))) {
+			throw new IOException("Archive inventory write failed");
+		}
+		return true;
+	}
+
+	static boolean run(Context context, String expected, Report report, VaultKeys.Session lease, byte[] confirmedProposal)
+			throws IOException {
 		report.state = R.string.vault_tree_error;
 		for (String extra : Preferences.getLocalArchiveUriTrees()) {
 			String name = Uri.parse(extra).getLastPathSegment();
@@ -123,10 +238,14 @@ final class VaultImport {
 		if (folder != null) inventory(context, tree, folder, "", 0, files, new HashSet<>(), report);
 		Set<String> previous = new HashSet<>();
 		root.collectImported(previous, "", 0);
-		if (!files.keySet().containsAll(previous)) throw new IOException("Previous import source is incomplete");
+		Inventory snapshot = new Inventory(expected, folder != null ? folder.id : "", files);
+		if (!verifyInventory(context, lease, snapshot, previous, report, confirmedProposal)) return false;
 		if (folder == null) {
+			if (tree != null && archive(context, tree) != null || !identity(context).equals(expected)) {
+				throw new IOException("Archive tree changed");
+			}
 			report.state = tree == null ? R.string.vault_tree_none : R.string.vault_tree_missing;
-			return;
+			return true;
 		}
 		for (Map.Entry<String, Entry> file : files.entrySet()) {
 			if (Thread.currentThread().isInterrupted() || ProfileVault.require() != lease) throw new InterruptedIOException();
@@ -147,5 +266,6 @@ final class VaultImport {
 		inventory(context, tree, after, "", 0, second, new HashSet<>(), null);
 		if (!files.equals(second)) throw new IOException("Inventory changed during import");
 		report.state = files.isEmpty() ? R.string.vault_tree_empty : R.string.vault_tree_finished;
+		return true;
 	}
 }

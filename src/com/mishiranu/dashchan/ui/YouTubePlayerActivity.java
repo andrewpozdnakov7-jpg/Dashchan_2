@@ -188,6 +188,11 @@ public class YouTubePlayerActivity extends ComponentActivity {
 		super.onUserLeaveHint();
 	}
 
+	@Override public void onTopResumedActivityChanged(boolean isTopResumedActivity) {
+		super.onTopResumedActivityChanged(isTopResumedActivity);
+		com.mishiranu.dashchan.content.security.AppSecurity.topResumedActivityChanged(this, isTopResumedActivity);
+	}
+
 	@Override
 	protected void onResume() {
 		super.onResume();

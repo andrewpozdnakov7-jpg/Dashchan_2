@@ -31,6 +31,10 @@ public final class StartupNotices {
 	private static final StartupNoticePolicy PROCESS = new StartupNoticePolicy();
 	private StartupNotices() {}
 
+	// One optional startup invitation per process. Each offer retains its own durable budget.
+	static boolean launchClaimed() { return PROCESS.claimed(); }
+	static void claimLaunch() { PROCESS.restoreVisible(); }
+
 	static SharedPreferences store(Context context) {
 		return context.getApplicationContext().getSharedPreferences(STORE, Context.MODE_PRIVATE);
 	}
@@ -38,12 +42,17 @@ public final class StartupNotices {
 	public static void install(MainActivity activity, BooleanSupplier ready) {
 		View decor = activity.getWindow().getDecorView();
 		class Queue implements DefaultLifecycleObserver, ViewTreeObserver.OnWindowFocusChangeListener, Runnable {
+			int retries;
 			final FragmentManager.FragmentLifecycleCallbacks callbacks = new FragmentManager.FragmentLifecycleCallbacks() {
 				@Override public void onFragmentDetached(@NonNull FragmentManager manager, @NonNull Fragment fragment) {
 					schedule();
 				}
 			};
-			void schedule() { decor.removeCallbacks(this); decor.post(this); }
+			void schedule() {
+				decor.removeCallbacks(this);
+				retries = 6;
+				if (!launchClaimed()) decor.post(this);
+			}
 			@Override public void onResume(@NonNull LifecycleOwner owner) { schedule(); }
 			@Override public void onWindowFocusChanged(boolean focused) { if (focused) schedule(); }
 			@Override public void onPause(@NonNull LifecycleOwner owner) { decor.removeCallbacks(this); }
@@ -58,12 +67,21 @@ public final class StartupNotices {
 				if (activity.isFinishing() || activity.isDestroyed() || manager.isStateSaved()
 						|| !activity.getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)
 						|| !decor.hasWindowFocus() || !ready.getAsBoolean()) return;
+				if (launchClaimed() || com.mishiranu.dashchan.content.security.SecurityStore.locked(activity)) return;
 				if (manager.findFragmentByTag(TAG) != null) { PROCESS.restoreVisible(); return; }
 				for (Fragment fragment : manager.getFragments()) {
 					if (fragment instanceof DialogFragment && !fragment.isRemoving()) return;
 				}
 				if (PROCESS.claim(store(activity).getInt(KEY, 0))) {
 					new NoticeDialog().showNow(manager, TAG);
+					return;
+				}
+				if (PlayerPanelNotice.eligible(activity)) {
+					if (activity.canShowPlayerPanelNotice()) {
+						new PlayerPanelNotice().showNow(manager, PlayerPanelNotice.TAG);
+					} else if (retries-- > 0) {
+						decor.postDelayed(this, 350);
+					}
 					return;
 				}
 				SoyjakPostScenesNotice.maybeShow(activity, manager, false);
