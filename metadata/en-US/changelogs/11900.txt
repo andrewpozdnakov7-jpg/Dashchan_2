@@ -1,0 +1,4 @@
+- Experimental Security settings. Control data retention, use a PIN or password, and encrypt history, caches and local archives. Leaving Vault moves the data back and keeps app lock enabled.
+- Video player. New controls with a longer seek bar, plus fixes for some video proportions and gesture conflicts.
+- DioChan and Vecchiochan. Experimental replies, new threads with attachments, and password-based deletion.
+- Experimental HiddenThread support for reading and writing hidden messages in PNG files.
