@@ -15,6 +15,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -570,6 +571,18 @@ public final class U18chanWebPostDialog extends DialogFragment {
 				deliverError(error != null && error.getDescription() != null
 						? error.getDescription().toString() : getString(R.string.unknown_error));
 			}
+		}
+
+		@Override
+		public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+			if (view == webView) {
+				ViewGroup parent = (ViewGroup) view.getParent();
+				if (parent != null) parent.removeView(view);
+				view.destroy();
+				webView = null;
+			}
+			deliverError(getString(R.string.unknown_error));
+			return true;
 		}
 	}
 }
