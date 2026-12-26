@@ -99,7 +99,8 @@ public class AdvancedPreferences {
 		if (userAgent == null) {
 			userAgent = UserAgentProvider.getInstance().getUserAgent();
 		}
-		if (("soyjak".equals(chanName) || "fourchan".equals(chanName)) && userAgent != null) {
+		if (("soyjak".equals(chanName) || "fourchan".equals(chanName) || "u18chan".equals(chanName))
+				&& userAgent != null) {
 			// CloudFlare binds cf_clearance to the exact user agent. The posting dialog and
 			// the reading WebView must use the same Chrome-like UA, otherwise posting gets
 			// a challenge even when reading works. 4chan uses the same bridge, so its WebView

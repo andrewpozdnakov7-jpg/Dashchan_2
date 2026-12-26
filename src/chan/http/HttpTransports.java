@@ -5,6 +5,7 @@ import com.mishiranu.dashchan.chan.fourchan.FourchanBrowserSession;
 import com.mishiranu.dashchan.chan.onechan.OnechanBrowserSession;
 import com.mishiranu.dashchan.chan.onechan.OnechanDiagnostics;
 import com.mishiranu.dashchan.chan.soyjak.SoyjakDiagnostics;
+import com.mishiranu.dashchan.chan.u18chan.U18chanBrowserSession;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -31,6 +32,8 @@ final class HttpTransports {
 				new OkHttpTransport(ArhivachBrowserSession.CHAN_NAME, "cf_clearance",
 						(name, details) -> ArhivachBrowserSession.event(name, details),
 						true, true));
+		TRANSPORTS.put(U18chanBrowserSession.CHAN_NAME,
+				new OkHttpTransport(U18chanBrowserSession.CHAN_NAME, "cf_clearance", null, false, true));
 	}
 
 	private HttpTransports() {}
