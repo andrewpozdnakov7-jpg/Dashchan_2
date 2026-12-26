@@ -971,6 +971,30 @@ public class PostingService extends BaseService implements SendPostTask.Callback
 
 	private static final HashMap<Key, ArrayList<NewPostData>> NEW_POST_DATA_MAP = new HashMap<>();
 
+	public static void enqueueExternalPost(String chanName, String boardName, String threadNumber,
+			PostNumber postNumber, String comment, boolean newThread) {
+		if (chanName == null || threadNumber == null) return;
+		Key key = new Key(chanName, boardName, threadNumber);
+		if (newThread && postNumber == null) {
+			HashSet<PendingUserPost> pending = PENDING_USER_POST_MAP.get(key);
+			if (pending == null) {
+				pending = new HashSet<>(1);
+				PENDING_USER_POST_MAP.put(key, pending);
+			}
+			pending.add(PendingUserPost.NewThread.INSTANCE);
+		}
+		NewPostData newPostData = new NewPostData(key, postNumber, comment, newThread, null);
+		ArrayList<NewPostData> list = NEW_POST_DATA_MAP.get(key);
+		if (list == null) {
+			list = new ArrayList<>(1);
+			NEW_POST_DATA_MAP.put(key, list);
+		}
+		list.add(newPostData);
+		if (newThread) {
+			PostingService.newThreadData = new Pair<>(new Key(chanName, boardName, null), newPostData);
+		}
+	}
+
 	public static NewPostData consumeNewPostData(Context context, String chanName, String boardName,
 			String threadNumber) {
 		ArrayList<NewPostData> newPostDataList = NEW_POST_DATA_MAP

@@ -138,6 +138,8 @@
 				<data android:host="www.diochan.com" />
 				<data android:host="vecchiochan.com" />
 				<data android:host="www.vecchiochan.com" />
+				<data android:host="u18chan.com" />
+				<data android:host="www.u18chan.com" />
 			</intent-filter>
 
 		</activity>

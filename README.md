@@ -16,7 +16,7 @@ Slooop — неофициальный клиент имиджборд и тем�
 
 ### Поддерживаемые сайты
 
-- Двач, Ежчан, ECH (ech.bz), Апачан, Альфачан, Доброчан, Zchan, Endchan, Kohlchan.
+- Двач, Ежчан, ECH (ech.bz), Апачан, Альфачан, Доброчан, Zchan, Endchan, Kohlchan, U-18Chan.
 - Aoba, Anchorchan, 014chan, 1chan.ink и 1chan.ca.
 - «Кекабу» (Pikabu), d3.ru и Архивач.
 - Экспериментальная поддержка 4chan, Soyjak.party, DioChan, Vecchiochan и Reddit.
@@ -113,7 +113,7 @@ Slooop is an unofficial Dashchan-based client for imageboards and forums on Andr
 
 ### Supported sites
 
-- Dvach, Ejchan, ECH (ech.bz), Apachan, Alphachan, Dobrochan, Zchan, Endchan and Kohlchan.
+- Dvach, Ejchan, ECH (ech.bz), Apachan, Alphachan, Dobrochan, Zchan, Endchan, Kohlchan and U-18Chan.
 - Aoba, Anchorchan, 014chan, 1chan.ink and 1chan.ca.
 - Kekabu (Pikabu), d3.ru and Arhivach.
 - Experimental 4chan, Soyjak.party, DioChan, Vecchiochan and Reddit support.

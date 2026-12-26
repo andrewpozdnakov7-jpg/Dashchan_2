@@ -104,6 +104,7 @@ public class ChanManager {
 	private static final String BUILTIN_ANCHORCHAN_NAME = "anchorchan";
 	private static final String BUILTIN_CHAN014_NAME = "chan014";
 	private static final String BUILTIN_DOBROCHAN_NAME = "dobrochan";
+	private static final String BUILTIN_U18CHAN_NAME = "u18chan";
 	private static final String[] BUILTIN_REPLACED_PACKAGE_NAMES = {
 			"com.mishiranu.dashchan.chan.dvach", "io.dashchan2.chan.dvach",
 			"com.mishiranu.dashchan.chan.fourchan", "io.dashchan2.chan.fourchan",
@@ -659,6 +660,9 @@ public class ChanManager {
 			extensions.add(loadBuiltinForum(applicationFingerprints, BUILTIN_DOBROCHAN_NAME, "Доброчан", "Dobrochan",
 					R.drawable.ic_forum_dobrochan));
 			usedExtensionNames.add(BUILTIN_DOBROCHAN_NAME);
+			extensions.add(loadBuiltinForum(applicationFingerprints, BUILTIN_U18CHAN_NAME, "U-18Chan", "U18chan",
+					R.drawable.ic_forum_u18chan));
+			usedExtensionNames.add(BUILTIN_U18CHAN_NAME);
 			extensions.add(loadBuiltinItalianChan(applicationFingerprints, "diochan", "DioChan", "Diochan"));
 			usedExtensionNames.add("diochan");
 			extensions.add(loadBuiltinItalianChan(applicationFingerprints, "vecchiochan", "Vecchiochan", "Vecchiochan"));

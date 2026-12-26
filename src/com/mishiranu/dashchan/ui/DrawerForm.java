@@ -560,6 +560,7 @@ public class DrawerForm extends RecyclerView.Adapter<DrawerForm.ViewHolder> impl
 				case "anchorchan" -> R.drawable.ic_forum_anchorchan;
 				case "chan014" -> R.drawable.ic_forum_014chan;
 				case "dobrochan" -> R.drawable.ic_forum_dobrochan;
+				case "u18chan" -> R.drawable.ic_forum_u18chan;
 				default -> 0;
 			};
 			String title = chan.configuration.getTitle();

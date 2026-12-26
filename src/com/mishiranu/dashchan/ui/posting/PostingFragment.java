@@ -54,6 +54,7 @@ import com.mishiranu.dashchan.C;
 import com.mishiranu.dashchan.R;
 import com.mishiranu.dashchan.chan.dvach.DvachChanConfiguration;
 import com.mishiranu.dashchan.chan.fourchan.FourchanBrowserSession;
+import com.mishiranu.dashchan.chan.u18chan.U18chanBrowserSession;
 import com.mishiranu.dashchan.chan.fourchan.FourchanChanConfiguration;
 import com.mishiranu.dashchan.chan.fourchan.FourchanChanPerformer;
 import com.mishiranu.dashchan.chan.fourchan.FourchanDraftFingerprint;
@@ -273,6 +274,18 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 							&& ReplyReceipt.matches(result, replyAttempt, getBoardName(), getThreadNumber())) {
 						replyAttempt = null;
 						openFourchanSite();
+					}
+				});
+		getParentFragmentManager().setFragmentResultListener(U18chanWebPostDialog.RESULT_KEY, this,
+				(key, result) -> {
+					if (!U18chanBrowserSession.CHAN_NAME.equals(getChanName())) return;
+					if (result.getBoolean(U18chanWebPostDialog.RESULT_SUCCESS)) {
+						onU18chanPostConfirmed(result);
+					} else {
+						String error = result.getString(U18chanWebPostDialog.RESULT_ERROR);
+						if (!StringUtils.isEmpty(error)) {
+							ClickableToast.show(error);
+						}
 					}
 				});
 
@@ -1293,6 +1306,17 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		return false;
 	}
 
+	private boolean showU18chanBrowserChallenge(ErrorItem errorItem) {
+		if (errorItem == null || !U18chanBrowserSession.CHAN_NAME.equals(getChanName())) return false;
+		if (errorItem.type == ErrorItem.Type.FIREWALL_BLOCK || errorItem.type == ErrorItem.Type.BROWSER_CHALLENGE) {
+			U18chanBrowserSession.clearStoredClearance();
+			ClickableToast.show(getString(R.string.soyjak_browser_challenge), null,
+					new ClickableToast.Button(R.string.fourchan_open_browser, true, this::prepareU18chanWebPost));
+			return true;
+		}
+		return false;
+	}
+
 	@Override
 	public void onPrepareOptionsMenu(Menu menu, boolean primary) {
 		boolean available = attachmentController.canAttach();
@@ -1741,6 +1765,172 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		return FourchanDraftFingerprint.compute(fields);
 	}
 
+	private void onU18chanPostConfirmed(Bundle result) {
+		if (sendCoordinator.isSendSuccess()) return;
+		String currentThread = getThreadNumber();
+		String resultThread = result.getString(U18chanWebPostDialog.RESULT_THREAD_ID);
+		String targetThread = !StringUtils.isEmpty(currentThread) ? currentThread : resultThread;
+		String postId = result.getString(U18chanWebPostDialog.RESULT_POST_ID);
+		com.mishiranu.dashchan.content.model.PostNumber postNumber =
+				com.mishiranu.dashchan.content.model.PostNumber.parseNullable(postId);
+		String comment = result.getString(ReplyReceipt.COMMENT);
+		boolean sage = result.getBoolean(ReplyReceipt.SAGE);
+		boolean newThread = StringUtils.isEmpty(currentThread);
+
+		replyAttempt = null;
+		DraftsStorage storage = DraftsStorage.getInstance();
+		DraftsStorage.PostDraft current = storage.getPostDraft(getChanName(), getBoardName(), currentThread);
+		if (current != null) storage.removePostDraft(current);
+		storage.removeCaptchaDraft();
+
+		if (!StringUtils.isEmpty(targetThread)) {
+			String cleanComment = comment;
+			if (cleanComment != null && commentEditor != null) {
+				cleanComment = commentEditor.removeTags(cleanComment);
+			}
+			String ownComment = cleanComment;
+			PostingService.enqueueExternalPost(getChanName(), getBoardName(), targetThread,
+					postNumber, ownComment, newThread);
+			if (postNumber != null) {
+				com.mishiranu.dashchan.content.database.PagesDatabase.ThreadKey threadKey =
+						new com.mishiranu.dashchan.content.database.PagesDatabase.ThreadKey(
+								getChanName(), getBoardName(), targetThread);
+				com.mishiranu.dashchan.content.OwnPostRegistration.register(
+						Preferences.isShowMyPosts(), Preferences.isTrackMyPostsEnabled(),
+						() -> com.mishiranu.dashchan.content.database.CommonDatabase.getInstance()
+								.getPosts().registerOwnPost(true, threadKey, postNumber),
+						() -> {
+							com.mishiranu.dashchan.content.storage.MyPostsStorage.getInstance().add(
+									getChanName(), getBoardName(), targetThread, postNumber,
+									ownComment, System.currentTimeMillis());
+							com.mishiranu.dashchan.content.push.ReplyPushManager.onPostTracked(
+									requireContext(), getChanName(), getBoardName(), targetThread, postNumber);
+						});
+			} else if (!newThread && (Preferences.isShowMyPosts() || Preferences.isTrackMyPostsEnabled())) {
+				String signature = com.mishiranu.dashchan.content.model.PendingReply.outgoing(ownComment, null);
+				if (signature != null) {
+					com.mishiranu.dashchan.content.database.PagesDatabase.ThreadKey threadKey =
+							new com.mishiranu.dashchan.content.database.PagesDatabase.ThreadKey(
+									getChanName(), getBoardName(), targetThread);
+					long started = result.getLong(U18chanWebPostDialog.RESULT_STARTED, System.currentTimeMillis());
+					long accepted = System.currentTimeMillis();
+					com.mishiranu.dashchan.content.model.PostNumber after =
+							com.mishiranu.dashchan.content.database.PagesDatabase.getInstance()
+									.getLastKnownPostNumber(threadKey);
+					com.mishiranu.dashchan.content.database.PendingRepliesDatabase.remember(
+							threadKey, after, started, accepted, signature);
+				}
+			}
+			if (!newThread && Preferences.getFavoriteOnReply().isEnabled(sage)) {
+				com.mishiranu.dashchan.content.storage.FavoritesStorage.getInstance()
+						.add(getChanName(), getBoardName(), targetThread, null, true);
+			}
+		}
+		com.mishiranu.dashchan.content.storage.StatisticsStorage.getInstance()
+				.incrementPostsSent(getChanName(), newThread);
+		ClickableToast.show(R.string.post_sent);
+		sendCoordinator.completeExternalSuccess();
+	}
+
+	private void prepareU18chanWebPost() {
+		if (preparingReply || attachmentController.isImportInProgress()
+				|| attachmentController.isCompressionInProgress()) {
+			ClickableToast.show(R.string.processing_data__ellipsis);
+			return;
+		}
+		if (!isResumed() || getParentFragmentManager().isStateSaved()) return;
+		PostingAttachmentsController.SendAttachments selection;
+		try {
+			selection = attachmentController.createSendAttachments();
+		} catch (PostingAttachmentsController.AttachmentSelectionException e) {
+			ClickableToast.show(e.message);
+			return;
+		} catch (PostingAttachmentsController.CompressionUnavailableException e) {
+			attachmentController.handleCompressionUnavailable(e);
+			return;
+		}
+		int count = selection.hashes.size();
+		DraftsStorage.PostDraft draft = capturePostDraft();
+		if (count == 0 && StringUtils.emptyIfNull(draft.comment).trim().isEmpty()) {
+			ClickableToast.show(R.string.comment_is_empty);
+			return;
+		}
+		if (count != (draft.attachmentDrafts != null ? draft.attachmentDrafts.size() : 0)) {
+			ClickableToast.show(R.string.posting_selection_missing);
+			return;
+		}
+		ReplyForm form = visibleReplyFields();
+		boolean spoiler = isCheckedIfVisible(spoilerCheckBox);
+		for (int i = 0; i < count; i++) {
+			if (selection.attachments[i].optionSpoiler) spoiler = true;
+		}
+		boolean finalSpoiler = spoiler;
+		String fingerprint = replyFingerprint(draft);
+		draftController.storePostDraft(draft);
+		PreparedReplyFiles files = new PreparedReplyFiles(count);
+		if (count == 0) {
+			replyAttempt = UUID.randomUUID().toString();
+			U18chanWebPostDialog.show(getParentFragmentManager(), draft.boardName, draft.threadNumber,
+					form.name(), form.email(), form.subject(), draft.comment, form.password(),
+					form.sage(), finalSpoiler, files.paths, files.names, files.mimes, fingerprint, replyAttempt);
+			return;
+		}
+		View owner = requireView();
+		DraftsStorage storage = DraftsStorage.getInstance();
+		storage.retainAttachmentDrafts(selection.hashes);
+		preparingReply = true;
+		updateSendButtonState();
+		ClickableToast.show(R.string.processing_data__ellipsis);
+		String failure = getString(R.string.posting_prepare_failed);
+		try {
+			ConcurrentUtils.PARALLEL_EXECUTOR.execute(() -> {
+				String error = null;
+				try {
+					files.prepare(storage, selection, null, draft.boardName);
+				} catch (chan.content.ApiException e) {
+					error = e.getErrorItem().toString();
+				} catch (IOException | RuntimeException | OutOfMemoryError e) {
+					error = failure;
+				}
+				String message = error;
+				ConcurrentUtils.HANDLER.post(() -> {
+					storage.retainAttachmentDrafts(files.hashes);
+					boolean handedOff = false;
+					try {
+						if (getView() != owner) return;
+						preparingReply = false;
+						updateSendButtonState();
+						if (!isResumed() || getParentFragmentManager().isStateSaved()) return;
+						if (message != null) {
+							ClickableToast.show(message);
+							return;
+						}
+						if (!allowPosting || attachmentController.isImportInProgress()
+								|| attachmentController.isCompressionInProgress()
+								|| count > postingConfiguration.attachmentCount) {
+							ClickableToast.show(R.string.posting_reply_changed);
+							return;
+						}
+						replyAttempt = UUID.randomUUID().toString();
+						U18chanWebPostDialog.show(getParentFragmentManager(), draft.boardName, draft.threadNumber,
+								form.name(), form.email(), form.subject(), draft.comment, form.password(),
+								form.sage(), finalSpoiler, files.paths, files.names, files.mimes,
+								fingerprint, replyAttempt);
+						handedOff = true;
+					} finally {
+						if (!handedOff) storage.releaseAttachmentDrafts(files.hashes);
+						storage.releaseAttachmentDrafts(selection.hashes);
+					}
+				});
+			});
+		} catch (java.util.concurrent.RejectedExecutionException e) {
+			storage.releaseAttachmentDrafts(selection.hashes);
+			preparingReply = false;
+			updateSendButtonState();
+			ClickableToast.show(failure);
+		}
+	}
+
 	private void onReplyConfirmed(String postId, Bundle result) {
 		if (sendCoordinator.isSendSuccess()) return;
 		boolean matches = ReplyReceipt.matches(result, replyAttempt, getBoardName(), getThreadNumber());
@@ -1790,6 +1980,10 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 		// IME/dialog confirmation must take the same route as the visible send button.
 		if ("soyjak".equals(getChanName()) || isFourchanWebPosting()) {
 			if (sendButton != null && sendButton.isEnabled()) onPrimaryAction();
+			return;
+		}
+		if (U18chanBrowserSession.CHAN_NAME.equals(getChanName()) && attachmentController.getUiState().count > 0) {
+			prepareU18chanWebPost();
 			return;
 		}
 		if (attachmentController.isImportInProgress()) {
@@ -1947,6 +2141,7 @@ public class PostingFragment extends ContentFragment implements FragmentHandler.
 			}
 			@Override public void showPostingFailure(PostingService.FailResult failResult) {
 				if (showFourchanBrowserChallenge(failResult.errorItem)) return;
+				if (showU18chanBrowserChallenge(failResult.errorItem)) return;
 				if (failResult.extra != null) {
 					ClickableToast.show(failResult.errorItem.toString(), null, new ClickableToast
 							.Button(R.string.details, false, () -> new SendPostFailDetailsDialog(failResult.extra)
