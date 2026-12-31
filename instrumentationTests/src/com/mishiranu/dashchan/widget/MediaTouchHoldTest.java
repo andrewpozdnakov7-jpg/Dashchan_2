@@ -75,6 +75,40 @@ public class MediaTouchHoldTest {
 		});
 	}
 
+	@Test public void galleryMenuFiresOnceWhileHeldOnResponsiveDevices() {
+		withFix(true, () -> {
+			long down = SystemClock.uptimeMillis();
+			long deadline = down + ViewConfiguration.getLongPressTimeout();
+			MediaTouchHold hold = new MediaTouchHold();
+			start(hold, down);
+			assertFalse(hold.confirmGalleryMenu(deadline - 1, false));
+			assertTrue(hold.confirmGalleryMenu(deadline, false));
+			assertFalse(hold.confirmGalleryMenu(deadline + 1, false));
+			assertFalse(update(hold, down, deadline + 20, MotionEvent.ACTION_UP, 20f));
+		});
+	}
+
+	@Test public void lenovoAndDelayedTimersStillRequireARealLongPressOnRelease() {
+		assertTrue(MediaTouchHold.isTb375fc("Lenovo TB375FC"));
+		assertTrue(MediaTouchHold.isTb375fc("tb-375fc_row"));
+		assertFalse(MediaTouchHold.isTb375fc("TB375"));
+		withFix(true, () -> {
+			long down = SystemClock.uptimeMillis();
+			long deadline = down + ViewConfiguration.getLongPressTimeout();
+			MediaTouchHold hold = new MediaTouchHold();
+			start(hold, down);
+			assertFalse(hold.confirmGalleryMenu(deadline, true));
+			assertTrue(update(hold, down, deadline + 20, MotionEvent.ACTION_UP, 20f));
+			long late = deadline + ViewConfiguration.getTapTimeout();
+			start(hold, down);
+			assertFalse(hold.confirmGalleryMenu(late, false));
+			assertFalse(update(hold, down, deadline - 1, MotionEvent.ACTION_UP, 20f));
+			start(hold, down);
+			assertFalse(hold.confirmGalleryMenu(late, false));
+			assertTrue(update(hold, down, late + 10, MotionEvent.ACTION_UP, 20f));
+		});
+	}
+
 	@Test public void cancellationMotionAndDisabledFixDoNotConfirmAHold() {
 		withFix(true, () -> {
 			int limit = ViewConfiguration.getLongPressTimeout();
@@ -82,9 +116,11 @@ public class MediaTouchHoldTest {
 			MediaTouchHold hold = new MediaTouchHold();
 			start(hold, down);
 			assertFalse(update(hold, down, down + 10, MotionEvent.ACTION_MOVE, 50f));
+			assertFalse(hold.confirmGalleryMenu(down + limit, false));
 			assertFalse(update(hold, down, down + limit, MotionEvent.ACTION_UP, 20f));
 			start(hold, down);
 			assertFalse(update(hold, down, down + 10, MotionEvent.ACTION_CANCEL, 20f));
+			assertFalse(hold.confirmGalleryMenu(down + limit, false));
 			assertFalse(update(hold, down, down + limit, MotionEvent.ACTION_UP, 20f));
 		});
 		withFix(false, () -> {

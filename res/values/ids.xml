@@ -89,6 +89,7 @@
 	<item type="id" name="menu_select_all" />
 	<item type="id" name="menu_sfw_mode" />
 	<item type="id" name="menu_share_link" />
+	<item type="id" name="menu_gallery_share_file" />
 	<item type="id" name="menu_small_grid" />
 	<item type="id" name="menu_sorting" />
 	<item type="id" name="menu_spoilers" />
