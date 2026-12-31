@@ -30,7 +30,7 @@ import java.util.List;
 
 public class ThreadshotPerformer {
 	private final UiManager uiManager;
-	private final String chanName;
+	private final UiManager.ConfigurationSet configurationSet;
 	private final List<PostItem> postItems;
 	private final RecyclerView.ViewHolder holder;
 	private final Drawable divider;
@@ -45,13 +45,20 @@ public class ThreadshotPerformer {
 				(MainApplication.getInstance().getLocalizedContext(), 0));
 		ThemeEngine.applyTheme(context);
 		this.uiManager = new UiManager(context, null, null);
-		this.chanName = chanName;
+		configurationSet = createConfigurationSet(uiManager, chanName);
 		this.postItems = postItems;
 		holder = uiManager.view().createView(new FrameLayout(context), ViewUnit.ViewType.POST);
 		divider = ResourceUtils.getDrawable(context, android.R.attr.listDivider, 0);
 		this.width = width;
 		background = ThemeEngine.getColorScheme(context).windowBackgroundColor;
 		start(this, fragmentManager, chanName, boardName, threadNumber, threadTitle);
+	}
+
+	static UiManager.ConfigurationSet createConfigurationSet(UiManager uiManager, String chanName) {
+		// DialogStack creates views on the UI thread. Never inherit images revealed on the page.
+		return new UiManager.ConfigurationSet(chanName, null, null, UiManager.PostStateProvider.DEFAULT,
+				null, null, uiManager.dialog().createStackInstance(), null, null,
+				false, false, false, false, false, null);
 	}
 
 	private static void start(ThreadshotPerformer performer, FragmentManager fragmentManager,
@@ -87,9 +94,6 @@ public class ThreadshotPerformer {
 		@Override
 		protected InputStream run() {
 			long time = SystemClock.elapsedRealtime();
-			UiManager.ConfigurationSet configurationSet = new UiManager.ConfigurationSet(chanName, null,
-					null, UiManager.PostStateProvider.DEFAULT, null, null, null, null, null,
-					false, false, false, false, false, null);
 			UiManager.DemandSet demandSet = new UiManager.DemandSet();
 			demandSet.selection = UiManager.Selection.THREADSHOT;
 			int dividerHeight = divider.getIntrinsicHeight();
