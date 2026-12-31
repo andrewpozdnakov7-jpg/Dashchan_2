@@ -26,6 +26,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -282,7 +283,7 @@ public class PagerUnit implements PagerInstance.Callback {
 		return viewPager.finishPendingPageSelection();
 	}
 	void beginPredictiveVideoBack() {
-		viewPager.cancelPlaybackSpeedHold();
+		viewPager.cancelMediaHold();
 		videoUnit.beginPredictiveBack();
 	}
 	void endPredictiveVideoBack() { videoUnit.endPredictiveBack(); }
@@ -361,7 +362,7 @@ public class PagerUnit implements PagerInstance.Callback {
 	}
 
 	public void onPause(boolean changingConfigurations) {
-		viewPager.cancelPlaybackSpeedHold();
+		viewPager.cancelMediaHold();
 		finishPhotoMotion();
 		resumed = false;
 		imageUnit.setResumed(false);
@@ -1771,6 +1772,24 @@ public class PagerUnit implements PagerInstance.Callback {
 		});
 	}
 
+	// Either menu can outlive the page or its completed download.
+	void shareFile(GalleryItem expectedItem) {
+		PagerInstance.ViewHolder holder = getPopupHolder();
+		if (expectedItem == null || holder == null || holder.galleryItem != expectedItem
+				|| holder.loadState != PagerInstance.LoadState.COMPLETE
+				|| galleryInstance.callback.isSoyjakPendingImage()) return;
+		Window window = galleryInstance.callback.getWindow();
+		if (window == null) return;
+		Chan chan = Chan.get(galleryInstance.chanName);
+		File file = CacheManager.getInstance().getMediaFile(expectedItem.getFileUri(chan), false);
+		if (file == null) {
+			ClickableToast.show(R.string.cache_is_unavailable);
+			return;
+		}
+		videoUnit.forcePause();
+		NavigationUtils.shareFile(window.getContext(), file, expectedItem.getFileName(chan));
+	}
+
 	private DialogMenu buildPopupMenu(Context dialogContext) {
 		if (galleryInstance.callback.isSoyjakPendingImage()) return null;
 		PagerInstance.ViewHolder holder = getPopupHolder();
@@ -1843,16 +1862,7 @@ public class PagerUnit implements PagerInstance.Callback {
 				NavigationUtils.shareLink(context, null, galleryItem.getFileUri(chan));
 			});
 			if (capabilities.shareFile) {
-				addPopupAction(dialogMenu, galleryItem, R.string.share_file, () -> {
-					videoUnit.forcePause();
-					Uri uri = galleryItem.getFileUri(chan);
-					File file = CacheManager.getInstance().getMediaFile(uri, false);
-					if (file == null) {
-						ClickableToast.show(R.string.cache_is_unavailable);
-					} else {
-						NavigationUtils.shareFile(context, file, galleryItem.getFileName(chan));
-					}
-				});
+				addPopupAction(dialogMenu, galleryItem, R.string.share_file, () -> shareFile(galleryItem));
 			}
 			return dialogMenu;
 		}

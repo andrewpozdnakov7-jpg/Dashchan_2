@@ -4,6 +4,7 @@ import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 import com.mishiranu.dashchan.content.Preferences;
+import java.util.Locale;
 
 /** Tracks whether a finger has stayed within the same touch since ACTION_DOWN. */
 final class MediaTouchHold {
@@ -35,6 +36,21 @@ final class MediaTouchHold {
 
 	boolean isEligible() {
 		return eligible;
+	}
+
+	static boolean isTb375fc(String identifier) {
+		return identifier != null && identifier.toUpperCase(Locale.ROOT)
+				.replace("-", "").replace("_", "").replace(" ", "").contains("TB375FC");
+	}
+
+	// Only the full-screen gallery may confirm a tracked menu hold before UP.
+	// A delayed DOWN or a stalled main thread can put a short tap's UP behind the timer.
+	boolean confirmGalleryMenu(long now, boolean releaseOnly) {
+		if (!eligible || releaseOnly) return false;
+		long delay = now - downTime - ViewConfiguration.getLongPressTimeout();
+		if (delay < 0 || delay >= ViewConfiguration.getTapTimeout()) return false;
+		eligible = false;
+		return true;
 	}
 
 	boolean isSameTouch(MotionEvent event) {

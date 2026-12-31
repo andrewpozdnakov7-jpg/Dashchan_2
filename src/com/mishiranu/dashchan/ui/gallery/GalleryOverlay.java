@@ -160,6 +160,7 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 	private final Runnable photoSwipeOwner = this::completePhotoSwipeClose;
 	private GalleryInstance instance;
 	private PagerUnit pagerUnit;
+	private GalleryItem shareMenuTarget;
 	private GalleryStateViewModel galleryState;
 	private GalleryViewportViewModel viewportState;
 	private android.os.CancellationSignal restoreSignal;
@@ -543,6 +544,7 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 
 	@Override
 	public void onDestroyView() {
+		shareMenuTarget = null;
 		if (cachedMediaScrubber != null) {
 			cachedMediaScrubber.dispose();
 			cachedMediaScrubber = null;
@@ -1576,6 +1578,8 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 		menu.add(0, R.id.menu_select, 0, R.string.select)
 				.setIcon(ResourceUtils.getActionBarIcon(context, R.attr.iconActionSelect))
 				.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS);
+		menu.add(0, R.id.menu_gallery_share_file, 0, R.string.share_file)
+				.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
 		menu.add(0, R.id.menu_soyjak_file_on_site, 0, R.string.soyjak_file_on_site);
 		menu.add(0, R.id.menu_tiktok_filter, 0, R.string.tiktok_filter)
 				.setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
@@ -1588,6 +1592,7 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 
 	@Override
 	public void onPrepareMenu(@NonNull Menu menu) {
+		shareMenuTarget = null;
 		for (int i = 0; i < menu.size(); i++) {
 			menu.getItem(i).setVisible(false);
 		}
@@ -1614,6 +1619,10 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 			if (capabilities != null && capabilities.available) {
 				menu.findItem(R.id.menu_save).setVisible(capabilities.save && !pagerUnit.hasVideoSaveControl());
 				menu.findItem(R.id.menu_refresh).setVisible(capabilities.refresh);
+				if (capabilities.shareFile && currentItem != null && currentItem.isVideo(Chan.get(instance.chanName))) {
+					shareMenuTarget = currentItem;
+					menu.findItem(R.id.menu_gallery_share_file).setVisible(true);
+				}
 			}
 			if (pagerUnit != null) {
 				pagerUnit.invalidatePopupMenu();
@@ -1651,6 +1660,9 @@ public class GalleryOverlay extends DialogFragment implements GalleryDialog.Call
 			Chan chan = Chan.get(instance.chanName);
 			NavigationUtils.handleUri(requireContext(), null,
 					holder.galleryItem.getFileUri(chan), NavigationUtils.BrowserType.EXTERNAL);
+		} else if (item.getItemId() == R.id.menu_gallery_share_file) {
+			if (galleryMode || isDraftPhoto() || shareMenuTarget == null) return false;
+			pagerUnit.shareFile(shareMenuTarget);
 		} else if (item.getItemId() == R.id.menu_save) {
 			if (holder == null || holder.galleryItem == null) return false;
 			downloadGalleryItem(holder.galleryItem);
